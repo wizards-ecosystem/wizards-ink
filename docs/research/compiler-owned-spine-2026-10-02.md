@@ -958,3 +958,31 @@ separately reviewed consuming-slice correction, whose additional 184 / 1,736 mus
 remain in the integrated total of 68,608 / 693,500. No request ceiling or refusal
 assertion is relaxed.
 Final scale qualification remains pending.
+
+### 2026-10-07: Request-local dependency evaluation
+
+Inference capture and reuse now share the current lookup snapshots within one checker
+request. The Catalog indexes complete stable lookup keys by metered fingerprints and
+checks full keys in each collision bucket. Fresh dependency records retain immutable
+outline handles from that evaluator; reuse compares their complete retained outlines
+with the current snapshot. A hit shares a handle and does not copy an outline.
+
+Complete transitive declaration comparisons are evaluated once per retained prior
+Version owner in the current Catalog. Each proof retains that prior owner, so an
+address cannot be reused while its proof exists. The first comparison resolves the
+full stable declaration identity and compares its complete outline; fingerprints and
+addresses never establish semantic equality. Every dependent body still performs a
+charged lookup and cancellation poll. Constant-type publication clears and retires
+all request-local evaluations before installing the new constant Version. Declaration
+namespaces, signatures and visibility are fixed during this interval; the separate
+trait memo does not supply lookup snapshot facts.
+
+The evaluator owns its keys, snapshots, collision buckets and proof handles. Budget
+callbacks run after its ownership leaves the Catalog's interior borrow. Normal
+retirement walks the complete payload, and abnormal release is admitted before
+construction. Controls cover colliding full keys, actual snapshot identity sharing,
+prior-version proof reuse and refusal, constant-epoch replacement, exact work/storage
+limits, and every admission and poll error, cancellation and panic boundary. Fresh
+batch equality and the existing semantic invalidation controls remain required. The
+retained cold/first-edit probes identify the work this change targets; they do not
+qualify this optimization or waive the final scale thresholds.

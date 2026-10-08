@@ -1,10 +1,14 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hasher};
 
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::{ConstId, InterfaceId, ModuleId};
 use crate::check::world::ReceiverUse;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_vec, text_eq};
+use crate::compiler_control::materialize::{
+    Budget, RetirementPermit, hash_text, reserve_map, reserve_vec, text_eq,
+};
 
 use super::identity::{DefinitionKeys, Identity, owned_text};
 use std::sync::Arc;
@@ -476,6 +480,174 @@ fn sorted_entries<'a, V>(
 }
 
 impl StableLookup {
+    fn fingerprint(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        let mut state = DefaultHasher::new();
+        budget.work(2)?;
+        match self {
+            Self::Value { module, name } => {
+                state.write_u8(0);
+                hash_text(budget, &mut state, module)?;
+                hash_text(budget, &mut state, name)?;
+            }
+            Self::Qualifier {
+                module,
+                name,
+                member,
+            } => {
+                state.write_u8(1);
+                hash_text(budget, &mut state, module)?;
+                hash_text(budget, &mut state, name)?;
+                hash_text(budget, &mut state, member)?;
+            }
+            Self::Receiver {
+                module,
+                name,
+                receiver_use,
+            } => {
+                state.write_u8(2);
+                hash_text(budget, &mut state, module)?;
+                hash_text(budget, &mut state, name)?;
+                state.write_u8(match receiver_use {
+                    ReceiverUse::Any => 0,
+                    ReceiverUse::Read => 1,
+                    ReceiverUse::Inout => 2,
+                });
+            }
+            Self::Type { module, path } | Self::Effect { module, path } => {
+                state.write_u8(if matches!(self, Self::Type { .. }) {
+                    3
+                } else {
+                    4
+                });
+                hash_text(budget, &mut state, module)?;
+                for part in path {
+                    hash_text(budget, &mut state, part)?;
+                }
+            }
+            Self::Interface(key) => {
+                state.write_u8(5);
+                state.write_u64(key.fingerprint);
+            }
+            Self::ConstantSignature(key) => {
+                state.write_u8(6);
+                state.write_u64(key.fingerprint);
+            }
+            Self::Suggestions { module } => {
+                state.write_u8(7);
+                hash_text(budget, &mut state, module)?;
+            }
+        }
+        budget.poll()?;
+        Ok(state.finish())
+    }
+
+    fn same(&self, budget: &dyn Budget, other: &Self) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        let path_same = |left: &[String], right: &[String]| -> Result<bool, CompilerError> {
+            if left.len() != right.len() {
+                return Ok(false);
+            }
+            for (left, right) in left.iter().zip(right) {
+                if !text_eq(budget, left, right)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        Ok(match (self, other) {
+            (Self::Value { module: a, name: b }, Self::Value { module: c, name: d }) => {
+                text_eq(budget, a, c)? && text_eq(budget, b, d)?
+            }
+            (
+                Self::Qualifier {
+                    module: a,
+                    name: b,
+                    member: c,
+                },
+                Self::Qualifier {
+                    module: d,
+                    name: e,
+                    member: f,
+                },
+            ) => text_eq(budget, a, d)? && text_eq(budget, b, e)? && text_eq(budget, c, f)?,
+            (
+                Self::Receiver {
+                    module: a,
+                    name: b,
+                    receiver_use: c,
+                },
+                Self::Receiver {
+                    module: d,
+                    name: e,
+                    receiver_use: f,
+                },
+            ) => c == f && text_eq(budget, a, d)? && text_eq(budget, b, e)?,
+            (Self::Type { module: a, path: b }, Self::Type { module: c, path: d })
+            | (Self::Effect { module: a, path: b }, Self::Effect { module: c, path: d }) => {
+                text_eq(budget, a, c)? && path_same(b, d)?
+            }
+            (Self::Interface(a), Self::Interface(b))
+            | (Self::ConstantSignature(a), Self::ConstantSignature(b)) => a.same(budget, b)?,
+            (Self::Suggestions { module: a }, Self::Suggestions { module: b }) => {
+                text_eq(budget, a, b)?
+            }
+            _ => false,
+        })
+    }
+
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        budget.nodes(1)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let path_copy = |path: &[String]| {
+            budget.nodes(1)?;
+            let mut copied = retire::admit(budget, 1, Vec::new)?;
+            reserve_vec(budget, &mut copied, &mut 0, path.len())?;
+            for part in path {
+                copied.push(owned_text(budget, part)?);
+            }
+            Ok::<_, CompilerError>(copied)
+        };
+        let copied = match self {
+            Self::Value { module, name } => Self::Value {
+                module: owned_text(budget, module)?,
+                name: owned_text(budget, name)?,
+            },
+            Self::Qualifier {
+                module,
+                name,
+                member,
+            } => Self::Qualifier {
+                module: owned_text(budget, module)?,
+                name: owned_text(budget, name)?,
+                member: owned_text(budget, member)?,
+            },
+            Self::Receiver {
+                module,
+                name,
+                receiver_use,
+            } => Self::Receiver {
+                module: owned_text(budget, module)?,
+                name: owned_text(budget, name)?,
+                receiver_use: *receiver_use,
+            },
+            Self::Type { module, path } => Self::Type {
+                module: owned_text(budget, module)?,
+                path: path_copy(path)?,
+            },
+            Self::Effect { module, path } => Self::Effect {
+                module: owned_text(budget, module)?,
+                path: path_copy(path)?,
+            },
+            Self::Interface(key) => Self::Interface(Identity::share(budget, key)?),
+            Self::ConstantSignature(key) => Self::ConstantSignature(Identity::share(budget, key)?),
+            Self::Suggestions { module } => Self::Suggestions {
+                module: owned_text(budget, module)?,
+            },
+        };
+        budget.poll()?;
+        Ok(owner.create(|| copied).into_inner())
+    }
     fn module(
         budget: &dyn Budget,
         world: &crate::check::world::World,
@@ -885,12 +1057,179 @@ impl StableLookup {
     }
 }
 
+struct LookupEvaluation {
+    key: StableLookup,
+    outline: Arc<super::outline::Outline>,
+}
+
+pub(super) struct Evaluations {
+    lookups: Vec<LookupEvaluation>,
+    buckets: HashMap<u64, (Vec<usize>, u64)>,
+    versions: HashMap<usize, (Arc<super::outline::Version>, bool)>,
+    capacities: [u64; 3],
+}
+
+impl Evaluations {
+    #[cfg(test)]
+    pub(super) fn sizes(&self) -> (usize, usize) {
+        (self.lookups.len(), self.versions.len())
+    }
+
+    pub(super) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        budget.nodes(4)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let lookups = retire::admit(budget, 1, Vec::new)?;
+        let buckets = retire::admit(budget, 1, HashMap::new)?;
+        let versions = retire::admit(budget, 1, HashMap::new)?;
+        Ok(owner
+            .create(|| Self {
+                lookups,
+                buckets,
+                versions,
+                capacities: [0; 3],
+            })
+            .into_inner())
+    }
+
+    fn snapshot<'a>(
+        &'a mut self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        catalog: &super::outline::Catalog,
+        key: &StableLookup,
+    ) -> Result<&'a Arc<super::outline::Outline>, CompilerError> {
+        let hash = key.fingerprint(budget)?;
+        self.snapshot_hashed(budget, world, catalog, key, hash)
+    }
+
+    pub(super) fn snapshot_hashed<'a>(
+        &'a mut self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        catalog: &super::outline::Catalog,
+        key: &StableLookup,
+        hash: u64,
+    ) -> Result<&'a Arc<super::outline::Outline>, CompilerError> {
+        budget.lookup(8)?;
+        if let Some((bucket, _)) = self.buckets.get(&hash) {
+            for &index in bucket {
+                budget.work(1)?;
+                if self.lookups[index].key.same(budget, key)? {
+                    return Ok(&self.lookups[index].outline);
+                }
+            }
+        }
+        budget.nodes(1)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let key_copy = key.copy_in(budget)?;
+        let outline = key.snapshot(budget, world, catalog)?.freeze(budget)?;
+        let evaluation = owner
+            .create(|| LookupEvaluation {
+                key: key_copy,
+                outline,
+            })
+            .into_inner();
+        let needed = self
+            .lookups
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, &mut self.lookups, &mut self.capacities[0], needed)?;
+        let index = self.lookups.len();
+        budget.lookup(8)?;
+        if !self.buckets.contains_key(&hash) {
+            let needed = self
+                .buckets
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            reserve_map(budget, &mut self.buckets, &mut self.capacities[1], needed)?;
+            budget.nodes(3)?;
+            let pair = RetirementPermit::new(budget, 2)?;
+            let bucket = RetirementPermit::new(budget, 2)?;
+            let values = retire::admit(budget, 1, Vec::new)?;
+            let values = bucket.create(|| (values, 0)).into_inner();
+            let (key, value) = pair.create(|| (hash, values)).into_inner();
+            self.buckets.insert(key, value);
+        }
+        budget.lookup(8)?;
+        let (bucket, capacity) = self.buckets.get_mut(&hash).expect("prepared lookup bucket");
+        let needed = bucket
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, bucket, capacity, needed)?;
+        budget.nodes(1)?;
+        let index_owner = retire::admit(budget, 1, || index)?;
+        budget.poll()?;
+        bucket.push(index_owner);
+        self.lookups.push(evaluation);
+        Ok(&self.lookups[index].outline)
+    }
+
+    pub(super) fn version(
+        &mut self,
+        budget: &dyn Budget,
+        catalog: &super::outline::Catalog,
+        previous: &Arc<super::outline::Version>,
+    ) -> Result<bool, CompilerError> {
+        let address = Arc::as_ptr(previous) as usize;
+        budget.lookup(8)?;
+        if let Some((_, valid)) = self.versions.get(&address) {
+            budget.poll()?;
+            return Ok(*valid);
+        }
+        let valid = match catalog.find(budget, &previous.key)? {
+            Some(current) => previous.outline.same(budget, &current.outline)?,
+            None => false,
+        };
+        let needed = self
+            .versions
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_map(budget, &mut self.versions, &mut self.capacities[2], needed)?;
+        budget.nodes(3)?;
+        let pair = RetirementPermit::new(budget, 2)?;
+        let value = RetirementPermit::new(budget, 2)?;
+        let previous = super::outline::Version::share(budget, previous)?;
+        let value = value.create(|| (previous, valid)).into_inner();
+        budget.poll()?;
+        let (key, value) = pair.create(|| (address, value)).into_inner();
+        self.versions.insert(key, value);
+        Ok(valid)
+    }
+}
+
+impl Retirement for LookupEvaluation {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.key as &dyn Retirement, &self.outline])
+    }
+}
+impl Retirement for Evaluations {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(
+            budget,
+            [
+                &self.lookups as &dyn Retirement,
+                &self.buckets,
+                &self.versions,
+            ],
+        )
+    }
+}
+
 pub(super) struct Dependencies {
-    lookups: Vec<(StableLookup, super::outline::Outline)>,
+    lookups: Vec<(StableLookup, Arc<super::outline::Outline>)>,
     versions: Vec<Arc<super::outline::Version>>,
 }
 
 impl Dependencies {
+    #[cfg(test)]
+    pub(super) fn lookup_owner(&self, index: usize) -> &Arc<super::outline::Outline> {
+        &self.lookups[index].1
+    }
+
     pub(super) fn capture(
         budget: &dyn Budget,
         world: &crate::check::world::World,
@@ -907,7 +1246,10 @@ impl Dependencies {
             for event in events.drain(..) {
                 budget.work(1)?;
                 let lookup = event.stabilize(budget, world, &catalog.keys)?;
-                let snapshot = lookup.snapshot(budget, world, catalog)?;
+                let snapshot = catalog.with_evaluations(budget, |evaluations| {
+                    let snapshot = evaluations.snapshot(budget, world, catalog, &lookup)?;
+                    super::outline::Outline::share(budget, snapshot)
+                })?;
                 budget.nodes(1)?;
                 lookups.push(retire::admit(budget, 1, || (lookup, snapshot))?);
             }
@@ -919,7 +1261,7 @@ impl Dependencies {
         reserve_vec(budget, &mut outlines, &mut 0, lookups.len())?;
         for (_, outline) in &lookups {
             budget.nodes(1)?;
-            outlines.push(retire::admit(budget, 1, || outline)?);
+            outlines.push(retire::admit(budget, 1, || outline.as_ref())?);
         }
         let versions = catalog.dependency_closure(budget, &outlines, additional);
         let accepted = match versions {
@@ -946,26 +1288,24 @@ impl Dependencies {
         world: &crate::check::world::World,
         catalog: &super::outline::Catalog,
     ) -> Result<bool, CompilerError> {
-        for (lookup, previous) in &self.lookups {
-            budget.work(1)?;
-            budget.poll()?;
-            let current = lookup.snapshot(budget, world, catalog)?;
-            let equal = previous.same(budget, &current);
-            if !retire::finish(budget, current, equal)? {
-                return Ok(false);
+        catalog.with_evaluations(budget, |evaluations| {
+            for (lookup, previous) in &self.lookups {
+                budget.work(1)?;
+                budget.poll()?;
+                let current = evaluations.snapshot(budget, world, catalog, lookup)?;
+                if !previous.same(budget, current)? {
+                    return Ok(false);
+                }
             }
-        }
-        for previous in &self.versions {
-            budget.work(1)?;
-            budget.poll()?;
-            let Some(current) = catalog.find(budget, &previous.key)? else {
-                return Ok(false);
-            };
-            if !previous.outline.same(budget, &current.outline)? {
-                return Ok(false);
+            for previous in &self.versions {
+                budget.work(1)?;
+                budget.poll()?;
+                if !evaluations.version(budget, catalog, previous)? {
+                    return Ok(false);
+                }
             }
-        }
-        Ok(true)
+            Ok(true)
+        })
     }
 }
 

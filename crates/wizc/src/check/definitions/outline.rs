@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -22,6 +23,24 @@ pub(in crate::check) struct Outline {
 }
 
 impl Outline {
+    pub(super) fn freeze(self, budget: &dyn Budget) -> Result<Arc<Self>, CompilerError> {
+        budget.nodes(1)?;
+        budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        let handle = RetirementPermit::new(budget, 2)?;
+        budget.poll()?;
+        Ok(handle.create(|| Arc::new(self)).into_inner())
+    }
+
+    pub(super) fn share(
+        budget: &dyn Budget,
+        outline: &Arc<Self>,
+    ) -> Result<Arc<Self>, CompilerError> {
+        budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        let handle = RetirementPermit::new(budget, 2)?;
+        budget.poll()?;
+        Ok(handle.create(|| Arc::clone(outline)).into_inner())
+    }
+
     pub(in crate::check) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(2)?;
         let owner = RetirementPermit::new(budget, 1)?;
@@ -512,6 +531,13 @@ impl Retirement for Outline {
     }
 }
 
+impl Retirement for Arc<Outline> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+    }
+}
+
 pub(in crate::check) struct Version {
     pub(in crate::check) key: Arc<Identity>,
     pub(in crate::check) outline: Outline,
@@ -522,9 +548,29 @@ pub(in crate::check) struct Catalog {
     pub(in crate::check) keys: DefinitionKeys,
     versions: Vec<Arc<Version>>,
     buckets: HashMap<u64, (Vec<usize>, u64)>,
+    evaluations: RefCell<Option<super::dependencies::Evaluations>>,
 }
 
 impl Catalog {
+    #[cfg(test)]
+    pub(super) fn evaluations_unborrowed(&self) -> bool {
+        self.evaluations.try_borrow_mut().is_ok()
+    }
+
+    pub(super) fn with_evaluations<T>(
+        &self,
+        budget: &dyn Budget,
+        work: impl FnOnce(&mut super::dependencies::Evaluations) -> Result<T, CompilerError>,
+    ) -> Result<T, CompilerError> {
+        let evaluations = self.evaluations.borrow_mut().take();
+        let Some(mut evaluations) = evaluations else {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        };
+        let result = work(&mut evaluations);
+        *self.evaluations.borrow_mut() = Some(evaluations);
+        result
+    }
+
     pub(in crate::check) fn update_constant(
         &mut self,
         budget: &dyn Budget,
@@ -565,6 +611,10 @@ impl Catalog {
             .into_inner();
         let version = handle.create(|| Arc::new(version)).into_inner();
         budget.poll()?;
+        let previous = self.evaluations.get_mut().take();
+        let next = super::dependencies::Evaluations::new(budget)?;
+        retire::finish(budget, previous, Ok(()))?;
+        *self.evaluations.get_mut() = Some(next);
         let old = std::mem::replace(&mut self.versions[slot], version);
         retire::finish(budget, old, Ok(()))
     }
@@ -575,8 +625,9 @@ impl Catalog {
         sources: &[SourceModule<'_>],
         const_tys: &[Ty],
     ) -> Result<Self, CompilerError> {
-        budget.nodes(3)?;
+        budget.nodes(4)?;
         let owner = RetirementPermit::new(budget, 1)?;
+        let evaluations = super::dependencies::Evaluations::new(budget)?;
         let keys = DefinitionKeys::create(budget, world, sources)?;
         let mut versions = retire::admit(budget, 1, Vec::new)?;
         let mut buckets = retire::admit(budget, 1, HashMap::new)?;
@@ -699,6 +750,7 @@ impl Catalog {
                 keys,
                 versions,
                 buckets,
+                evaluations: RefCell::new(Some(evaluations)),
             })
             .into_inner())
     }
@@ -823,7 +875,18 @@ impl Retirement for Arc<Version> {
 
 impl Retirement for Catalog {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.keys, &self.versions, &self.buckets])
+        let evaluations = self.evaluations.borrow_mut().take();
+        let result = retire::record(
+            budget,
+            [
+                &self.keys as &dyn Retirement,
+                &self.versions,
+                &self.buckets,
+                &evaluations,
+            ],
+        );
+        *self.evaluations.borrow_mut() = evaluations;
+        result
     }
 }
 
