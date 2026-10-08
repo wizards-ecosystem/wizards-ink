@@ -215,6 +215,27 @@ impl Rebinding<'_> {
         })
     }
 
+    fn append<T, U>(
+        &self,
+        source: &[T],
+        target: &mut Vec<U>,
+        capacity: &std::cell::Cell<u64>,
+        mut copy: impl FnMut(&T) -> Result<U, CompilerError>,
+    ) -> Result<(), CompilerError> {
+        let required = target
+            .len()
+            .checked_add(source.len())
+            .ok_or_else(|| self.budget.overflow_error())?;
+        let mut next = capacity.get();
+        reserve_vec(self.budget, target, &mut next, required)?;
+        capacity.set(next);
+        for value in source {
+            self.budget.work(1)?;
+            target.push(copy(value)?);
+        }
+        self.budget.poll()
+    }
+
     fn slots(&self, values: &HashSet<u32>) -> Result<HashSet<u32>, CompilerError> {
         self.owned(|| {
             let mut output = HashSet::new();
@@ -456,18 +477,28 @@ impl Rebinding<'_> {
             |value| self.drop_plan(value),
         )?;
         let mut capacity = storage.float_exprs.get();
+        let required = target
+            .float_exprs
+            .len()
+            .checked_add(float_exprs.len())
+            .ok_or_else(|| self.budget.overflow_error())?;
         reserve_set(
             self.budget,
             &mut target.float_exprs,
             &mut capacity,
-            float_exprs.len(),
+            required,
         )?;
         storage.float_exprs.set(capacity);
         for expr in float_exprs {
             target.float_exprs.insert(self.scalar(self.expr(*expr)?)?);
         }
-        let mut copied_diagnostics = self.vector(diagnostics, |value| self.diagnostic(value))?;
-        let mut copied_bindings = self.vector(bindings, |value| {
+        self.append(
+            diagnostics,
+            &mut target.diagnostics,
+            &storage.diagnostics,
+            |value| self.diagnostic(value),
+        )?;
+        self.append(bindings, &mut target.bindings, &storage.bindings, |value| {
             self.owned(|| {
                 Ok(Binding {
                     name: self.text(&value.name)?,
@@ -482,7 +513,7 @@ impl Rebinding<'_> {
                 })
             })
         })?;
-        let mut copied_holes = self.vector(holes, |value| {
+        self.append(holes, &mut target.holes, &storage.holes, |value| {
             self.owned(|| {
                 Ok(Hole {
                     expr: self.expr(value.expr)?,
@@ -491,27 +522,6 @@ impl Rebinding<'_> {
                 })
             })
         })?;
-        super::body::merge_vec(
-            self.budget,
-            &mut copied_diagnostics,
-            &mut target.diagnostics,
-            &storage.diagnostics,
-        )?;
-        super::body::merge_vec(
-            self.budget,
-            &mut copied_bindings,
-            &mut target.bindings,
-            &storage.bindings,
-        )?;
-        super::body::merge_vec(
-            self.budget,
-            &mut copied_holes,
-            &mut target.holes,
-            &storage.holes,
-        )?;
-        retire::finish(self.budget, copied_diagnostics, Ok(()))?;
-        retire::finish(self.budget, copied_bindings, Ok(()))?;
-        retire::finish(self.budget, copied_holes, Ok(()))?;
         self.budget.poll()
     }
     fn invalid(&self) -> CompilerError {

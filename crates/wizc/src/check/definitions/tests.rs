@@ -469,7 +469,8 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
         .map(|tables| ((), tables))
     })
     .unwrap();
-    let (assembly, stored) = StoredBody::prepare(
+    let mut left_tables = ModuleTables::default();
+    let stored = StoredBody::prepare(
         &budget,
         left.world(),
         &left_catalog,
@@ -482,12 +483,11 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
         body,
         events.finish(&budget).unwrap(),
         None,
+        &mut left_tables,
+        &infer::TableStorage::default(),
     )
     .unwrap();
-    let mut left_tables = ModuleTables::default();
-    assembly
-        .assemble(&budget, &mut left_tables, &infer::TableStorage::default())
-        .unwrap();
+
     let mut storage = infer::TableStorage::default();
     assert_eq!(
         left_tables,
@@ -503,7 +503,8 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
         )
         .unwrap()
     );
-    let (_, reused) = stored
+    let mut actual = ModuleTables::default();
+    stored
         .reuse(
             &budget,
             right.world(),
@@ -511,15 +512,14 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
             &right_coordinates,
             &right_modules[0].source,
             right.world().fns[right_index].span,
+            &mut actual,
+            &infer::TableStorage::default(),
         )
         .unwrap()
         .expect("unchanged body and semantic dependencies");
     let shared = StoredBody::share(&budget, &stored).unwrap();
     assert!(std::sync::Arc::ptr_eq(&stored, &shared));
-    let mut actual = ModuleTables::default();
-    reused
-        .assemble(&budget, &mut actual, &infer::TableStorage::default())
-        .unwrap();
+
     let mut storage = infer::TableStorage::default();
     let expected = infer::check_fn_body_in(
         &budget,
@@ -1996,4 +1996,174 @@ fn shared_capture_and_constant_epoch_replacement_stop_before_every_unowned_fact(
         }
     }
     assert_eq!(checked.const_tys, [crate::check::types::Ty::Bool]);
+}
+
+struct DirectAssemblyFixture {
+    published: ModuleTables,
+    source: ModuleTables,
+    expected: ModuleTables,
+    bindings: rebind::Bindings,
+}
+
+fn direct_assembly_fixture() -> DirectAssemblyFixture {
+    use crate::ast::ExprId;
+    use crate::check::types::Ty;
+    use crate::span::Span;
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut bindings = rebind::Bindings::new(&budget).unwrap();
+    let mut module = rebind::ModuleBinding::new(&budget, STD_MODULES).unwrap();
+    module.exprs.extend([(0, ExprId(0)), (99, ExprId(99))]);
+    module.spans.push(rebind::SpanBinding {
+        source: Span::new(0, 100),
+        target: Span::new(0, 100),
+    });
+    bindings.modules.insert(STD_MODULES, module);
+    let mut published = ModuleTables::default();
+    published.expr_tys.insert(ExprId(99), Ty::Int);
+    published.float_exprs.insert(ExprId(99));
+    published
+        .diagnostics
+        .push(crate::diagnostics::Diagnostic::error(
+            "old",
+            Span::new(1, 2),
+            "published",
+        ));
+    let mut source = ModuleTables::default();
+    source.expr_tys.insert(ExprId(0), Ty::Float);
+    source.float_exprs.extend([ExprId(0), ExprId(99)]);
+    source
+        .diagnostics
+        .push(crate::diagnostics::Diagnostic::error(
+            "new",
+            Span::new(3, 4),
+            "candidate",
+        ));
+    source.bindings.push(crate::check::Binding {
+        name: "value".to_owned(),
+        ty: Ty::Float,
+        decl: Span::new(3, 4),
+        visible_from: 4,
+        over: Span::new(0, 100),
+        assignable: false,
+        is_param: false,
+    });
+    source.holes.push(crate::check::Hole {
+        expr: ExprId(0),
+        span: Span::new(3, 4),
+        ty: Ty::Float,
+    });
+    let mut expected = ModuleTables::default();
+    expected.expr_tys.extend(published.expr_tys.clone());
+    expected
+        .float_exprs
+        .extend(published.float_exprs.iter().copied());
+    expected.diagnostics.extend(published.diagnostics.clone());
+    expected.expr_tys.extend(source.expr_tys.clone());
+    expected
+        .float_exprs
+        .extend(source.float_exprs.iter().copied());
+    expected.diagnostics.extend(source.diagnostics.clone());
+    expected.bindings.extend(source.bindings.clone());
+    expected.holes.extend(source.holes.clone());
+    DirectAssemblyFixture {
+        published,
+        source,
+        expected,
+        bindings,
+    }
+}
+
+fn direct_assembly_into_nonempty(
+    budget: &dyn Budget,
+    fixture: &DirectAssemblyFixture,
+    collision: bool,
+) -> Result<(), CompilerError> {
+    let mut target = crate::check::output::module_table(budget)?;
+    let storage = crate::check::output::table_storage(budget)?;
+    let rebinding = rebind::Rebinding {
+        budget,
+        bindings: &fixture.bindings,
+        module: STD_MODULES,
+        observer: None,
+    };
+    let outcome = (|| {
+        rebinding.tables(&fixture.published, target.as_mut(), storage.as_ref())?;
+        let source = if collision {
+            &fixture.published
+        } else {
+            &fixture.source
+        };
+        rebinding.tables(source, target.as_mut(), storage.as_ref())?;
+        assert_eq!(target.as_ref(), &fixture.expected);
+        Ok(())
+    })();
+    match outcome {
+        Ok(()) => {
+            storage.retire_in(budget)?;
+            target.retire_in(budget)
+        }
+        Err(error) => {
+            let error = storage.reject_in(budget, error);
+            Err(target.reject_in(budget, error))
+        }
+    }
+}
+
+#[test]
+fn direct_assembly_preserves_nonempty_targets_and_rejects_map_collisions() {
+    let fixture = direct_assembly_fixture();
+    let published = direct_assembly_fixture().published;
+    let measured = CompilerControl::new(CompilerProfile::default());
+    direct_assembly_into_nonempty(&measured, &fixture, false).unwrap();
+    let usage = measured.usage();
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let result = direct_assembly_into_nonempty(&budget, &fixture, false);
+        assert_eq!(result.is_ok(), success);
+        if success {
+            assert_eq!(budget.usage(), usage);
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+        }
+        assert_eq!(fixture.published, published);
+    }
+    let collision = CompilerControl::new(CompilerProfile::default());
+    assert_eq!(
+        direct_assembly_into_nonempty(&collision, &fixture, true),
+        Err(CompilerError::Invalidated)
+    );
+    assert_eq!(fixture.published, published);
+    let trace = Stops::new(None);
+    direct_assembly_into_nonempty(&trace, &fixture, false).unwrap();
+    for (admission, index) in (1..=trace.admissions.get())
+        .map(|i| (true, i))
+        .chain((1..=trace.polls.get()).map(|i| (false, i)))
+    {
+        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = Stops::new(Some((admission, index, kind)));
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                direct_assembly_into_nonempty(&budget, &fixture, false)
+            }));
+            match (kind, result) {
+                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (Stop::Panic, Err(_)) => {}
+                _ => panic!("direct assembly boundary admission={admission}, index={index}"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+            assert_eq!(fixture.published, published);
+        }
+    }
 }

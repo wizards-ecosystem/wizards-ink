@@ -633,29 +633,31 @@ fn check_all(
                 )
             })
         };
-        let (ty, body) = match &mut pass {
+        let ty = match &mut pass {
             Some(pass) => {
                 let catalog = catalog.as_ref().expect("inference catalog");
-                let (ty, body) = pass.typed_body(
+                let ty = pass.typed_body(
                     budget,
                     catalog,
                     &catalog.keys.constants[i],
                     module_id.0 as usize,
                     info.span,
+                    &mut tables.as_mut_slice()[table],
+                    &table_storage.as_slice()[table],
                     |recorder| check(Some(recorder)).map(|(ty, body)| (Some(ty), body)),
                 )?;
-                (
-                    ty.ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?,
-                    body,
-                )
+                ty.ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
             }
-            None => check(None)?,
+            None => {
+                let (ty, body) = check(None)?;
+                body.assemble(
+                    budget,
+                    &mut tables.as_mut_slice()[table],
+                    &table_storage.as_slice()[table],
+                )?;
+                ty
+            }
         };
-        body.assemble(
-            budget,
-            &mut tables.as_mut_slice()[table],
-            &table_storage.as_slice()[table],
-        )?;
         output::replace_const_type(budget, &mut const_tys.as_mut()[i], ty)?;
         if let Some(catalog) = &mut catalog {
             catalog.update_constant(budget, &world, i, &const_tys.as_ref()[i])?;
@@ -702,7 +704,7 @@ fn check_all(
             })
             .map(|(_, body)| body)
         };
-        let body = match &mut pass {
+        match &mut pass {
             Some(pass) => {
                 let catalog = catalog.as_ref().expect("inference catalog");
                 pass.body(
@@ -711,16 +713,17 @@ fn check_all(
                     &catalog.keys.functions[i],
                     module_id.0 as usize,
                     world.fns[i].span,
+                    &mut tables.as_mut_slice()[table],
+                    &table_storage.as_slice()[table],
                     |recorder| check(Some(recorder)),
                 )?
             }
-            None => check(None)?,
-        };
-        body.assemble(
-            budget,
-            &mut tables.as_mut_slice()[table],
-            &table_storage.as_slice()[table],
-        )?;
+            None => check(None)?.assemble(
+                budget,
+                &mut tables.as_mut_slice()[table],
+                &table_storage.as_slice()[table],
+            )?,
+        }
     }
     for i in 0..world.tests.len() {
         let module_id = world.tests[i].module;
@@ -750,7 +753,7 @@ fn check_all(
             })
             .map(|(_, body)| body)
         };
-        let body = match &mut pass {
+        match &mut pass {
             Some(pass) => {
                 let catalog = catalog.as_ref().expect("inference catalog");
                 pass.body(
@@ -759,16 +762,17 @@ fn check_all(
                     &catalog.keys.tests[i],
                     module_id.0 as usize,
                     world.tests[i].span,
+                    &mut tables.as_mut_slice()[table],
+                    &table_storage.as_slice()[table],
                     |recorder| check(Some(recorder)),
                 )?
             }
-            None => check(None)?,
-        };
-        body.assemble(
-            budget,
-            &mut tables.as_mut_slice()[table],
-            &table_storage.as_slice()[table],
-        )?;
+            None => check(None)?.assemble(
+                budget,
+                &mut tables.as_mut_slice()[table],
+                &table_storage.as_slice()[table],
+            )?,
+        }
     }
 
     let mut archive = pass.map(definitions::InferencePass::finish);

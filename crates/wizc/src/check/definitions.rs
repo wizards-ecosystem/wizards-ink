@@ -621,6 +621,7 @@ impl<'a> InferencePass<'a> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn body(
         &mut self,
         budget: &dyn Budget,
@@ -628,14 +629,24 @@ impl<'a> InferencePass<'a> {
         key: &Arc<identity::Identity>,
         module: usize,
         span: crate::span::Span,
+        target: &mut crate::check::ModuleTables,
+        storage: &crate::check::infer::TableStorage,
         check: impl FnOnce(&LookupRecorder) -> Result<BodyResult, CompilerError>,
-    ) -> Result<BodyResult, CompilerError> {
-        self.typed_body(budget, catalog, key, module, span, |recorder| {
-            check(recorder).map(|body| (None, body))
-        })
-        .map(|(_, body)| body)
+    ) -> Result<(), CompilerError> {
+        self.typed_body(
+            budget,
+            catalog,
+            key,
+            module,
+            span,
+            target,
+            storage,
+            |recorder| check(recorder).map(|body| (None, body)),
+        )
+        .map(|_| ())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn typed_body(
         &mut self,
         budget: &dyn Budget,
@@ -643,18 +654,28 @@ impl<'a> InferencePass<'a> {
         key: &Arc<identity::Identity>,
         module: usize,
         span: crate::span::Span,
+        target: &mut crate::check::ModuleTables,
+        storage: &crate::check::infer::TableStorage,
         check: impl FnOnce(
             &LookupRecorder,
         ) -> Result<
             (Option<crate::check::types::PrepaidTy>, BodyResult),
             CompilerError,
         >,
-    ) -> Result<(Option<crate::check::types::PrepaidTy>, BodyResult), CompilerError> {
+    ) -> Result<Option<crate::check::types::PrepaidTy>, CompilerError> {
         let source = self.request.sources[module - crate::check::world::STD_MODULES].text;
         if let Some(previous) = self.request.previous
             && let Some(stored) = previous.find(budget, key)?
-            && let Some(assembly) =
-                stored.reuse(budget, self.world, catalog, self.coordinates, source, span)?
+            && let Some(assembly) = stored.reuse(
+                budget,
+                self.world,
+                catalog,
+                self.coordinates,
+                source,
+                span,
+                target,
+                storage,
+            )?
         {
             self.request.counters.reuses.fetch_add(1, Ordering::Relaxed);
             let stored = body::StoredBody::share(budget, stored)?;
@@ -664,7 +685,7 @@ impl<'a> InferencePass<'a> {
         }
         let recorder = LookupRecorder::new(budget)?;
         let (ty, body) = check(&recorder)?;
-        let (assembly, stored) = body::StoredBody::prepare(
+        let stored = body::StoredBody::prepare(
             budget,
             self.world,
             catalog,
@@ -677,10 +698,12 @@ impl<'a> InferencePass<'a> {
             body,
             recorder.finish(budget)?,
             ty.as_ref().map(crate::check::types::PrepaidTy::as_ref),
+            target,
+            storage,
         )?;
         self.archive
             .push(budget, stored, span, &mut self.capacities)?;
-        Ok((ty, assembly))
+        Ok(ty)
     }
 
     pub(super) fn finish(self) -> InferenceArchive {

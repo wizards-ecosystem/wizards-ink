@@ -16,6 +16,7 @@ pub(super) struct FrozenBodyResult {
 }
 
 impl FrozenBodyResult {
+    #[cfg(test)]
     pub(super) fn rebound(
         &self,
         rebinding: &super::rebind::Rebinding<'_>,
@@ -223,7 +224,9 @@ impl StoredBody {
         body: BodyResult,
         events: Vec<super::dependencies::Lookup>,
         constant_ty: Option<&crate::check::types::Ty>,
-    ) -> Result<(BodyResult, Arc<Self>), CompilerError> {
+        target: &mut ModuleTables,
+        storage: &TableStorage,
+    ) -> Result<Arc<Self>, CompilerError> {
         use super::components::BindingCollector;
         use super::identity::{Identity, owned_text, source_slice};
         let result = body.freeze(budget)?;
@@ -235,7 +238,7 @@ impl StoredBody {
             module,
             observer: Some(&observer),
         };
-        let assembly = result.rebound(&rebinding)?;
+        rebinding.tables(&result.tables, target, storage)?;
         let type_owner = RetirementPermit::new(budget, 1)?;
         let constant_ty = constant_ty.map(|ty| rebinding.ty(ty)).transpose()?;
         let constant_ty = type_owner.create(|| constant_ty).into_inner();
@@ -284,9 +287,10 @@ impl StoredBody {
                 constant_ty,
             })
             .into_inner();
-        Ok((assembly, handle.create(|| Arc::new(body)).into_inner()))
+        Ok(handle.create(|| Arc::new(body)).into_inner())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn reuse(
         &self,
         budget: &dyn Budget,
@@ -295,7 +299,9 @@ impl StoredBody {
         coordinates: &super::components::Coordinates,
         source: &str,
         span: crate::span::Span,
-    ) -> Result<Option<(Option<crate::check::types::PrepaidTy>, BodyResult)>, CompilerError> {
+        target: &mut ModuleTables,
+        storage: &TableStorage,
+    ) -> Result<Option<Option<crate::check::types::PrepaidTy>>, CompilerError> {
         use super::identity::source_slice;
         let Some(dependencies) = &self.dependencies else {
             return Ok(None);
@@ -317,13 +323,14 @@ impl StoredBody {
             module: self.module,
             observer: None,
         };
-        let assembly = self.result.rebound(&rebinding).and_then(|assembly| {
-            self.constant_ty
-                .as_ref()
-                .map(|ty| rebinding.ty_prepaid(ty))
-                .transpose()
-                .map(|ty| (ty, assembly))
-        });
+        let assembly = rebinding
+            .tables(&self.result.tables, target, storage)
+            .and_then(|()| {
+                self.constant_ty
+                    .as_ref()
+                    .map(|ty| rebinding.ty_prepaid(ty))
+                    .transpose()
+            });
         match assembly {
             Ok(assembly) => {
                 retire::finish(budget, bindings, Ok(()))?;

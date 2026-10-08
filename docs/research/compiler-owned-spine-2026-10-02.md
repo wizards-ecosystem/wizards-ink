@@ -1000,3 +1000,29 @@ limits, and every admission and poll error, cancellation and panic boundary. Fre
 batch equality and the existing semantic invalidation controls remain required. The
 retained cold/first-edit probes identify the work this change targets; they do not
 qualify this optimization or waive the final scale thresholds.
+
+
+### 2026-10-07: direct inference assembly
+
+Inference copies immutable body facts directly into the candidate module's tables.
+The existing rebinder still translates every recorded field, including canonical
+inout source types, and rejects collisions between translated map keys. Fresh bodies
+are frozen before their facts are copied; reused bodies retain their actual stored
+result handles after source, dependency, and coordinate validation. The intermediate
+per-body table and its second insertion and retirement pass are removed from this
+production path. Batch checking without an inference archive keeps its owned-body
+assembly path.
+
+Vector fields append through the same element copiers with checked final lengths.
+The float-expression set reserves for both existing and incoming entries and keeps
+set union semantics. All copies target an unpublished compiler transaction: a stopped
+copy can leave a partial candidate, which its existing owner retires, but cannot change
+a published result. Normal retirement walks the candidate tables and storage owners;
+abnormal destruction remains admitted before ownership transfers.
+
+The nonempty-target control covers map collisions, duplicate set entries, diagnostic,
+binding, and hole appends, exact work and storage limits, and error, cancellation, and
+panic at every admission and poll. Existing complete-field rebinding and incremental
+fresh-batch comparisons remain part of qualification. This change removes duplicate
+assembly work; it does not establish the final scale thresholds or avoid translating
+unchanged modules.
