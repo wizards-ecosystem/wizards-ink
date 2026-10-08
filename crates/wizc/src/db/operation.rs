@@ -54,16 +54,16 @@ enum RequestState<T> {
     Poisoned,
 }
 
-pub(super) struct RequestLease<T> {
-    control: CompilerControl,
-    state: Arc<Mutex<RequestState<T>>>,
+pub(super) struct RequestLease<'a, T> {
+    control: &'a CompilerControl,
+    state: &'a Mutex<RequestState<T>>,
     value: Option<T>,
 }
 
-impl<T> RequestLease<T> {
+impl<'a, T> RequestLease<'a, T> {
     fn take(
-        control: &CompilerControl,
-        state: &Arc<Mutex<RequestState<T>>>,
+        control: &'a CompilerControl,
+        state: &'a Mutex<RequestState<T>>,
     ) -> Result<Self, CompilerError> {
         let value = match state.lock() {
             Ok(mut stored) => {
@@ -93,14 +93,14 @@ impl<T> RequestLease<T> {
             return Err(control.stop_reason().unwrap_or(CompilerError::Invalidated));
         };
         Ok(Self {
-            control: control.clone(),
-            state: state.clone(),
+            control,
+            state,
             value: Some(value),
         })
     }
 }
 
-impl<T> Deref for RequestLease<T> {
+impl<T> Deref for RequestLease<'_, T> {
     type Target = T;
 
     fn deref(&self) -> &Self::Target {
@@ -108,13 +108,13 @@ impl<T> Deref for RequestLease<T> {
     }
 }
 
-impl<T> DerefMut for RequestLease<T> {
+impl<T> DerefMut for RequestLease<'_, T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.value.as_mut().expect("request lease owns its value")
     }
 }
 
-impl<T> Drop for RequestLease<T> {
+impl<T> Drop for RequestLease<'_, T> {
     fn drop(&mut self) {
         let Some(value) = self.value.take() else {
             return;
@@ -231,7 +231,7 @@ impl Bound {
         self.root
     }
 
-    pub(super) fn ledger(&self) -> Result<RequestLease<Ledger>, CompilerError> {
+    pub(super) fn ledger(&self) -> Result<RequestLease<'_, Ledger>, CompilerError> {
         self.control.poll()?;
         RequestLease::take(&self.control, &self.ledger)
     }

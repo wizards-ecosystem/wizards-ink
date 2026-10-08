@@ -62,12 +62,12 @@ impl<S: Default> Default for SourceRegistry<S> {
 }
 
 impl Request {
-    fn source_registry(&self) -> Result<RequestLease<SourceRegistry>, CompilerError> {
+    fn source_registry(&self) -> Result<RequestLease<'_, SourceRegistry>, CompilerError> {
         RequestLease::take(&self.control, &self.sources)
     }
 
     /// The source registry, leased to admit `text`.
-    fn admitting(&self, text: &str) -> Result<RequestLease<SourceRegistry>, CompilerError> {
+    fn admitting(&self, text: &str) -> Result<RequestLease<'_, SourceRegistry>, CompilerError> {
         self.poll()?;
         self.control
             .check_source_bytes(bytes(&self.control, text)?)?;

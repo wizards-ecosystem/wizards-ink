@@ -1152,3 +1152,18 @@ and storage, and every proof admission and poll with failure, cancellation and p
 cover the proof and shared-owner retirement while the previous checked result survives.
 This is a conservative declaration reuse boundary; unchanged module tables still undergo
 assembly, and no scale threshold is claimed before measurement.
+
+### 2026-10-07: request leases borrow their existing owners
+
+A request lease now borrows its live compiler control and state mutex instead of cloning
+two Arcs on every acquisition and dropping those handles on return. The lease still takes
+the ready value out under the state lock, performs compiler work after unlocking, and
+returns or poisons the value through the same state transitions. Its Rust lifetime keeps
+the Request or Bound owner alive for the entire lease. Concurrent callers retain their
+owned Request or Bound across the thread boundary and borrow the lease inside that scope.
+
+No charge, poll, ledger validation, publication gate or lock operation is removed or
+batched. Existing operation and frontend controls cover exact budgets, ordinary refusal,
+cancellation, contention, reentrancy, poisoning and panic with unlocked value disposal.
+This removes actual reference-count operations from a measured frontend hot path; it does
+not establish a scale speedup before a source-bound measurement.
