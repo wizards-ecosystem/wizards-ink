@@ -12585,6 +12585,7 @@ mod tests {
             Vec::new(),
             vec![crate::vm::code::Writeback {
                 param: 0,
+                ownership: crate::vm::code::OwnershipClass::Counted,
                 source: crate::vm::code::Operand {
                     place: crate::vm::code::Place {
                         root: Root::Local(0),

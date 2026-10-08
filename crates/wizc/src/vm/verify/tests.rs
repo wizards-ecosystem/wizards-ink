@@ -160,6 +160,7 @@ fn writeback_program() -> Program {
     program.paths.push(Vec::new());
     program.writebacks.push(vec![Writeback {
         param: 0,
+        ownership: crate::vm::code::OwnershipClass::Counted,
         source: crate::vm::code::Operand {
             place: crate::vm::code::Place {
                 root: Root::Local(0),
@@ -757,11 +758,18 @@ fn leading_empty_path_preserves_nonzero_empty_and_all_legacy_references() {
             },
             source,
         ),
-        Op::TupleWrite(Root::Local(0), 1, 0, 2),
+        Op::TupleWrite(
+            Root::Local(0),
+            1,
+            0,
+            2,
+            crate::vm::code::OwnershipClass::Counted,
+        ),
     ]);
     candidate.paths = vec![vec![Proj::Field(2)], vec![], vec![]];
     candidate.writebacks = vec![vec![Writeback {
         param: 0,
+        ownership: crate::vm::code::OwnershipClass::Counted,
         source: crate::vm::code::Operand {
             place: crate::vm::code::Place {
                 root: Root::Local(0),
@@ -823,7 +831,13 @@ fn leading_empty_path_preserves_nonzero_empty_and_all_legacy_references() {
                 },
                 source
             ),
-            Op::TupleWrite(Root::Local(0), 2, 0, 3),
+            Op::TupleWrite(
+                Root::Local(0),
+                2,
+                0,
+                3,
+                crate::vm::code::OwnershipClass::Counted
+            ),
         ]
     );
     assert_eq!(candidate.writebacks[0][0].source.place.path, 3);

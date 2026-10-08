@@ -562,3 +562,413 @@ checker-producer controls. Runtime selection and independent bytecode validation
 to WIR-M's corrective stage; this checkpoint does not change either backend's plan
 selection. Definition-result rebinding and selective inference reuse remain the next
 parts of this delivery stage.
+
+## G-028, stage 2: consumed inference reuse, 2026-10-07
+
+Constant, function and test inference now produces immutable results that a session edit
+can reuse. Definition keys identify their kind, module, name, containing conformance and
+written receiver dispatch. Fingerprints select buckets; metered equality checks every key
+component and refuses ambiguous matches. Resolved outlines record signatures, bounds,
+interface requirements, conformance witnesses, nominal layouts and cleanup declarations.
+Parameter outlines include the syntax-derived nonescaping summary consumed by closure
+inference: a body edit that starts retaining a callback invalidates its callers even
+when its return type stays the same.
+Constant outlines receive their inferred types in dependency order. A constant's own
+annotation dependency is distinct from its inferred output, so an unchanged dependent can
+reuse inference when a preceding constant's value changes without changing its type.
+
+The existing checker records actual namespace, receiver, written-type, effect and interface
+lookups. The recorder remains outside speculative rollback: rejected overloads, missing
+names and diagnostic suggestions remain dependencies. Revalidation compares those lookup
+results and the transitive resolved outlines they consume, including nominal fields and
+conformance candidates. It does not infer dependencies from identifier tokens.
+
+Each retained result owns its inferred tables, resolved constant type where applicable,
+source slice, dependencies and a projection of the bindings its facts use. The projection
+contains dense-to-stable definition bindings and owner-relative AST coordinates and spans,
+including callee-owned default expressions. It retains no previous catalog, AST or world.
+Assembly copies and rebinds every table field through the existing admitted producer.
+The program cell publishes the assembled checked execution snapshot and inference archive
+together after successful checking. A refused edit leaves the active session unchanged.
+Spare replacement prepares the immutable payload's orderly retirement outside the store
+lease; prepaid construction admissions cover destruction after a stop.
+
+This is `implemented` selective inference reuse, with `tested` controls for an
+implementation-only edit, constant value and type changes, missing-name introduction,
+exported layout changes, nonescaping-summary changes, broken edits and revert, and shifted
+declaration and AST IDs. A cancelled nonescaping-summary edit retains the published
+snapshot; the subsequent successful edit agrees with fresh checking and reexecutes only
+the changed callee and its caller.
+The implementation-only control compares complete final tables and diagnostics with fresh
+checking, executes inference once and preserves the other results' actual `Arc` identities.
+The public semantic counters count real checker executions and validated reuses, including
+work later discarded. Result identity snapshots retain the actual immutable owners, so
+client-held snapshots contribute to retention. Sixteen successive independent-body edits
+release displaced results beyond the active and spare versions; two explicit clients keep
+their original result alive until both release it.
+
+The new optional inference archive adds one admitted owner to each checked-program shell:
+its derived fixed retirement bill is six units, from two each for the checked handle,
+program record plus optional archive, and program handle. Its three logical nodes and two
+handle slots are unchanged. Immutable result retirement walks table, projection and
+dependency payloads regardless of sampled reference counts, so concurrent handle release
+cannot bypass payload accounting. Exact and one-unit-short limits and injected ordinary
+failure, cancellation and panic cover that retirement path.
+Spare replacement also admits a temporary result handle and resolves its root, member and
+program before preparing payload retirement: four work units and one logical handle slot
+above the first-version ownership bill, even when that spare has no published check.
+
+Linearity, cleanup, effects and determinism still run over the complete freshly assembled
+program with the existing diagnostic gates. Global summary reuse, recursive-component
+propagation, source-admission and inferred-type cost measurements, speculative rename
+reuse, and the final widened scale qualification remain required G-028 work. The controls
+above do not establish those later acceptance conditions or a latency bound.
+
+Integration with the canonical inout producer copies each call's ordered source modes
+through the same admitted result rebinding. A control shifts declaration, expression,
+span and nominal type identities while preserving a caller that mixes reordered
+`Copy` and `Move` arguments. Its real inference result is reused, both failed-writeback
+ordinals survive and all final tables and diagnostics equal a fresh check. The request's
+existing reuse entry accepts the previous checked-program snapshot; archive extraction
+stays inside the database query, so isolated editor candidates need no archive internals.
+
+
+## 2026-10-07: consumed per-definition linearity results
+
+Linearity now analyzes each function, its defaults and nested closures, or test block
+through the existing walk. Each immutable result owns temporary allocation, body patches,
+cleanup and unwind plans, failed-writeback plans and diagnostics. Assembly rebinds those
+facts into the current execution snapshot before the existing whole-program publication
+boundary. A failed or cancelled candidate cannot publish a partial set of linearity facts.
+
+Reuse requires the same actual inference result owner and valid consumed binding
+projection. That owner already validates the declaration signature, nonescaping summary,
+actual lookup events and transitive nominal and conformance outlines. Resource status,
+close declarations, structural Copy dependencies, field types and closure capture facts
+therefore invalidate linearity even when expression type names and return types stay the
+same. Linearity reads those resolved facts; it does not depend on a newly solved effect
+summary. Effect and determinism analyses still run freshly and remain separate work.
+
+The implementation-only edit control preserves the other linearity results' actual Arc
+identities and executes linearity once. A same-return-type struct-to-resource edit changes
+cleanup plans, reexecutes the two dependent bodies and retains unrelated owners. Both
+controls compare complete tables, diagnostics and effect summaries with fresh checking.
+Public linearity execution and reuse counters record real work, and identity snapshots
+retain the immutable result owners. Exact and one-unit-short limits plus injected ordinary
+failure, cancellation and panic at every admission and poll cover result construction,
+projection, rebinding and normal retirement. Archive retirement includes the full new
+payload independently of reference counts.
+
+This section records the consumed linearity boundary. Recursive effect-summary components,
+determinism reuse, inferred-type sharing and final scale qualification are still required;
+these controls establish no latency bound.
+
+
+The linearity boundary also enforces the existing comparison-borrow law: a non-Copy
+left-hand place stays borrowed until the right operand finishes. Overlapping moves,
+inout replacement and writes are refused with `resource-borrow-conflict`; disjoint
+fields, Copy-bound generic operands and independently owned temporary operands remain
+legal. Receiver mutation is identified by canonical inout source facts: reading a callable
+field borrows its receiver without requesting an inout replacement. A concrete callable-field
+comparison and an actual inout receiver comparison pair acceptance and refusal.
+Separately analyzed closure bodies have their own loan stack. Nested and branching
+right operands, abnormal right operands and partial writes have source controls. A shifted
+source edit reuses the real inference and linearity owners while rebinding the refusal to
+the current span, with complete fresh-check equality. Exact, one-unit-short and every
+admission and poll controls cover ordinary failure, cancellation and panic at this boundary.
+
+The combined tuple-delivery control is also tested with actual linearity reuse. An edit
+shifts declaration, expression and nominal identities while retaining the unchanged
+function owners. Only the edited function runs inference and linearity again. The reused
+nested assignment retains each destination's pre-delivery cleanup plan and the right-hand
+tuple's moved-field paths, including its final structural residue. Complete tables,
+diagnostics and effect summaries equal a fresh check of the edited source. This tests the
+cached producer facts; the separate WIRM consumer and ownership validator still need their
+own integration evidence.
+
+The consumed binding projection now orders observed definitions, expression and pattern
+coordinates, and spans before constructing its compact owner bindings. Previously, draining
+the observation set in hash order changed the work spent deduplicating owner spans and the
+order of outline revalidation, which stops at the first changed dependency. Identical
+imported-signature edits could therefore have different exact request bills. The ordering
+vector, sort, transfer and retirement use the same request budget. A public Session control
+repeats an imported `answer` return-type change from Int to Str in 24 fresh sessions at
+the measured exact work and storage limits, paired with 24 one-work-short refusals;
+candidate preparation preserves the original published source in both cases.
+
+## 2026-10-07: speculative query counters
+
+Speculative operations sharing the session database preserve the public `QueryCounts`
+contract from ADR-0143: candidate work does not add live-session frontend or program
+query misses. The active operation carries its existing speculation role through those
+counter sites. Actual inference and linearity execution and reuse counters still include
+candidate work, including work whose result the caller discards. No counter is reset or
+subtracted, and the candidate uses the same database and phase ownership rules.
+
+Controls check real cold and warm speculative programs followed by a distinct ordinary
+program. They also check operation restoration after success, ordinary failure,
+cancellation and panic. These counter boundaries are `implemented` and `tested`; the
+completion and rename integration must separately preserve the unchanged public
+speculative-query control.
+
+## 2026-10-07: consumed effect results and recursive components
+
+Effect checking now retains one immutable result per function or test definition:
+its complete authority, capture-origin, effect-parameter, cleanup-parameter, behavior-facet
+and unknown summaries, callable-slot facts, actual resolved call edges and diagnostics.
+Reuse requires the same validated inference and linearity owners, valid consumed binding
+coordinates, and equal complete summaries for every recorded callee. Effect identities
+are rebound through stable declaration identities alongside function and AST coordinates.
+Public result snapshots expose the actual effect-result Arc identity.
+
+The canonical effect checker solves its resolved call graph with an iterative component
+walk. Changed recursive components restart their summaries and callable-slot facts at
+bottom, so removing an effect can shrink the result. Components execute in callee order;
+callers whose complete dependencies remain equal reuse their immutable result. Newly
+discovered dynamic or cleanup call edges and removed edges rebuild the component plan
+before publication. The reporting walk uses the same semantic checker as fixed-point
+inference; clause and ceiling checks still run against the complete assembled result.
+
+`effect_executions` counts distinct bodies whose checker ran, `effect_iterations` counts
+every checker walk, `effect_component_solves` counts actual component solves, and
+`effect_reuses` counts consumed immutable results. They include work subsequently
+discarded. A body-only edit with an unchanged summary executes one effect body and retains
+its callers' identities. A two-function cycle loses its authority effect and rechecks its
+caller; removing the cycle's return edge then rechecks only the changed body. A separate
+control replaces a suspending read with a print under the same authority effect, proving
+that behavior facets invalidate callers and that propagation stops when the complete
+summary stays equal. Each control compares complete tables, diagnostics and summaries
+with fresh checking.
+
+A polymorphic-default control also removes an obsolete recursive edge: a forwarding
+function stops invoking its callback, so its consumer stops reading a default callback
+that calls the consumer itself. Three bodies execute across two component plans, six
+component solves in total, and the final result agrees with fresh checking. Within each
+bottom-reset solve, effect and callable-slot facts grow monotonically; conditional default
+and cleanup edges arise from positive set membership. Final pruning removes historical
+edges after convergence rather than repeatedly rediscovering them from stale summaries.
+
+Component discovery handles a 2,048-function chain iteratively. Exact and one-unit-short
+budgets plus every admission and poll cover ordinary failure, cancellation and panic for
+component construction, queue ownership and normal retirement. The immutable global
+result boundary has the same controls for payload construction, dependency growth,
+projection, rebinding and retirement. Repeated independent edits retain at most the active
+and spare inference, linearity and effect owners after client identity snapshots release
+them. Payload retirement remains metered independently of Arc reference counts.
+
+This section records effect-result consumption and recursive summary solving.
+Determinism-result reuse, actual inferred-type sharing and final scale qualification
+remain required; these controls establish no latency bound.
+
+
+## 2026-10-07: consumed deterministic-scope reach facts
+
+Each function now owns an immutable deterministic-scope reach result: whether its body
+contains a deterministic scope, and the resolved functions it calls. The existing reach
+fixed point consumes those results after stable-definition rebinding. Unchanged inference
+owners reuse the actual result Arc; a changed body collects its facts through the same
+canonical traversal used by fresh checking. The compact projection retains only consumed
+function identities. Public reach execution and reuse counts and result identities expose
+this boundary directly.
+
+A recursive pair loses its last deterministic scope while retaining the unchanged member's
+real reach-result owner. The recomputed reach fixed point shrinks to the fresh result.
+An independent implementation edit executes reach collection once and retains every other
+function's result. Both controls compare complete tables, diagnostics and effect summaries
+with fresh checking. The global-owner boundary control also exercises reach construction,
+projection, rebinding and full payload retirement at exact and one-unit-short work and
+storage limits, and ordinary failure, cancellation and panic at every admission and poll.
+
+The fixed fresh-pass bill changes only in reach collection: per-body result and ordered
+callee-set construction, insertion and retirement add 110 work and 1,632 storage to the
+aliased-channel control. Its reach phase is now 709 work and 8,864 storage; the other six
+phase bills remain unchanged. The composed total is 67,992 work, 684,460 storage and one
+diagnostic. The fixed exact and one-unit-short controls use those ownership-derived bills.
+
+This is the consumed reach boundary. Contextual determinism scanning and channel-shape
+analysis still execute afresh; their retained results and dependencies remain required.
+This evidence does not qualify the final G028 scale gate.
+
+The combined consuming-slice producer adds the base `List<T>` temporary to both normal
+and abnormal cleanup at the prelude's slice expression. Determinism consumes both plans.
+Isolating those two added drops reproduces the entire integration delta: scanning adds
+167 work and 1,352 storage, and workspace retirement adds 17 work and 384 storage. The
+fixed phase-bill control now asserts those real checked slice facts before comparing the
+bill. With retained reach results, the combined total is 68,176 work, 686,196 storage and
+one diagnostic; exact and one-unit-short controls retain their original refusal contract.
+
+## 2026-10-07: shared inferred terms
+
+Body inference retains composite types as canonical immutable terms in the unifier.
+Each term stores one shallow type whose children are scalar types, generic parameters or
+references to other slots. Slots explicitly distinguish immutable terms from mutable
+unification variables; binding, marking and transaction trails only modify variable slots.
+A fingerprint selects a collision chain, and exact shallow equality determines reuse.
+Repeated tuples and containers therefore retain their common children without cloning
+their expanded trees. Written signature substitution preserves these references, and
+unification traverses the shared terms. Final tables, diagnostic types and existing world
+queries receive materialized public `Ty` values at their established boundaries.
+
+The 512-node limit still counts expanded occurrences, including repeated references to
+the same term. Sharing does not increase the accepted type size or change once-per-body
+recovery. Canonical terms belong to the existing unifier transaction: rollback removes
+new terms and restores collision heads, while committed terms remain available until
+the body finishes. Slot, bucket, traversal, publication, rollback and normal retirement
+work is admitted through the existing compiler budget. Abnormal release uses prepaid
+ownership, including failures before publication.
+
+Controls inspect actual term slots and repeated child identities, compare complete final
+tables with fresh checking, force fingerprint collisions, and repeat 256 temporary
+insertions and rollbacks without retaining additional terms or growing admitted
+capacities. Expanded-size, substitution, occurs-check, marking and probe controls preserve
+the distinction between shared terms and free variables. Exact and one-unit-short budgets
+and every admission and poll exercise ordinary refusal, cancellation and panic while
+checking that rollback restores the original owners. These controls establish the internal
+sharing mechanism; integrated compiler-scale latency and memory qualification remain
+separate requirements.
+
+The new canonical-term head map adds one root retirement obligation. The empty-body
+publication control therefore admits 20 work and 672 storage, replacing 19 work with
+the same storage. Its exact and one-unit-short boundaries still test success and refusal.
+The first member-fit candidate admission likewise includes four root obligations,
+replacing three; every existing error, cancellation and panic boundary remains exercised.
+
+## 2026-10-07: diagnostic line-index consumption
+
+Session diagnostic projection borrows each module's retained source-position index after
+the existing complete snapshot validation. That validation still checks all source text,
+phase identities and module metadata against the admitted snapshot. Standalone program
+views build and normally retire their own temporary indices. Neither path changes
+diagnostic ordering, scalar coordinates or payloads.
+
+Controls compare complete diagnostic values for Unicode and CRLF sources, including
+labels and fix-its, real semantic errors and empty results. A separate accounting control
+validates both views equally and proves that the standalone path's additional work and
+storage equal precisely the construction and normal retirement of its temporary indices.
+Exact and one-unit-short limits, cancellation and mutated snapshots retain their typed
+refusals. This establishes index consumption at diagnostic projection; it does not qualify
+the integrated compiler-scale latency gate.
+
+## 2026-10-07: consumed contextual determinism diagnostics
+
+Functions and test blocks now retain immutable determinism diagnostic results. The same
+canonical scanner produces fresh results and supplies the facts used by reuse. It records
+actual named-body traversal, complete effect-summary reads, and both positive and negative
+deterministic-scope reach reads. Reuse requires the unchanged inference and linearity
+owners, valid consumed bindings, identical owners for every traversed callee body, and
+identical rebound effect and reach summaries. A changed numeric callee whose summaries
+stay equal therefore preserves its caller's real diagnostic owner; a contextual channel or
+callable traversal rechecks when the actual traversed implementation changes.
+
+Diagnostics retain their explicit module and consumed AST and span bindings. Recording
+happens at the canonical output event, so each body result owns precisely the diagnostics
+that its scan emits, including contextual output. Rebinding derives each current module
+from the same consumed span-owner mappings used for its diagnostic coordinates. It refuses
+inconsistent mappings. Prior bodies' output remains outside the result, and all outputs are
+still published through the existing atomic program gate.
+
+A source control swaps two returned channel paths while preserving the complete function
+signature and both parameters' escape properties. Main retains its inference owner but
+replaces its diagnostic owner, removing the alias refusal and matching fresh checking.
+Another control inserts a declaration before an unchanged refusal: only the new body runs
+determinism again, the old bodies retain their real diagnostic owners, and their diagnostics
+rebind to the current coordinates. A two-module control preserves the actual imported
+module output owner through a source shift, and a recorded batch control reverses module
+order while reusing the real diagnostic Arc and publishing its diagnostic under the new
+module ID. Both compare complete tables with fresh checking. The repeated-edit retention
+control now includes reach
+and diagnostic owners alongside inference, linearity and effects.
+
+Construction, dependency validation, rebinding and full payload retirement share the
+request budget. The focused global-owner control covers exact and one-unit-short work
+and storage, and every admission and poll under ordinary failure, cancellation and panic.
+The transferred diagnostic vector has one normal payload-retirement implementation shared
+by effect and determinism results. Retained callee owners point to inference results, never
+back to global result archives; active, spare and explicit client owners bound retention.
+
+Channel-shape decomposition and the final widened scale gate remain required. These
+semantic controls establish no latency bound.
+
+### 2026-10-07: Transitive nominal shape invalidation control
+
+Contextual diagnostic reuse also requires unchanged transitive nominal outlines.
+The inference owner captures its own signature and every consumed binding, then
+follows nominal references through field types, variant payloads and generic
+arguments. Revalidation compares each captured outline before retaining the
+inference owner on which contextual diagnostics depend. The public incremental
+control changes an imported leaf field from `Int` to `Channel<Int>` beneath a
+generic wrapper in another module, with both acyclic and recursive nominal graphs.
+The unchanged consumer receives new inference and diagnostic owners, and its full
+checked tables, effect summaries and diagnostics equal fresh checking. This
+control validates the existing dependency path; reusable channel-shape summaries
+and their recursive solver remain a separate pending delivery.
+
+### 2026-10-07: Shared-type consumer integration
+
+The combined checker controls found two additional consumers of inferred-type sharing.
+Callable-field selection now inspects the unifier's shallow type before recognizing a
+function field, so an interned function type remains callable. The existing generic
+callable-field comparison control preserves its original acceptance. Receiver-viability
+lifecycle controls include the fourth unifier-root obligation for the canonical-term
+head map; the admission counts change only from one three-work obligation to one
+four-work obligation, and every existing abnormal-exit injection remains exercised.
+
+### 2026-10-07: Immutable nominal channel formulas and recursive propagation
+
+Channel-shape analysis now retains one actual immutable result per struct or enum.
+Each result owns its declared outline and complete channel formula: an unconditional
+channel flag and the ordered generic parameter positions that may contribute a
+channel. Dependencies retain stable nominal identities and the exact formulas read.
+They retain no prior archive or recursive result graph. Revalidation uses full identity
+comparisons after fingerprint lookup and compares complete dependency formulas.
+
+The current nominal graph uses the same iterative recursive-component decomposition
+as function effects. Changed components start from empty formulas, including every
+member of a cycle; propagation wakes only dependents in that component. A client
+retains its actual result when its declaration and consumed formulas are unchanged,
+even when a dependency was recomputed. Removing a channel seed or recursive edge can
+therefore remove obsolete facts. Fresh checking uses the same solver and type walker.
+
+The controlled archive query returns separate `ShapeResult` rows for nominal
+declarations, with actual `ShapeResultIdentity` ownership. The four `shape_*` semantic
+counters distinguish evaluated nominal definitions, reused owners, fixed-point
+evaluations and dirty components. These results are separate from function inference
+rows. `Session::shape_results_with_request` reads the published archive through the
+existing controlled lookup. The scale harness compares these actual nominal owners
+separately from body owners and records each snapshot request outside edit latency.
+Public-query controls retain every owner through budget refusal and cancellation,
+including cancellation after acquisition but before publication. Adding a channel to
+a struct replaces that struct and its enum consumer; their results equal fresh
+checking, and unrelated nominal owners remain shared.
+
+Controls cover unchanged body edits, unchanged dependency formulas, recursive growth
+and shrinkage, removed edges, generic parameter-bit removal, and shifted struct and
+enum IDs. Checked tables and effect summaries equal fresh checking. Archive/query
+construction and normal payload retirement retain exact and one-under limits plus
+every admission and poll error, cancellation and panic control. Sixteen nominal edits
+retain only the active and spare archive owners and explicitly retained query results;
+displaced result owners expire after those owners release them.
+
+The fixed fresh-pass fixture now builds and retires the nominal dependency graph,
+component stacks and ownership vectors before emitting the same formulas. Only its
+channel-shape phase changes: 534 work / 7,480 storage becomes 966 / 14,784, a delta of
+432 / 7,304. Its other six phase bills remain identical; the exact total becomes
+68,424 / 691,764 with one diagnostic. This is the standalone source bill before the
+separately reviewed consuming-slice correction, whose additional 184 / 1,736 must
+remain in the integrated total of 68,608 / 693,500. No request ceiling or refusal
+assertion is relaxed.
+Final scale qualification remains pending.
+
+### 2026-10-07: Running polls without taking the operation lock
+
+Compiler polls now read an atomic stopped flag before consulting the operation's
+locked state. Both transitions to a stopped state publish that flag before
+returning. The locked state still owns the first error, cumulative usage and the
+publication transition; a stopped poll reads its canonical error there. A running
+poll takes no lock. A poisoned state still reaches the existing failure path.
+
+This change removes no poll or resource charge and defers no limit or publication
+decision. Controls race cancellation, a budget refusal, an ordinary error and
+publication, requiring one winner and the same observed error and usage. Separate
+controls retain poisoned-state behavior before and after a stop. These boundaries
+are `implemented` and `tested`; performance qualification remains separate.

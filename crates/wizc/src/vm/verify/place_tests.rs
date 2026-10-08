@@ -453,6 +453,7 @@ fn an_inout_writeback_cannot_hand_a_hole_to_its_callee() {
     program.fns.push(BodyId(1));
     program.writebacks.push(vec![Writeback {
         param: 0,
+        ownership: crate::vm::code::OwnershipClass::Counted,
         source: crate::vm::code::Operand {
             place: crate::vm::code::Place {
                 root: Root::Local(0),
@@ -482,8 +483,20 @@ fn a_tuple_assignment_source_leaf_is_taken_once() {
         4,
         vec![
             Op::Tuple(4, 2, 2),
-            Op::TupleWrite(Root::Local(0), 0, 4, 1),
-            Op::TupleWrite(Root::Local(1), 0, 4, 2),
+            Op::TupleWrite(
+                Root::Local(0),
+                0,
+                4,
+                1,
+                crate::vm::code::OwnershipClass::Counted,
+            ),
+            Op::TupleWrite(
+                Root::Local(1),
+                0,
+                4,
+                2,
+                crate::vm::code::OwnershipClass::Counted,
+            ),
             Op::Release(4),
             Op::Tuple(5, 0, 2),
             Op::Return(5),
@@ -491,7 +504,13 @@ fn a_tuple_assignment_source_leaf_is_taken_once() {
         vec![Vec::new(), field(0), field(1)],
     );
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].code[2] = Op::TupleWrite(Root::Local(1), 0, 4, 1);
+    program.bodies[0].code[2] = Op::TupleWrite(
+        Root::Local(1),
+        0,
+        4,
+        1,
+        crate::vm::code::OwnershipClass::Counted,
+    );
     program.bodies[0].result_ownership[2] = if program.bodies[0].code[2].assigned_reg().is_some()
         && !matches!(program.bodies[0].code[2], Op::Store(..))
     {

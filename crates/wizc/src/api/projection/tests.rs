@@ -166,15 +166,23 @@ fn projection_cache_retirement_has_an_exact_success_and_one_under_boundary() {
     let session = session(POSITION_SOURCE);
     let span = Span::new(4, 8);
     let measured = CompilerRequest::new(CompilerProfile::default());
-    let expected =
-        Projection::run(&session, &measured, |projection| projection.locate(0, span)).unwrap();
+    let expected = Projection::run_view(
+        ProgramView::new(&session.modules, &session.checked),
+        &measured,
+        |projection| projection.locate(0, span),
+    )
+    .unwrap();
     let usage = measured.usage();
     assert!(usage.work > 0);
     assert!(usage.storage > 0);
 
     let exact = CompilerRequest::new(limits(usage));
-    let actual =
-        Projection::run(&session, &exact, |projection| projection.locate(0, span)).unwrap();
+    let actual = Projection::run_view(
+        ProgramView::new(&session.modules, &session.checked),
+        &exact,
+        |projection| projection.locate(0, span),
+    )
+    .unwrap();
     assert_eq!(
         serde_json::to_value(actual).unwrap(),
         serde_json::to_value(expected).unwrap()
@@ -188,11 +196,15 @@ fn projection_cache_retirement_has_an_exact_success_and_one_under_boundary() {
         storage: CompilerLimits::V1.storage,
         ..CompilerUsage::default()
     }));
-    let error = Projection::run(&session, &one_under, |projection| {
-        let location = projection.locate(0, span)?;
-        located.set(true);
-        Ok(location)
-    })
+    let error = Projection::run_view(
+        ProgramView::new(&session.modules, &session.checked),
+        &one_under,
+        |projection| {
+            let location = projection.locate(0, span)?;
+            located.set(true);
+            Ok(location)
+        },
+    )
     .err()
     .expect("one unit below projection retirement");
     assert!(
@@ -210,25 +222,33 @@ fn projection_cache_retires_on_recoverable_failure_and_obeys_cancellation() {
 
     let recoverable = CompilerRequest::new(CompilerProfile::default());
     let before_finish = std::cell::Cell::new(CompilerUsage::default());
-    let result: Result<(), CompilerError> = Projection::run(&session, &recoverable, |projection| {
-        let location = projection.locate(0, span)?;
-        retire_location(projection.meter(), &location)?;
-        drop(location);
-        before_finish.set(recoverable.usage());
-        Err(CompilerError::Invalidated)
-    });
+    let result: Result<(), CompilerError> = Projection::run_view(
+        ProgramView::new(&session.modules, &session.checked),
+        &recoverable,
+        |projection| {
+            let location = projection.locate(0, span)?;
+            retire_location(projection.meter(), &location)?;
+            drop(location);
+            before_finish.set(recoverable.usage());
+            Err(CompilerError::Invalidated)
+        },
+    );
     assert_eq!(result, Err(CompilerError::Invalidated));
     assert!(recoverable.usage().work > before_finish.get().work);
     recoverable.try_publish().unwrap();
 
     let cancelled = CompilerRequest::new(CompilerProfile::default());
     let at_cancel = std::cell::Cell::new(CompilerUsage::default());
-    let result = Projection::run(&session, &cancelled, |projection| {
-        let location = projection.locate(0, span)?;
-        at_cancel.set(cancelled.usage());
-        assert!(cancelled.cancel_handle().cancel());
-        Ok(location)
-    });
+    let result = Projection::run_view(
+        ProgramView::new(&session.modules, &session.checked),
+        &cancelled,
+        |projection| {
+            let location = projection.locate(0, span)?;
+            at_cancel.set(cancelled.usage());
+            assert!(cancelled.cancel_handle().cancel());
+            Ok(location)
+        },
+    );
     assert_eq!(result.err(), Some(CompilerError::Cancelled));
     assert_eq!(cancelled.usage(), at_cancel.get());
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
@@ -240,15 +260,19 @@ fn projection_cache_has_prepaid_ownership_during_panic_unwind() {
     let request = CompilerRequest::new(CompilerProfile::default());
     let at_panic = std::cell::Cell::new(CompilerUsage::default());
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ = Projection::run::<()>(&session, &request, |projection| {
-            let location = projection.locate(0, Span::new(4, 8))?;
-            assert_eq!(projection.positions.len(), 1);
-            assert_ne!(projection.positions_capacity, 0);
-            retire_location(projection.meter(), &location)?;
-            drop(location);
-            at_panic.set(request.usage());
-            panic!("projection panic boundary")
-        });
+        let _ = Projection::run_view::<()>(
+            ProgramView::new(&session.modules, &session.checked),
+            &request,
+            |projection| {
+                let location = projection.locate(0, Span::new(4, 8))?;
+                assert_eq!(projection.positions.len(), 1);
+                assert_ne!(projection.positions_capacity, 0);
+                retire_location(projection.meter(), &location)?;
+                drop(location);
+                at_panic.set(request.usage());
+                panic!("projection panic boundary")
+            },
+        );
     }));
     assert!(caught.is_err());
     assert_eq!(request.usage(), at_panic.get());
@@ -447,4 +471,141 @@ fn forwarded_effect_parameters_share_the_exact_request_boundary() {
         |request| session.effects_with_request(request),
         serde_json::to_value(expected).unwrap(),
     );
+}
+
+#[test]
+fn persistent_ranges_match_exhaustive_real_expression_and_pattern_queries() {
+    let session = session(
+        "fn f(x: Int) -> Int { x + 1 }\nfn main() { let (a, b) = (1, 2); let c = f(a) + b }\n",
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    Projection::run(&session, &request, |indexed| {
+        Projection::run_view(
+            ProgramView::new(&session.modules, &session.checked),
+            &request,
+            |exhaustive| {
+                for offset in 0..=session.modules[0].source.len() as u32 + 1 {
+                    assert_eq!(
+                        indexed.expr_at(0, offset)?,
+                        exhaustive.expr_at(0, offset)?,
+                        "expression {offset}"
+                    );
+                    assert_eq!(
+                        indexed.pat_at(0, offset)?,
+                        exhaustive.pat_at(0, offset)?,
+                        "pattern {offset}"
+                    );
+                }
+                Ok(())
+            },
+        )
+    })
+    .unwrap();
+    request.try_publish().unwrap();
+}
+
+#[test]
+fn persistent_indices_refuse_mutated_public_snapshots() {
+    for mutation in 0..5 {
+        let mut current = session("fn main() { let value = 1 }\n");
+        match mutation {
+            0 => {
+                current.modules[0].source = "fn main() { let value = 2 }\n".to_string();
+            }
+            1 => {
+                current.modules[0].path = "other.wzi".to_string();
+            }
+            2 => {
+                current.modules[0].name = "other".to_string();
+            }
+            3 => {
+                current.modules[0].lexed = crate::project::analyze_source(
+                    "other",
+                    "other.wzi",
+                    "fn other() {}".to_string(),
+                )
+                .unwrap()
+                .lexed;
+            }
+            _ => {
+                current.checked = session("fn other() {}\n").checked;
+            }
+        }
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let result = Projection::run(&current, &request, |projection| {
+            let Some(index) = projection.index_of(&current.modules[0].path)? else {
+                return Err(request.fail(CompilerError::Invalidated));
+            };
+            projection.expr_at(index, 20)
+        });
+        assert_eq!(
+            result,
+            Err(CompilerError::Invalidated),
+            "mutation {mutation}"
+        );
+        assert_eq!(request.try_publish(), Err(CompilerError::Invalidated));
+    }
+}
+
+#[test]
+fn empty_whole_program_answers_refuse_stale_public_source() {
+    for query in 0..3 {
+        let opening = CompilerRequest::new(CompilerProfile::default());
+        let mut session =
+            Session::from_buffer_with_request(&opening, "main.wzi", "const answer: Int = 1\n")
+                .unwrap();
+        opening.try_publish().unwrap();
+        session.modules[0].source = "const answer: Int = 2\n".to_string();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let result = match query {
+            0 => session.holes_with_request(&request).map(|_| ()),
+            1 => session.effects_with_request(&request).map(|_| ()),
+            _ => session.diagnostics_with_request(&request).map(|_| ()),
+        };
+        assert_eq!(result, Err(CompilerError::Invalidated));
+    }
+}
+
+#[test]
+fn selected_queries_refuse_a_mutated_dependency_snapshot() {
+    for query in 0..2 {
+        let modules = vec![
+            crate::project::analyze_source(
+                "main",
+                "main.wzi",
+                "import values as values\nfn main() { let value = values.answer() }\n".to_string(),
+            )
+            .unwrap(),
+            crate::project::analyze_source(
+                "values",
+                "values.wzi",
+                "pub fn answer() -> Int { 1 }\n".to_string(),
+            )
+            .unwrap(),
+        ];
+        let mut session = Session::from_modules(modules, 0).unwrap();
+        let offset = session.modules[0].source.find("values.answer()").unwrap() as u32 + 7;
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let valid = match query {
+            0 => session
+                .type_at_with_request(&request, "main.wzi", offset)
+                .map(|answer| answer.is_some()),
+            _ => session
+                .hover_with_request(&request, "main.wzi", offset)
+                .map(|answer| answer.is_some()),
+        };
+        assert_eq!(valid, Ok(true));
+        request.try_publish().unwrap();
+        session.modules[1].source = "pub fn answer() -> Str { \"changed\" }\n".to_string();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let result = match query {
+            0 => session
+                .type_at_with_request(&request, "main.wzi", offset)
+                .map(|_| ()),
+            _ => session
+                .hover_with_request(&request, "main.wzi", offset)
+                .map(|_| ()),
+        };
+        assert_eq!(result, Err(CompilerError::Invalidated));
+    }
 }

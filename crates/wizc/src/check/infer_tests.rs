@@ -671,10 +671,10 @@ fn body_publication_has_exact_resources_and_one_under_refusals() {
     let mut ast = ast::Module::default();
     let body = append_expr(&mut ast, ExprKind::Missing);
     for (work, storage, succeeds) in [
-        (19, 672, true),
-        (20, 673, true),
-        (18, 672, false),
-        (19, 671, false),
+        (20, 672, true),
+        (21, 673, true),
+        (19, 672, false),
+        (20, 671, false),
     ] {
         let budget = CompilerControl::new(
             CompilerLimits {
@@ -697,7 +697,7 @@ fn body_publication_has_exact_resources_and_one_under_refusals() {
             assert_eq!(
                 budget.usage(),
                 CompilerUsage {
-                    work: 19,
+                    work: 20,
                     storage: 672,
                     ..CompilerUsage::default()
                 }
@@ -835,7 +835,7 @@ fn member_fit_candidates_finish_match_and_mismatch_on_every_abnormal_exit() {
                 run_member_fit(&world, &ast, &storage, &trace, None, fit, compatible,),
                 Ok(compatible)
             );
-            assert_eq!(trace.admitted.borrow().first(), Some(&3));
+            assert_eq!(trace.admitted.borrow().first(), Some(&4));
             let targets = member_targets(trace.admissions.get(), trace.polls.get());
 
             for target in targets {
@@ -863,6 +863,8 @@ fn inout_sources_finalize_actual_places_in_parameter_order_and_lexical_bounds() 
     let source = r#"
 resource Token { value: Int }
 fn close(value: Token) { match value { Token(value: _) => {} } }
+resource Vault { xs: List<Int> }
+fn close(value: Vault) { match value { Vault(xs: _) => {} } }
 fn mutate<T>(value: inout T) {}
 fn ordered(first: inout Int, second: inout Token, extra: Int = 3) {}
 fn generic_copy<T: Copy>(value: inout T) { mutate(&value) }
@@ -895,6 +897,10 @@ fn main() {
     mutate(&values[1])
     var tokens = [Token(value: 4)]
     mutate(&tokens)
+    var vault = Vault(xs: [1, 2])
+    mutate(&vault.xs)
+    mutate(&vault.xs[0..1])
+    vault.xs.push(3)
     close(token)
 }
 "#;
@@ -930,26 +936,43 @@ fn main() {
             }
         }
     }
-    let copy = |param| InoutSource {
+    let token = Ty::Struct(
+        StructId(
+            checked
+                .world
+                .structs
+                .iter()
+                .position(|info| info.name == "Token")
+                .unwrap() as u32,
+        ),
+        Vec::new(),
+    );
+    let copy = |param, ty| InoutSource {
         param,
         mode: InoutMode::Copy,
+        ty,
     };
-    let moved = |param| InoutSource {
+    let moved = |param, ty| InoutSource {
         param,
         mode: InoutMode::Move,
+        ty,
     };
     assert!(
-        observed.contains(&("number.ordered(second: &token)", vec![copy(0), moved(1)])),
+        observed.contains(&(
+            "number.ordered(second: &token)",
+            vec![copy(0, Ty::Int), moved(1, token.clone())]
+        )),
         "{observed:?}"
     );
     assert!(
-        observed.contains(&("push(&late, 2)", vec![copy(0)])),
+        observed.contains(&("push(&late, 2)", vec![copy(0, Ty::List(Box::new(Ty::Int)))])),
         "{observed:?}"
     );
     assert_eq!(
         observed
             .iter()
-            .filter(|(text, sources)| *text == "mutate(&own)" && *sources == vec![copy(0)])
+            .filter(|(text, sources)| *text == "mutate(&own)"
+                && *sources == vec![copy(0, Ty::Param(0))])
             .count(),
         1,
         "{observed:?}"
@@ -957,7 +980,8 @@ fn main() {
     assert_eq!(
         observed
             .iter()
-            .filter(|(text, sources)| *text == "mutate(&own)" && *sources == vec![moved(0)])
+            .filter(|(text, sources)| *text == "mutate(&own)"
+                && *sources == vec![moved(0, Ty::Param(0))])
             .count(),
         1,
         "{observed:?}"
@@ -965,22 +989,23 @@ fn main() {
     assert!(
         observed.contains(&(
             "ordered(second: &token, first: &number)",
-            vec![copy(0), moved(1)]
+            vec![copy(0, Ty::Int), moved(1, token.clone())]
         )),
         "{observed:?}"
     );
     assert!(
-        observed.contains(&("mutate(&late)", vec![copy(0)])),
+        observed.contains(&("mutate(&late)", vec![copy(0, Ty::List(Box::new(Ty::Int)))])),
         "{observed:?}"
     );
     assert!(
-        observed.contains(&("mutate(&late[0])", vec![copy(0)])),
+        observed.contains(&("mutate(&late[0])", vec![copy(0, Ty::Int)])),
         "{observed:?}"
     );
     assert_eq!(
         observed
             .iter()
-            .filter(|(text, sources)| *text == "mutate(&value)" && *sources == vec![copy(0)])
+            .filter(|(text, sources)| *text == "mutate(&value)"
+                && *sources == vec![copy(0, Ty::Param(0))])
             .count(),
         1,
         "{observed:?}"
@@ -988,28 +1013,40 @@ fn main() {
     assert_eq!(
         observed
             .iter()
-            .filter(|(text, sources)| *text == "mutate(&value)" && *sources == vec![moved(0)])
+            .filter(|(text, sources)| *text == "mutate(&value)"
+                && *sources == vec![moved(0, Ty::Param(0))])
             .count(),
         1,
         "{observed:?}"
     );
     assert!(
-        observed.contains(&("late.push(1)", vec![copy(0)])),
+        observed.contains(&("late.push(1)", vec![copy(0, Ty::List(Box::new(Ty::Int)))])),
         "{observed:?}"
     );
     assert!(
-        observed.contains(&("mutate(&values[1])", vec![copy(0)])),
+        observed.contains(&("mutate(&values[1])", vec![copy(0, Ty::Int)])),
         "{observed:?}"
     );
     assert!(
-        observed.contains(&("mutate(&tokens)", vec![moved(0)])),
+        observed.contains(&("mutate(&tokens)", vec![moved(0, Ty::List(Box::new(token)))])),
         "{observed:?}"
     );
+    for call in [
+        "mutate(&vault.xs)",
+        "mutate(&vault.xs[0..1])",
+        "vault.xs.push(3)",
+    ] {
+        assert!(
+            observed.contains(&(call, vec![copy(0, Ty::List(Box::new(Ty::Int)))])),
+            "{observed:?}"
+        );
+    }
 }
 
 fn source_fact_transaction(
     budget: &MemberStopBudget,
     target: Option<(MemberStopAt, MemberStop)>,
+    source_ty: &Ty,
 ) -> (CheckResult<()>, bool) {
     use crate::check::transaction::copy::BeforeImage;
     let world = World::new();
@@ -1030,14 +1067,15 @@ fn source_fact_transaction(
     let mut transaction = InferenceTxn::new(&mut checker, true).unwrap();
     budget.arm(target);
     let result = catch_unwind(AssertUnwindSafe(|| -> CheckResult<()> {
-        transaction.push_inout_type(ExprId(0), 0, materialize::param_type(budget, 0)?)?;
+        transaction.push_inout_type(ExprId(0), 0, source_ty.copy_in(budget)?)?;
         let pending = transaction.inout_types[0].copy_in(budget)?;
         transaction.publish_inout_source(pending)?;
         assert_eq!(
             transaction.tables.call_res[&ExprId(0)].inout_sources,
             [InoutSource {
                 param: 0,
-                mode: InoutMode::Copy
+                mode: InoutMode::Copy,
+                ty: source_ty.clone(),
             }]
         );
         transaction.rollback()
@@ -1056,57 +1094,74 @@ fn source_fact_transaction(
 
 #[test]
 fn inout_source_staging_and_publication_rollback_at_every_stop() {
-    let trace = MemberStopBudget::new();
-    assert_eq!(source_fact_transaction(&trace, None), (Ok(()), false));
-    let targets = (1..=trace.charges.get())
-        .map(MemberStopAt::Charge)
-        .chain(member_targets(trace.admissions.get(), trace.polls.get()))
-        .collect::<Vec<_>>();
-    assert!(targets.len() > 30);
-    for target in targets {
-        for stop in [MemberStop::Error, MemberStop::Cancel, MemberStop::Panic] {
-            let budget = MemberStopBudget::new();
-            let (result, panicked) = source_fact_transaction(&budget, Some((target, stop)));
-            match stop {
-                MemberStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
-                MemberStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
-                MemberStop::Panic => assert!(panicked),
+    for source_ty in [
+        Ty::Param(0),
+        Ty::Tuple(vec![Ty::List(Box::new(Ty::Param(0))), Ty::Int]),
+    ] {
+        let trace = MemberStopBudget::new();
+        assert_eq!(
+            source_fact_transaction(&trace, None, &source_ty),
+            (Ok(()), false)
+        );
+        let targets = (1..=trace.charges.get())
+            .map(MemberStopAt::Charge)
+            .chain(member_targets(trace.admissions.get(), trace.polls.get()))
+            .collect::<Vec<_>>();
+        assert!(targets.len() > 30);
+        for target in targets {
+            for stop in [MemberStop::Error, MemberStop::Cancel, MemberStop::Panic] {
+                let budget = MemberStopBudget::new();
+                let (result, panicked) =
+                    source_fact_transaction(&budget, Some((target, stop)), &source_ty);
+                match stop {
+                    MemberStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
+                    MemberStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
+                    MemberStop::Panic => assert!(panicked),
+                }
+                assert_eq!(budget.control.usage(), budget.usage_at_stop.get().unwrap());
             }
-            assert_eq!(budget.control.usage(), budget.usage_at_stop.get().unwrap());
         }
     }
 }
 
 #[test]
 fn inout_source_transaction_has_exact_and_one_under_resource_limits() {
-    let trace = MemberStopBudget::new();
-    assert_eq!(source_fact_transaction(&trace, None), (Ok(()), false));
-    let measured = trace.control.usage();
-    for (work, storage, succeeds) in [
-        (measured.work, measured.storage, true),
-        (measured.work - 1, measured.storage, false),
-        (measured.work, measured.storage - 1, false),
+    for source_ty in [
+        Ty::Param(0),
+        Ty::Tuple(vec![Ty::List(Box::new(Ty::Param(0))), Ty::Int]),
     ] {
-        let mut budget = MemberStopBudget::new();
-        budget.control = CompilerControl::new(
-            CompilerLimits {
-                work,
-                storage,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
+        let trace = MemberStopBudget::new();
+        assert_eq!(
+            source_fact_transaction(&trace, None, &source_ty),
+            (Ok(()), false)
         );
-        let (result, panicked) = source_fact_transaction(&budget, None);
-        assert!(!panicked);
-        if succeeds {
-            result.unwrap();
-            assert_eq!(budget.control.usage(), measured);
-        } else {
-            assert!(
-                matches!(result, Err(CompilerError::BudgetExceeded { .. })),
-                "{result:?}"
+        let measured = trace.control.usage();
+        for (work, storage, succeeds) in [
+            (measured.work, measured.storage, true),
+            (measured.work - 1, measured.storage, false),
+            (measured.work, measured.storage - 1, false),
+        ] {
+            let mut budget = MemberStopBudget::new();
+            budget.control = CompilerControl::new(
+                CompilerLimits {
+                    work,
+                    storage,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
             );
+            let (result, panicked) = source_fact_transaction(&budget, None, &source_ty);
+            assert!(!panicked);
+            if succeeds {
+                result.unwrap();
+                assert_eq!(budget.control.usage(), measured);
+            } else {
+                assert!(
+                    matches!(result, Err(CompilerError::BudgetExceeded { .. })),
+                    "{result:?}"
+                );
+            }
         }
     }
 }

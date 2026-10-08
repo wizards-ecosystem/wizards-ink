@@ -9,13 +9,15 @@ mod materialize;
 mod provenance;
 mod read;
 
+#[cfg(test)]
+pub(crate) use analysis::reanalyze_source;
 pub use analysis::{
     analyze_source, analyze_source_with_request, check_modules, check_modules_with_request,
     with_prelude, with_prelude_with_request,
 };
 pub(crate) use analysis::{
-    check_modules_in, check_path_role_with_request, check_role_with_request, input as module_input,
-    prelude as prelude_with_request, reanalyze_source,
+    check_path_role_with_request, check_role_with_request, input as module_input,
+    prelude as prelude_with_request,
 };
 pub use discovery::{
     FormatSource, FormatSourceFile, discover_format_sources_with_request,
@@ -827,6 +829,49 @@ pub(crate) fn check_modules_inner(
     entry: usize,
     fallback_prelude: Option<&ModuleData>,
 ) -> Result<check::PreparedChecked, CompilerError> {
+    check_modules_inner_with_inference(budget, modules, entry, fallback_prelude, None)
+}
+
+pub(crate) fn check_modules_recording_inner(
+    budget: &dyn Budget,
+    modules: &[ModuleData],
+    entry: usize,
+    fallback_prelude: Option<&ModuleData>,
+    previous: Option<&check::InferenceArchive>,
+    counters: &check::InferenceCounters,
+    output: &mut Option<check::InferenceArchive>,
+) -> Result<check::PreparedChecked, CompilerError> {
+    let fallback = if prelude_position(budget, modules)?.is_none() {
+        fallback_prelude
+    } else {
+        None
+    };
+    check::with_inference_sources(budget, modules, fallback, |sources| {
+        let mut inference = check::InferenceRequest {
+            sources,
+            previous,
+            counters,
+            output: None,
+        };
+        let result = check_modules_inner_with_inference(
+            budget,
+            modules,
+            entry,
+            fallback_prelude,
+            Some(&mut inference),
+        );
+        *output = inference.output;
+        result
+    })
+}
+
+fn check_modules_inner_with_inference(
+    budget: &dyn Budget,
+    modules: &[ModuleData],
+    entry: usize,
+    fallback_prelude: Option<&ModuleData>,
+    inference: Option<&mut check::InferenceRequest<'_>>,
+) -> Result<check::PreparedChecked, CompilerError> {
     let mut refs = check::ModuleReferences::new(budget)?;
     for module in modules {
         refs.push(budget, &module.name, module.ast())?;
@@ -846,7 +891,16 @@ pub(crate) fn check_modules_inner(
             (prelude_index, Some(prelude))
         }
     };
-    let result = check::check_loaded_program(budget, refs.as_slice(), entry, prelude);
+    let result = match inference {
+        Some(inference) => check::check_loaded_program_recording(
+            budget,
+            refs.as_slice(),
+            entry,
+            prelude,
+            inference,
+        ),
+        None => check::check_loaded_program(budget, refs.as_slice(), entry, prelude),
+    };
     let checked = refs.finish_checked(budget, result)?;
     let checked = checked.with_filename_diagnostics(budget, |diagnostics| {
         for (index, module) in modules.iter().enumerate() {

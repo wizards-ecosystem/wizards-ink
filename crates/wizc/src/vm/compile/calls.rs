@@ -352,7 +352,7 @@ impl<'a> Compiler<'a> {
                         let end = this.here();
                         this.patch(to_end, end);
                     }
-                    this.abandon(span);
+                    this.complete_expr(expr, dst, span, false);
                     this.release(mark);
                 }),
             );
@@ -420,14 +420,26 @@ impl<'a> Compiler<'a> {
                         let (_, param) = seat.expect("an inout receiver is a parameter");
                         this.emit(Op::CheckPlace(root, path), at);
                         state.filled[param as usize] = true;
+                        let fact = state
+                            .res
+                            .inout_sources
+                            .iter()
+                            .find(|fact| fact.param == param)
+                            .expect("checked inout receiver");
+                        let ownership = this.ownership_class(
+                            module,
+                            &fact.ty,
+                            &this.frames.last().expect("call body").param_bounds,
+                        );
                         state.writebacks.push(Writeback {
                             param,
+                            ownership,
                             source: Operand {
                                 place: Place { root, path },
                                 mode: OperandMode::Move,
                             },
                             span: at,
-                            return_plan: this.scope_plan(at),
+                            return_plan: 0,
                         });
                         this.call_arguments(state);
                     }),
@@ -489,14 +501,26 @@ impl<'a> Compiler<'a> {
                             .expect("a ref argument is a parameter");
                         this.emit(Op::CheckPlace(root, path), at);
                         state.filled[param as usize] = true;
+                        let fact = state
+                            .res
+                            .inout_sources
+                            .iter()
+                            .find(|fact| fact.param == param)
+                            .expect("checked inout argument");
+                        let ownership = this.ownership_class(
+                            module,
+                            &fact.ty,
+                            &this.frames.last().expect("call body").param_bounds,
+                        );
                         state.writebacks.push(Writeback {
                             param,
+                            ownership,
                             source: Operand {
                                 place: Place { root, path },
                                 mode: OperandMode::Move,
                             },
                             span: at,
-                            return_plan: this.scope_plan(at),
+                            return_plan: 0,
                         });
                         state.given.push(slot);
                         this.call_arguments(state);
@@ -586,7 +610,8 @@ impl<'a> Compiler<'a> {
         }
 
         writebacks.sort_by_key(|entry| entry.param);
-        for entry in &mut writebacks {
+        for (ordinal, entry) in writebacks.iter_mut().enumerate() {
+            entry.return_plan = self.writeback_plan(expr, ordinal as u32);
             let fact = res
                 .inout_sources
                 .iter()

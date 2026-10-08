@@ -39,6 +39,10 @@ projects remain available for hashing and inspection. The generated edit changes
 first numeric literal in `step0` from `0` to `1`; this is a one-token implementation
 change with an unchanged signature. The historical runner inserted `+ 0` at the same
 site. The rehearsal changes one string literal in `samples.all` instead.
+The exported-type edit changes the first record's `label` field from `String` to
+`Bool` and updates its constructor argument, keeping the program well typed so every
+semantic phase runs. An earlier `id: Int` to `Float` edit stopped after its type error
+and therefore could not supply channel-shape change evidence.
 
 Each run reports the following operations and their outcomes:
 
@@ -59,12 +63,40 @@ Each run reports the following operations and their outcomes:
 | `concurrent_clients` | actual client threads sending bounded requests to one published session owner; queue, service, submission/backpressure and end-to-end times remain separate |
 
 `*_checks` and per-operation `query_counts` come from `Session::query_counts`: actual
-lex, parse, lower, analyze and whole-program check executions. A program-cache hit can
+lex, parse, lower, analyze and whole-program check executions in ordinary operations;
+these legacy counters exclude speculative candidate work. A program-cache hit can
 still consume source validation and retirement work, so each edit also records its
 published compiler request's cumulative work/storage usage and revision. At the initial
-harness checkpoint, definition-level inference reuse and global-summary identities are
-explicitly unavailable; the checker stage must deliver their genuine public API before
-final G-028 qualification. No synthetic body count substitutes for them.
+harness checkpoint, definition-level inference reuse and global-summary identities were
+unavailable. The current harness consumes actual cumulative inference, linearity, effect,
+reach, contextual determinism and nominal channel-shape execution/reuse counts,
+including speculative and discarded preparation work. Effect and channel-shape
+iterations and component solves remain distinct actual counters. It
+compares opaque immutable result identities around edits, matching each owner at most
+once within its module, name and declaration kind; overloaded declarations cannot reuse
+one match twice. Optional absent owners are counted separately from changed owners.
+Identity snapshots have their own request usage and elapsed
+times, outside the edit latency, and are released before resident-memory observations.
+Channel-shape snapshots query actual struct and enum result owners separately from
+body results, with their own controlled requests. Both tiers refuse missing phase
+evidence. For each body-analysis phase, the known
+implementation edit must execute real work, reuse unchanged
+results, retain at least one actual owner and replace at least one body owner. Channel
+shapes instead require zero executions and complete owner retention for this numeric
+body edit; the separate exported-type edit must execute shape analysis and replace a
+real shape owner. Effect component solves must be positive and cannot exceed actual
+iterations for the changed function. No synthetic body count
+substitutes for actual result ownership. Snapshot collection and comparison finish before
+later resident-memory observations; their retained Arcs are released there.
+
+Editor projections retain private source-coordinate and expression/pattern interval
+indices. Before reading semantic facts they validate every public module's full source,
+metadata and phase identities once for that immutable borrowed projection. Stale public
+snapshots return `compiler-invalidated`. This source consistency scan remains part of
+the measured cost. Repeated internal immutable input admissions share retained canonical
+handles only within their exact request; collision fallback still compares full values.
+Completion and rename prepare isolated semantic candidates on the published session's
+database, preserving unchanged module handles and its published active/spare state.
 
 Every measured operation now uses an explicit published-default `CompilerRequest` and
 its publication gate. The historical convenience methods used internal unbounded
@@ -82,8 +114,8 @@ from the subsequent queue interval. No shared-state lock spans a compiler query.
 
 A refused cold open, diagnostic error, missing answer, process failure or timeout never
 becomes a passing latency. Later operations are absent when opening does not admit the
-project. Exported-type edits deliberately produce diagnostics, which remain beside their
-cost. Only successful operations with actual answers enter the strict regular-shape
+project. Edit-class diagnostics remain beside their cost. Only successful operations
+with actual answers enter the strict regular-shape
 Tier A/B assessment; cancellation must actually return `compiler-cancelled`.
 Tier B also refuses a missing resident-memory sample or an incomplete, duplicated or
 unsuccessful client response set. The known completion site must return the expected
@@ -120,5 +152,6 @@ validate the measurement path; their timings do not establish a regression or a 
 pass. The coordinator retains separate pre-change and final integrated release
 artifacts and schedules qualification on a quiet host. Raw samples from one machine do
 not establish a general latency distribution. The harness checkpoint does not deliver
-the checker's selective reuse, its identities, rollback correctness or final scale
-acceptance; those need the integrated checker and its independent semantic controls.
+final scale acceptance. Inference reuse and opaque identities now come from the
+integrated checker API; the compiler's independent semantic and rollback controls are
+separate evidence from this latency harness.

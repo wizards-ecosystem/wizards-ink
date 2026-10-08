@@ -31,7 +31,6 @@ macro_rules! scalars {
 
 scalars!(
     crate::check::ArgSource,
-    crate::check::InoutSource,
     bool,
     u32,
     usize,
@@ -126,6 +125,17 @@ impl<K: Key> BeforeImage for HashSet<K> {
             result.insert(value.copy_in(budget)?);
         }
         Ok(result)
+    }
+}
+
+impl BeforeImage for crate::check::InoutSource {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        record(budget)?;
+        Ok(Self {
+            param: self.param,
+            mode: self.mode,
+            ty: self.ty.copy_in(budget)?,
+        })
     }
 }
 

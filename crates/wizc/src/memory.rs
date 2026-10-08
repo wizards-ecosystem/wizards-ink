@@ -145,7 +145,7 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                         mode: OperandMode::Copy | OperandMode::Move,
                     },
                 )
-                | Op::TupleWrite(_, path, _, _) => add("written", *path, *span, None)?,
+                | Op::TupleWrite(_, path, _, _, _) => add("written", *path, *span, None)?,
                 _ => {}
             }
         }

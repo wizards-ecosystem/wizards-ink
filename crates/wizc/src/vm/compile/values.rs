@@ -141,7 +141,12 @@ impl<'a> Compiler<'a> {
         mark: u32,
     ) {
         let Some(arm) = arms.next() else {
-            self.emit(Op::Unit(dst), span);
+            let message = self
+                .program
+                .intern_string("no matching arm survived exhaustive checking");
+            let failure = self.temp();
+            self.emit(Op::Str(failure, message), span);
+            self.emit(Op::Panic(failure), span);
             let end = self.here();
             for jump in ends {
                 self.patch(jump, end);

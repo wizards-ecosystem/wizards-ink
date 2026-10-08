@@ -4,9 +4,36 @@ use super::materialize::{Materializer, PrepaidWorkspace, Producer};
 use super::walk::{self, Rewrite};
 use super::{Ty, Unifier};
 
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Slot {
+    Variable(Option<Ty>),
+    Term {
+        ty: Ty,
+        fingerprint: u64,
+        previous: Option<u32>,
+    },
+}
+
+impl Slot {
+    pub(super) fn variable(&self) -> &Option<Ty> {
+        match self {
+            Self::Variable(value) => value,
+            Self::Term { .. } => panic!("an immutable term is not a unification variable"),
+        }
+    }
+
+    fn variable_mut(&mut self) -> &mut Option<Ty> {
+        match self {
+            Self::Variable(value) => value,
+            Self::Term { .. } => panic!("an immutable term cannot be bound"),
+        }
+    }
+}
+
 pub(crate) struct UnifierStorage {
     pub(super) bindings: Cell<u64>,
     pub(super) trail: Cell<u64>,
+    pub(super) term_heads: Cell<u64>,
 }
 
 struct MarkPlan {
@@ -59,7 +86,10 @@ impl MarkPlan {
             for &variable in &self.variables {
                 materializer.work(1)?;
                 assert!(
-                    matches!(unifier.bindings.get(variable as usize), Some(None)),
+                    matches!(
+                        unifier.bindings.get(variable as usize),
+                        Some(Slot::Variable(None))
+                    ),
                     "a planned free type variable"
                 );
                 materializer.prepay_retirement(1)?;
@@ -104,6 +134,7 @@ impl UnifierStorage {
         Self {
             bindings: Cell::new(0),
             trail: Cell::new(0),
+            term_heads: Cell::new(0),
         }
     }
 
@@ -121,10 +152,128 @@ impl UnifierStorage {
 }
 
 impl Unifier {
+    #[cfg(test)]
+    pub(in crate::check) fn shared_term_count(&self) -> usize {
+        self.bindings
+            .iter()
+            .filter(|slot| matches!(slot, Slot::Term { .. }))
+            .count()
+    }
+
+    pub(super) fn intern_with<M: Producer>(
+        &mut self,
+        ty: &Ty,
+        materializer: &M,
+        storage: &UnifierStorage,
+    ) -> Result<Ty, M::Error> {
+        walk::rebuild_nominals(
+            ty,
+            materializer,
+            |ty| Ok(Rewrite::Descend(ty)),
+            Ok,
+            Ok,
+            |value| self.intern_node(value, materializer, storage),
+        )
+        .map(super::PrepaidTy::transfer)
+    }
+
+    fn intern_node<M: Producer>(
+        &mut self,
+        value: super::PrepaidTy,
+        materializer: &M,
+        storage: &UnifierStorage,
+    ) -> Result<super::PrepaidTy, M::Error> {
+        use std::hash::{Hash, Hasher};
+        let ty = value.as_ref();
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        materializer.work(1)?;
+        std::mem::discriminant(ty).hash(&mut hash);
+        match ty {
+            Ty::Struct(id, _) => id.hash(&mut hash),
+            Ty::Enum(id, _) => id.hash(&mut hash),
+            Ty::Tuple(_)
+            | Ty::List(_)
+            | Ty::Map(_, _)
+            | Ty::Set(_)
+            | Ty::Deque(_)
+            | Ty::Heap(_)
+            | Ty::Fn(_, _)
+            | Ty::Task(_)
+            | Ty::Chan(_) => {}
+            _ => return Ok(value),
+        }
+        for child in ty.children() {
+            materializer.work(1)?;
+            std::mem::discriminant(child).hash(&mut hash);
+            match child {
+                Ty::Var(id) | Ty::Param(id) => id.hash(&mut hash),
+                Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Never | Ty::Error => {}
+                _ => unreachable!("interned children are scalar references"),
+            }
+        }
+        let fingerprint = hash.finish();
+        self.intern_fingerprint(value, fingerprint, materializer, storage)
+    }
+
+    pub(super) fn intern_fingerprint<M: Producer>(
+        &mut self,
+        value: super::PrepaidTy,
+        fingerprint: u64,
+        materializer: &M,
+        storage: &UnifierStorage,
+    ) -> Result<super::PrepaidTy, M::Error> {
+        let ty = value.as_ref();
+        materializer.work(4)?;
+        let previous = self.term_heads.get(&fingerprint).copied();
+        let mut cursor = previous;
+        while let Some(index) = cursor {
+            materializer.work(1)?;
+            let Slot::Term {
+                ty: existing,
+                previous,
+                ..
+            } = &self.bindings[index as usize]
+            else {
+                unreachable!("a canonical bucket contains immutable terms")
+            };
+            if walk::equal(ty, existing, materializer)? {
+                let reference = super::PrepaidTy::new(materializer, || Ty::Var(index))?;
+                let work = ty.retirement_work_for(materializer)?;
+                materializer.work(work)?;
+                materializer.poll()?;
+                drop(value);
+                return Ok(reference);
+            }
+            cursor = *previous;
+        }
+        let index = materializer.index(self.bindings.len())?;
+        materializer.nodes(1)?;
+        materializer.prepay_retirement(8)?;
+        UnifierStorage::grow(materializer, &mut self.bindings, &storage.bindings, 1)?;
+        if previous.is_none() {
+            materializer.nodes(1)?;
+            materializer.prepay_retirement(2)?;
+            let mut capacity = storage.term_heads.get();
+            let result = materializer.grow_map(&mut self.term_heads, &mut capacity, 1);
+            storage.term_heads.set(capacity);
+            result?;
+        }
+        let reference = super::PrepaidTy::new(materializer, || Ty::Var(index))?;
+        materializer.work(5)?;
+        materializer.poll()?;
+        self.bindings.push(Slot::Term {
+            ty: value.transfer(),
+            fingerprint,
+            previous,
+        });
+        self.term_heads.insert(fingerprint, index);
+        Ok(reference)
+    }
+
     pub(super) fn new_with<M: Producer>(materializer: &M) -> Result<Self, M::Error> {
         materializer.work(1)?;
         materializer.nodes(1)?;
-        materializer.prepay_retirement(3)?;
+        materializer.prepay_retirement(4)?;
         let unifier = Self::default();
         materializer.poll()?;
         Ok(unifier)
@@ -144,14 +293,27 @@ impl Unifier {
         &self,
         materializer: &M,
     ) -> Result<usize, M::Error> {
-        materializer.work(3)?;
-        let mut work = 3;
+        materializer.work(4)?;
+        let mut work = 4;
         for binding in &self.bindings {
             materializer.work(1)?;
             work = materializer.add(work, 1)?;
-            if let Some(ty) = binding {
-                work = materializer.add(work, ty.retirement_work_for(materializer)?)?;
+            match binding {
+                Slot::Variable(Some(ty)) => {
+                    work = materializer.add(work, ty.retirement_work_for(materializer)?)?;
+                }
+                Slot::Term { ty, .. } => {
+                    materializer.work(3)?;
+                    work = materializer.add(work, 3)?;
+                    work = materializer.add(work, ty.retirement_work_for(materializer)?)?;
+                }
+                Slot::Variable(None) => {}
             }
+        }
+        if !self.term_heads.is_empty() {
+            let entries = materializer.add(self.term_heads.len(), self.term_heads.len())?;
+            materializer.work(entries)?;
+            work = materializer.add(work, entries)?;
         }
         for (_, binding) in &self.trail {
             materializer.work(3)?;
@@ -176,7 +338,7 @@ impl Unifier {
         materializer.prepay_retirement(1)?;
         materializer.prepay_retirement(1)?;
         materializer.poll()?;
-        self.bindings.push(None);
+        self.bindings.push(Slot::Variable(None));
         Ok(Ty::Var(index))
     }
 
@@ -210,7 +372,7 @@ impl Unifier {
                 u32::try_from(index).expect("a validated type variable index"),
             ));
         }
-        self.bindings.resize_with(end, || None);
+        self.bindings.resize_with(end, || Slot::Variable(None));
         Ok(result)
     }
 
@@ -223,8 +385,8 @@ impl Unifier {
             materializer.work(1)?;
             let Ty::Var(var) = ty else { return Ok(ty) };
             match &self.bindings[*var as usize] {
-                Some(bound) => ty = bound,
-                None => return Ok(ty),
+                Slot::Variable(Some(bound)) | Slot::Term { ty: bound, .. } => ty = bound,
+                Slot::Variable(None) => return Ok(ty),
             }
         }
     }
@@ -397,7 +559,7 @@ impl Unifier {
             self.publish_prepared_binding(var, binding);
             return Ok(());
         }
-        let retirement = match &self.bindings[var as usize] {
+        let retirement = match self.bindings[var as usize].variable() {
             Some(old) => Some(old.retirement_work_for(materializer)?),
             None => None,
         };
@@ -410,7 +572,7 @@ impl Unifier {
     }
 
     fn publish_prepared_binding(&mut self, var: u32, binding: Option<Ty>) {
-        let old = replace_binding(&mut self.bindings[var as usize], binding);
+        let old = replace_binding(self.bindings[var as usize].variable_mut(), binding);
         if self.transactions > 0 {
             self.trail.push((var, old));
         } else {
@@ -436,11 +598,40 @@ impl Unifier {
                 materializer.nodes(1)?;
                 materializer.prepay_retirement(1)?;
                 let binding = match binding {
-                    Some(ty) => Some(walk::copy(ty, materializer)?),
-                    None => None,
+                    Slot::Variable(Some(ty)) => Slot::Variable(Some(walk::copy(ty, materializer)?)),
+                    Slot::Variable(None) => Slot::Variable(None),
+                    Slot::Term {
+                        ty,
+                        fingerprint,
+                        previous,
+                    } => {
+                        materializer.prepay_retirement(3)?;
+                        Slot::Term {
+                            ty: walk::copy(ty, materializer)?,
+                            fingerprint: *fingerprint,
+                            previous: *previous,
+                        }
+                    }
                 };
                 materializer.poll()?;
                 scratch.bindings.push(binding);
+            }
+            if !self.term_heads.is_empty() {
+                let mut capacity = storage.term_heads.get();
+                let reserved = materializer.grow_map(
+                    &mut scratch.term_heads,
+                    &mut capacity,
+                    self.term_heads.len(),
+                );
+                storage.term_heads.set(capacity);
+                reserved?;
+                for (&fingerprint, &index) in &self.term_heads {
+                    materializer.work(4)?;
+                    materializer.nodes(1)?;
+                    materializer.prepay_retirement(2)?;
+                    materializer.poll()?;
+                    scratch.term_heads.insert(fingerprint, index);
+                }
             }
             scratch
                 .unify_owned_with(left, right, materializer, storage)?

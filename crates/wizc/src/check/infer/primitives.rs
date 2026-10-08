@@ -45,38 +45,72 @@ impl Checker<'_> {
     pub(super) fn copy_ty(&self, ty: &Ty) -> CheckResult<Ty> {
         ty.copy_in(self.budget)
     }
+    pub(super) fn share_type(&mut self, ty: Ty) -> CheckResult<Ty> {
+        if matches!(
+            ty,
+            Ty::Int
+                | Ty::Float
+                | Ty::Bool
+                | Ty::Str
+                | Ty::Error
+                | Ty::Never
+                | Ty::Param(_)
+                | Ty::Var(_)
+        ) {
+            return Ok(ty);
+        }
+        let result = self
+            .u
+            .intern_in(&ty, self.budget, &self.resources.unifier)?;
+        let retirement = ty
+            .retirement_work_in(self.budget)
+            .and_then(|work| self.budget.work(work))
+            .and_then(|()| self.budget.poll());
+        drop(ty);
+        retirement?;
+        Ok(result)
+    }
     pub(super) fn copy_tys(&self, values: &[Ty]) -> CheckResult<Vec<Ty>> {
         materialize::copy_tys(self.budget, values)
     }
     pub(super) fn copy_optional_ty(&self, value: Option<&Ty>) -> CheckResult<Option<Ty>> {
         materialize::copy_optional_ty(self.budget, value)
     }
-    pub(super) fn instantiate_ty(&self, ty: &Ty, args: &[Ty]) -> CheckResult<Ty> {
-        ty.instantiate_in(args, self.budget)
+    pub(super) fn instantiate_ty(&mut self, ty: &Ty, args: &[Ty]) -> CheckResult<Ty> {
+        let ty = ty.instantiate_in(args, self.budget)?;
+        self.share_type(ty)
     }
-    pub(super) fn list_of(&self, value: Ty) -> CheckResult<Ty> {
-        materialize::list_of(self.budget, value)
+    pub(super) fn list_of(&mut self, value: Ty) -> CheckResult<Ty> {
+        let ty = materialize::list_of(self.budget, value)?;
+        self.share_type(ty)
     }
-    pub(super) fn map_of(&self, key: Ty, value: Ty) -> CheckResult<Ty> {
-        materialize::map_of(self.budget, key, value)
+    pub(super) fn map_of(&mut self, key: Ty, value: Ty) -> CheckResult<Ty> {
+        let ty = materialize::map_of(self.budget, key, value)?;
+        self.share_type(ty)
     }
-    pub(super) fn task_of(&self, value: Ty) -> CheckResult<Ty> {
-        materialize::task_of(self.budget, value)
+    pub(super) fn task_of(&mut self, value: Ty) -> CheckResult<Ty> {
+        let ty = materialize::task_of(self.budget, value)?;
+        self.share_type(ty)
     }
-    pub(super) fn function_type(&self, params: Vec<Ty>, result: Ty) -> CheckResult<Ty> {
-        materialize::function_type(self.budget, params, result)
+    pub(super) fn function_type(&mut self, params: Vec<Ty>, result: Ty) -> CheckResult<Ty> {
+        let ty = materialize::function_type(self.budget, params, result)?;
+        self.share_type(ty)
     }
-    pub(super) fn tuple_type(&self, values: Vec<Ty>) -> CheckResult<Ty> {
-        materialize::tuple_type(self.budget, values)
+    pub(super) fn tuple_type(&mut self, values: Vec<Ty>) -> CheckResult<Ty> {
+        let ty = materialize::tuple_type(self.budget, values)?;
+        self.share_type(ty)
     }
-    pub(super) fn unit_type(&self) -> CheckResult<Ty> {
-        materialize::unit_type(self.budget)
+    pub(super) fn unit_type(&mut self) -> CheckResult<Ty> {
+        let ty = materialize::unit_type(self.budget)?;
+        self.share_type(ty)
     }
-    pub(super) fn option_of(&self, value: Ty) -> CheckResult<Ty> {
-        materialize::option_of(self.budget, self.world.option, value)
+    pub(super) fn option_of(&mut self, value: Ty) -> CheckResult<Ty> {
+        let ty = materialize::option_of(self.budget, self.world.option, value)?;
+        self.share_type(ty)
     }
-    pub(super) fn result_of(&self, ok: Ty, err: Ty) -> CheckResult<Ty> {
-        materialize::result_of(self.budget, self.world.result, ok, err)
+    pub(super) fn result_of(&mut self, ok: Ty, err: Ty) -> CheckResult<Ty> {
+        let ty = materialize::result_of(self.budget, self.world.result, ok, err)?;
+        self.share_type(ty)
     }
     pub(super) fn push_audit(&mut self, span: Span, ty: Ty) -> CheckResult<usize> {
         let prepared = match self

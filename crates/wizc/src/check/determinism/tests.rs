@@ -6,6 +6,84 @@ use crate::check::Checked;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::project::ModuleData;
 
+fn slice_place_check(source: &str) -> Checked {
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    assert!(modules[0].syntax_diagnostics().is_empty());
+    crate::project::check_modules(&modules, 0).unwrap()
+}
+
+#[test]
+fn mutating_slice_places_are_checked_through_composed_windows() {
+    for collection in [
+        "row.xs[1..3]",
+        "row.xs[0..3][1..3]",
+        "row.xs[0..3][0..3][1..3]",
+    ] {
+        let source = format!(
+            r#"
+resource Row {{ xs: List<()> }}
+fn close(row: Row) uses io {{
+    match row {{ Row(xs: xs) => print("remaining {{xs}}") }}
+}}
+fn main() uses io {{
+    var row = Row(xs: [(), (), ()])
+    for inout item in &{collection} {{ panic("loop stopped") }}
+}}
+"#
+        );
+        let checked = slice_place_check(&source);
+        assert!(
+            !checked.has_errors(),
+            "{collection}: {:?}",
+            checked.module_tables()
+        );
+    }
+}
+
+#[test]
+fn slice_place_updates_retain_channel_owners_at_the_same_collection_depth() {
+    for update in [
+        "channels[0..1] = [replacement]",
+        "channels[0..2][0..1] = [replacement]",
+        "channels[0..2][0] = replacement",
+        "for inout item in &channels[0..1] { item = replacement }",
+    ] {
+        let source = format!(
+            r#"
+fn main() {{
+    let original: Channel<Int> = channel(2)
+    let replacement: Channel<Int> = channel(2)
+    var channels = [original, original]
+    {update}
+    scope deterministic {{
+        let first = spawn {{ channels[0].send(1) }}
+        let second = spawn {{ replacement.send(2) }}
+        first.join()
+        second.join()
+    }}
+}}
+"#
+        );
+        let checked = slice_place_check(&source);
+        let diagnostics = &checked.module_tables()[0].diagnostics;
+        assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "nondeterministic-channel"),
+            "{update}: {diagnostics:?}"
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code == "nondeterministic-channel"),
+            "{update}: {diagnostics:?}"
+        );
+    }
+}
+
 fn limited(work: u64, storage: u64, diagnostics: u64) -> CompilerControl {
     CompilerControl::new(
         CompilerLimits {
@@ -17,6 +95,151 @@ fn limited(work: u64, storage: u64, diagnostics: u64) -> CompilerControl {
         .validate()
         .unwrap(),
     )
+}
+
+fn update_slice_place(budget: &dyn Budget, fixture: &Fixture) -> Result<(), CompilerError> {
+    let info = fixture
+        .world
+        .fns
+        .iter()
+        .find(|info| info.name == "main")
+        .unwrap();
+    let ast = fixture.modules[info.module.0 as usize - world::STD_MODULES].ast();
+    let ExprKind::Block(body) = &ast.expr(info.body).kind else {
+        unreachable!()
+    };
+    let StmtKind::Assign { target, .. } = body.stmts[1].kind else {
+        unreachable!()
+    };
+    let StmtKind::Let {
+        target: binding, ..
+    } = body.stmts[0].kind
+    else {
+        unreachable!()
+    };
+    let PatRes::Binding(slot) =
+        fixture.tables[info.module.0 as usize - world::STD_MODULES].pat_res[&binding]
+    else {
+        unreachable!()
+    };
+    let modules: Vec<_> = fixture
+        .modules
+        .iter()
+        .map(|module| (module.name.clone(), module.ast()))
+        .collect();
+    let setup = CompilerControl::new(CompilerProfile::default());
+    let mut outputs = Outputs::new(&setup, fixture.tables.len()).unwrap();
+    let mut workspace = Workspace::new(&setup).unwrap();
+    let original = workspace
+        .value_created(&setup, Site::new(info.module, Span::new(0, 1)), None)
+        .unwrap();
+    let original = workspace
+        .value_prefixed(&setup, original, Projection::Element(IndexKey::Int(3)))
+        .unwrap();
+    let replacement = workspace
+        .value_created(&setup, Site::new(info.module, Span::new(2, 3)), None)
+        .unwrap();
+    let replacement = workspace
+        .value_prefixed(&setup, replacement, Projection::Element(IndexKey::Int(0)))
+        .unwrap();
+    let original_env = workspace
+        .env_bind_local(&setup, None, slot, original, 0)
+        .unwrap();
+    let mut env = original_env;
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let mut checker = Checker {
+            budget,
+            world: &fixture.world,
+            modules: &modules,
+            tables: &fixture.tables,
+            effects: &fixture.effects,
+            workspace: &mut workspace,
+            outputs: &mut outputs,
+            reads: None,
+            recorded: None,
+            bindings: None,
+        };
+        checker.assign_place(info.module, target, replacement, &mut env)
+    }));
+    let inspect = CompilerControl::new(CompilerProfile::default());
+    assert_eq!(
+        workspace.env_local(&inspect, original_env, slot).unwrap(),
+        Some(original)
+    );
+    if matches!(result, Ok(Ok(true))) {
+        let updated = workspace.env_local(&inspect, env, slot).unwrap().flatten();
+        let entries = workspace.value_known_entries(updated).collect::<Vec<_>>();
+        assert_eq!(entries.len(), 2);
+        assert!(
+            entries
+                .iter()
+                .all(|(path, _)| workspace.path_tail(*path).is_none())
+        );
+        assert!(entries.iter().any(|(path, _)| matches!(
+            workspace.path_first(*path),
+            Some(Projection::Element(IndexKey::Any))
+        )));
+        assert!(entries.iter().any(|(path, _)| matches!(
+            workspace.path_first(*path),
+            Some(Projection::Element(IndexKey::Int(3)))
+        )));
+    } else {
+        assert_eq!(env, original_env);
+    }
+    retire::finish(&inspect, workspace, Ok(())).unwrap();
+    outputs.reject(&inspect, CompilerError::Invalidated);
+    match result {
+        Ok(result) => result.map(|updated| assert!(updated)),
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+#[test]
+fn slice_place_publication_handles_limits_and_every_abnormal_exit() {
+    let fixture =
+        Fixture::new("fn main() {\n var items = [1, 2, 3, 4]\n items[0..4][1..3] = [5, 6]\n}\n");
+    let measured = CompilerControl::new(CompilerProfile::default());
+    update_slice_place(&measured, &fixture).unwrap();
+    let usage = measured.usage();
+    let exact = limited(usage.work, usage.storage, 0);
+    update_slice_place(&exact, &fixture).unwrap();
+    assert_eq!(exact.usage(), usage);
+    for budget in [
+        limited(usage.work - 1, usage.storage, 0),
+        limited(usage.work, usage.storage - 1, 0),
+    ] {
+        assert!(matches!(
+            update_slice_place(&budget, &fixture),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+    }
+    let admissions = AdmissionBudget::new(None);
+    update_slice_place(&admissions, &fixture).unwrap();
+    for target in 1..=admissions.seen.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            assert_stop(stop, || update_slice_place(&budget, &fixture));
+            assert_eq!(budget.seen.get(), target);
+        }
+    }
+    let polls = PollBudget::new();
+    update_slice_place(&polls, &fixture).unwrap();
+    for target in 1..=polls.polls.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = PollBudget::new();
+            budget.reset(Some((target, stop)));
+            assert_stop(stop, || update_slice_place(&budget, &fixture));
+            assert!(budget.triggered.get());
+        }
+    }
 }
 
 struct Fixture {
@@ -1457,6 +1680,9 @@ fn bind_tuple_pattern(
             effects: &fixture.effects,
             workspace: &mut workspace,
             outputs: &mut outputs,
+            reads: None,
+            recorded: None,
+            bindings: None,
         };
         checker.bind_pattern(module, pat, value, None, 7)
     };
@@ -1638,8 +1864,16 @@ fn full_pass_phase_usage(fixture: &mut Fixture) -> FullPassPhaseUsage {
 
     let mut outputs = Outputs::new(&outputs_control, tables.len()).unwrap();
     let mut workspace = Workspace::new(&workspace_control).unwrap();
-    ChannelShapes::solve(&shapes_control, world, &mut workspace).unwrap();
-    deterministic_reach(&reach_control, world, &modules, tables, &mut workspace).unwrap();
+    ChannelShapes::solve(&shapes_control, world, &mut workspace, None).unwrap();
+    deterministic_reach(
+        &reach_control,
+        world,
+        &modules,
+        tables,
+        &mut workspace,
+        None,
+    )
+    .unwrap();
     {
         let mut checker = Checker {
             budget: &scan_control,
@@ -1649,6 +1883,9 @@ fn full_pass_phase_usage(fixture: &mut Fixture) -> FullPassPhaseUsage {
             effects,
             workspace: &mut workspace,
             outputs: &mut outputs,
+            reads: None,
+            recorded: None,
+            bindings: None,
         };
         checker.scan().unwrap();
     }
@@ -1680,28 +1917,106 @@ fn determinism_usage(work: u64, storage: u64, diagnostics: u64) -> CompilerUsage
 #[test]
 fn full_pass_phase_bills_compose_to_the_integrated_total() {
     let mut fixture = Fixture::new(ALIASED);
+    let mut slices = 0;
+    for (module, tables) in fixture.modules.iter().zip(&fixture.tables) {
+        for (index, expr) in module.ast().exprs.iter().enumerate() {
+            let id = ExprId(index.try_into().unwrap());
+            if tables.index_kind.get(&id) != Some(&super::super::IndexKind::ListSlice)
+                || !tables.linear_temps.contains_key(&id)
+            {
+                continue;
+            }
+            let ExprKind::Index { base, .. } = expr.kind else {
+                unreachable!("a checked slice belongs to an index expression")
+            };
+            let slot = tables.linear_temps[&base];
+            for plans in [&tables.drops, &tables.unwind_drops] {
+                let drop = plans[&expr.span]
+                    .iter()
+                    .find(|drop| drop.slot == slot)
+                    .unwrap();
+                assert_eq!(drop.ty, Ty::List(Box::new(Ty::Param(0))));
+                assert!(drop.moved.is_empty());
+            }
+            slices += 1;
+        }
+    }
+    assert_eq!(slices, 1);
+    let mut cursor = None;
+    for (module_index, (module, tables)) in fixture.modules.iter().zip(&fixture.tables).enumerate()
+    {
+        for expr in &module.ast().exprs {
+            let ExprKind::Block(block) = &expr.kind else {
+                continue;
+            };
+            for statement in &block.stmts {
+                let ast::StmtKind::Loop(ast::LoopKind::Iter {
+                    inout: false,
+                    iterable,
+                    ..
+                }) = statement.kind
+                else {
+                    continue;
+                };
+                if !tables.linear_exprs.contains_key(&iterable) {
+                    continue;
+                }
+                let slot = tables.iter_slots[&iterable];
+                let drops = &tables.drops[&statement.span];
+                assert_eq!(drops.len(), 1);
+                assert_eq!(drops[0].slot, slot);
+                assert_eq!(drops[0].ty, Ty::List(Box::new(Ty::Param(0))));
+                assert!(drops[0].moved.is_empty());
+                assert!(
+                    tables
+                        .unwind_drops
+                        .get(&statement.span)
+                        .is_none_or(|drops| drops.iter().all(|drop| drop.slot != slot))
+                );
+                assert!(cursor.replace((module_index, statement.span)).is_none());
+            }
+        }
+    }
+    let (cursor_module, cursor_span) = cursor.expect("the prelude map cursor");
     let usage = full_pass_phase_usage(&mut fixture);
     let expected = FullPassPhaseUsage {
         outputs_construction: determinism_usage(15, 224, 0),
         workspace_construction: determinism_usage(70, 2_240, 0),
-        channel_shapes: determinism_usage(534, 7_480, 0),
-        deterministic_reach: determinism_usage(599, 7_232, 0),
-        checker_scan: determinism_usage(55_932, 657_748, 1),
-        workspace_retirement: determinism_usage(10_713, 7_872, 0),
+        channel_shapes: determinism_usage(966, 14_784, 0),
+        deterministic_reach: determinism_usage(709, 8_864, 0),
+        checker_scan: determinism_usage(56_236, 660_772, 1),
+        workspace_retirement: determinism_usage(10_747, 8_640, 0),
         output_publication: determinism_usage(19, 32, 0),
     };
     assert_eq!(usage, expected);
-    assert_eq!(expected.total(), determinism_usage(67_882, 682_828, 1));
+    assert_eq!(expected.total(), determinism_usage(68_762, 695_556, 1));
     assert_eq!(
         fixture.diagnostics()[0].code,
         "deterministic-channel-aliased"
     );
+    let mut without_cursor = Fixture::new(ALIASED);
+    assert_eq!(
+        without_cursor.tables[cursor_module]
+            .drops
+            .remove(&cursor_span)
+            .unwrap()
+            .len(),
+        1
+    );
+    let prior = full_pass_phase_usage(&mut without_cursor);
+    let expected_prior = FullPassPhaseUsage {
+        checker_scan: determinism_usage(56_099, 659_100, 1),
+        workspace_retirement: determinism_usage(10_730, 8_256, 0),
+        ..expected
+    };
+    assert_eq!(prior, expected_prior);
+    assert_eq!(prior.total(), determinism_usage(68_608, 693_500, 1));
 }
 
 #[test]
 fn full_pass_has_fixed_exact_and_one_under_resource_boundaries() {
-    const WORK: u64 = 67_882;
-    const STORAGE: u64 = 682_828;
+    const WORK: u64 = 68_762;
+    const STORAGE: u64 = 695_556;
     const DIAGNOSTICS: u64 = 1;
 
     let measured = CompilerControl::new(CompilerProfile::default());
@@ -1922,7 +2237,7 @@ fn observe_external_value(
     };
     let mut outputs = outputs;
     let result = (|| {
-        ChannelShapes::solve(budget, &fixture.world, &mut workspace)?;
+        ChannelShapes::solve(budget, &fixture.world, &mut workspace, None)?;
         ready();
         let before = control.usage();
         let value = {
@@ -1934,6 +2249,9 @@ fn observe_external_value(
                 effects: &fixture.effects,
                 workspace: &mut workspace,
                 outputs: &mut outputs,
+                reads: None,
+                recorded: None,
+                bindings: None,
             };
             checker.external_value(
                 ty,

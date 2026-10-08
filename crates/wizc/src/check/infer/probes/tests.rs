@@ -189,6 +189,7 @@ impl Fixture {
                     expr_tys: &self.expressions,
                 },
                 Context {
+                    lookups: None,
                     budget: &probes.control,
                     unifier_storage: &self.storage,
                     world: &self.world,
@@ -425,6 +426,7 @@ fn candidate_finish_includes_typed_pair_admission_and_retains_on_refusal() {
             context,
             inputs(),
             Context {
+                lookups: None,
                 budget: &budget,
                 unifier_storage: &unifier_storage,
                 world: &world,

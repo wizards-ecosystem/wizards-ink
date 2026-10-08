@@ -12,7 +12,11 @@ impl<'a> Compiler<'a> {
                 this.abandon(span);
             }),
             ast::StmtKind::Assign { target, op, value } => self.assign(target, op, value, span),
-            ast::StmtKind::Expr(expr) => self.after_temp(expr, move |this, _| this.abandon(span)),
+            ast::StmtKind::Expr(expr) => {
+                self.after_temp(expr, move |this, result| {
+                    this.complete_expr(expr, result, span, true)
+                });
+            }
             ast::StmtKind::Loop(loop_kind) => self.loop_stmt(loop_kind, span),
             ast::StmtKind::Assert { cond, message } => self.assertion(cond, message, span),
         }
@@ -82,7 +86,7 @@ impl<'a> Compiler<'a> {
         if let ExprKind::Tuple(targets) = self.ast(module).expr(target).kind.clone() {
             self.after_temp(value, move |this, source| {
                 let targets = this.flatten_tuple_targets(&targets);
-                this.tuple_assign(targets.into_iter(), source, span);
+                this.tuple_assign(targets.into_iter(), source, value, span);
             });
             return;
         }
@@ -159,16 +163,32 @@ impl<'a> Compiler<'a> {
         &mut self,
         mut targets: std::vec::IntoIter<(ExprId, Vec<Proj>)>,
         source: Reg,
+        value: ExprId,
         completion: Span,
     ) {
         if let Some((target, source_path)) = targets.next() {
             self.place_of(
                 target,
                 Box::new(move |this, (root, path)| {
+                    let mut ty = &this.tables(this.module()).expr_tys[&value];
+                    for projection in &source_path {
+                        let (Ty::Tuple(parts), Proj::Field(field)) = (ty, projection) else {
+                            unreachable!("checked tuple assignment source path")
+                        };
+                        ty = &parts[*field as usize];
+                    }
+                    let ownership = this.ownership_class(
+                        this.module(),
+                        ty,
+                        &this.frames.last().expect("assignment body").param_bounds,
+                    );
                     let source_path = this.intern_path(source_path);
                     let span = this.ast(this.module()).expr(target).span;
-                    this.emit(Op::TupleWrite(root, path, source, source_path), span);
-                    this.tuple_assign(targets, source, completion);
+                    this.emit(
+                        Op::TupleWrite(root, path, source, source_path, ownership),
+                        span,
+                    );
+                    this.tuple_assign(targets, source, value, completion);
                 }),
             );
         } else {

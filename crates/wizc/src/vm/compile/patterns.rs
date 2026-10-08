@@ -141,7 +141,32 @@ impl<'a> Compiler<'a> {
     }
 
     pub(super) fn bind(&mut self, pat: PatId, value: Reg, span: Span) {
+        let start = self.here() as usize;
         self.pattern_walk(pat, value, &mut Vec::new(), span, Mode::Bind);
+        let end = self.here() as usize;
+        for pc in start..end {
+            if let Op::Store(
+                Place {
+                    root: Root::Local(reg),
+                    path: 0,
+                },
+                source,
+            ) = self.frames.last().expect("binding body").code[pc]
+                && source.place
+                    != (Place {
+                        root: Root::Local(reg),
+                        path: 0,
+                    })
+            {
+                self.frame()
+                    .acquisitions
+                    .push(super::super::memory::Acquisition {
+                        pc,
+                        reg,
+                        binding: true,
+                    });
+            }
+        }
     }
 
     fn pattern_walk(

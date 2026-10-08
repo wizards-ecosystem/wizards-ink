@@ -27,10 +27,28 @@ pub(crate) struct ProgramVersion(pub(super) ProgramHandle);
 /// `version`'s check: the one its cell holds, or the one `work` computes and
 /// publishes there. Either way the caller gets the handle it prepaid. A miss
 /// admits the cell's owners and their revalidation before `work` runs.
+#[cfg(test)]
 pub(super) fn checked(
     db: &dyn Db,
     version: ProgramHandle,
     work: impl FnOnce() -> Result<(Vec<ModuleData>, ReadyChecked), CompilerError>,
+) -> Result<Arc<CheckedProgram>, CompilerError> {
+    checked_recording(db, version, || {
+        work().map(|(modules, ready)| (modules, ready, None))
+    })
+}
+
+pub(super) fn checked_recording(
+    db: &dyn Db,
+    version: ProgramHandle,
+    work: impl FnOnce() -> Result<
+        (
+            Vec<ModuleData>,
+            ReadyChecked,
+            Option<crate::check::InferenceArchive>,
+        ),
+        CompilerError,
+    >,
 ) -> Result<Arc<CheckedProgram>, CompilerError> {
     let active = operation::context(db);
     let control = active.request.control();
@@ -39,11 +57,13 @@ pub(super) fn checked(
     if let Some(published) = store.published_check(control, version)? {
         return Ok(output.create(&published));
     }
-    db.query_counters().check.fetch_add(1, Ordering::Relaxed);
+    if !active.speculative {
+        db.query_counters().check.fetch_add(1, Ordering::Relaxed);
+    }
     let producer = CheckedProgramProducer::prepare(control)?;
     control.charge_work(CHECK_PUBLICATION_WORK)?;
-    let (modules, ready) = work()?;
-    let checked = producer.publish(modules, ready);
+    let (modules, ready, inference) = work()?;
+    let checked = producer.publish_recording(modules, ready, inference);
     let result = output.create(&checked);
     store.prepare_check(control, version)?.publish(checked);
     Ok(result)
@@ -58,6 +78,18 @@ pub(crate) struct Versions {
 }
 
 impl Versions {
+    pub(crate) fn published(
+        &self,
+        budget: &dyn Budget,
+    ) -> Result<Arc<CheckedProgram>, CompilerError> {
+        let output = ResultHandleProducer::prepare(budget)?;
+        let published = self
+            .active
+            .store()
+            .published_root_check(budget, self.active.root())?
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        Ok(output.create(&published))
+    }
     pub(crate) fn new(
         budget: &dyn Budget,
         db: &dyn Db,
@@ -77,6 +109,15 @@ impl Versions {
         db: &dyn Db,
         candidate: ProgramVersion,
     ) -> Result<(), CompilerError> {
+        if let Some(spare) = &self.spare {
+            let output = ResultHandleProducer::prepare(budget)?;
+            if let Some(published) = spare.store().published_root_check(budget, spare.root())? {
+                let published = output.create(&published);
+                if let Some(inference) = &published.inference {
+                    inference.prepare_retirement(budget)?;
+                }
+            }
+        }
         self.spare = Some(own(budget, db.arena_store(), candidate)?);
         Ok(())
     }

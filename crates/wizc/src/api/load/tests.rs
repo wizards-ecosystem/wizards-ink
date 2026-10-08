@@ -530,3 +530,201 @@ fn assembly_preserves_order_entry_prelude_and_bound_queries() {
     assert_eq!(session.query_counts(), counts);
     assert!(session.revisions.iter().all(|revision| *revision == 0));
 }
+
+const CANDIDATE_ORIGINAL: &str =
+    "fn unrelated() -> Int { 41 }\nfn main() { let _: Int = unrelated() }\n";
+const CANDIDATE_CHANGED: &str =
+    "fn unrelated() -> Int { 42 }\nfn main() { let _: Int = unrelated() }\n";
+
+fn candidate_session(source: &str) -> Session {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let session = Session::from_buffer_with_request(&request, "main.wzi", source).unwrap();
+    request.try_publish().unwrap();
+    session
+}
+
+fn candidate_input(
+    request: &CompilerRequest,
+    index: usize,
+    module: &ModuleData,
+) -> Result<Option<(String, String, String)>, CompilerError> {
+    if index != 0 {
+        return Ok(None);
+    }
+    Ok(Some((
+        copy_temporary_text(request.control(), &module.name)?,
+        copy_temporary_text(request.control(), &module.path)?,
+        copy_temporary_text(request.control(), CANDIDATE_CHANGED)?,
+    )))
+}
+
+#[test]
+fn isolated_same_database_candidate_reuses_semantics_and_releases_its_owners() {
+    let session = candidate_session(CANDIDATE_ORIGINAL);
+    let fresh = candidate_session(CANDIDATE_CHANGED);
+    let checked = Arc::clone(&session.checked);
+    let files = session.module_files.clone();
+    let revisions = session.revisions.clone();
+    let before = session.semantic_query_counts();
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let published = session.inference_results_with_request(&request).unwrap();
+    let weak = session
+        .with_candidate(
+            &request,
+            &session.role,
+            session.entry,
+            |index, module| candidate_input(&request, index, module),
+            |view| -> Result<_, CompilerError> {
+                assert_eq!(view.checked().module_tables, fresh.checked.module_tables);
+                assert_eq!(view.modules[0].source, CANDIDATE_CHANGED);
+                Ok(Arc::downgrade(view.modules[0].execution_identity()))
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        session.semantic_query_counts().inference_executions - before.inference_executions,
+        1
+    );
+    assert!(session.semantic_query_counts().inference_reuses > before.inference_reuses);
+    let current = session.inference_results_with_request(&request).unwrap();
+    assert_eq!(published.len(), current.len());
+    for (before, after) in published.iter().zip(&current) {
+        assert_eq!(before.identity, after.identity);
+    }
+    drop((published, current));
+    assert!(Arc::ptr_eq(&session.checked, &checked));
+    assert_eq!(session.module_files, files);
+    assert_eq!(session.revisions, revisions);
+    assert!(!session.versions.has_spare());
+    request.try_publish().unwrap();
+    drop(request);
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn isolated_candidate_normal_retirement_covers_success_and_recoverable_answer_failure() {
+    for fail in [false, true] {
+        let session = candidate_session(CANDIDATE_ORIGINAL);
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let at_answer = std::cell::Cell::new(0);
+        let result: Result<(), CompilerError> = session.with_candidate(
+            &request,
+            &session.role,
+            session.entry,
+            |index, module| candidate_input(&request, index, module),
+            |_| {
+                at_answer.set(request.usage().work);
+                if fail {
+                    Err(CompilerError::Invalidated)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert_eq!(result.is_err(), fail);
+        assert!(request.usage().work > at_answer.get() + 7);
+        request.try_publish().unwrap();
+        assert_eq!(session.modules[0].source, CANDIDATE_ORIGINAL);
+        assert!(!session.versions.has_spare());
+    }
+}
+
+#[test]
+fn isolated_candidate_answer_cancellation_and_panic_preserve_the_published_session() {
+    for panic in [false, true] {
+        let session = candidate_session(CANDIDATE_ORIGINAL);
+        let checked = Arc::clone(&session.checked);
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let boundary = std::cell::Cell::new(CompilerUsage::default());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            session.with_candidate(
+                &request,
+                &session.role,
+                session.entry,
+                |index, module| candidate_input(&request, index, module),
+                |_| -> Result<(), CompilerError> {
+                    boundary.set(request.usage());
+                    if panic {
+                        panic!("candidate answer boundary");
+                    }
+                    request.cancel_handle().cancel();
+                    Ok(())
+                },
+            )
+        }));
+        if panic {
+            assert!(result.is_err());
+        } else {
+            assert_eq!(result.unwrap(), Err(CompilerError::Cancelled));
+        }
+        assert_eq!(request.usage(), boundary.get());
+        assert!(Arc::ptr_eq(&session.checked, &checked));
+        assert_eq!(session.modules[0].source, CANDIDATE_ORIGINAL);
+        assert!(!session.versions.has_spare());
+    }
+}
+
+#[test]
+fn isolated_candidate_has_exact_cold_budgets_and_preparation_failure_boundaries() {
+    let measure = |session: &Session, request: &CompilerRequest| {
+        session.with_candidate(
+            request,
+            &session.role,
+            session.entry,
+            |index, module| candidate_input(request, index, module),
+            |_| -> Result<(), CompilerError> { Ok(()) },
+        )
+    };
+    let session = candidate_session(CANDIDATE_ORIGINAL);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    measure(&session, &request).unwrap();
+    let usage = request.usage();
+    for dimension in 0..3 {
+        let session = candidate_session(CANDIDATE_ORIGINAL);
+        let original = session.checked.clone();
+        let mut limits = exact_limits(usage);
+        if dimension == 1 {
+            limits.work -= 1;
+        }
+        if dimension == 2 {
+            limits.storage -= 1;
+        }
+        let request = CompilerRequest::new(limits.validate().unwrap());
+        assert_eq!(measure(&session, &request).is_ok(), dimension == 0);
+        assert!(Arc::ptr_eq(&original, &session.checked));
+        assert!(!session.versions.has_spare());
+    }
+    for mode in 0..3 {
+        let session = candidate_session(CANDIDATE_ORIGINAL);
+        let original = session.checked.clone();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            session.with_candidate(
+                &request,
+                &session.role,
+                session.entry,
+                |index, module| {
+                    if index == 1 {
+                        if mode == 2 {
+                            panic!("candidate input boundary");
+                        }
+                        if mode == 1 {
+                            request.cancel_handle().cancel();
+                            request.poll()?;
+                        }
+                        return Err(CompilerError::Invalidated);
+                    }
+                    candidate_input(&request, index, module)
+                },
+                |_| -> Result<(), CompilerError> { panic!("answer must not run") },
+            )
+        }));
+        if mode == 2 {
+            assert!(result.is_err());
+        } else {
+            assert!(result.unwrap().is_err());
+        }
+        assert!(Arc::ptr_eq(&original, &session.checked));
+        assert!(!session.versions.has_spare());
+    }
+}

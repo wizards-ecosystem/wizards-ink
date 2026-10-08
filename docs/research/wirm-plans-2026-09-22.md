@@ -610,3 +610,162 @@ This is a checker producer checkpoint. VM and tree-walker seating, delivery-plan
 consumption and independent WIR-M validation still require the subsequent source-move
 and failed-delivery stages. It does not repair runtime behavior by itself or change
 step 3's earlier representation-only comparison.
+
+## 2026-10-07: step-3 corpus and paired measurements
+
+The representation candidate `f7e8da330f7e07dd7481d5d9b53cc8ac0ed10e77`
+(tree `73fcb46859161ca1f5225b71ec00e868045840fe`) reproduces all 1,505
+retained step-2 corpus outcomes: 868 compiled programs, 546 checker refusals,
+87 syntax refusals, two existing project compile errors and two duplicate-module
+loader refusals. The corpus includes the 1,201 primary entries, 145 actual
+helper-assembled contexts, 141 additional surface fixtures and 18 project contexts.
+All 868 complete compiled Programs invert exactly to the step-2 baseline, including
+unused and duplicate pools, captures, writebacks, cleanups and aligned metadata.
+Portable v1 bytes and refusals agree. Normalization removes only the recorded Arc
+identity, unordered closure-map presentation and the reviewed operand translation,
+using each pristine program's empty-path facts. This is `tested` representation
+equivalence; the later nominal-ancestor and inout-source corrections are excluded
+from this comparison.
+
+Cost measurements use the same 1,201 primary entries on both sides. Instrumented
+candidate outcomes, complete Programs and portable bytes also match the pristine
+candidate directly, without the operand inverse. Each stage has 1,241 timed compile
+invocations because portable artifact building recompiles successful inputs.
+
+Static size totals also agree exactly. Each successfully compiled corpus entry
+contributes its complete Program once, including builtin and default bodies.
+Cleanup plans count interned pool records; drop entries count their contents.
+
+| Compiled scope | Bodies | Instructions | Cleanup plans | Drop entries | Writeback groups / entries |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 714 primary Programs | 6,124 | 178,886 | 11,035 | 17,684 | 5,266 / 4,558 |
+| All 868 Programs | 7,572 | 211,975 | 13,768 | 21,976 | 6,376 / 5,518 |
+
+The retained `corpus-baseline/step3-static-totals.json` records the per-artifact
+counts and verified hashes, SHA-256
+`24ec5e30a02ad560cda2d349f41d452d045f0ec7e52f82cbf7ddc07e3e328953`.
+Aggregation reads the original artifacts and does not rerun either compiler.
+
+| Stage | Step-2 total ms | Step-3 total ms | Step-2 median microseconds | Step-3 median microseconds |
+| --- | ---: | ---: | ---: | ---: |
+| Lowering | 1601.719 | 1347.364 | 819.5 | 681.3 |
+| First validator | 315.594 | 256.757 | 216.7 | 185.4 |
+| Ownership pass | 2593.739 | 2280.868 | 694.5 | 560.5 |
+| Second validator | 327.021 | 251.533 | 219.3 | 174.9 |
+
+These are timer-only instrumented debug builds under host contention, including
+probe overhead. They establish neither a release performance gate nor a speedup
+guarantee. All 21,706 simultaneous sampled validator-state records are equal. The
+largest payload snapshot contains 101 states, 641 containers, 607 cells and 20,668
+estimated payload bytes. This estimate excludes allocator and BTree-node overhead
+and intra-transfer or merge temporaries; empty-body and global-only programs have
+no samples. It is neither resident memory nor total peak validator memory.
+
+Seven committed memory workloads each ran in the VM and native backend, with
+instrumentation enabled and disabled. All 28 variants succeeded with empty stderr
+and equal outputs. Baseline and candidate static instruction counts, VM dispatch
+totals, guest memory counters, native transition fields and differential dispositions
+agree exactly; only the archive's literal source path differs. Untracked guest
+counters and VM dispatch totals are zero. An independent archive-plus-patch audit
+covers all 6,761 source files, including nested `target/tests.rs` files; the build
+target is outside the source archive.
+
+The task's retained `corpus-baseline/` records bind these results to their sources,
+drivers, instrumented patch and binaries:
+
+| Record | SHA-256 |
+| --- | --- |
+| Step-2 instrumentation results | `a7f00621bad5d6a9ee6c1040498ccabcfabdf9dad18568de49f4ad2ab1ba2be5` |
+| Step-3 instrumentation results | `fc4e088d3b4473e0f857764d564ebd8783480a5b8329bac1d2153546adec5e43` |
+| Paired measurements | `39ca48cab8236baa3f548888b840fb6fa9ead1be85f92a80f630ad709e4f33b9` |
+| Runtime comparison | `ed59668d6b99514464b8602a007b8f3758b09a99f4e40b08ae0766a4336bacde` |
+
+The step-2 merge checkpoint passed at `2ed75b275cb8e7344e740628ac27cea442326488`.
+Its original Rust results are retained; after Python 3.12 refused packaging controls
+that require the repository's pinned Python 3.13.7, only failed and unrun commands
+resumed under that pinned interpreter. The composite receipt is
+`wirm-step2-merge-composite.json`, SHA-256
+`6f155786bf6bad81b46e97029ec4e06d5754507a9751c7b552813b1dc0c9aed7`.
+The full step-3 merge checkpoint passed all nine commands at the frozen candidate:
+formatting, default and stack-profile all-target Clippy, WebAssembly Clippy, the full
+Rust suite, Python script tests, lane consistency, generated agent-reference checking
+and the site check. The site checked 45 files with zero diagnostics. The receipt is
+`wirm-step3-merge-check/manifest.json`, SHA-256
+`57a0e79a8dfe4f5b58e36c45ec915e07778a733c4fe2514f6eeabd6668282b49`.
+Source moves, pointwise classes and independent disposition and cleanup validation
+remain the next required stages.
+
+
+## 2026-10-07: source moves and physical cleanup boundaries in development
+
+The step-4 consumer now emits selected `Load` operands with explicit paths and
+modes. Parameter and capture declarations and aligned `result_ownership` facts
+replace register-wide resource masks. Selected `Writeback.ownership` and
+`TupleWrite` classes come from canonical checked types under the caller's lexical
+bounds. These classifications remain trusted typed facts under ADR0145's stated
+boundary; they are not independent source-type proofs.
+
+A consuming nominal pattern uses an explicit whole-source decomposition with a
+checked identity, arity and field-product declaration. Execution retags the existing
+field heap into a structural tuple. Partial structural roots remain conservatively
+Linear until canonical `Cleanup`, including a residue whose fields are all holes.
+An extractor transfers only its selected value. Mutating iteration claims the exact
+vacant index; abnormal cleanup removes that slot before an owning nominal close,
+without scanning for Unit values or copying a composed slice window.
+
+Sparse checker trap spans did not describe cancellation before every generated
+instruction. Lowering now derives physical owner availability and constant holes
+from entry declarations and emitted operations, retaining block-entry states and
+replaying each block. Canonical plans anchor disposal and lexical order; their
+omissions do not establish physical absence. Compiler-private acquisition events
+distinguish a new source result or binding from relocation into an argument seat.
+The derived instruction plans use the existing cleanup pool and unwind vector;
+there is no runtime owner table. The independent validator does not use this
+producer flow.
+
+`Cleanup`, calls and displaced-map cleanup have explicit before-transfer active
+plans and after-transfer resume plans. Call return plans describe each resolved
+writeback prefix, including scalar ordinals. Exact index vacancies follow the same
+transfer and restoration phases. Default bodies retain the caller's pending plan,
+as ADR0147 requires. An exhaustive match's source-impossible fallback is terminal
+instead of fabricating a Unit result that joins successful Linear arms.
+
+Developmental controls test parameter binding prefixes, cancellation before a
+binder after a call restores its `inout` owner, pending block results when internal
+close fails, native entry and handback, and terminal fallback cleanup. The fourteen
+plan controls pass, as do ten coupled source ownership controls, five argument
+borrowing controls and four displaced-map controls. A broad library run reported
+1,947 passing tests and seven failures; targeted corrections cover those failures,
+including the native scalar overflow regression caused by the old match fallback.
+These results are `tested` developmental evidence, not the completed step-4 gate.
+
+The immutable, unqualified producer snapshot is retained externally as
+`wirm-physical-flow-terminal-coupled.patch`, SHA-256
+`829790ef6731ce218a72d6a4d3700f651f45d8a8cb73abd52cb81b91f1180333`,
+with the complete tracked-source manifest SHA-256
+`52bd10a0e8a8c2947974549aa3e64f02d8a4bd9bde92b264596f8355b7a90222`.
+Independent source validation, portable fixture identity, full-corpus comparisons,
+cost and memory counters, the frozen step-4 merge gate and step-5 qualification
+remain required. No new held-row or public guarantee follows from this snapshot.
+
+
+### Inserted continuation boundaries
+
+The corrective ADR0152 integration makes an inserted straight-line `Release` use
+the next original instruction's pre-operation plan, and a split-edge instruction
+use its target's plan. This preserves restored `inout` destinations and a newly
+published result after a successful call. The actual call still uses its distinct
+post-transfer resume plan while delivery owns those values. No straight-line
+instruction is inserted without an original continuation.
+
+The memory module's seventeen controls pass. A runtime matrix reaches an actual
+inserted `Release` with three Linear owners: a fresh result, or a result beside a
+restored whole or partial `inout` destination. Both VM and native execution cover
+normal completion, close failure, cancellation at that boundary, and fuel yield
+followed by either resume or cancellation. Yield leaves the instruction and plan
+unchanged; cancellation closes each owner once and preserves suppressed failures.
+The independently authored validator's forty-four controls also pass against the
+exact insertion source, including unchanged resource and prelude programs before
+and after optimization and a mutation restoring the obsolete post-call plan.
+These are developmental controls; corpus, memory, cost and full migration gates
+still qualify the eventual frozen revision.

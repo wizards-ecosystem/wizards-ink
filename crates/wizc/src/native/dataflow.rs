@@ -311,7 +311,7 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
                 mode: OperandMode::Move,
             },
         )
-        | Op::TupleWrite(root, _, src, _) => {
+        | Op::TupleWrite(root, _, src, _, _) => {
             kill(src);
             local(root).into_iter().for_each(&mut kill);
         }

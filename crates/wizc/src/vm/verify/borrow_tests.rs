@@ -1482,6 +1482,7 @@ fn normal_writeback_extraction_requires_an_owned_parameter() {
     program.paths = vec![Vec::new()];
     program.writebacks.push(vec![Writeback {
         param: 0,
+        ownership: crate::vm::code::OwnershipClass::Counted,
         source: crate::vm::code::Operand {
             place: crate::vm::code::Place {
                 root: Root::Local(0),

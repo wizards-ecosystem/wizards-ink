@@ -822,7 +822,7 @@ impl Places {
                 )?;
                 self.root_changed(root);
             }
-            Op::TupleWrite(root, path, src, source_path) => {
+            Op::TupleWrite(root, path, src, source_path, _) => {
                 self.operands(program, path, site)?;
                 let holes = self.take(
                     Owner::Local(src),

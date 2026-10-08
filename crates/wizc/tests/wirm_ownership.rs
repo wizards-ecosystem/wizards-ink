@@ -1,6 +1,51 @@
 use wizc::{interp, project, vm};
 
 #[test]
+fn discarded_block_result_stays_owned_when_an_inner_close_fails() {
+    for fail in [false, true] {
+        let source = format!(
+            r#"
+resource Token {{ n: Int }}
+fn close(token: Token) uses io {{
+ match token {{ Token(n: n) => {{
+  print("closed {{n}}")
+  if {fail} && n == 1 {{ let _ = 1 / 0 }}
+ }} }}
+}}
+fn main() uses io {{
+ let outer = Token(n: 3)
+ let _ = {{
+  let inner = Token(n: 1)
+  Token(n: 2)
+ }}
+}}
+"#
+        );
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let mut output = Vec::new();
+        let result = vm::run_main(
+            &checked,
+            &units,
+            vec!["main.wzi".into()],
+            interp::eval::TEST_SEED,
+            &mut output,
+        );
+        assert_eq!(result.is_err(), fail, "{result:?}");
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "closed 1\nclosed 2\nclosed 3\n",
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
 fn failed_mutating_turn_closes_its_linear_binder_before_the_collection() {
     let source = r#"
 resource Token { n: Int }

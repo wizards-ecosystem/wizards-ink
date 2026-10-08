@@ -831,3 +831,156 @@ valid checked closure. The memory oracle keeps its independent reference executi
 only its input instructions and path-pool finalization change at this checkpoint.
 These controls establish representation domains, not the independent move-path
 cleanup validator required by step 5.
+
+The source-bound step-3 candidate subsequently passed the complete corpus and
+paired runtime comparisons. The [WIR-M measurement record](wirm-plans-2026-09-22.md#2026-10-07-step-3-corpus-and-paired-measurements)
+owns the candidate revision, corpus counts, normalization boundary, timing and
+sampled-state limits, runtime observations and receipt hashes. These are `tested`
+representation comparisons against step 2. They do not establish the later
+source-move correction or independent ownership validator.
+
+## 2026-10-07: tuple assignment delivery plans
+
+The canonical linearity walk now records each tuple destination's cleanup state
+before delivering its value. A successful delivery restores that destination and
+marks the corresponding right-hand-side field as moved. A later target therefore
+sees the restored prefix and the remaining right-hand-side fields; it never sees
+a destination that has not yet been filled. Successful completion has an explicit
+structural cleanup entry for the right-hand-side container and its moved paths.
+These producer facts and their tree-walker consumption are `implemented` and
+`tested`. The independent WIR-M disposition validator remains a separate G023 stage.
+
+The nested `(first, (values[4], second))` control checks the exact pre-delivery
+owner set and nested moved paths. Its tree-walker pairs cover success, an invalid
+index, a panic in target evaluation, a typed guest-call-depth limit and an early
+return. Each closes the remaining right-hand-side resource and the already
+restored destination once, preserving the cleanup trace. The compiler's new
+source-path owners are exercised at every admission and poll with error,
+cancellation and panic, beside exact and one-under work/storage runs. These
+controls replace neither the full source corpus comparison nor the backend cost
+measurements required by ADR-0145.
+
+
+## 2026-10-07: consuming list-slice residue
+
+Consuming a slice of a linear list now transfers only the selected elements. The
+canonical producer keeps the whole base temporary in the slice operation's unwind
+plan, then records its residue in the existing cleanup plan before owning the result.
+The tree walker replaces selected elements with empty values in that temporary,
+preserving its acquisition position. Existing expression cleanup closes the unselected
+residue in reverse source order. Copy-list slicing preserves its input.
+
+The source control selecting `[1..2]` from resources numbered 1, 2 and 3 prints
+`closed 3`, `closed 1`, then `closed 2`. Empty and full selections also close every
+resource once. Bounds failure, index panic and a typed guest-call-depth failure retain
+and close the complete base as 3, 2, 1. Observable base and index functions execute
+once in written order. These canonical producer facts and tree-walker traces are
+`implemented` and `tested`; the separate WIRM consumer needs its own integration
+controls.
+
+If residue cleanup fails, its continuation still owns the remaining residue and the
+pending selected result. On the first failure, the existing caller-plan override
+excludes exactly the drops owned by that continuation. The first close failure stays
+primary; remaining residue and selected-result failures are suppressed in cleanup
+order. A paired bounds failure stays primary before all three close failures. An
+outer resource still closes afterward. Successful nested cleanup leaves a later
+caller panic's cleanup plan current.
+
+Exact and one-under work/storage limits plus ordinary failure, cancellation and panic
+at every compiler admission and poll cover the changed producer boundary. A shifted
+source edit retains actual unchanged inference and linearity result owners while
+rebinding the slice's complete-base unwind and residue cleanup facts. Complete tables,
+diagnostics and effect summaries equal fresh checking. These focused controls do not
+replace the final combined backend and cost gates.
+
+
+## 2026-10-07: exact mutating-loop vacancies in the tree walker
+
+The tree walker removes the exact transferred element position before abnormal
+cleanup can expose the remaining collection to a nominal resource's `close`.
+The captured collection place and current turn index identify that vacancy;
+legitimate `()` values are never searched for or removed by value. This follows
+[ADR-0106](../decisions/0106-mutating-iteration-is-an-exclusive-element-projection.md):
+abnormal exits do not write the binder back, and the collection owns every
+remaining element.
+
+Place writes, takes and vacancy removal use the same mutable traversal. Slice
+windows carry borrowed offsets through that traversal, without constructing an
+owning temporary list. The shared list removal operation preserves unique sliced
+backing storage and detaches a genuinely shared snapshot. Iteration reads its
+initial length through the existing borrowed place projection, so startup does
+not create an artificial COW alias.
+
+Real-source controls close `Row(xs: [1, 2])` with `[2]` after a first-turn panic
+or guest-call-depth refusal. Fallthrough and `continue` retain `[11, 12]`, while
+`break`, explicit return and a propagating `try` retain `[11, 2]`. A list of real
+Unit elements retains both unvisited Units after a first-turn panic. A nested
+collection index prints once. Taken resource cleanup precedes the reverse-order
+unvisited elements, and close failures remain suppressed beneath the original
+loop panic.
+
+Private controls separately exercise direct, cell and captured-cell roots and
+composed slice windows, preserving the unique backing allocation. Combined source
+controls also exercise slice collections and composed windows: removing the first
+taken element of `[9, 1, 2, 8][0..4][1..3]` leaves `[9, 2, 8]` in the resource.
+These walker controls do not establish a VM, native or compiler-scale gate.
+
+The combined source control exposed a determinism-checker refusal before execution:
+assignment-place resolution did not accept a list slice. That resolver now maps a
+slice update to an imprecise element path at the same collection depth. Whole-slice
+replacement projects its elements once; nested windows widen the existing element
+selector. Existing conservative replacement retains unselected channel owners.
+Source controls accept composed mutating slices and still reject two task owners
+using a channel introduced through a slice. Exact and one-under work/storage limits,
+plus ordinary failure, cancellation and panic at every admission and poll, preserve
+the previous environment until the complete replacement is published.
+
+## 2026-10-07: explicit consuming-cursor exhaustion cleanup
+
+The canonical linearity producer now records the consuming loop's cursor in the
+loop statement's normal cleanup plan. Exhaustion leaves an aggregate of moved
+elements; that residue still needs explicit disposition under ADR-0145. The old
+producer marked the cursor moved before closing its scope, omitting that plan.
+Existing `break`, return and abnormal-exit plans already own their cursor cleanup.
+The normal cleanup's failure continuation excludes the cursor it is disposing.
+
+The tree walker selects this normal plan on exhaustion, including an empty
+iterable. A `break` keeps its existing cleanup and bypasses the exhaustion path.
+Source controls inspect the still-live frame after empty and complete iteration,
+`continue`, `break`, return and panic: the cursor slot is uninitialized, and each
+resource closes once in the existing order. Canonical-plan controls separately
+retain an outer owner and verify disjoint cleanup and failure-continuation sets.
+Exact and one-under work/storage limits plus ordinary failure, cancellation and
+panic at every producer admission and poll leave the input tables unchanged.
+These producer and walker properties are `implemented` and `tested`; the WIRM
+consumer and final backend cost gate remain separate integration evidence.
+
+The fixed determinism fixture acquires one additional normal cleanup fact: the
+prelude's generic `map` cursor, with type `List<T>` and no constant moved paths.
+The scan now follows that cleanup type and retires its traversal owners. Its bill
+changes from 56,099 / 659,100 to 56,236 / 660,772 work / storage; workspace retirement
+changes from 10,730 / 8,256 to 10,747 / 8,640. The other five phase bills are unchanged.
+A control removes only that cursor fact from copied fixture tables and recovers
+every previous phase bill. The integrated total is now 68,762 / 695,556 with one
+diagnostic, and exact and one-under limits retain their original refusal semantics.
+
+## 2026-10-07: retained selected types for `inout` arguments
+
+Each canonical `InoutSource` now retains the resolved type of the selected source
+place beside its parameter index and copy-or-move mode. Finalization already
+resolved that type to decide the mode; it now keeps the same value. A field's
+selected type can differ from its containing owner's type, and a generic formal
+parameter can be more conservative than the actual argument. Neither is a
+substitute for this source fact when WIRM classifies argument seating.
+
+The type participates in controlled copying, retirement and immutable-result
+rebinding. Place-only arguments still create no expression-type or linear
+temporary entries. Source controls retain exact types for named and method calls,
+generic and nested-closure bounds, late-inferred lists, list and map elements,
+and resource collections. Scalar and nested owned-type controls exercise exact
+and one-under limits plus ordinary failure, cancellation and panic at every
+transaction charge, admission and poll. A shifted declaration-ID edit preserves
+the unchanged inference owner while rebinding its selected nominal type; all
+tables, diagnostics and effects equal fresh checking. These canonical facts are
+`implemented` and `tested`; the WIRM seating-class consumer needs its own coupled
+validation.

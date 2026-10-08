@@ -189,7 +189,7 @@ impl<'a> Walk<'a> {
             let finish_expected = checker.copy_optional_ty(expected.as_ref())?;
             let outer = checker.span_hint;
             let finish = walk.prepare_next(move |checker, walk| {
-                let ty = walk.take()?;
+                let ty = checker.share_type(walk.take()?)?;
                 checker.span_hint = outer;
                 if let Some(expected) = finish_expected {
                     checker.unify_at(&ty, &expected, span, "this expression")?;
@@ -232,7 +232,7 @@ impl<'a> Walk<'a> {
                 let potential_events = checker.probes.potential_events();
                 let finish_expected = checker.copy_optional_ty(expected.as_ref())?;
                 walk.next(move |checker, walk| {
-                    let ty = walk.take()?;
+                    let ty = checker.share_type(walk.take()?)?;
                     let span = checker.ast.expr(expr).span;
                     if let Some(expected) = finish_expected {
                         checker.unify_at(&ty, &expected, span, "this closure")?;

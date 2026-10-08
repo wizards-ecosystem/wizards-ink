@@ -264,6 +264,7 @@ fn kills_cover_every_written_register_of_every_instruction() {
         vec![
             Writeback {
                 param: 0,
+                ownership: crate::vm::code::OwnershipClass::Counted,
                 source: crate::vm::code::Operand {
                     place: crate::vm::code::Place {
                         root: Root::Local(6),
@@ -276,6 +277,7 @@ fn kills_cover_every_written_register_of_every_instruction() {
             },
             Writeback {
                 param: 1,
+                ownership: crate::vm::code::OwnershipClass::Counted,
                 source: crate::vm::code::Operand {
                     place: crate::vm::code::Place {
                         root: Root::Capture(0),
@@ -620,7 +622,16 @@ fn kills_cover_every_written_register_of_every_instruction() {
             ),
             vec![1, 2],
         ),
-        (Op::TupleWrite(Root::Local(2), 0, 1, 0), vec![1, 2]),
+        (
+            Op::TupleWrite(
+                Root::Local(2),
+                0,
+                1,
+                0,
+                crate::vm::code::OwnershipClass::Counted,
+            ),
+            vec![1, 2],
+        ),
         (Op::CheckPlace(Root::Local(2), 0), vec![]),
         (
             Op::Load(
@@ -760,6 +771,7 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
         Vec::new(),
         vec![Writeback {
             param: 0,
+            ownership: crate::vm::code::OwnershipClass::Counted,
             source: crate::vm::code::Operand {
                 place: crate::vm::code::Place {
                     root: Root::Local(0),
@@ -796,7 +808,13 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
                 mode: OperandMode::Move,
             },
         ),
-        Op::TupleWrite(Root::Local(0), 0, 1, 0),
+        Op::TupleWrite(
+            Root::Local(0),
+            0,
+            1,
+            0,
+            crate::vm::code::OwnershipClass::Counted,
+        ),
         Op::Release(0),
         Op::Assign(
             1,

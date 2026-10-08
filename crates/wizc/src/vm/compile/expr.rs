@@ -49,7 +49,7 @@ impl<'a> Compiler<'a> {
                                 ),
                                 span,
                             );
-                            this.abandon(span);
+                            this.complete_expr(expr, dst, span, false);
                         }),
                     );
                     return;
@@ -59,7 +59,7 @@ impl<'a> Compiler<'a> {
                     let index = this.tables(module).field_res[&expr];
                     if !optional {
                         this.emit_field(dst, base_reg, OperandMode::Copy, index, span);
-                        this.abandon(span);
+                        this.complete_expr(expr, dst, span, false);
                         this.release(mark);
                         return;
                     }
@@ -79,7 +79,7 @@ impl<'a> Compiler<'a> {
                     this.emit(Op::None(dst), span);
                     let end = this.here();
                     this.patch(to_end, end);
-                    this.abandon(span);
+                    this.complete_expr(expr, dst, span, false);
                     this.release(mark);
                 });
             }
@@ -133,17 +133,7 @@ impl<'a> Compiler<'a> {
                             ),
                             span,
                         );
-                        let plan = this.intern_plan(CleanupPlan {
-                            vacancies: Vec::new(),
-                            entries: vec![CleanupDrop {
-                                slot: base,
-                                moved: Vec::new(),
-                            }],
-                            kind: PlanKind::Scope,
-                        });
-                        let result = this.temp();
-                        this.emit(Op::Cleanup(result, plan), span);
-                        this.abandon(span);
+                        this.complete_expr(expr, dst, span, false);
                         this.release(mark);
                     });
                 });
@@ -172,7 +162,7 @@ impl<'a> Compiler<'a> {
                             ),
                             span,
                         );
-                        this.abandon(span);
+                        this.complete_expr(expr, dst, span, false);
                         this.release(mark);
                     });
                 });
@@ -241,7 +231,7 @@ impl<'a> Compiler<'a> {
                 });
             }
             ExprKind::Block(block) => {
-                self.defer(move |this| this.abandon(span));
+                self.defer(move |this| this.complete_expr(expr, dst, span, false));
                 match block.tail {
                     Some(tail) => self.schedule_expr(tail, dst),
                     None => self.defer(move |this| {
@@ -385,7 +375,30 @@ impl<'a> Compiler<'a> {
                     this.emit(Op::Return(value), span);
                     let ok_at = this.here();
                     this.patch(skip, ok_at);
-                    this.emit_field(dst, value, OperandMode::Copy, 0, span);
+                    let moved = this.tables(module).linear_exprs.contains_key(&expr);
+                    this.emit_field(
+                        dst,
+                        value,
+                        if moved {
+                            OperandMode::Move
+                        } else {
+                            OperandMode::Copy
+                        },
+                        0,
+                        span,
+                    );
+                    if this.tables(module).linear_exprs.contains_key(&inner) {
+                        let plan = this.intern_plan(CleanupPlan {
+                            vacancies: Vec::new(),
+                            entries: vec![CleanupDrop {
+                                slot: value,
+                                moved: if moved { vec![vec![0]] } else { Vec::new() },
+                            }],
+                            kind: PlanKind::Scope,
+                        });
+                        let scratch = this.temp();
+                        this.emit(Op::Cleanup(scratch, plan), span);
+                    }
                     this.release(mark);
                 });
             }

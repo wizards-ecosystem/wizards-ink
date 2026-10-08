@@ -866,6 +866,22 @@ pub(crate) fn slice_list(
     Ok(Value::List(items.slice(start, end)))
 }
 
+pub(crate) fn take_list_slice(
+    value: &mut Value,
+    range: &Value,
+    range_id: StructId,
+) -> Result<Value, String> {
+    let Value::List(items) = value else {
+        unreachable!("list slice base type survived checking")
+    };
+    let (start, end) = range_slice_bounds(range, range_id, items.len())?;
+    let selected = items.as_mut_slice()[start..end]
+        .iter_mut()
+        .map(|value| std::mem::replace(value, Value::unit()))
+        .collect();
+    Ok(Value::List(WzList::new(selected)))
+}
+
 pub(crate) fn slice_string(text: &str, range: &Value, range_id: StructId) -> Result<Value, String> {
     let request = slice_request(range, range_id);
     let Some((start, end)) = request.requested_bounds() else {
@@ -954,6 +970,13 @@ pub enum Capture {
 }
 
 impl Capture {
+    pub(crate) fn take(&mut self) -> Value {
+        match self {
+            Capture::Cell(cell) => std::mem::replace(&mut *cell.borrow_mut(), Value::unit()),
+            Capture::Snapshot(value) => std::mem::replace(value, Value::unit()),
+        }
+    }
+
     pub fn read(&self) -> Value {
         match self {
             Capture::Cell(cell) => cell.borrow().clone(),
@@ -2998,5 +3021,27 @@ mod vacancy_tests {
             [Value::Int(9), Value::Unit, Value::Int(2), Value::Int(8)]
         ));
         assert!(matches!(unique.as_slice(), [Value::Unit, Value::Int(2)]));
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    #[test]
+    fn capture_moves_empty_the_payload_and_copy_reads_preserve_it() {
+        let cell = Heap::new(RefCell::new(Value::Int(7)));
+        let mut captures = [
+            Capture::Cell(cell.clone()),
+            Capture::Snapshot(Value::Int(9)),
+        ];
+        for (capture, expected) in captures.iter_mut().zip([7, 9]) {
+            assert!(matches!(capture.read(), Value::Int(value) if value == expected));
+            assert!(matches!(capture.take(), Value::Int(value) if value == expected));
+            assert!(matches!(capture.read(), Value::Unit));
+        }
+        assert!(matches!(*cell.borrow(), Value::Unit));
+        *cell.borrow_mut() = Value::Int(11);
+        assert!(matches!(captures[0].read(), Value::Int(11)));
     }
 }

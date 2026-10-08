@@ -29,6 +29,9 @@ impl retire::Retirement for UfcsSuggestionSource<'_> {
 
 impl Checker<'_> {
     pub(super) fn suggest<'a>(&'a self, name: &str) -> CheckResult<Option<&'a str>> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.suggestions(self.budget, self.module_id)?;
+        }
         let candidates = self.nameable()?;
         candidates.with_sorted(self.budget, |candidates| {
             self.best_suggestion(candidates, name)
@@ -40,6 +43,9 @@ impl Checker<'_> {
         name: &str,
         receiver: &Ty,
     ) -> CheckResult<Option<&'a str>> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.suggestions(self.budget, self.module_id)?;
+        }
         let known = self.known(receiver)?;
         let result = (|| {
             let home = match receiver {
@@ -48,6 +54,11 @@ impl Checker<'_> {
                 _ => None,
             };
             let candidates = BorrowedCandidates::collect(self.budget, |candidates| {
+                if let Some(home) = home
+                    && let Some(lookups) = self.lookup_dependencies
+                {
+                    lookups.suggestions(self.budget, home)?;
+                }
                 for (candidate, definition) in &self.world.module(self.module_id).values {
                     self.budget.work(1)?;
                     candidates.push_candidate(
@@ -135,6 +146,9 @@ impl Checker<'_> {
     }
 
     pub(super) fn variant_named<'a>(&'a self, name: &str) -> CheckResult<Option<&'a str>> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.suggestions(self.budget, self.module_id)?;
+        }
         let types = BorrowedCandidates::collect(self.budget, |types| {
             for (key, definition) in &self.world.module(self.module_id).types {
                 self.budget.work(1)?;
@@ -352,6 +366,15 @@ impl Checker<'_> {
     }
 
     pub(super) fn lower_type(&mut self, ty: ast::TypeId) -> CheckResult<Ty> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.type_tree(
+                self.budget,
+                self.module_id,
+                self.ast,
+                ty,
+                &self.generic_names,
+            )?;
+        }
         let generics = self.generic_names.copy_in(self.budget)?;
         let (lowered, diagnostics) = self.world.lower_type(
             self.budget,
@@ -431,6 +454,9 @@ impl Checker<'_> {
         let mut capacity = 0;
         for witness in &info.witnesses {
             self.budget.work(1)?;
+            if let Some(lookups) = self.lookup_dependencies {
+                lookups.interface(self.budget, witness.interface)?;
+            }
             let subject = &type_args[witness.param as usize];
             let args = materialize::instantiate_tys(self.budget, &witness.args, type_args)?;
             let answer = world.entails_in(
@@ -505,10 +531,9 @@ impl Checker<'_> {
         let result = (|| {
             self.budget.work(1)?;
             let ty = self.resolve(&pending.ty)?;
-            let linear = self
-                .world
-                .is_linear_in(self.budget, self.module_id, &ty, &pending.bounds);
-            let linear = retire::finish(self.budget, ty, linear)?;
+            let linear =
+                self.world
+                    .is_linear_in(self.budget, self.module_id, &ty, &pending.bounds)?;
             self.budget.lookup(4)?;
             let resolution = self
                 .tables
@@ -534,6 +559,7 @@ impl Checker<'_> {
                 } else {
                     InoutMode::Copy
                 },
+                ty,
             })?;
             resolution.inout_sources.push(source);
             self.insert_call_res(pending.call, resolution)?;
@@ -745,6 +771,8 @@ impl Checker<'_> {
             }
             retire_ty(self.budget, &unresolved)?;
         }
+        let retirement = self.u.retirement_work_in(self.budget)?;
+        self.budget.work(retirement)?;
         self.budget.poll()?;
         Ok(self.tables.into_inner())
     }

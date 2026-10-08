@@ -330,8 +330,14 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
         let admitted = alone.module_admission(PRELUDE, PRELUDE_SOURCE, PRELUDE, true);
         (admitted, alone.control.usage())
     };
-    let (_, prelude_refused) = prelude_alone(0);
-    let started = [module_resolution, prelude_refused]
+    let (_, mut prelude_refused) = prelude_alone(0);
+    prelude_refused.work -= PRELUDE_SOURCE.len() as u64;
+    prelude_refused.storage -= PRELUDE_SOURCE.len() as u64;
+    let immutable_first = bill(
+        18 + 2,
+        FOUR_SLOTS + (64 + 4 * LOGICAL_SLOT_BYTES) + (64 + 2 * LOGICAL_SLOT_BYTES),
+    );
+    let started = [module_resolution, prelude_refused, immutable_first]
         .into_iter()
         .try_fold(program_resolution, CompilerUsage::checked_add)
         .unwrap();
@@ -343,7 +349,9 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
     ));
     assert_eq!(modules.control.usage(), started);
 
-    let (prelude, prelude_admission) = prelude_alone(1);
+    let (prelude, mut prelude_admission) = prelude_alone(1);
+    prelude_admission.work -= PRELUDE_SOURCE.len() as u64;
+    prelude_admission.storage -= PRELUDE_SOURCE.len() as u64;
     let prelude = prelude.unwrap();
     let file = "p\0a.wzi".len() as u64;
     // "a.wzi" as "p\0a.wzi": five scanned bytes, two leading scans, the prefix,
@@ -383,12 +391,17 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
     // hashing, the implicit prelude's tag and hashing) and lookup, before its
     // cardinality refuses it.
     let target_lookup = bill(
-        2 + (1 + hashed(&admitted_a)) + (1 + hashed(&prelude)) + 9,
-        0,
+        2 + (1 + hashed(&admitted_a)) + (1 + hashed(&prelude)) + 9 + 8 * (9 + 1) + 4,
+        8 * (64 + LOGICAL_SLOT_BYTES) + 2 * FOUR_SLOTS,
     );
     let refused = [
         module_resolution,
         prelude_admission,
+        immutable_first,
+        bill(
+            18 + 2,
+            (64 + 4 * LOGICAL_SLOT_BYTES) + (64 + 2 * LOGICAL_SLOT_BYTES),
+        ),
         target_start,
         module_resolution,
         fresh_file(canonical, file, false),

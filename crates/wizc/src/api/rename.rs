@@ -5,7 +5,9 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::{Session, copy_temporary_text};
+use super::Session;
+#[cfg(test)]
+use super::copy_temporary_text;
 use crate::ast::{self, ExprId, PatId, TypeId};
 use crate::check::effects::EffectId;
 use crate::check::types::{ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId, Ty};
@@ -13,9 +15,9 @@ use crate::check::world::TypeDef;
 use crate::check::{ArgSource, CallTarget, NameRes, PatRes};
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
-    append_owned_text, copy_owned_text, finish_owned, format_owned_text, next_len, push_prepared,
-    reserve_map, reserve_set, reserve_vec, retire_aggregate_owner, retire_collection,
-    retire_owned_text, retire_text, text_eq, u64_len,
+    append_owned_text, copy_owned_text, finish_owned, format_owned_text, next_len, reserve_map,
+    reserve_set, reserve_vec, retire_aggregate_owner, retire_collection, retire_owned_text,
+    retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::{AnalysisPurpose, AnalysisRole};
@@ -755,6 +757,7 @@ impl Session {
         })
     }
 
+    #[cfg(test)]
     fn collect_virtual_modules(
         &self,
         request: &CompilerRequest,
@@ -810,7 +813,12 @@ impl Session {
                 let analyzed = finish_owned(meter, name, analyzed, |meter, name| {
                     retire_text(meter, name)
                 })?;
-                push_prepared(meter, &mut modules, &mut modules_capacity, analyzed)?;
+                crate::compiler_control::materialize::push_prepared(
+                    meter,
+                    &mut modules,
+                    &mut modules_capacity,
+                    analyzed,
+                )?;
             }
             Ok(())
         })();
@@ -832,23 +840,60 @@ impl Session {
     ) -> Result<(), RenameError> {
         let meter = request.control();
         meter.nodes(1)?;
-        let db = crate::RootDatabase::default();
-        (|| {
-            let modules = self.collect_virtual_modules(
-                request,
-                edits,
-                renames,
-                changes,
-                |module, name, path, source| {
-                    project::reanalyze_source(request, &db, role, module, name, path, source)
-                },
-            )?;
+        {
+            let mut inputs = Vec::new();
+            let mut capacity = 0;
+            let collected = (|| -> Result<(), RenameError> {
+                for (index, module) in self.modules.iter().enumerate() {
+                    meter.lookup(MODULE_KEY_BYTES)?;
+                    meter.lookup(IDENTITY_KEY_BYTES)?;
+                    let name = changes
+                        .get(&Identity::Module(index))
+                        .map_or(module.name.as_str(), String::as_str);
+                    let mut path = module.path.as_str();
+                    for rename in renames {
+                        meter.work(1)?;
+                        if same_path(request, &rename.old_file, &module.path)? {
+                            path = &rename.new_file;
+                            break;
+                        }
+                    }
+                    let source_edits = edits.get(&index);
+                    let input = if source_edits.is_none()
+                        && text_eq(meter, name, &module.name)?
+                        && text_eq(meter, path, &module.path)?
+                    {
+                        None
+                    } else {
+                        let source = match source_edits {
+                            Some(edits) => apply_edits(meter, &module.source, &edits.values)?
+                                .ok_or_else(|| {
+                                    failure(
+                                        meter,
+                                        "overlapping-renames",
+                                        "the workspace edits overlap",
+                                    )
+                                })?,
+                            None => copy_owned_text(meter, &module.source)?,
+                        };
+                        Some((
+                            copy_owned_text(meter, name)?,
+                            copy_owned_text(meter, path)?,
+                            source,
+                        ))
+                    };
+                    push_slot(meter, &mut inputs, &mut capacity, input)?;
+                }
+                Ok(())
+            })();
             let validated = (|| -> Result<(), RenameError> {
-                let entry = virtual_project_entry(meter, &modules)?.unwrap_or(self.entry);
-                let checked = project::check_modules_in(request, &db, role, &modules, entry)?;
-                let checked = checked.prepare_temporary(meter)?;
+                collected?;
+                let entry =
+                    virtual_project_entry(meter, &self.modules, &inputs)?.unwrap_or(self.entry);
+                self.with_candidate(request, role, entry, |index, _| Ok(inputs[index].take()), |view| -> Result<(), RenameError> {
+                let checked = view.checked();
                 let before = error_counts(meter, &self.checked)?;
-                let after = error_counts(meter, checked.checked())?;
+                let after = error_counts(meter, checked)?;
                 let compared = (|| -> Result<(), RenameError> {
                     let mut ordered_after = Vec::new();
                     let mut ordered_after_capacity = 0;
@@ -896,7 +941,7 @@ impl Session {
                                         "{} at byte {} `{}`",
                                         diagnostic.message,
                                         diagnostic.span.start,
-                                        diagnostic.span.text(&modules[index].source)
+                                        diagnostic.span.text(&view.modules[index].source)
                                     ),
                                 )?
                             } else {
@@ -916,7 +961,7 @@ impl Session {
                             return Err(failure);
                         }
                     }
-                    if !same_semantics(meter, &self.checked, &checked)? {
+                    if !same_semantics(meter, &self.checked, checked)? {
                         return Err(failure(
                             meter,
                             "rename-collision",
@@ -929,15 +974,22 @@ impl Session {
                 let compared = finish_owned(meter, after, compared, |meter, after| {
                     charge_collection_retirement_walk(meter, after.capacity, after.values.len())
                 });
-                let compared = finish_owned(meter, before, compared, |meter, before| {
+                finish_owned(meter, before, compared, |meter, before| {
                     charge_collection_retirement_walk(meter, before.capacity, before.values.len())
-                });
-                checked.finish(compared)
+                })
+                })
             })();
-            finish_owned(meter, modules, validated, |_, modules| {
-                project::charge_module_data_collection_retirement_walk(request, modules)
+            finish_owned(meter, inputs, validated, |meter, inputs| {
+                retire_collection(meter, inputs.iter(), capacity != 0, |meter, input| {
+                    if let Some((name, path, source)) = input {
+                        retire_text(meter, name)?;
+                        retire_text(meter, path)?;
+                        retire_text(meter, source)?;
+                    }
+                    Ok(())
+                })
             })
-        })()
+        }
     }
 
     fn semantic_occurrences(&self, meter: &dyn Budget) -> Result<Occurrences, CompilerError> {
@@ -2729,6 +2781,7 @@ fn error_counts(
 fn virtual_project_entry(
     meter: &dyn Budget,
     modules: &[project::ModuleData],
+    inputs: &[Option<(String, String, String)>],
 ) -> Result<Option<usize>, CompilerError> {
     let mut candidates = Vec::new();
     let mut capacity = 0;
@@ -2740,21 +2793,41 @@ fn virtual_project_entry(
                 continue;
             }
             key_bytes = key_bytes
-                .checked_add(u64_len(meter, module.path.len())?)
+                .checked_add(u64_len(
+                    meter,
+                    inputs[index]
+                        .as_ref()
+                        .map_or(module.path.as_str(), |(_, path, _)| path)
+                        .len(),
+                )?)
                 .ok_or_else(|| meter.overflow_error())?;
             push_slot(meter, &mut candidates, &mut capacity, index)?;
         }
         meter.sort(u64_len(meter, candidates.len())?, key_bytes)?;
         candidates.sort_by(|left, right| {
-            let left = Path::new(&modules[*left].path);
-            let right = Path::new(&modules[*right].path);
+            let left = Path::new(
+                inputs[*left]
+                    .as_ref()
+                    .map_or(modules[*left].path.as_str(), |(_, path, _)| path),
+            );
+            let right = Path::new(
+                inputs[*right]
+                    .as_ref()
+                    .map_or(modules[*right].path.as_str(), |(_, path, _)| path),
+            );
             project_dir_rank(left)
                 .cmp(&project_dir_rank(right))
                 .then_with(|| left.cmp(right))
         });
         for index in &candidates {
             meter.work(1)?;
-            if text_eq(meter, &modules[*index].name, "main")? {
+            if text_eq(
+                meter,
+                inputs[*index]
+                    .as_ref()
+                    .map_or(modules[*index].name.as_str(), |(name, _, _)| name),
+                "main",
+            )? {
                 return Ok(Some(*index));
             }
         }
@@ -2993,7 +3066,12 @@ fn same_calls(
 ) -> Result<bool, CompilerError> {
     same_map(meter, 4, before, after, |meter, before, after| {
         Ok(same_scalar(meter, before.target, after.target)?
-            && same_iter(meter, before.args.iter(), after.args.iter())?)
+            && same_iter(meter, before.args.iter(), after.args.iter())?
+            && same_iter(
+                meter,
+                before.inout_sources.iter(),
+                after.inout_sources.iter(),
+            )?)
     })
 }
 
@@ -4685,6 +4763,7 @@ mod tests {
         assert_eq!(expected.edits[0].edits[0].replacement, "renamed");
         assert!(expected.renames.is_empty());
 
+        let session = complete_virtual_session();
         let exact = CompilerRequest::new(exact_limits(usage).validate().unwrap());
         let replayed = session
             .rename_with_request(&exact, "a.wzi", 3, "renamed")
@@ -4714,6 +4793,7 @@ mod tests {
         let usage = measured.usage();
         measured.try_publish().unwrap();
 
+        let session = virtual_session();
         let exact = CompilerRequest::new(exact_limits(usage).validate().unwrap());
         session
             .validate_virtual(&exact, &session.role, &HashMap::new(), &[], &HashMap::new())

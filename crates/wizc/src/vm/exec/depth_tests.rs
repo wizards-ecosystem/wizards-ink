@@ -362,10 +362,12 @@ fn a_failed_writeback_retains_callee_depth_through_owned_return_cleanup() {
     };
     assert_eq!(failure.cause, FailureCause::Panic);
     assert!(failure.message.contains("out of bounds"), "{failure:?}");
-    assert_eq!(failure.suppressed.len(), 2);
-    for cleanup in &failure.suppressed {
+    assert_eq!(failure.suppressed.len(), 3, "{failure:?}");
+    for cleanup in &failure.suppressed[..2] {
         assert_eq!(limit(cleanup, 2, 3).callee.name, "helper");
     }
+    assert_eq!(failure.suppressed[2].cause, FailureCause::Panic);
+    assert_eq!(failure.suppressed[2].message, "invalid list vacancy");
     assert_eq!(
         String::from_utf8(output).expect("text"),
         "closed argument\nclosed result\n"

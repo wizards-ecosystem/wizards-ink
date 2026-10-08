@@ -9,7 +9,7 @@ use super::operation::Request;
 use super::queries::CheckedProgram;
 
 const CHECKED_ARC_RETIREMENT_WORK: u64 = 2;
-const CHECKED_PROGRAM_RETIREMENT_WORK: u64 = 1;
+const CHECKED_PROGRAM_RETIREMENT_WORK: u64 = 2;
 const CHECKED_PROGRAM_ARC_RETIREMENT_WORK: u64 = 2;
 const CHECKED_PROGRAM_NODES: u64 = 3;
 const CHECKED_PROGRAM_HANDLES: u64 = 2;
@@ -48,10 +48,11 @@ impl CheckedProgramProducer {
         })
     }
 
-    pub(super) fn publish(
+    pub(super) fn publish_recording(
         self,
         modules: Vec<ModuleData>,
         ready: ReadyChecked,
+        inference: Option<crate::check::InferenceArchive>,
     ) -> Arc<CheckedProgram> {
         let checked = self
             .checked_arc
@@ -59,7 +60,11 @@ impl CheckedProgramProducer {
             .into_inner();
         let program = self
             .program
-            .create(|| CheckedProgram { modules, checked })
+            .create(|| CheckedProgram {
+                modules,
+                checked,
+                inference,
+            })
             .into_inner();
         self.program_arc.create(|| Arc::new(program)).into_inner()
     }
@@ -182,18 +187,18 @@ mod tests {
     #[test]
     fn checked_program_shells_have_fixed_exact_boundaries() {
         let storage = 3 * LOGICAL_NODE_BYTES + 2 * LOGICAL_SLOT_BYTES;
-        let exact = control(5, storage);
+        let exact = control(6, storage);
         drop(CheckedProgramProducer::prepare(&exact).unwrap());
         assert_eq!(
             exact.usage(),
             CompilerUsage {
-                work: 5,
+                work: 6,
                 storage,
                 ..CompilerUsage::default()
             }
         );
 
-        for one_under in [control(4, storage), control(5, storage - 1)] {
+        for one_under in [control(5, storage), control(6, storage - 1)] {
             assert!(matches!(
                 CheckedProgramProducer::prepare(&one_under),
                 Err(CompilerError::BudgetExceeded { .. })

@@ -110,3 +110,32 @@ declaration; downstream missing-effect diagnostics remain beside the cost. Expor
 type changes also retain their diagnostic outcomes. Failed or missing answers never
 enter successful latency distributions. The retained record and final integrated
 qualification remain separate evidence stages.
+
+
+## 2026-10-07: consumed inference evidence and editor admission
+
+The editor now retains source-coordinate and expression/pattern range indices, validates
+the complete public snapshot once per semantic projection, and prepares isolated semantic
+completion and rename candidates on the same database. Publicly mutated dependencies
+return `compiler-invalidated`; full-source validation remains a measured cost. The
+harness consumes actual inference executions/reuses and opaque immutable result identities.
+It releases its explicit identity snapshots before subsequent resident-memory observations.
+Global-summary evidence and final integrated scale qualification remain outstanding.
+
+The dated gate appends two development observations without changing its pre-checker
+baseline payload. The first release smoke ran the regular, irregular, typed-hole and
+self-hosting shapes with a 1,000-line target, two repetitions and two concurrent clients.
+Each implementation edit executed one inference body; it reused and retained the same
+216, 218, 217 and 165 result identities respectively, with one replaced result. Whole
+process times were 1.104, 1.216, 1.129 and 1.017 seconds, with working-set peaks of
+31,522,816, 32,083,968, 32,153,600 and 39,297,024 bytes. This run preceded the final
+whole-program stale-snapshot checks. A subsequent regular smoke completed in 0.947 seconds
+at 32,198,656 bytes after empty-result validation was added, but before the final
+once-per-projection dependency validation. Their exact source hashes remain in the gate.
+Neither observation binds the final API checkpoint or establishes a quiet-host Tier A pass.
+
+The gate refuses missing or zero inference execution/reuse evidence and missing or empty
+retained-identity evidence for the known implementation edit. Thirteen controls exercise
+both tiers' semantic evidence and the duplicate client/repeat refusal. Final 10K/100K/1M
+shape measurements, global semantic counters and the original mandatory latency thresholds
+remain required after integration; the retained baseline misses are unchanged.

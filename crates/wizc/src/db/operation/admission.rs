@@ -81,8 +81,14 @@ impl Request {
         module: ModuleFile,
     ) -> Result<(AdmittedModule, SourceFile), CompilerError> {
         let texts = db.arena_store().resolve_module(self.control(), module.0)?;
-        let admitted =
-            self.module_admission(&texts.path, &texts.text, &texts.name, texts.is_prelude)?;
+        let source = self.immutable_source_admission(texts.path.clone(), texts.text.clone())?;
+        let admitted = self.module_registry()?.admit(
+            self.control(),
+            source,
+            &texts.path,
+            &texts.name,
+            texts.is_prelude,
+        )?;
         let bound = self.bind(db)?;
         bound
             .store()
@@ -141,7 +147,14 @@ impl Request {
         module: ModuleHandle,
     ) -> Result<AdmittedModule, CompilerError> {
         let texts = store.resolve_module(self.control(), module)?;
-        self.module_admission(&texts.path, &texts.text, &texts.name, texts.is_prelude)
+        let source = self.immutable_source_admission(texts.path.clone(), texts.text.clone())?;
+        self.module_registry()?.admit(
+            self.control(),
+            source,
+            &texts.path,
+            &texts.name,
+            texts.is_prelude,
+        )
     }
 
     pub(crate) fn admit_modules(

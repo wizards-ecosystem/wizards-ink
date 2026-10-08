@@ -480,6 +480,7 @@ fn inout_program(code: Vec<Op>) -> Program {
     program.paths.push(Vec::new());
     program.writebacks.push(vec![Writeback {
         param: 0,
+        ownership: crate::vm::code::OwnershipClass::Counted,
         source: crate::vm::code::Operand {
             place: crate::vm::code::Place {
                 root: Root::Local(0),
@@ -564,6 +565,7 @@ fn a_writeback_parameter_cannot_name_multiple_destinations() {
     program.bodies[1].params[1].mode = crate::vm::code::ParamMode::Inout;
     program.writebacks[1].push(Writeback {
         param: 1,
+        ownership: crate::vm::code::OwnershipClass::Counted,
         source: crate::vm::code::Operand {
             place: crate::vm::code::Place {
                 root: Root::Local(3),
@@ -899,7 +901,13 @@ fn place_writes_take_the_root_before_reading_dynamic_path_operands() {
     program.paths.push(vec![Proj::Index(0)]);
     refuses(&program, 0);
     program.paths.push(Vec::new());
-    program.bodies[0].code[0] = Op::TupleWrite(Root::Local(0), 1, 1, 2);
+    program.bodies[0].code[0] = Op::TupleWrite(
+        Root::Local(0),
+        1,
+        1,
+        2,
+        crate::vm::code::OwnershipClass::Counted,
+    );
     program.bodies[0].result_ownership[0] = if program.bodies[0].code[0].assigned_reg().is_some()
         && !matches!(program.bodies[0].code[0], Op::Store(..))
     {
@@ -1419,7 +1427,13 @@ fn tuple_write_materializes_its_borrowed_source() {
                     mode: OperandMode::Borrow,
                 },
             ),
-            Op::TupleWrite(Root::Local(0), 0, 2, 1),
+            Op::TupleWrite(
+                Root::Local(0),
+                0,
+                2,
+                1,
+                crate::vm::code::OwnershipClass::Counted,
+            ),
             Op::ReadPath(
                 3,
                 Operand {

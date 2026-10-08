@@ -112,6 +112,102 @@ fn controlled_program_diagnostics_preserve_module_order_scalar_positions_and_pay
 }
 
 #[test]
+fn indexed_diagnostics_preserve_payloads_and_omit_exact_index_rebuild_cost() {
+    let (modules, checked) = program();
+    let checked = Arc::new(checked);
+    let preparation = CompilerRequest::new(CompilerProfile::default());
+    let indices =
+        super::super::positions::module_indices(preparation.control(), &modules, &[], &checked)
+            .unwrap();
+    let indexed = ProgramView::indexed(&modules, &checked, &indices);
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    let expected = indexed.diagnostics_with_request(&measured).unwrap();
+    let usage = measured.control().usage();
+    let standalone = CompilerRequest::new(CompilerProfile::default());
+    indexed.validate_snapshot(&standalone).unwrap();
+    let found = ProgramView::new(&modules, &checked)
+        .diagnostics_with_request(&standalone)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&found).unwrap(),
+        serde_json::to_value(&expected).unwrap()
+    );
+    let rebuilding = CompilerRequest::new(CompilerProfile::default());
+    for module in &modules {
+        Index::new(rebuilding.control(), &module.source)
+            .unwrap()
+            .retire(rebuilding.control())
+            .unwrap();
+    }
+    let rebuild = rebuilding.control().usage();
+    let mut combined = usage;
+    combined.work += rebuild.work;
+    combined.storage += rebuild.storage;
+    assert_eq!(standalone.control().usage(), combined);
+    assert!(rebuild.work > 0 && rebuild.storage > 0);
+    for (work, storage, succeeds) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let request = CompilerRequest::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let result = indexed.diagnostics_with_request(&request);
+        if succeeds {
+            assert_eq!(
+                serde_json::to_value(result.unwrap()).unwrap(),
+                serde_json::to_value(&expected).unwrap()
+            );
+            assert_eq!(request.control().usage(), usage);
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+        }
+    }
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    cancelled.cancel_handle().cancel();
+    assert_eq!(
+        indexed.diagnostics_with_request(&cancelled),
+        Err(CompilerError::Cancelled)
+    );
+    indices.prepare_retirement(preparation.control()).unwrap();
+}
+
+#[test]
+fn retained_diagnostic_indices_validate_snapshots_and_real_empty_or_error_programs() {
+    for source in [
+        "// é😀\r\nfn main() {}\r\n",
+        "// é😀\r\nfn main() { unknown }\r\n",
+    ] {
+        let module = project::analyze_source("main", "main.wzi", source.to_owned()).unwrap();
+        let mut session = Session::from_modules(vec![module], 0).unwrap();
+        let indexed = session.diagnostics().unwrap();
+        let view = session.view();
+        let standalone = ProgramView::new(view.modules, view.checked)
+            .diagnostics()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&indexed).unwrap(),
+            serde_json::to_value(standalone).unwrap()
+        );
+        assert_eq!(indexed.is_empty(), !source.contains("unknown"));
+        session.modules[0].source.push(' ');
+        let request = CompilerRequest::new(CompilerProfile::default());
+        assert_eq!(
+            session.diagnostics_with_request(&request),
+            Err(CompilerError::Invalidated)
+        );
+        assert_eq!(request.try_publish(), Err(CompilerError::Invalidated));
+    }
+}
+
+#[test]
 fn malformed_primary_spans_return_sticky_invalidated_without_partial_success() {
     let (modules, mut checked) = program();
     for span in [Span::new(9, 3), Span::new(4, 5), Span::new(99, 100)] {

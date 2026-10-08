@@ -20,6 +20,170 @@ fn limited(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
+#[test]
+fn inferred_terms_share_actual_owners_and_preserve_expanded_size() {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut unifier = Unifier::new_in(&budget).unwrap();
+    let storage = UnifierStorage::new(&unifier);
+    let list = Ty::List(Box::new(Ty::Int));
+    let written = Ty::Tuple(vec![list.clone(), list]);
+    let first = unifier.intern_in(&written, &budget, &storage).unwrap();
+    let second = unifier.intern_in(&written, &budget, &storage).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(unifier.bindings.len(), 2);
+    let Ty::Var(root) = first else {
+        panic!("a shared term reference")
+    };
+    let super::unifier::Slot::Term {
+        ty: Ty::Tuple(children),
+        ..
+    } = &unifier.bindings[root as usize]
+    else {
+        panic!("an immutable product")
+    };
+    assert_eq!(children, &[Ty::Var(0), Ty::Var(0)]);
+    assert!(!unifier.size_exceeds_in(&second, 5, &budget).unwrap());
+    assert!(unifier.size_exceeds_in(&second, 4, &budget).unwrap());
+    assert_eq!(unifier.resolve_in(&second, &budget).unwrap(), written);
+    let checkpoint = unifier.checkpoint();
+    let additional = Ty::Map(Box::new(Ty::Str), Box::new(second.clone()));
+    unifier.intern_in(&additional, &budget, &storage).unwrap();
+    assert_eq!(unifier.bindings.len(), 3);
+    unifier.rollback(checkpoint);
+    assert_eq!(unifier.bindings.len(), 2);
+    assert_eq!(unifier.term_heads.len(), 2);
+    assert_eq!(
+        unifier.intern_in(&written, &budget, &storage).unwrap(),
+        second
+    );
+}
+
+#[test]
+fn canonical_term_publication_and_rollback_observe_every_stop() {
+    fn operation(budget: &dyn Budget) -> Result<(), CompilerError> {
+        let mut unifier = Unifier::new_in(budget)?;
+        let storage = UnifierStorage::new(&unifier);
+        let checkpoint = unifier.prepare_checkpoint_in(budget)?;
+        let checkpoint = unifier.open_checkpoint(checkpoint);
+        let shape = Ty::Tuple(vec![
+            Ty::List(Box::new(Ty::Int)),
+            Ty::List(Box::new(Ty::Int)),
+        ]);
+        let prepared = catch_unwind(AssertUnwindSafe(|| {
+            let reference = unifier.intern_in(&shape, budget, &storage)?;
+            assert!(!unifier.size_exceeds_in(&reference, 5, budget)?);
+            let retirement = reference.retirement_work_in(budget)?;
+            budget.work(retirement)?;
+            budget.poll()?;
+            drop(reference);
+            let work = unifier.settlement_work_in(&checkpoint, true, budget)?;
+            budget.work(work)?;
+            budget.poll()
+        }));
+        unifier.rollback(checkpoint);
+        assert!(unifier.bindings.is_empty());
+        assert!(unifier.term_heads.is_empty());
+        match prepared {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    }
+    let measured = StopBudget::new(None);
+    operation(&measured).unwrap();
+    let usage = measured.control.usage();
+    boundary(usage.work, usage.storage, operation, |()| {});
+    for target in lifecycle_targets(measured.admissions.get(), measured.polls.get()) {
+        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = StopBudget::new(Some((target, stop)));
+            assert_stopped(&budget, stop, || operation(&budget));
+        }
+    }
+}
+
+#[test]
+fn canonical_term_collisions_probe_and_repeated_rollback_preserve_owners() {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let meter = Controlled(&budget);
+    let mut unifier = Unifier::new_in(&budget).unwrap();
+    let storage = UnifierStorage::new(&unifier);
+    let insert = |unifier: &mut Unifier, ty: &Ty| {
+        let value = ty.copy_prepaid_in(&budget).unwrap();
+        unifier
+            .intern_fingerprint(value, 7, &meter, &storage)
+            .unwrap()
+            .transfer()
+    };
+    let first = insert(&mut unifier, &Ty::Tuple(vec![Ty::Int]));
+    let second = insert(&mut unifier, &Ty::Tuple(vec![Ty::Str]));
+    assert_ne!(first, second);
+    assert_eq!(insert(&mut unifier, &Ty::Tuple(vec![Ty::Int])), first);
+    let expected = snapshot(&unifier);
+    assert!(!unifier.probe_with(&first, &second, &meter).unwrap());
+    assert_eq!(unifier, expected);
+    for _ in 0..256 {
+        let checkpoint = unifier.checkpoint();
+        let reference = insert(&mut unifier, &Ty::Tuple(vec![Ty::Bool]));
+        assert_eq!(unifier.shared_term_count(), 3);
+        assert_eq!(
+            unifier.resolve_in(&reference, &budget).unwrap(),
+            Ty::Tuple(vec![Ty::Bool])
+        );
+        let work = unifier
+            .settlement_work_in(&checkpoint, true, &budget)
+            .unwrap();
+        budget.work(work).unwrap();
+        unifier.rollback(checkpoint);
+        assert_eq!(unifier, expected);
+        assert_eq!(storage.bindings.get(), 4);
+        assert_eq!(storage.term_heads.get(), 4);
+    }
+}
+
+#[test]
+fn shared_terms_keep_substitution_variables_and_occurs_checks_distinct() {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut unifier = Unifier::new_in(&budget).unwrap();
+    let storage = UnifierStorage::new(&unifier);
+    let variable = unifier.fresh_in(&budget, &storage).unwrap();
+    let written = Ty::Tuple(vec![Ty::Param(0), Ty::Param(0)]);
+    let instantiated = written
+        .instantiate_in(std::slice::from_ref(&variable), &budget)
+        .unwrap();
+    let shared = unifier.intern_in(&instantiated, &budget, &storage).unwrap();
+    assert_eq!(unifier.shared_term_count(), 1);
+    assert!(
+        unifier
+            .unify_in(&variable, &shared, &budget, &storage)
+            .unwrap()
+            .is_err()
+    );
+    assert_eq!(unifier.shallow_in(&variable, &budget).unwrap(), variable);
+    let checkpoint = unifier.checkpoint();
+    unifier.mark_in(&shared, &budget, &storage).unwrap();
+    assert_eq!(
+        unifier.resolve_in(&shared, &budget).unwrap(),
+        Ty::Tuple(vec![Ty::Error, Ty::Error])
+    );
+    unifier.rollback(checkpoint);
+    assert_eq!(unifier.shallow_in(&variable, &budget).unwrap(), variable);
+    assert!(
+        unifier
+            .unify_in(&variable, &Ty::Int, &budget, &storage)
+            .unwrap()
+            .is_ok()
+    );
+    assert_eq!(
+        unifier.resolve_in(&shared, &budget).unwrap(),
+        Ty::Tuple(vec![Ty::Int, Ty::Int])
+    );
+    let again = written.instantiate_in(&[variable], &budget).unwrap();
+    assert_eq!(
+        unifier.intern_in(&again, &budget, &storage).unwrap(),
+        shared
+    );
+    assert_eq!(unifier.shared_term_count(), 1);
+}
+
 fn boundary<T>(
     work: u64,
     storage: u64,
@@ -177,37 +341,38 @@ fn snapshot(unifier: &Unifier) -> Unifier {
         bindings: unifier.bindings.clone(),
         trail: unifier.trail.clone(),
         transactions: unifier.transactions,
+        term_heads: unifier.term_heads.clone(),
     }
 }
 
 #[test]
 fn controlled_constructor_admits_the_unifier_before_publication() {
-    boundary(4, 64, Unifier::new_in, |unifier| {
+    boundary(5, 64, Unifier::new_in, |unifier| {
         assert_eq!(unifier, Unifier::default())
     });
 
     let success = StopBudget::new(None);
     Unifier::new_in(&success).unwrap();
-    success.assert_admissions(&[3]);
+    success.assert_admissions(&[4]);
     let final_poll = success.polls.get();
 
     for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
         let budget = StopBudget::new(Some((StopAt::Admission(1), stop)));
         assert_stopped(&budget, stop, || Unifier::new_in(&budget));
-        budget.assert_admissions(&[3]);
+        budget.assert_admissions(&[4]);
 
         let budget = StopBudget::new(Some((StopAt::Poll(final_poll), stop)));
         assert_stopped(&budget, stop, || Unifier::new_in(&budget));
-        budget.assert_admissions(&[3]);
+        budget.assert_admissions(&[4]);
     }
 }
 
 #[test]
 fn scoped_temporary_unifier_retires_success_and_every_failure_exit() {
-    const ADMISSIONS: &[u64] = &[3, 1, 1];
+    const ADMISSIONS: &[u64] = &[4, 1, 1];
 
     boundary(
-        15,
+        18,
         224,
         |budget| {
             Unifier::with_temporary_in(budget, |temporary, storage| {
@@ -231,7 +396,7 @@ fn scoped_temporary_unifier_retires_success_and_every_failure_exit() {
     assert_eq!(
         success.control.usage(),
         CompilerUsage {
-            work: 15,
+            work: 18,
             storage: 224,
             ..CompilerUsage::default()
         }
@@ -250,7 +415,7 @@ fn scoped_temporary_unifier_retires_success_and_every_failure_exit() {
     assert_eq!(
         failed.control.usage(),
         CompilerUsage {
-            work: 7,
+            work: 8,
             storage: 224,
             ..CompilerUsage::default()
         }
@@ -271,7 +436,7 @@ fn scoped_temporary_unifier_retires_success_and_every_failure_exit() {
     assert_eq!(
         cancelled.control.usage(),
         CompilerUsage {
-            work: 7,
+            work: 8,
             storage: 224,
             ..CompilerUsage::default()
         }
@@ -292,7 +457,7 @@ fn scoped_temporary_unifier_retires_success_and_every_failure_exit() {
     assert_eq!(
         panicked.control.usage(),
         CompilerUsage {
-            work: 7,
+            work: 8,
             storage: 224,
             ..CompilerUsage::default()
         }
@@ -325,9 +490,13 @@ fn scoped_temporary_unifier_retires_success_and_every_failure_exit() {
 
 fn checkpoint_unifier() -> Unifier {
     Unifier {
-        bindings: vec![Some(Ty::Int)],
+        bindings: vec![Some(Ty::Int)]
+            .into_iter()
+            .map(super::unifier::Slot::Variable)
+            .collect(),
         trail: vec![(0, None)],
         transactions: 1,
+        term_heads: std::collections::HashMap::new(),
     }
 }
 
@@ -393,6 +562,7 @@ fn checkpoint_preparation_admits_the_owner_before_publication() {
 fn checkpoint_depth_overflow_is_rejected_before_charging() {
     let unifier = Unifier {
         transactions: u32::MAX,
+        term_heads: std::collections::HashMap::new(),
         ..checkpoint_unifier()
     };
     let budget = StopBudget::new(None);
@@ -404,7 +574,10 @@ fn checkpoint_depth_overflow_is_rejected_before_charging() {
     budget.assert_admissions(&[]);
     assert_eq!(budget.polls.get(), 0);
     assert_eq!(unifier.transactions, u32::MAX);
-    assert_eq!(unifier.bindings, [Some(Ty::Int)]);
+    assert_eq!(
+        unifier.bindings,
+        [Some(Ty::Int)].map(super::unifier::Slot::Variable)
+    );
     assert_eq!(unifier.trail, [(0, None)]);
 }
 
@@ -524,49 +697,65 @@ fn fresh_many_admits_its_vec_shell_and_commits_the_whole_batch_once() {
 #[test]
 fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
     for (unifier, expected) in [
-        (Unifier::default(), 3),
+        (Unifier::default(), 4),
         (
             Unifier {
-                bindings: vec![None],
+                bindings: vec![None]
+                    .into_iter()
+                    .map(super::unifier::Slot::Variable)
+                    .collect(),
                 trail: Vec::new(),
                 transactions: 0,
-            },
-            4,
-        ),
-        (
-            Unifier {
-                bindings: vec![Some(Ty::Int)],
-                trail: Vec::new(),
-                transactions: 0,
+                term_heads: std::collections::HashMap::new(),
             },
             5,
         ),
         (
             Unifier {
-                bindings: vec![Some(Ty::List(Box::new(Ty::Int)))],
+                bindings: vec![Some(Ty::Int)]
+                    .into_iter()
+                    .map(super::unifier::Slot::Variable)
+                    .collect(),
+                trail: Vec::new(),
+                transactions: 0,
+                term_heads: std::collections::HashMap::new(),
+            },
+            6,
+        ),
+        (
+            Unifier {
+                bindings: vec![Some(Ty::List(Box::new(Ty::Int)))]
+                    .into_iter()
+                    .map(super::unifier::Slot::Variable)
+                    .collect(),
                 trail: vec![(0, None)],
                 transactions: 1,
+                term_heads: std::collections::HashMap::new(),
             },
-            10,
+            11,
         ),
     ] {
         assert_eq!(ordinary(unifier.retirement_work_with(&Ordinary)), expected);
     }
 
     let populated = || Unifier {
-        bindings: vec![Some(Ty::Bool)],
+        bindings: vec![Some(Ty::Bool)]
+            .into_iter()
+            .map(super::unifier::Slot::Variable)
+            .collect(),
         trail: vec![(0, Some(Ty::Int))],
         transactions: 1,
+        term_heads: std::collections::HashMap::new(),
     };
     boundary(
-        15,
+        16,
         320,
         |budget| populated().retirement_work_in(budget),
-        |work| assert_eq!(work, 9),
+        |work| assert_eq!(work, 10),
     );
 
     let success = StopBudget::new(None);
-    assert_eq!(populated().retirement_work_in(&success), Ok(9));
+    assert_eq!(populated().retirement_work_in(&success), Ok(10));
     success.assert_admissions(&[1, 1, 1, 1]);
     let final_poll = success.polls.get();
 
@@ -575,7 +764,10 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
             let budget = StopBudget::new(Some((StopAt::Admission(target), stop)));
             let unifier = populated();
             assert_stopped(&budget, stop, || unifier.retirement_work_in(&budget));
-            assert_eq!(unifier.bindings, [Some(Ty::Bool)]);
+            assert_eq!(
+                unifier.bindings,
+                [Some(Ty::Bool)].map(super::unifier::Slot::Variable)
+            );
             assert_eq!(unifier.trail, [(0, Some(Ty::Int))]);
         }
     }
@@ -584,16 +776,23 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
         let budget = StopBudget::new(Some((StopAt::Poll(final_poll), stop)));
         let unifier = populated();
         assert_stopped(&budget, stop, || unifier.retirement_work_in(&budget));
-        assert_eq!(unifier.bindings, [Some(Ty::Bool)]);
+        assert_eq!(
+            unifier.bindings,
+            [Some(Ty::Bool)].map(super::unifier::Slot::Variable)
+        );
         assert_eq!(unifier.trail, [(0, Some(Ty::Int))]);
     }
 }
 
 fn unifier_bound_to(ty: Ty) -> Unifier {
     Unifier {
-        bindings: vec![Some(ty)],
+        bindings: vec![Some(ty)]
+            .into_iter()
+            .map(super::unifier::Slot::Variable)
+            .collect(),
         trail: Vec::new(),
         transactions: 0,
+        term_heads: std::collections::HashMap::new(),
     }
 }
 
@@ -609,7 +808,10 @@ fn nontransactional_set_retires_only_the_displaced_child_before_mutation() {
             Ok(unifier)
         },
         |unifier| {
-            assert_eq!(unifier.bindings, [Some(Ty::Bool)]);
+            assert_eq!(
+                unifier.bindings,
+                [Some(Ty::Bool)].map(super::unifier::Slot::Variable)
+            );
             assert!(unifier.trail.is_empty());
         },
     );
@@ -639,7 +841,10 @@ fn nontransactional_set_retires_only_the_displaced_child_before_mutation() {
                     &UnifierStorage::empty(),
                 )
             });
-            assert_eq!(unifier.bindings, [Some(Ty::Int)]);
+            assert_eq!(
+                unifier.bindings,
+                [Some(Ty::Int)].map(super::unifier::Slot::Variable)
+            );
             assert!(unifier.trail.is_empty());
         }
     }
@@ -655,7 +860,10 @@ fn nontransactional_set_retires_only_the_displaced_child_before_mutation() {
                 &UnifierStorage::empty(),
             )
         });
-        assert_eq!(unifier.bindings, [Some(Ty::Int)]);
+        assert_eq!(
+            unifier.bindings,
+            [Some(Ty::Int)].map(super::unifier::Slot::Variable)
+        );
         assert!(unifier.trail.is_empty());
     }
 }
@@ -673,7 +881,10 @@ fn transactional_set_admits_the_trail_base_and_transfers_the_old_child() {
             Ok(unifier)
         },
         |unifier| {
-            assert_eq!(unifier.bindings, [Some(Ty::Bool)]);
+            assert_eq!(
+                unifier.bindings,
+                [Some(Ty::Bool)].map(super::unifier::Slot::Variable)
+            );
             assert_eq!(unifier.trail, [(0, Some(Ty::Int))]);
         },
     );
@@ -696,7 +907,10 @@ fn transactional_set_admits_the_trail_base_and_transfers_the_old_child() {
         assert_stopped(&budget, stop, || {
             unifier.set_with(0, Some(Ty::Bool), &Controlled(&budget), &storage)
         });
-        assert_eq!(unifier.bindings, [Some(Ty::Int)]);
+        assert_eq!(
+            unifier.bindings,
+            [Some(Ty::Int)].map(super::unifier::Slot::Variable)
+        );
         assert!(unifier.trail.is_empty());
         assert_eq!(storage.trail.get(), 4);
 
@@ -707,21 +921,31 @@ fn transactional_set_admits_the_trail_base_and_transfers_the_old_child() {
         assert_stopped(&budget, stop, || {
             unifier.set_with(0, Some(Ty::Bool), &Controlled(&budget), &storage)
         });
-        assert_eq!(unifier.bindings, [Some(Ty::Int)]);
+        assert_eq!(
+            unifier.bindings,
+            [Some(Ty::Int)].map(super::unifier::Slot::Variable)
+        );
         assert!(unifier.trail.is_empty());
         assert_eq!(storage.trail.get(), 4);
     }
 
     let mut unifier = Unifier {
-        bindings: vec![None],
+        bindings: vec![None]
+            .into_iter()
+            .map(super::unifier::Slot::Variable)
+            .collect(),
         trail: Vec::new(),
         transactions: 1,
+        term_heads: std::collections::HashMap::new(),
     };
     let storage = UnifierStorage::empty();
     unifier
         .set_with(0, Some(Ty::Bool), &Ordinary, &storage)
         .unwrap();
-    assert_eq!(unifier.bindings, [Some(Ty::Bool)]);
+    assert_eq!(
+        unifier.bindings,
+        [Some(Ty::Bool)].map(super::unifier::Slot::Variable)
+    );
     assert_eq!(unifier.trail, [(0, None)]);
 }
 
@@ -800,14 +1024,22 @@ fn read_primitives_have_finite_leaf_and_binding_hop_bills() {
 #[test]
 fn early_read_answer_retires_the_shell_and_live_sibling() {
     let unifier = Unifier {
-        bindings: vec![None],
+        bindings: vec![None]
+            .into_iter()
+            .map(super::unifier::Slot::Variable)
+            .collect(),
         trail: Vec::new(),
         transactions: 0,
+        term_heads: std::collections::HashMap::new(),
     };
     let snapshot = Unifier {
-        bindings: vec![None],
+        bindings: vec![None]
+            .into_iter()
+            .map(super::unifier::Slot::Variable)
+            .collect(),
         trail: Vec::new(),
         transactions: 0,
+        term_heads: std::collections::HashMap::new(),
     };
     let ty = Ty::Map(Box::new(Ty::Var(0)), Box::new(Ty::Int));
 
@@ -874,8 +1106,8 @@ fn read_workspaces_stop_cleanly_at_every_shared_lifecycle_boundary() {
 fn semantic_mismatch_and_probe_results_stay_inside_the_control_result() {
     const PUBLIC_MATCH_ADMISSIONS: &[u64] = &[1, 1];
     const PUBLIC_MISMATCH_ADMISSIONS: &[u64] = &[1; 11];
-    const PROBE_MATCH_ADMISSIONS: &[u64] = &[3, 1, 1];
-    const PROBE_MISMATCH_ADMISSIONS: &[u64] = &[3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+    const PROBE_MATCH_ADMISSIONS: &[u64] = &[4, 1, 1];
+    const PROBE_MISMATCH_ADMISSIONS: &[u64] = &[4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
 
     boundary(
         10,
@@ -898,13 +1130,13 @@ fn semantic_mismatch_and_probe_results_stay_inside_the_control_result() {
         |result| assert_eq!(result, Err((Ty::Int, Ty::Bool))),
     );
     boundary(
-        20,
+        23,
         192,
         |b| Unifier::default().probe_with(&Ty::Int, &Ty::Int, &Controlled(b)),
         |v| assert!(v),
     );
     boundary(
-        51,
+        54,
         1184,
         |b| Unifier::default().probe_with(&Ty::Int, &Ty::Bool, &Controlled(b)),
         |v| assert!(!v),
@@ -956,7 +1188,7 @@ fn semantic_mismatch_and_probe_results_stay_inside_the_control_result() {
     assert_eq!(
         success.control.usage(),
         CompilerUsage {
-            work: 20,
+            work: 23,
             storage: 192,
             ..CompilerUsage::default()
         }
@@ -972,7 +1204,7 @@ fn semantic_mismatch_and_probe_results_stay_inside_the_control_result() {
     assert_eq!(
         success.control.usage(),
         CompilerUsage {
-            work: 51,
+            work: 54,
             storage: 1184,
             ..CompilerUsage::default()
         }
@@ -981,7 +1213,7 @@ fn semantic_mismatch_and_probe_results_stay_inside_the_control_result() {
 
 #[test]
 fn scalar_mismatch_probe_cleans_up_at_every_admission_and_poll() {
-    const ADMISSIONS: &[u64] = &[3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+    const ADMISSIONS: &[u64] = &[4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
     const POLLS: usize = 51;
 
     for target in lifecycle_targets(ADMISSIONS.len(), POLLS) {
@@ -1000,25 +1232,29 @@ fn scalar_mismatch_probe_cleans_up_at_every_admission_and_poll() {
 
 fn free_probe_unifier() -> Unifier {
     Unifier {
-        bindings: vec![None],
+        bindings: vec![None]
+            .into_iter()
+            .map(super::unifier::Slot::Variable)
+            .collect(),
         trail: Vec::new(),
         transactions: 0,
+        term_heads: std::collections::HashMap::new(),
     }
 }
 
 #[test]
 fn probes_copy_bound_and_free_bindings_with_exact_bills() {
-    const BOUND_ADMISSIONS: &[u64] = &[3, 1, 1, 1, 1, 1, 1];
-    const FREE_ADMISSIONS: &[u64] = &[3, 1, 1, 1, 1, 1, 1, 1];
+    const BOUND_ADMISSIONS: &[u64] = &[4, 1, 1, 1, 1, 1, 1];
+    const FREE_ADMISSIONS: &[u64] = &[4, 1, 1, 1, 1, 1, 1, 1];
 
     boundary(
-        32,
+        35,
         512,
         |budget| unifier_bound_to(Ty::Int).probe_with(&Ty::Var(0), &Ty::Int, &Controlled(budget)),
         |compatible| assert!(compatible),
     );
     boundary(
-        35,
+        38,
         608,
         |budget| free_probe_unifier().probe_with(&Ty::Var(0), &Ty::Int, &Controlled(budget)),
         |compatible| assert!(compatible),
@@ -1261,9 +1497,13 @@ fn compatible_map_and_function_extraction_clean_up_at_every_boundary() {
 
 fn nested_bound_mismatch_unifier() -> Unifier {
     Unifier {
-        bindings: vec![Some(Ty::Int)],
+        bindings: vec![Some(Ty::Int)]
+            .into_iter()
+            .map(super::unifier::Slot::Variable)
+            .collect(),
         trail: Vec::new(),
         transactions: 0,
+        term_heads: std::collections::HashMap::new(),
     }
 }
 
@@ -1300,9 +1540,13 @@ fn structural_unification_resolves_owned_variables_without_overwriting_the_sourc
 
 fn occurs_mismatch_unifier() -> Unifier {
     Unifier {
-        bindings: vec![None],
+        bindings: vec![None]
+            .into_iter()
+            .map(super::unifier::Slot::Variable)
+            .collect(),
         trail: Vec::new(),
         transactions: 0,
+        term_heads: std::collections::HashMap::new(),
     }
 }
 
@@ -1371,9 +1615,13 @@ fn occurs_mismatch_preserves_the_original_owned_pair_and_free_source() {
 
 fn open_transaction_probe_unifier() -> Unifier {
     Unifier {
-        bindings: vec![Some(Ty::List(Box::new(Ty::Int))), None],
+        bindings: vec![Some(Ty::List(Box::new(Ty::Int))), None]
+            .into_iter()
+            .map(super::unifier::Slot::Variable)
+            .collect(),
         trail: vec![(0, None)],
         transactions: 1,
+        term_heads: std::collections::HashMap::new(),
     }
 }
 
@@ -1436,6 +1684,7 @@ fn compatibility_terminal_preserves_nonbinding_open_state_and_caller_storage() {
         let storage = UnifierStorage {
             bindings: Cell::new(4),
             trail: Cell::new(4),
+            term_heads: Cell::new(0),
         };
         assert_eq!(
             unifier.is_compatible_in(&left, &right, &success, &storage),
@@ -1454,6 +1703,7 @@ fn compatibility_terminal_preserves_nonbinding_open_state_and_caller_storage() {
                 let storage = UnifierStorage {
                     bindings: Cell::new(4),
                     trail: Cell::new(4),
+                    term_heads: Cell::new(0),
                 };
                 assert_stopped(&budget, stop, || {
                     unifier.is_compatible_in(&left, &right, &budget, &storage)
@@ -1477,12 +1727,12 @@ fn trail_capacity_refusal_precedes_the_binding_change() {
         let result = unifier.unify_in(&variable, &Ty::Int, &budget, &storage);
         if storage_limit == 543 {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
-            assert!(unifier.bindings[0].is_none());
+            assert!(unifier.bindings[0].variable().is_none());
             assert!(unifier.trail.is_empty());
             assert_eq!(storage.trail.get(), 0);
         } else {
             assert_eq!(result, Ok(Ok(())));
-            assert_eq!(unifier.bindings[0], Some(Ty::Int));
+            assert_eq!(unifier.bindings[0].variable(), &Some(Ty::Int));
             assert_eq!(unifier.trail.len(), 1);
             assert_eq!(storage.trail.get(), 4);
         }
@@ -1573,18 +1823,26 @@ fn marking_counts_shared_occurrences_and_only_changes_a_free_variable_once() {
 
 fn free_mark_unifier(transactional: bool) -> Unifier {
     Unifier {
-        bindings: vec![None],
+        bindings: vec![None]
+            .into_iter()
+            .map(super::unifier::Slot::Variable)
+            .collect(),
         trail: Vec::new(),
         transactions: u32::from(transactional),
+        term_heads: std::collections::HashMap::new(),
     }
 }
 
 fn duplicate_mark_unifier() -> (Unifier, Ty) {
     (
         Unifier {
-            bindings: vec![None, None],
+            bindings: vec![None, None]
+                .into_iter()
+                .map(super::unifier::Slot::Variable)
+                .collect(),
             trail: Vec::new(),
             transactions: 1,
+            term_heads: std::collections::HashMap::new(),
         },
         Ty::Tuple(vec![Ty::Var(1), Ty::Var(0), Ty::Var(1)]),
     )
@@ -1611,7 +1869,10 @@ fn marking_has_exact_resolved_free_and_duplicate_bills() {
             Ok(unifier)
         },
         |unifier| {
-            assert_eq!(unifier.bindings, [Some(Ty::Error)]);
+            assert_eq!(
+                unifier.bindings,
+                [Some(Ty::Error)].map(super::unifier::Slot::Variable)
+            );
             assert!(unifier.trail.is_empty());
         },
     );
@@ -1624,7 +1885,10 @@ fn marking_has_exact_resolved_free_and_duplicate_bills() {
             Ok(unifier)
         },
         |unifier| {
-            assert_eq!(unifier.bindings, [Some(Ty::Error)]);
+            assert_eq!(
+                unifier.bindings,
+                [Some(Ty::Error)].map(super::unifier::Slot::Variable)
+            );
             assert_eq!(unifier.trail, [(0, None)]);
         },
     );
@@ -1637,7 +1901,10 @@ fn marking_has_exact_resolved_free_and_duplicate_bills() {
             Ok(unifier)
         },
         |unifier| {
-            assert_eq!(unifier.bindings, [Some(Ty::Error), Some(Ty::Error)]);
+            assert_eq!(
+                unifier.bindings,
+                [Some(Ty::Error), Some(Ty::Error)].map(super::unifier::Slot::Variable)
+            );
             assert_eq!(unifier.trail, [(1, None), (0, None)]);
         },
     );
@@ -1661,7 +1928,10 @@ fn marking_is_atomic_at_every_workspace_and_publication_boundary() {
             ..CompilerUsage::default()
         }
     );
-    assert_eq!(unifier.bindings, [Some(Ty::Error), Some(Ty::Error)]);
+    assert_eq!(
+        unifier.bindings,
+        [Some(Ty::Error), Some(Ty::Error)].map(super::unifier::Slot::Variable)
+    );
     assert_eq!(unifier.trail, [(1, None), (0, None)]);
 
     for target in (1..=ADMISSIONS.len())
@@ -1674,6 +1944,7 @@ fn marking_is_atomic_at_every_workspace_and_publication_boundary() {
                 bindings: unifier.bindings.clone(),
                 trail: unifier.trail.clone(),
                 transactions: unifier.transactions,
+                term_heads: unifier.term_heads.clone(),
             };
             let budget = StopBudget::new(Some((target, stop)));
             assert_stopped(&budget, stop, || {
@@ -1700,6 +1971,7 @@ fn marking_is_atomic_at_every_workspace_and_publication_boundary() {
             bindings: unifier.bindings.clone(),
             trail: unifier.trail.clone(),
             transactions: unifier.transactions,
+            term_heads: unifier.term_heads.clone(),
         };
         let budget = limited(work, storage);
         assert!(matches!(
@@ -1799,7 +2071,7 @@ fn cancellation_after_trail_reservation_keeps_the_before_image_owner_unchanged()
         unifier.unify_in(&variable, &Ty::Int, &budget, &storage),
         Err(CompilerError::Cancelled)
     );
-    assert!(unifier.bindings[0].is_none());
+    assert!(unifier.bindings[0].variable().is_none());
     assert!(unifier.trail.is_empty());
     assert_eq!(storage.trail.get(), 4);
     assert_eq!(budget.0.stop_reason(), Some(CompilerError::Cancelled));

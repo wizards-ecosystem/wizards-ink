@@ -121,7 +121,8 @@ pub(super) fn work(
                         unifier
                             .bindings
                             .get(*var as usize)
-                            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?,
+                            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
+                            .variable(),
                         false,
                     ),
                 };
@@ -132,10 +133,15 @@ pub(super) fn work(
             }
             for index in checkpoint.bindings..unifier.bindings.len() {
                 budget.work(1)?;
+                if let super::unifier::Slot::Term { ty, previous, .. } = &unifier.bindings[index] {
+                    future = add(budget, future, 8 + u64::from(previous.is_none()) * 2)?;
+                    future = add(budget, future, ty.retirement_work_in(budget)?)?;
+                    continue;
+                }
                 let var = u32::try_from(index).map_err(|_| budget.overflow_error())?;
                 let binding = match restored.get(&var, budget)? {
                     Some(binding) => binding,
-                    None => &unifier.bindings[index],
+                    None => unifier.bindings[index].variable(),
                 };
                 future = add(budget, future, binding.retirement_work_in(budget)?)?;
             }

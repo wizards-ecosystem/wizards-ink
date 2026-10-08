@@ -652,7 +652,7 @@ impl BodyVerifier<'_> {
                 self.reg(src)?;
                 self.path(path)?;
             }
-            Op::TupleWrite(root, path, src, source_path) => {
+            Op::TupleWrite(root, path, src, source_path, _) => {
                 self.root(root)?;
                 self.reg(src)?;
                 self.path(path)?;

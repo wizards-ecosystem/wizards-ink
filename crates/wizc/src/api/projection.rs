@@ -19,10 +19,11 @@ use crate::compiler_control::materialize::{
 mod tests;
 
 pub(super) struct Projection<'session, 'request> {
-    session: &'session Session,
+    session: ProgramView<'session>,
     request: &'request CompilerRequest,
     positions: Vec<(usize, Index)>,
     positions_capacity: u64,
+    admitted: std::cell::Cell<bool>,
 }
 
 enum VariantMatch {
@@ -39,10 +40,11 @@ pub(super) struct DotReceiver<'a> {
 impl<'session, 'request> Projection<'session, 'request> {
     pub(super) fn new(session: &'session Session, request: &'request CompilerRequest) -> Self {
         Self {
-            session,
+            session: session.view(),
             request,
             positions: Vec::new(),
             positions_capacity: 0,
+            admitted: std::cell::Cell::new(false),
         }
     }
 
@@ -52,8 +54,37 @@ impl<'session, 'request> Projection<'session, 'request> {
         work: impl FnOnce(&mut Self) -> Result<T, CompilerError>,
     ) -> Result<T, CompilerError> {
         let mut projection = Self::new(session, request);
-        let result = work(&mut projection);
+        let result = projection
+            .admit_program()
+            .and_then(|()| work(&mut projection));
         projection.finish(result)
+    }
+
+    pub(super) fn run_view<T>(
+        view: ProgramView<'session>,
+        request: &'request CompilerRequest,
+        work: impl FnOnce(&mut Self) -> Result<T, CompilerError>,
+    ) -> Result<T, CompilerError> {
+        let mut projection = Self {
+            session: view,
+            request,
+            positions: Vec::new(),
+            positions_capacity: 0,
+            admitted: std::cell::Cell::new(false),
+        };
+        let result = projection
+            .admit_program()
+            .and_then(|()| work(&mut projection));
+        projection.finish(result)
+    }
+
+    fn admit_program(&self) -> Result<(), CompilerError> {
+        self.meter().work(1)?;
+        if !self.admitted.get() {
+            self.session.validate_snapshot(self.request)?;
+            self.admitted.set(true);
+        }
+        Ok(())
     }
 
     pub(super) fn meter(&self) -> &crate::compiler_control::CompilerControl {
@@ -81,9 +112,11 @@ impl<'session, 'request> Projection<'session, 'request> {
     }
 
     pub(super) fn index_of(&self, file: &str) -> Result<Option<usize>, CompilerError> {
-        self.session
-            .view()
-            .index_of_with_request(self.request, file)
+        let index = self.session.index_of_with_request(self.request, file)?;
+        if index.is_some() {
+            self.admit_program()?;
+        }
+        Ok(index)
     }
 
     pub(super) fn expr_at(
@@ -93,6 +126,16 @@ impl<'session, 'request> Projection<'session, 'request> {
     ) -> Result<Option<ExprId>, CompilerError> {
         let meter = self.meter();
         let module = &self.session.modules[index].lowered.module;
+        if let Some(indices) = self.session.indices {
+            let admitted = indices
+                .get(index)
+                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
+            self.admit_program()?;
+            return admitted
+                .expressions
+                .at(meter, offset)
+                .map(|item| item.map(ExprId));
+        }
         let mut best: Option<(ExprId, u32)> = None;
         for (item, expr) in module.exprs.iter().enumerate() {
             meter.work(1)?;
@@ -113,6 +156,16 @@ impl<'session, 'request> Projection<'session, 'request> {
     fn pat_at(&self, index: usize, offset: u32) -> Result<Option<ast::PatId>, CompilerError> {
         let meter = self.meter();
         let module = &self.session.modules[index].lowered.module;
+        if let Some(indices) = self.session.indices {
+            let admitted = indices
+                .get(index)
+                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
+            self.admit_program()?;
+            return admitted
+                .patterns
+                .at(meter, offset)
+                .map(|item| item.map(ast::PatId));
+        }
         let mut best: Option<(ast::PatId, u32)> = None;
         for (item, pat) in module.pats.iter().enumerate() {
             meter.work(1)?;
@@ -597,45 +650,61 @@ impl<'session, 'request> Projection<'session, 'request> {
         if span.start > span.end {
             return Err(meter.stop_error(CompilerError::Invalidated));
         }
-        let mut found = None;
-        for (slot, (module, _)) in self.positions.iter().enumerate() {
-            meter.work(1)?;
-            if *module == index {
-                found = Some(slot);
-                break;
-            }
-        }
-        let slot = match found {
-            Some(slot) => slot,
-            None => {
-                meter.work(1)?;
-                let source = self
-                    .session
-                    .modules
-                    .get(index)
-                    .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
-                    .source
-                    .as_str();
-                let positions = Index::new(meter, source)?;
-                let slot = self.positions.len();
-                push_prepaid(
-                    meter,
-                    &mut self.positions,
-                    &mut self.positions_capacity,
-                    (index, positions),
-                )?;
-                slot
-            }
-        };
-        let (start, end) = {
-            let positions = &self.positions[slot].1;
-            let start = positions
+        let (start, end) = if let Some(indices) = self.session.indices {
+            let admitted = indices
+                .get(index)
+                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
+            self.admit_program()?;
+            let start = admitted
+                .positions
                 .at(meter, span.start, Columns::Scalar)?
-                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-            let end = positions
+                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
+            let end = admitted
+                .positions
                 .at(meter, span.end, Columns::Scalar)?
-                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+                .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
             (start, end)
+        } else {
+            let mut found = None;
+            for (slot, (module, _)) in self.positions.iter().enumerate() {
+                meter.work(1)?;
+                if *module == index {
+                    found = Some(slot);
+                    break;
+                }
+            }
+            let slot = match found {
+                Some(slot) => slot,
+                None => {
+                    meter.work(1)?;
+                    let source = self
+                        .session
+                        .modules
+                        .get(index)
+                        .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
+                        .source
+                        .as_str();
+                    let positions = Index::new(meter, source)?;
+                    let slot = self.positions.len();
+                    push_prepaid(
+                        meter,
+                        &mut self.positions,
+                        &mut self.positions_capacity,
+                        (index, positions),
+                    )?;
+                    slot
+                }
+            };
+            {
+                let positions = &self.positions[slot].1;
+                let start = positions
+                    .at(meter, span.start, Columns::Scalar)?
+                    .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+                let end = positions
+                    .at(meter, span.end, Columns::Scalar)?
+                    .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+                (start, end)
+            }
         };
         admit_aggregate_owner(meter)?;
         let file = copy_owned_text(meter, &self.session.modules[index].path)?;
@@ -3526,4 +3595,27 @@ fn symbol_hash_bytes(meter: &dyn Budget, symbol: &Symbol) -> Result<u64, Compile
             .ok_or_else(|| meter.overflow_error())?;
     }
     Ok(total)
+}
+
+impl ProgramView<'_> {
+    pub(super) fn written_hole_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<(HoleAt, Ty)>, CompilerError> {
+        Projection::run_view(*self, request, |projection| {
+            projection.written_hole(file, offset)
+        })
+    }
+    pub(super) fn written_context_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<HoleContext>, CompilerError> {
+        Projection::run_view(*self, request, |projection| {
+            projection.written_context(file, offset)
+        })
+    }
 }

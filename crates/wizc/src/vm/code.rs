@@ -96,6 +96,7 @@ pub enum Proj {
 pub struct Writeback {
     pub param: u32,
     pub source: Operand,
+    pub ownership: OwnershipClass,
     /// The place, so a trap on the way out points where a trap on the way in
     /// would have.
     pub span: Span,
@@ -237,7 +238,7 @@ pub enum Op {
     WritePath(Place, Operand),
     /// Root, target path, tuple, source path: transfers one tuple-assignment
     /// leaf while leaving a hole the source temporary can unwind around.
-    TupleWrite(Root, u32, Reg, u32),
+    TupleWrite(Root, u32, Reg, u32, OwnershipClass),
     /// Root, path: walks a place for its trap alone. A place is checked
     /// where it is written and taken from only once the call is ready to run,
     /// so nothing can run in between and read the hole.
@@ -489,7 +490,7 @@ pub struct Program {
     pub(crate) captures: Vec<Vec<CaptureSrc>>,
     pub(crate) writebacks: Vec<Vec<Writeback>>,
     pub(crate) cleanups: Vec<CleanupPlan>,
-    /// Closure site → body, so calling a closure value finds its code.
+    /// Closure site â†’ body, so calling a closure value finds its code.
     pub(crate) closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
     pub(crate) checked_identity: Option<Arc<()>>,
     #[cfg(not(target_family = "wasm"))]
@@ -553,7 +554,7 @@ impl Program {
                     )
                     | Op::CheckPlace(_, path) => *path += 1,
                     Op::WritePath(target, _) => target.path += 1,
-                    Op::TupleWrite(_, target, _, source) => {
+                    Op::TupleWrite(_, target, _, source, _) => {
                         *target += 1;
                         *source += 1;
                     }

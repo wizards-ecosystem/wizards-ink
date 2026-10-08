@@ -25,7 +25,7 @@ use crate::check::{
 #[cfg(test)]
 use crate::compiler_control::CompilerUsage;
 use crate::compiler_control::materialize::{
-    Budget, OwnedText, admit_aggregate_owner, finish_owned, format_owned_text, reserve_vec,
+    Budget, OwnedText, admit_aggregate_owner, finish_owned, format_owned_text,
     retire_aggregate_owner, retire_owned_text, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
@@ -65,6 +65,7 @@ pub struct Session {
     pub entry: usize,
     db: RootDatabase,
     module_files: Vec<ModuleFile>,
+    indices: positions::ProgramIndices,
     versions: Versions,
     revisions: Vec<u64>,
     complete_project: bool,
@@ -387,6 +388,7 @@ fn copy_temporary_source_inputs(
     Ok((path, source))
 }
 
+#[cfg(test)]
 fn collect_probe_modules(
     request: &CompilerRequest,
     originals: &[ModuleData],
@@ -398,7 +400,12 @@ fn collect_probe_modules(
     let meter = request.control();
     let mut modules = Vec::new();
     let mut capacity = 0;
-    reserve_vec(meter, &mut modules, &mut capacity, originals.len())?;
+    crate::compiler_control::materialize::reserve_vec(
+        meter,
+        &mut modules,
+        &mut capacity,
+        originals.len(),
+    )?;
     let mut probed = Some(probed);
     for (index, module) in originals.iter().enumerate() {
         meter.work(1)?;
@@ -444,6 +451,34 @@ impl Session {
         self.db.query_counts()
     }
 
+    pub fn semantic_query_counts(&self) -> crate::db::SemanticQueryCounts {
+        self.db.semantic_query_counts()
+    }
+
+    pub fn inference_results_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<Vec<crate::check::InferenceResult>, CompilerError> {
+        let published = self.versions.published(request.control())?;
+        let inference = published
+            .inference
+            .as_ref()
+            .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+        inference.results(request.control())
+    }
+
+    pub fn shape_results_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<Vec<crate::check::ShapeResult>, CompilerError> {
+        let published = self.versions.published(request.control())?;
+        let inference = published
+            .inference
+            .as_ref()
+            .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+        inference.shape_results(request.control())
+    }
+
     #[doc(hidden)]
     pub fn retained(&self) -> RetainedCounts {
         RetainedCounts {
@@ -454,7 +489,7 @@ impl Session {
     }
 
     pub fn view(&self) -> ProgramView<'_> {
-        ProgramView::new(&self.modules, &self.checked)
+        ProgramView::indexed(&self.modules, &self.checked, &self.indices)
     }
 
     /// Which module a caller's file names. Never the prelude: it is not a
@@ -802,7 +837,7 @@ impl Session {
         request: &CompilerRequest,
         file: &str,
         offset: u32,
-        ask: impl Fn(&Session, &str, u32) -> Result<Option<T>, CompilerError>,
+        ask: impl Fn(&ProgramView<'_>, &str, u32) -> Result<Option<T>, CompilerError>,
     ) -> Result<Option<T>, CompilerError> {
         request.poll()?;
         projection::Projection::run(self, request, |projection| {
@@ -824,7 +859,7 @@ impl Session {
         file: &str,
         offset: u32,
         inserted: &str,
-        ask: impl Fn(&Session, &str, u32) -> Result<Option<T>, CompilerError>,
+        ask: impl Fn(&ProgramView<'_>, &str, u32) -> Result<Option<T>, CompilerError>,
     ) -> Result<Option<T>, CompilerError> {
         request.poll()?;
         projection::Projection::run(self, request, |projection| {
@@ -838,32 +873,26 @@ impl Session {
             }
             let meter = request.control();
             let probed = materialize_probe_source(meter, source, at, inserted)?;
-            let db = RootDatabase::default();
-            (|| {
-                let role = self.speculation_role_with_request(request, index, offset, inserted)?;
-                let modules = collect_probe_modules(
-                    request,
-                    &self.modules,
-                    index,
-                    probed,
-                    |module, source| {
-                        project::reanalyze_source(
-                            request,
-                            &db,
-                            &role,
-                            module,
-                            &module.name,
-                            &module.path,
-                            source,
-                        )
-                    },
-                )?;
-                let probe = Session::assemble(request, role, modules, self.entry, false)?;
-                let answer = ask(&probe, file, offset)?;
-                let retirement = probe.retirement_work_with_request(request)?;
-                request.work(retirement)?;
-                Ok(answer)
-            })()
+            let role = self.speculation_role_with_request(request, index, offset, inserted)?;
+            let mut probed = Some(probed);
+            self.with_candidate(
+                request,
+                &role,
+                self.entry,
+                |candidate, module| {
+                    if candidate != index {
+                        return Ok(None);
+                    }
+                    Ok(Some((
+                        copy_temporary_text(meter, &module.name)?,
+                        copy_temporary_text(meter, &module.path)?,
+                        probed
+                            .take()
+                            .ok_or_else(|| request.fail(CompilerError::Invalidated))?,
+                    )))
+                },
+                |view| ask(&view, file, offset),
+            )
         })
     }
 
@@ -914,6 +943,378 @@ impl Session {
     /// then what the module and the prelude offer.
     pub fn symbols(&self, file: &str, offset: u32) -> Result<Vec<Symbol>, CompilerError> {
         publish_unbounded(|request| self.symbols_with_request(request, file, offset))
+    }
+
+    /// What can follow a member or path access here: public module items,
+    /// accessible fields or variants, and legal receiver-callable functions.
+    ///
+    /// There are no methods in Wizzy (`x.f(y)` *is* `f(x, y)`) so this is
+    /// not a separate namespace to maintain. Qualifiers, receiver modes,
+    /// bounds, and UFCS candidates use the checker's laws one token early.
+    pub fn members(&self, file: &str, offset: u32) -> Result<Vec<Symbol>, CompilerError> {
+        publish_default(|request| self.members_with_request(request, file, offset))
+    }
+
+    pub fn members_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+    ) -> Result<Vec<Symbol>, CompilerError> {
+        Ok(self
+            .member_context_with_request(request, file, offset)?
+            .unwrap_or_default())
+    }
+
+    /// A member position and its legal candidates, including an empty set.
+    pub fn member_context(
+        &self,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
+        publish_default(|request| self.member_context_with_request(request, file, offset))
+    }
+
+    pub fn member_context_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
+        self.member_context_inner(request, file, offset, true)
+    }
+
+    fn member_context_inner(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+        allow_probe: bool,
+    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
+        let Some(index) = self.index_of_with_request(request, file)? else {
+            return Ok(None);
+        };
+        let role = self.speculation_role_with_request(request, index, offset, "member-access")?;
+        self.view()
+            .member_context_in(request, file, offset, &self.db, &role, || {
+                if allow_probe {
+                    self.probe_member_context(request, file, offset, &role)
+                } else {
+                    Ok(None)
+                }
+            })
+    }
+
+    fn probe_member_context(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+        role: &AnalysisRole,
+    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
+        self.with_inserted(request, file, offset, "member_probe", |probe, file, at| {
+            probe.member_context_in(request, file, at, &self.db, role, || Ok(None))
+        })
+    }
+
+    /// Where the name under a position was written.
+    pub fn definition(&self, file: &str, offset: u32) -> Result<Option<Location>, CompilerError> {
+        publish_unbounded(|request| self.definition_with_request(request, file, offset))
+    }
+
+    pub fn hover(&self, file: &str, offset: u32) -> Result<Option<Hover>, CompilerError> {
+        publish_unbounded(|request| self.hover_with_request(request, file, offset))
+    }
+
+    /// Every `???` in the program, with what belongs there.
+    pub fn holes(&self) -> Result<Vec<HoleAt>, CompilerError> {
+        publish_unbounded(|request| self.holes_with_request(request))
+    }
+
+    /// The hole at a position, if the cursor is on one.
+    /// The hole at this position, whether or not one is written there.
+    pub fn fits(&self, file: &str, offset: u32) -> Result<Option<HoleAt>, CompilerError> {
+        publish_default(|request| self.fits_with_request(request, file, offset))
+    }
+
+    pub fn fits_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<HoleAt>, CompilerError> {
+        request.poll()?;
+        match self.written_hole_with_request(request, file, offset)? {
+            Some((hole, ty)) => {
+                projection::retire_ty(request.control(), &ty)?;
+                Ok(Some(hole))
+            }
+            None => self.hole_at_with_request(request, file, offset),
+        }
+    }
+
+    /// What a `???` at this position needs to be filled: types, scope, and
+    /// the declarations that bear on it.
+    pub fn context_for(
+        &self,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<HoleContext>, CompilerError> {
+        publish_default(|request| self.context_for_with_request(request, file, offset))
+    }
+
+    pub fn context_for_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<HoleContext>, CompilerError> {
+        request.poll()?;
+        match self.written_context_with_request(request, file, offset)? {
+            Some(context) => Ok(Some(context)),
+            None => self.probe(request, file, offset, |probe, file, offset| {
+                probe.written_context_with_request(request, file, offset)
+            }),
+        }
+    }
+
+    /// What every function in the program can do.
+    pub fn effects(&self) -> Result<Vec<FnEffects>, CompilerError> {
+        publish_unbounded(|request| self.effects_with_request(request))
+    }
+
+    /// The canonical formatting of a file, or the diagnostic that stopped it.
+    pub fn format(&self, file: &str) -> Result<Option<String>, crate::fmt::FormatError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        publish_default_format(&request, self.format_with_request(&request, file))
+    }
+
+    pub fn format_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<String>, crate::fmt::FormatError> {
+        request.poll()?;
+        let Some(index) = self.index_of_with_request(request, file)? else {
+            return Ok(None);
+        };
+        let db = RootDatabase::default();
+        crate::fmt::format_file_with_request(
+            request,
+            &db,
+            &self.modules[index].path,
+            &self.modules[index].source,
+        )
+        .map(Some)
+    }
+}
+
+impl ProgramView<'_> {
+    fn member_context_in(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+        db: &RootDatabase,
+        role: &AnalysisRole,
+        fallback: impl Fn() -> Result<Option<Vec<Symbol>>, CompilerError>,
+    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
+        request.poll()?;
+        projection::Projection::run_view(*self, request, |projection| {
+            let Some(index) = projection.index_of(file)? else {
+                return Ok(None);
+            };
+            let source = &self.modules[index].source;
+            let Some(head) = source.get(..offset as usize) else {
+                return Ok(None);
+            };
+            (|| {
+                let (path, input_head) = copy_temporary_source_inputs(
+                    request.control(),
+                    &self.modules[index].path,
+                    head,
+                )?;
+                let lexed = db.with_database(|database| {
+                    let input = SourceFile::new(request, database, path, input_head)?;
+                    request.lex_in(database, input, role)
+                })?;
+                let Some(access) = member_access_with_request(request, head, &lexed)? else {
+                    return Ok(None);
+                };
+                let result = (|| {
+                    let tables = &self.checked.module_tables[index];
+                    let mut out = Vec::new();
+                    let mut out_capacity = 0;
+                    let mut enum_qualifier = false;
+                    if !access.optional
+                        && let Some(qualifier) = &access.qualifier
+                        && let Some(target) =
+                            self.member_module_qualifier(projection, index, qualifier)?
+                    {
+                        return Ok(Some(projection.module_members(
+                            target,
+                            self.type_position(projection, index, access.operator.start)?,
+                        )?));
+                    }
+                    if !access.optional
+                        && let Some(qualifier) = &access.qualifier
+                        && let Some(enm) =
+                            self.member_enum_qualifier(projection, index, qualifier)?
+                    {
+                        enum_qualifier = true;
+                        let info = self.checked.world.enum_info(enm);
+                        for (variant, (name, _)) in info.variants.iter().enumerate() {
+                            request.control().charge_work(1)?;
+                            let variant = u32::try_from(variant).map_err(|_| {
+                                request.control().stop_error(CompilerError::Invalidated)
+                            })?;
+                            let symbol = projection.variant_symbol(name, enm, variant)?;
+                            projection::append_symbol(
+                                request,
+                                &mut out,
+                                &mut out_capacity,
+                                symbol,
+                            )?;
+                        }
+                    }
+                    if let Some(qualifier) = access.qualifier.as_ref()
+                        && projection.append_qualifier_candidates(
+                            index,
+                            qualifier,
+                            offset,
+                            &mut out,
+                            &mut out_capacity,
+                        )?
+                    {
+                        return projection::finish_qualifier_members(request, out).map(Some);
+                    }
+                    if enum_qualifier {
+                        return projection::sort_member_names(request, out).map(Some);
+                    }
+                    let receiver = self.member_receiver(projection, index, &access)?;
+                    let Some(receiver) = receiver else {
+                        if out.is_empty() {
+                            return fallback();
+                        }
+                        return projection::sort_member_names(request, out).map(Some);
+                    };
+                    let map_place = if access.optional {
+                        None
+                    } else {
+                        projection.map_place_projection_type(index, receiver)?
+                    };
+                    let meter = request.control();
+                    meter.lookup(4)?;
+                    let direct_ty = tables
+                        .expr_tys
+                        .get(&receiver)
+                        .map(|ty| projection.copy_ty(ty))
+                        .transpose()?;
+                    let inferred_ty = match direct_ty {
+                        Some(ty) => Some(ty),
+                        None => projection
+                            .place_projection_type(index, receiver)?
+                            .map(|(ty, _)| ty),
+                    };
+                    let mut ty = match inferred_ty {
+                        Some(ty) => ty,
+                        None => match &map_place {
+                            Some(place) if place.direct => projection.option_ty(&place.ty)?,
+                            Some(place) => projection.copy_ty(&place.ty)?,
+                            None => {
+                                return fallback();
+                            }
+                        },
+                    };
+                    if access.optional {
+                        let Ty::Enum(id, args) = &ty else {
+                            projection::retire_ty(meter, &ty)?;
+                            return Ok(Some(Vec::new()));
+                        };
+                        if *id != self.checked.world.option || args.len() != 1 {
+                            projection::retire_ty(meter, &ty)?;
+                            return Ok(Some(Vec::new()));
+                        }
+                        let unwrapped = projection.copy_ty(&args[0])?;
+                        projection::retire_ty(meter, &ty)?;
+                        ty = unwrapped;
+                    }
+                    let place_only = map_place.as_ref().is_some_and(|place| !place.direct);
+                    if map_place
+                        .as_ref()
+                        .is_some_and(|place| !place.direct && !place.mutable)
+                    {
+                        projection::retire_ty(meter, &ty)?;
+                        if let Some(place) = map_place {
+                            projection.retire_map_place_projection(place)?;
+                        }
+                        return Ok(Some(out));
+                    }
+                    if place_only {
+                        let place = map_place
+                            .as_ref()
+                            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+                        let replacement = projection.copy_ty(&place.ty)?;
+                        projection::retire_ty(meter, &ty)?;
+                        ty = replacement;
+                    }
+                    projection.append_fields(module_id(index), &ty, &mut out, &mut out_capacity)?;
+                    let receiver_use = if place_only {
+                        ReceiverUse::Inout
+                    } else if access.optional || map_place.is_some() {
+                        ReceiverUse::Read
+                    } else if self.mutable_place(projection, index, receiver)? {
+                        ReceiverUse::Any
+                    } else {
+                        ReceiverUse::Read
+                    };
+                    let caller_bounds = match projection.fn_at(index, offset)? {
+                        Some(id) => {
+                            request.work(1)?;
+                            self.checked.world.fn_info(id).bounds.as_slice()
+                        }
+                        None => &[],
+                    };
+                    projection.append_ufcs_candidates(
+                        module_id(index),
+                        projection::DotReceiver {
+                            ty: &ty,
+                            usage: receiver_use,
+                        },
+                        caller_bounds,
+                        &mut out,
+                        &mut out_capacity,
+                    )?;
+                    if let Some(place) = map_place
+                        .as_ref()
+                        .filter(|place| place.direct && place.mutable)
+                    {
+                        projection.append_fields(
+                            module_id(index),
+                            &place.ty,
+                            &mut out,
+                            &mut out_capacity,
+                        )?;
+                        projection.append_ufcs_candidates(
+                            module_id(index),
+                            projection::DotReceiver {
+                                ty: &place.ty,
+                                usage: ReceiverUse::Inout,
+                            },
+                            caller_bounds,
+                            &mut out,
+                            &mut out_capacity,
+                        )?;
+                    }
+                    projection::retire_ty(meter, &ty)?;
+                    if let Some(place) = map_place {
+                        projection.retire_map_place_projection(place)?;
+                    }
+                    projection::finish_members(request, out).map(Some)
+                })();
+                finish_member_access(request.control(), access, result)
+            })()
+        })
     }
 
     fn member_enum_qualifier(
@@ -1345,358 +1746,6 @@ impl Session {
         projection::finish_scalar_buffer(meter, closures, closures_capacity, result)
     }
 
-    /// What can follow a member or path access here: public module items,
-    /// accessible fields or variants, and legal receiver-callable functions.
-    ///
-    /// There are no methods in Wizzy (`x.f(y)` *is* `f(x, y)`) so this is
-    /// not a separate namespace to maintain. Qualifiers, receiver modes,
-    /// bounds, and UFCS candidates use the checker's laws one token early.
-    pub fn members(&self, file: &str, offset: u32) -> Result<Vec<Symbol>, CompilerError> {
-        publish_default(|request| self.members_with_request(request, file, offset))
-    }
-
-    pub fn members_with_request(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-        offset: u32,
-    ) -> Result<Vec<Symbol>, CompilerError> {
-        Ok(self
-            .member_context_with_request(request, file, offset)?
-            .unwrap_or_default())
-    }
-
-    /// A member position and its legal candidates, including an empty set.
-    pub fn member_context(
-        &self,
-        file: &str,
-        offset: u32,
-    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
-        publish_default(|request| self.member_context_with_request(request, file, offset))
-    }
-
-    pub fn member_context_with_request(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-        offset: u32,
-    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
-        self.member_context_inner(request, file, offset, true)
-    }
-
-    fn member_context_inner(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-        offset: u32,
-        allow_probe: bool,
-    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
-        request.poll()?;
-        projection::Projection::run(self, request, |projection| {
-            let Some(index) = projection.index_of(file)? else {
-                return Ok(None);
-            };
-            let source = &self.modules[index].source;
-            let Some(head) = source.get(..offset as usize) else {
-                return Ok(None);
-            };
-            let role =
-                self.speculation_role_with_request(request, index, offset, "member-access")?;
-            let db = RootDatabase::default();
-            (|| {
-                let (path, input_head) = copy_temporary_source_inputs(
-                    request.control(),
-                    &self.modules[index].path,
-                    head,
-                )?;
-                let lexed = db.with_database(|database| {
-                    let input = SourceFile::new(request, database, path, input_head)?;
-                    request.lex_in(database, input, &role)
-                })?;
-                let Some(access) = member_access_with_request(request, head, &lexed)? else {
-                    return Ok(None);
-                };
-                let result = (|| {
-                    let tables = &self.checked.module_tables[index];
-                    let mut out = Vec::new();
-                    let mut out_capacity = 0;
-                    let mut enum_qualifier = false;
-                    if !access.optional
-                        && let Some(qualifier) = &access.qualifier
-                        && let Some(target) =
-                            self.member_module_qualifier(projection, index, qualifier)?
-                    {
-                        return Ok(Some(projection.module_members(
-                            target,
-                            self.type_position(projection, index, access.operator.start)?,
-                        )?));
-                    }
-                    if !access.optional
-                        && let Some(qualifier) = &access.qualifier
-                        && let Some(enm) =
-                            self.member_enum_qualifier(projection, index, qualifier)?
-                    {
-                        enum_qualifier = true;
-                        let info = self.checked.world.enum_info(enm);
-                        for (variant, (name, _)) in info.variants.iter().enumerate() {
-                            request.control().charge_work(1)?;
-                            let variant = u32::try_from(variant).map_err(|_| {
-                                request.control().stop_error(CompilerError::Invalidated)
-                            })?;
-                            let symbol = projection.variant_symbol(name, enm, variant)?;
-                            projection::append_symbol(
-                                request,
-                                &mut out,
-                                &mut out_capacity,
-                                symbol,
-                            )?;
-                        }
-                    }
-                    if let Some(qualifier) = access.qualifier.as_ref()
-                        && projection.append_qualifier_candidates(
-                            index,
-                            qualifier,
-                            offset,
-                            &mut out,
-                            &mut out_capacity,
-                        )?
-                    {
-                        return projection::finish_qualifier_members(request, out).map(Some);
-                    }
-                    if enum_qualifier {
-                        return projection::sort_member_names(request, out).map(Some);
-                    }
-                    let receiver = self.member_receiver(projection, index, &access)?;
-                    let Some(receiver) = receiver else {
-                        if allow_probe && out.is_empty() {
-                            return self.probe_member_context(request, file, offset);
-                        }
-                        return projection::sort_member_names(request, out).map(Some);
-                    };
-                    let map_place = if access.optional {
-                        None
-                    } else {
-                        projection.map_place_projection_type(index, receiver)?
-                    };
-                    let meter = request.control();
-                    meter.lookup(4)?;
-                    let direct_ty = tables
-                        .expr_tys
-                        .get(&receiver)
-                        .map(|ty| projection.copy_ty(ty))
-                        .transpose()?;
-                    let inferred_ty = match direct_ty {
-                        Some(ty) => Some(ty),
-                        None => projection
-                            .place_projection_type(index, receiver)?
-                            .map(|(ty, _)| ty),
-                    };
-                    let mut ty = match inferred_ty {
-                        Some(ty) => ty,
-                        None => match &map_place {
-                            Some(place) if place.direct => projection.option_ty(&place.ty)?,
-                            Some(place) => projection.copy_ty(&place.ty)?,
-                            None => {
-                                if allow_probe {
-                                    return self.probe_member_context(request, file, offset);
-                                }
-                                return projection::sort_member_names(request, out).map(Some);
-                            }
-                        },
-                    };
-                    if access.optional {
-                        let Ty::Enum(id, args) = &ty else {
-                            projection::retire_ty(meter, &ty)?;
-                            return Ok(Some(Vec::new()));
-                        };
-                        if *id != self.checked.world.option || args.len() != 1 {
-                            projection::retire_ty(meter, &ty)?;
-                            return Ok(Some(Vec::new()));
-                        }
-                        let unwrapped = projection.copy_ty(&args[0])?;
-                        projection::retire_ty(meter, &ty)?;
-                        ty = unwrapped;
-                    }
-                    let place_only = map_place.as_ref().is_some_and(|place| !place.direct);
-                    if map_place
-                        .as_ref()
-                        .is_some_and(|place| !place.direct && !place.mutable)
-                    {
-                        projection::retire_ty(meter, &ty)?;
-                        if let Some(place) = map_place {
-                            projection.retire_map_place_projection(place)?;
-                        }
-                        return Ok(Some(out));
-                    }
-                    if place_only {
-                        let place = map_place
-                            .as_ref()
-                            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-                        let replacement = projection.copy_ty(&place.ty)?;
-                        projection::retire_ty(meter, &ty)?;
-                        ty = replacement;
-                    }
-                    projection.append_fields(module_id(index), &ty, &mut out, &mut out_capacity)?;
-                    let receiver_use = if place_only {
-                        ReceiverUse::Inout
-                    } else if access.optional || map_place.is_some() {
-                        ReceiverUse::Read
-                    } else if self.mutable_place(projection, index, receiver)? {
-                        ReceiverUse::Any
-                    } else {
-                        ReceiverUse::Read
-                    };
-                    let caller_bounds = match projection.fn_at(index, offset)? {
-                        Some(id) => {
-                            request.work(1)?;
-                            self.checked.world.fn_info(id).bounds.as_slice()
-                        }
-                        None => &[],
-                    };
-                    projection.append_ufcs_candidates(
-                        module_id(index),
-                        projection::DotReceiver {
-                            ty: &ty,
-                            usage: receiver_use,
-                        },
-                        caller_bounds,
-                        &mut out,
-                        &mut out_capacity,
-                    )?;
-                    if let Some(place) = map_place
-                        .as_ref()
-                        .filter(|place| place.direct && place.mutable)
-                    {
-                        projection.append_fields(
-                            module_id(index),
-                            &place.ty,
-                            &mut out,
-                            &mut out_capacity,
-                        )?;
-                        projection.append_ufcs_candidates(
-                            module_id(index),
-                            projection::DotReceiver {
-                                ty: &place.ty,
-                                usage: ReceiverUse::Inout,
-                            },
-                            caller_bounds,
-                            &mut out,
-                            &mut out_capacity,
-                        )?;
-                    }
-                    projection::retire_ty(meter, &ty)?;
-                    if let Some(place) = map_place {
-                        projection.retire_map_place_projection(place)?;
-                    }
-                    projection::finish_members(request, out).map(Some)
-                })();
-                finish_member_access(request.control(), access, result)
-            })()
-        })
-    }
-
-    fn probe_member_context(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-        offset: u32,
-    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
-        self.with_inserted(request, file, offset, "member_probe", |probe, file, at| {
-            probe.member_context_inner(request, file, at, false)
-        })
-    }
-
-    /// Where the name under a position was written.
-    pub fn definition(&self, file: &str, offset: u32) -> Result<Option<Location>, CompilerError> {
-        publish_unbounded(|request| self.definition_with_request(request, file, offset))
-    }
-
-    pub fn hover(&self, file: &str, offset: u32) -> Result<Option<Hover>, CompilerError> {
-        publish_unbounded(|request| self.hover_with_request(request, file, offset))
-    }
-
-    /// Every `???` in the program, with what belongs there.
-    pub fn holes(&self) -> Result<Vec<HoleAt>, CompilerError> {
-        publish_unbounded(|request| self.holes_with_request(request))
-    }
-
-    /// The hole at a position, if the cursor is on one.
-    /// The hole at this position, whether or not one is written there.
-    pub fn fits(&self, file: &str, offset: u32) -> Result<Option<HoleAt>, CompilerError> {
-        publish_default(|request| self.fits_with_request(request, file, offset))
-    }
-
-    pub fn fits_with_request(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-        offset: u32,
-    ) -> Result<Option<HoleAt>, CompilerError> {
-        request.poll()?;
-        match self.written_hole_with_request(request, file, offset)? {
-            Some((hole, ty)) => {
-                projection::retire_ty(request.control(), &ty)?;
-                Ok(Some(hole))
-            }
-            None => self.hole_at_with_request(request, file, offset),
-        }
-    }
-
-    /// What a `???` at this position needs to be filled: types, scope, and
-    /// the declarations that bear on it.
-    pub fn context_for(
-        &self,
-        file: &str,
-        offset: u32,
-    ) -> Result<Option<HoleContext>, CompilerError> {
-        publish_default(|request| self.context_for_with_request(request, file, offset))
-    }
-
-    pub fn context_for_with_request(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-        offset: u32,
-    ) -> Result<Option<HoleContext>, CompilerError> {
-        request.poll()?;
-        match self.written_context_with_request(request, file, offset)? {
-            Some(context) => Ok(Some(context)),
-            None => self.probe(request, file, offset, |probe, file, offset| {
-                probe.written_context_with_request(request, file, offset)
-            }),
-        }
-    }
-
-    /// What every function in the program can do.
-    pub fn effects(&self) -> Result<Vec<FnEffects>, CompilerError> {
-        publish_unbounded(|request| self.effects_with_request(request))
-    }
-
-    /// The canonical formatting of a file, or the diagnostic that stopped it.
-    pub fn format(&self, file: &str) -> Result<Option<String>, crate::fmt::FormatError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        publish_default_format(&request, self.format_with_request(&request, file))
-    }
-
-    pub fn format_with_request(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-    ) -> Result<Option<String>, crate::fmt::FormatError> {
-        request.poll()?;
-        let Some(index) = self.index_of_with_request(request, file)? else {
-            return Ok(None);
-        };
-        let db = RootDatabase::default();
-        crate::fmt::format_file_with_request(
-            request,
-            &db,
-            &self.modules[index].path,
-            &self.modules[index].source,
-        )
-        .map(Some)
-    }
-
     fn module_index(&self, id: crate::check::types::ModuleId) -> Option<usize> {
         let index = id.0 as usize;
         index
@@ -1704,7 +1753,6 @@ impl Session {
             .filter(|i| *i < self.modules.len())
     }
 }
-
 /// Where a user module sits in the world's numbering: the std modules come
 /// first, so a source file's index is offset past them.
 fn module_id(index: usize) -> crate::check::types::ModuleId {
@@ -2081,6 +2129,7 @@ mod tests {
         let usage = measured.usage();
         measured.try_publish().unwrap();
 
+        let session = probe_session();
         let exact = CompilerRequest::new(exact_limits(usage).validate().unwrap());
         assert_eq!(
             session.with_inserted(&exact, "main.wzi", 0, " ", |_, _, _| Ok(Some(7))),

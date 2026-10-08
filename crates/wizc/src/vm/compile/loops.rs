@@ -62,6 +62,7 @@ impl<'a> Compiler<'a> {
                     .slot_ownership[binder as usize];
                 this.note_ownership(binder, ownership);
                 this.set_scalar_hint(binder, element_scalar);
+                let acquisition = this.here() as usize;
                 this.emit(
                     Op::Load(
                         binder,
@@ -76,6 +77,13 @@ impl<'a> Compiler<'a> {
                     span,
                 );
 
+                this.frame()
+                    .acquisitions
+                    .push(super::super::memory::Acquisition {
+                        pc: acquisition,
+                        reg: binder,
+                        binding: true,
+                    });
                 let scopes = this.frame().scopes;
                 this.frame().loops.push(LoopCtx {
                     scopes,
@@ -174,6 +182,15 @@ impl<'a> Compiler<'a> {
                             this.patch(before_limit, enter);
                         }
                     }
+                    let ty = &this.tables(module).pat_tys[&pat];
+                    let ownership = this.ownership_class(
+                        module,
+                        ty,
+                        &this.frames.last().expect("loop body").param_bounds,
+                    );
+                    let scalar = scalar_type(ty);
+                    this.note_ownership(item, ownership);
+                    this.set_scalar_hint(item, scalar);
                     if is_range {
                         this.emit(
                             Op::Assign(item, Operand::local(index, OperandMode::Copy)),
@@ -246,13 +263,17 @@ impl<'a> Compiler<'a> {
                                 this.emit(Op::Jump(top), span);
                             }
                         }
-                        let end = this.here();
+                        let exhausted = this.here();
                         for exit in exits {
-                            this.patch(exit, end);
+                            this.patch(exit, exhausted);
                         }
                         if let Some(jump) = done {
-                            this.patch(jump, end);
+                            this.patch(jump, exhausted);
                         }
+                        if linear {
+                            this.abandon(span);
+                        }
+                        let end = this.here();
                         for jump in ctx.breaks {
                             this.patch(jump, end);
                         }

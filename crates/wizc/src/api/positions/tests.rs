@@ -263,3 +263,178 @@ fn inverse_position_answers_stop_exactly_before_unadmitted_work() {
     assert_eq!(index.retire(&construction), Err(CompilerError::Cancelled));
     assert_eq!(construction.try_publish(), Err(CompilerError::Cancelled));
 }
+
+#[test]
+fn interval_indices_match_exhaustive_inclusive_smallest_and_later_ties() {
+    let control = control(1_000_000, 1_000_000);
+    let mut spans = vec![
+        Span::new(0, 1000),
+        Span::new(7, 7),
+        Span::new(10, 20),
+        Span::new(10, 20),
+    ];
+    for item in 0..200 {
+        spans.push(Span::new(item * 5, item * 5 + 3));
+    }
+    let index = Ranges::new(&control, spans.iter().copied(), 1000).unwrap();
+    for offset in 0..=1001 {
+        let expected = spans
+            .iter()
+            .enumerate()
+            .filter(|(_, span)| span.start < span.end && span.start <= offset && offset <= span.end)
+            .min_by_key(|(item, span)| (span.end - span.start, std::cmp::Reverse(*item)))
+            .map(|(item, _)| item as u32);
+        assert_eq!(
+            index.at(&control, offset).unwrap(),
+            expected,
+            "offset {offset}"
+        );
+    }
+    assert_eq!(index.at(&control, 7).unwrap(), Some(5));
+}
+
+struct IndexBoundary<'a> {
+    control: &'a CompilerControl,
+    calls: std::cell::Cell<usize>,
+    stop: Option<(usize, u8)>,
+}
+
+impl IndexBoundary<'_> {
+    fn step(&self) -> Result<(), CompilerError> {
+        let at = self.calls.get() + 1;
+        self.calls.set(at);
+        if let Some((stop, mode)) = self.stop
+            && at == stop
+        {
+            match mode {
+                0 => return Err(self.control.stop_error(CompilerError::Invalidated)),
+                1 => {
+                    self.control.cancel_handle().cancel();
+                }
+                _ => panic!("index owner boundary"),
+            }
+        }
+        self.control.poll()
+    }
+}
+
+impl Budget for IndexBoundary<'_> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.step()?;
+        self.control.charge(usage)
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.step()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.stop_error(self.control.budget_error())
+    }
+}
+
+#[test]
+fn persistent_index_owners_have_exact_limits_and_all_publication_stops() {
+    let request = CompilerRequest::new(crate::compiler_control::CompilerProfile::default());
+    let session = crate::api::Session::from_buffer_with_request(
+        &request,
+        "main.wzi",
+        "fn main() { let n = 1 }\n",
+    )
+    .unwrap();
+    request.try_publish().unwrap();
+    let modules = &session.modules[..1];
+    let owners = std::sync::Arc::strong_count(&modules[0].lowered);
+    let meter = control(1_000_000, 1_000_000);
+    let measured = IndexBoundary {
+        control: &meter,
+        calls: std::cell::Cell::new(0),
+        stop: None,
+    };
+    let built = module_indices(&measured, modules, &[], &session.checked).unwrap();
+    let usage = meter.usage();
+    drop(built);
+    assert_eq!(std::sync::Arc::strong_count(&modules[0].lowered), owners);
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let meter = control(work, storage);
+        assert_eq!(
+            module_indices(&meter, modules, &[], &session.checked).is_ok(),
+            success
+        );
+        assert_eq!(std::sync::Arc::strong_count(&modules[0].lowered), owners);
+    }
+    for at in 1..=measured.calls.get() {
+        for mode in 0..=2 {
+            let meter = control(1_000_000, 1_000_000);
+            let boundary = IndexBoundary {
+                control: &meter,
+                calls: std::cell::Cell::new(0),
+                stop: Some((at, mode)),
+            };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                module_indices(&boundary, modules, &[], &session.checked)
+            }));
+            if mode == 2 {
+                assert!(result.is_err());
+            } else {
+                assert!(result.unwrap().is_err());
+            }
+            assert_eq!(
+                std::sync::Arc::strong_count(&modules[0].lowered),
+                owners,
+                "at {at}, mode {mode}"
+            );
+        }
+    }
+}
+
+#[test]
+fn mutable_snapshot_equality_reads_bounded_complete_chunks() {
+    let source = "x".repeat(130);
+    let meter = control(261, 0);
+    assert!(snapshot_text_eq(&meter, &source, &source).unwrap());
+    assert_eq!(meter.usage().work, 261);
+    let meter = control(260, 0);
+    assert!(snapshot_text_eq(&meter, &source, &source).is_err());
+    for offset in [0, 63, 64, 127, 128, 129] {
+        let mut changed = source.clone().into_bytes();
+        changed[offset] = b'y';
+        let changed = String::from_utf8(changed).unwrap();
+        let meter = control(261, 0);
+        assert!(!snapshot_text_eq(&meter, &source, &changed).unwrap());
+        assert_eq!(
+            meter.usage().work,
+            1 + 2 * ((offset / 64 + 1) * 64).min(130) as u64
+        );
+    }
+    let meter = control(261, 0);
+    let measured = IndexBoundary {
+        control: &meter,
+        calls: std::cell::Cell::new(0),
+        stop: None,
+    };
+    assert!(snapshot_text_eq(&measured, &source, &source).unwrap());
+    for at in 1..=measured.calls.get() {
+        for mode in 0..=2 {
+            let meter = control(261, 0);
+            let boundary = IndexBoundary {
+                control: &meter,
+                calls: std::cell::Cell::new(0),
+                stop: Some((at, mode)),
+            };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                snapshot_text_eq(&boundary, &source, &source)
+            }));
+            if mode == 2 {
+                assert!(result.is_err());
+            } else {
+                assert!(result.unwrap().is_err());
+            }
+        }
+    }
+}

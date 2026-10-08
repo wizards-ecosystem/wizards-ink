@@ -232,6 +232,8 @@ struct FrameBuilder {
     unwind: Vec<u32>,
     /// The scope plan already interned for each span of this body.
     span_plans: HashMap<Span, u32>,
+    acquisitions: Vec<super::memory::Acquisition>,
+    result_contexts: HashMap<Reg, u32>,
     pattern_alternatives: HashMap<PatId, Reg>,
     loops: Vec<LoopCtx>,
     scopes: u32,
@@ -312,7 +314,22 @@ impl<'a> Compiler<'a> {
     }
 
     fn emit(&mut self, op: Op, span: Span) -> usize {
-        let plan = self.scope_plan(span);
+        let resume = self.scope_plan(span);
+        let plan = if let Op::Cleanup(_, cleanup) = op {
+            let mut entries = self.program.cleanups[cleanup as usize].entries.clone();
+            for entry in &self.program.cleanups[resume as usize].entries {
+                if !entries.iter().any(|owned| owned.slot == entry.slot) {
+                    entries.push(entry.clone());
+                }
+            }
+            self.intern_plan(CleanupPlan {
+                vacancies: Vec::new(),
+                entries,
+                kind: PlanKind::PendingCall { resume },
+            })
+        } else {
+            resume
+        };
         self.emit_planned(op, span, plan)
     }
 
@@ -377,6 +394,33 @@ impl<'a> Compiler<'a> {
             | Op::None(..)
             | Op::Spawn(..)
             | Op::Call(_, Callee::Struct(_) | Callee::Variant(_, _), _, _, _) => None,
+            Op::Assign(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    ..
+                },
+            )
+            | Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    ..
+                },
+            ) => self
+                .frames
+                .last()
+                .and_then(|frame| frame.current_scalar_types.get(src as usize))
+                .copied()
+                .flatten(),
             _ => hinted_scalar,
         };
         match op {
@@ -504,17 +548,67 @@ impl<'a> Compiler<'a> {
             if scalar_result.is_some() || assigned.is_none() || matches!(op, Op::Store(..)) {
                 OwnershipClass::None
             } else {
-                match assigned.and_then(|reg| self.frame().ownership.get(reg as usize).copied()) {
-                    Some(OwnershipClass::Linear) => OwnershipClass::Linear,
+                let known =
+                    assigned.and_then(|reg| self.frame().ownership.get(reg as usize).copied());
+                match (op, known) {
+                    (
+                        Op::Assign(
+                            _,
+                            Operand {
+                                place: Place { path: 0, .. },
+                                ..
+                            },
+                        )
+                        | Op::Load(
+                            _,
+                            Operand {
+                                place: Place { path: 0, .. },
+                                ..
+                            },
+                        ),
+                        Some(class),
+                    ) => class,
+                    (_, Some(OwnershipClass::Linear)) => OwnershipClass::Linear,
                     _ => OwnershipClass::Counted,
                 }
             };
+        if let Some(dst) = assigned {
+            if let Op::Store(
+                Place {
+                    root: Root::Local(_),
+                    path: 0,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    ..
+                },
+            ) = op
+            {
+                self.copy_ownership(dst, src);
+            } else {
+                self.note_ownership(dst, ownership);
+            }
+        }
         let frame = self.frame();
         frame.code.push(op);
         frame.spans.push(span);
         frame.unwind.push(plan);
         frame.scalar_results.push(scalar_result);
         frame.result_ownership.push(ownership);
+        if ownership == OwnershipClass::Linear
+            && let Some(reg) = assigned
+            && frame.result_contexts.contains_key(&reg)
+        {
+            frame.acquisitions.push(super::memory::Acquisition {
+                pc: frame.code.len() - 1,
+                reg,
+                binding: false,
+            });
+        }
         frame.code.len() - 1
     }
 
@@ -870,6 +964,8 @@ impl<'a> Compiler<'a> {
 
             unwind: Vec::new(),
             span_plans: HashMap::new(),
+            acquisitions: Vec::new(),
+            result_contexts: HashMap::new(),
             pattern_alternatives: HashMap::new(),
             loops: Vec::new(),
             scopes: 0,
@@ -920,6 +1016,12 @@ impl<'a> Compiler<'a> {
             target.site = Some((module, site));
             self.program.closure_bodies.insert((module.0, site), id);
         }
+        super::memory::annotate_disposition(
+            &mut self.program,
+            id,
+            &frame.acquisitions,
+            &mut self.plans,
+        );
     }
 
     /// The body for a closure expression, compiled once and shared.
@@ -1094,6 +1196,75 @@ impl<'a> Compiler<'a> {
         let mark = self.mark();
         let arg = self.temp();
         self.emit(Op::Cleanup(arg, cleanup), at);
+        self.release(mark);
+    }
+
+    fn complete_expr(&mut self, expr: ExprId, value: Reg, at: Span, discard: bool) {
+        let module = self.module();
+        let result = self.tables(module).linear_temps.get(&expr).copied();
+        let entries: Vec<_> = self
+            .tables(module)
+            .drops
+            .get(&at)
+            .into_iter()
+            .flatten()
+            .filter(|drop| (Some(drop.slot) == result) == discard)
+            .map(|drop| CleanupDrop {
+                slot: drop.slot,
+                moved: drop.moved.clone(),
+            })
+            .collect();
+        if entries.is_empty() {
+            return;
+        }
+        let cleanup = self.intern_plan(CleanupPlan {
+            vacancies: Vec::new(),
+            entries,
+            kind: PlanKind::Scope,
+        });
+        let mark = self.mark();
+        let arg = self.temp();
+        if !discard && self.tables(module).linear_exprs.contains_key(&expr) {
+            let continuation = self.scope_plan(at);
+            let mut remaining = self.program.cleanups[continuation as usize].entries.clone();
+            if !remaining.iter().any(|drop| drop.slot == value) {
+                remaining.insert(
+                    0,
+                    CleanupDrop {
+                        slot: value,
+                        moved: Vec::new(),
+                    },
+                );
+            }
+            let resume = self.intern_plan(CleanupPlan {
+                vacancies: Vec::new(),
+                entries: remaining.clone(),
+                kind: PlanKind::Scope,
+            });
+            let mut active = self.program.cleanups[cleanup as usize].entries.clone();
+            if !active.iter().any(|drop| drop.slot == value) {
+                active.insert(
+                    0,
+                    CleanupDrop {
+                        slot: value,
+                        moved: Vec::new(),
+                    },
+                );
+            }
+            for drop in remaining {
+                if !active.iter().any(|owned| owned.slot == drop.slot) {
+                    active.push(drop);
+                }
+            }
+            let pending = self.intern_plan(CleanupPlan {
+                vacancies: Vec::new(),
+                entries: active,
+                kind: PlanKind::PendingCall { resume },
+            });
+            self.emit_planned(Op::Cleanup(arg, cleanup), at, pending);
+        } else {
+            self.emit(Op::Cleanup(arg, cleanup), at);
+        }
         self.release(mark);
     }
 

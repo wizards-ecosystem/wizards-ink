@@ -28,6 +28,1075 @@ const SOURCES: &[&str] = &[
 ];
 
 #[test]
+fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries() {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", "fn main() {}\n".into()).unwrap(),
+    ])
+    .unwrap();
+    let initial = CompilerControl::new(CompilerProfile::default());
+    let counters = InferenceCounters::default();
+    let mut archive = None;
+    let checked = project::check_modules_recording_inner(
+        &initial,
+        &modules,
+        0,
+        None,
+        None,
+        &counters,
+        &mut archive,
+    )
+    .unwrap();
+    drop(checked.prepare_publish(&initial, Ok(())).unwrap().publish());
+    let archive = archive.unwrap();
+    assert!(
+        archive
+            .bodies
+            .iter()
+            .filter(|entry| entry.result.key.kind == identity::Kind::Function)
+            .all(|entry| entry.linearity.is_some() && entry.effects.is_some())
+    );
+    drop(modules);
+    let measured = CompilerControl::new(CompilerProfile::default());
+    archive.prepare_retirement(&measured).unwrap();
+    let usage = measured.usage();
+    assert!(usage.work > 2 * archive.bodies.len() as u64);
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let outcome = archive.prepare_retirement(&budget);
+        if success {
+            assert_eq!(outcome, Ok(()));
+            assert_eq!(budget.usage(), usage);
+        } else {
+            assert!(matches!(outcome, Err(CompilerError::BudgetExceeded { .. })));
+        }
+    }
+    let trace = Stops::new(None);
+    archive.prepare_retirement(&trace).unwrap();
+    for (admission, count) in [(true, trace.admissions.get()), (false, trace.polls.get())] {
+        for index in [1, count] {
+            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+                let budget = Stops::new(Some((admission, index, kind)));
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    archive.prepare_retirement(&budget)
+                }));
+                match (kind, result) {
+                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (Stop::Panic, Err(_)) => {}
+                    _ => panic!("unexpected retirement outcome"),
+                }
+                assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+            }
+        }
+    }
+    archive
+        .prepare_retirement(&CompilerControl::new(CompilerProfile::default()))
+        .unwrap();
+}
+
+#[test]
+fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
+    use components::{Coordinates, Projection};
+    use identity::SourceModule;
+    use outline::Catalog;
+    let text = "resource Marker { n: Int }\nstruct Carrier<T> { inner: T, marker: Marker }\nfn close(value: Marker) { match value { Marker(n: _) => () } }\nfn touch(value: inout Marker) {}\nfn use_it(n: Int = 1) -> Int {\nvar marker = Marker(n: n)\nlet read = fn() -> Int { n }\ntouch(&marker)\nread()\n}\nfn main() {}\n";
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", text.to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let initial = CompilerControl::new(CompilerProfile::default());
+    let counters = InferenceCounters::default();
+    let mut archive = None;
+    let checked = project::check_modules_recording_inner(
+        &initial,
+        &modules,
+        0,
+        None,
+        None,
+        &counters,
+        &mut archive,
+    )
+    .unwrap();
+    let checked = checked.prepare_publish(&initial, Ok(())).unwrap().publish();
+    let archive = archive.unwrap();
+    let sources = modules
+        .iter()
+        .map(|module| SourceModule {
+            ast: module.ast(),
+            text: &module.source,
+        })
+        .collect::<Vec<_>>();
+    let catalog = Catalog::create(&initial, checked.world(), &sources, &checked.const_tys).unwrap();
+    let coordinates =
+        Coordinates::create(&initial, checked.world(), &catalog.keys, &sources).unwrap();
+    let bindings = Projection::identity_bindings(&initial, checked.world(), &coordinates).unwrap();
+    let entry = archive
+        .bodies
+        .iter()
+        .find(|entry| entry.result.key.name == "use_it")
+        .unwrap();
+    let id = checked
+        .world()
+        .fns
+        .iter()
+        .position(|info| info.name == "use_it")
+        .unwrap();
+    let result = &entry.linearity.as_ref().unwrap().result;
+    let exercise = |budget: &dyn Budget| {
+        let rebinding = rebind::Rebinding {
+            budget,
+            bindings: &bindings,
+            module: STD_MODULES,
+            observer: None,
+        };
+        let copied = result.rebound(&rebinding)?;
+        let (assembly, stored) = globals::StoredLinear::prepare(
+            budget,
+            checked.world(),
+            &catalog,
+            &coordinates,
+            &bindings,
+            STD_MODULES,
+            &entry.result.key,
+            entry.span,
+            copied,
+        )?;
+        retire::finish(budget, assembly, Ok(()))?;
+        retire::finish(budget, stored, Ok(()))?;
+        let effects = &entry.effects.as_ref().unwrap().result;
+        let copied = effects.rebound(&rebinding)?;
+        let mut dependencies = retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut dependencies, &mut 0, effects.calls.len())?;
+        for callee in effects.calls.iter() {
+            budget.work(1)?;
+            budget.nodes(2)?;
+            let summary = checked.effects().fns[callee.0 as usize].copy_in(budget)?;
+            dependencies.push(
+                RetirementPermit::new(budget, 2)?
+                    .create(|| (*callee, summary))
+                    .into_inner(),
+            );
+        }
+        let (assembly, stored) = globals::StoredEffects::prepare(
+            budget,
+            checked.world(),
+            &catalog,
+            &coordinates,
+            &bindings,
+            STD_MODULES,
+            &entry.result.key,
+            entry.span,
+            copied,
+            dependencies,
+        )?;
+        retire::finish(budget, assembly, Ok(()))?;
+        retire::finish(budget, stored, Ok(()))?;
+        let copied = entry.reach.as_ref().unwrap().result.rebound(&rebinding)?;
+        let (assembly, stored) = globals::StoredReach::prepare(
+            budget,
+            checked.world(),
+            &catalog,
+            &coordinates,
+            &bindings,
+            STD_MODULES,
+            &entry.result.key,
+            entry.span,
+            copied,
+        )?;
+        retire::finish(budget, assembly, Ok(()))?;
+        retire::finish(budget, stored, Ok(()))?;
+        let copied = entry
+            .determinism
+            .as_ref()
+            .unwrap()
+            .result
+            .rebound(&rebinding)?;
+        let mut bodies = retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut bodies, &mut 0, copied.reads.bodies.len())?;
+        for callee in copied.reads.bodies.iter() {
+            budget.nodes(1)?;
+            let owner = RetirementPermit::new(budget, 2)?;
+            let key = &catalog.keys.functions[callee.0 as usize];
+            let position = archive.find_position(budget, key)?.unwrap();
+            let body = body::StoredBody::share(budget, &archive.bodies[position].result)?;
+            bodies.push(owner.create(|| (*callee, body)).into_inner());
+        }
+        let mut effects = retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut effects, &mut 0, copied.reads.effects.len())?;
+        for callee in copied.reads.effects.iter() {
+            budget.nodes(2)?;
+            let owner = RetirementPermit::new(budget, 2)?;
+            let summary = checked.effects().fns[callee.0 as usize].copy_in(budget)?;
+            effects.push(owner.create(|| (*callee, summary)).into_inner());
+        }
+        let (assembly, stored) = globals::StoredDiagnostics::prepare(
+            budget,
+            checked.world(),
+            &catalog,
+            &coordinates,
+            &bindings,
+            STD_MODULES,
+            &entry.result.key,
+            entry.span,
+            copied,
+            bodies,
+            effects,
+        )?;
+        retire::finish(budget, assembly, Ok(()))?;
+        retire::finish(budget, stored, Ok(()))?;
+        let mut current = InferenceArchive::new(budget)?;
+        let mut capacities = [0, 0];
+        current.push(
+            budget,
+            body::StoredBody::share(budget, &entry.result)?,
+            entry.span,
+            &mut capacities,
+        )?;
+        current.bodies[0].linearity = Some(globals::StoredLinear::share(
+            budget,
+            entry.linearity.as_ref().unwrap(),
+        )?);
+        for callee in entry
+            .determinism
+            .as_ref()
+            .unwrap()
+            .result
+            .reads
+            .bodies
+            .iter()
+        {
+            let key = &catalog.keys.functions[callee.0 as usize];
+            if current.find_position(budget, key)?.is_some() {
+                continue;
+            }
+            let position = archive.find_position(budget, key)?.unwrap();
+            let dependency = &archive.bodies[position];
+            current.push(
+                budget,
+                body::StoredBody::share(budget, &dependency.result)?,
+                dependency.span,
+                &mut capacities,
+            )?;
+        }
+        let mut pass = globals::ReachPass {
+            world: checked.world(),
+            catalog: &catalog,
+            coordinates: &coordinates,
+            bindings: &bindings,
+            current: &mut current,
+            previous: Some(&archive),
+            counters: &counters,
+        };
+        let loaded = pass
+            .diagnostics_load(
+                budget,
+                crate::check::linear::Definition::Function(crate::check::types::FnId(id as u32)),
+                checked.effects(),
+                |_| false,
+            )?
+            .unwrap();
+        retire::finish(budget, loaded, Ok(()))?;
+        let marker = checked
+            .world()
+            .structs
+            .iter()
+            .position(|info| info.name == "Marker")
+            .unwrap();
+        let shape = checked
+            .world()
+            .structs
+            .iter()
+            .position(|info| info.name == "Carrier")
+            .unwrap();
+        let previous = pass.shape_previous(budget, shape)?.unwrap();
+        assert!(pass.shape_valid(budget, shape, &previous, |_, formula| Ok(
+            !formula.always && formula.params.is_empty()
+        ))?);
+        retire::finish(budget, previous, Ok(()))?;
+        let mut params = retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut params, &mut 0, 1)?;
+        budget.nodes(1)?;
+        params.push(retire::admit(budget, 1, || 0)?);
+        let formula = pass.shape_formula(budget, false, params)?;
+        let empty = retire::admit(budget, 1, Vec::new)?;
+        let dependency = pass.shape_formula(budget, false, empty)?;
+        let mut dependencies = retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut dependencies, &mut 0, 1)?;
+        budget.nodes(2)?;
+        dependencies.push(retire::admit(budget, 2, || (marker, dependency))?);
+        let outcome = pass.shape_store(budget, shape, formula, &dependencies);
+        let stored = match outcome {
+            Ok(stored) => {
+                retire::finish(budget, dependencies, Ok(()))?;
+                stored
+            }
+            Err(error) => return Err(retire::reject_owner(budget, dependencies, error)),
+        };
+        let mut shapes = retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut shapes, &mut 0, 1)?;
+        budget.nodes(1)?;
+        shapes.push(retire::admit(budget, 1, || stored)?);
+        pass.shapes_publish(budget, shapes)?;
+        let results = current.shape_results(budget)?;
+        retire::finish(budget, results, Ok(()))?;
+        retire::finish(budget, current, Ok(()))
+    };
+    let measured = CompilerControl::new(CompilerProfile::default());
+    exercise(&measured).unwrap();
+    let usage = measured.usage();
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let outcome = exercise(&budget);
+        if success {
+            assert_eq!(outcome, Ok(()));
+            assert_eq!(budget.usage(), usage);
+        } else {
+            assert!(matches!(outcome, Err(CompilerError::BudgetExceeded { .. })));
+        }
+    }
+    let trace = Stops::new(None);
+    exercise(&trace).unwrap();
+    for (admission, index) in (1..=trace.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+    {
+        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = Stops::new(Some((admission, index, kind)));
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
+            match (kind, result) {
+                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (Stop::Panic, Err(_)) => {}
+                _ => panic!("unexpected global rebinding outcome"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+    }
+}
+
+#[test]
+fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
+    use crate::check::types::ModuleId;
+    use body::StoredBody;
+    use components::{Coordinates, Projection};
+    use identity::SourceModule;
+    use outline::Catalog;
+    let build = |source: &str| {
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        (modules, checked)
+    };
+    fn sources(modules: &[project::ModuleData]) -> Vec<SourceModule<'_>> {
+        modules
+            .iter()
+            .map(|module| SourceModule {
+                ast: module.ast(),
+                text: &module.source,
+            })
+            .collect()
+    }
+    let (left_modules, left) = build(
+        "struct Item { n: Int }\nfn helper(x: Int = 7) -> Int { x }\nfn keep(x: Item) -> Int { helper() + x.n }\nfn main() {}\n",
+    );
+    let (right_modules, right) = build(
+        "fn extra(x: Int) -> Int { x * 3 }\nstruct Padding { flag: Bool }\nstruct Item { n: Int }\nfn helper(x: Int = 7) -> Int { x + 1 }\nfn keep(x: Item) -> Int { helper() + x.n }\nfn main() {}\n",
+    );
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let left_sources = sources(&left_modules);
+    let right_sources = sources(&right_modules);
+    let left_catalog =
+        Catalog::create(&budget, left.world(), &left_sources, &left.const_tys).unwrap();
+    let right_catalog =
+        Catalog::create(&budget, right.world(), &right_sources, &right.const_tys).unwrap();
+    let left_coordinates =
+        Coordinates::create(&budget, left.world(), &left_catalog.keys, &left_sources).unwrap();
+    let right_coordinates =
+        Coordinates::create(&budget, right.world(), &right_catalog.keys, &right_sources).unwrap();
+    let identity = Projection::identity_bindings(&budget, left.world(), &left_coordinates).unwrap();
+    let left_index = left
+        .world()
+        .fns
+        .iter()
+        .position(|info| info.name == "keep")
+        .unwrap();
+    let right_index = right
+        .world()
+        .fns
+        .iter()
+        .position(|info| info.name == "keep")
+        .unwrap();
+    let events = LookupRecorder::new(&budget).unwrap();
+    let (_, body) = BodyResult::check(&budget, |tables, storage| {
+        infer::check_fn_body_recording_in(
+            &budget,
+            left.world(),
+            ModuleId(STD_MODULES as u32),
+            left_modules[0].ast(),
+            FnId(left_index as u32),
+            &left.const_tys,
+            tables,
+            storage,
+            Some(&events),
+        )
+        .map(|tables| ((), tables))
+    })
+    .unwrap();
+    let (assembly, stored) = StoredBody::prepare(
+        &budget,
+        left.world(),
+        &left_catalog,
+        &left_coordinates,
+        &identity,
+        STD_MODULES,
+        &left_catalog.keys.functions[left_index],
+        left.world().fns[left_index].span,
+        &left_modules[0].source,
+        body,
+        events.finish(&budget).unwrap(),
+        None,
+    )
+    .unwrap();
+    let mut left_tables = ModuleTables::default();
+    assembly
+        .assemble(&budget, &mut left_tables, &infer::TableStorage::default())
+        .unwrap();
+    let mut storage = infer::TableStorage::default();
+    assert_eq!(
+        left_tables,
+        infer::check_fn_body_in(
+            &budget,
+            left.world(),
+            ModuleId(STD_MODULES as u32),
+            left_modules[0].ast(),
+            FnId(left_index as u32),
+            &left.const_tys,
+            ModuleTables::default(),
+            &mut storage
+        )
+        .unwrap()
+    );
+    let (_, reused) = stored
+        .reuse(
+            &budget,
+            right.world(),
+            &right_catalog,
+            &right_coordinates,
+            &right_modules[0].source,
+            right.world().fns[right_index].span,
+        )
+        .unwrap()
+        .expect("unchanged body and semantic dependencies");
+    let shared = StoredBody::share(&budget, &stored).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&stored, &shared));
+    let mut actual = ModuleTables::default();
+    reused
+        .assemble(&budget, &mut actual, &infer::TableStorage::default())
+        .unwrap();
+    let mut storage = infer::TableStorage::default();
+    let expected = infer::check_fn_body_in(
+        &budget,
+        right.world(),
+        ModuleId(STD_MODULES as u32),
+        right_modules[0].ast(),
+        FnId(right_index as u32),
+        &right.const_tys,
+        ModuleTables::default(),
+        &mut storage,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn repeated_edits_retain_only_active_spare_and_explicit_client_results() {
+    use crate::api::Session;
+    use crate::compiler_control::CompilerRequest;
+    use std::sync::Arc;
+    let source = |value| {
+        format!("fn change() -> Int {{ {value} }}\nfn keep() -> Int {{ 7 }}\nfn main() {{}}\n")
+    };
+    let mut session = Session::from_modules(
+        vec![project::analyze_source("main", "main.wzi", source(0)).unwrap()],
+        0,
+    )
+    .unwrap();
+    let results = |session: &Session| {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let results = session.inference_results_with_request(&request).unwrap();
+        request.try_publish().unwrap();
+        results
+    };
+    let first_client = results(&session);
+    let second_client = results(&session);
+    assert!(
+        first_client
+            .iter()
+            .zip(&second_client)
+            .all(|(left, right)| left.identity == right.identity)
+    );
+    let keep = first_client
+        .iter()
+        .find(|result| result.module == "main" && result.name == "keep")
+        .unwrap()
+        .identity
+        .clone();
+    let original = Arc::downgrade(
+        &first_client
+            .iter()
+            .find(|result| result.module == "main" && result.name == "change")
+            .unwrap()
+            .identity
+            .result,
+    );
+    let mut displaced = Vec::new();
+    let mut displaced_linearity = Vec::new();
+    let mut displaced_effects = Vec::new();
+    let mut displaced_reach = Vec::new();
+    let mut displaced_determinism = Vec::new();
+    for edit in 1..=16 {
+        let before = session.semantic_query_counts();
+        session.edit("main.wzi", source(edit)).unwrap();
+        assert_eq!(
+            session.semantic_query_counts().inference_executions - before.inference_executions,
+            1
+        );
+        let current = results(&session);
+        assert_eq!(
+            current
+                .iter()
+                .find(|result| result.module == "main" && result.name == "keep")
+                .unwrap()
+                .identity,
+            keep
+        );
+        displaced.push(Arc::downgrade(
+            &current
+                .iter()
+                .find(|result| result.module == "main" && result.name == "change")
+                .unwrap()
+                .identity
+                .result,
+        ));
+        let changed = current
+            .iter()
+            .find(|result| result.module == "main" && result.name == "change")
+            .unwrap();
+        displaced_linearity.push(Arc::downgrade(
+            &changed.linearity_identity.as_ref().unwrap().result,
+        ));
+        displaced_effects.push(Arc::downgrade(
+            &changed.effect_identity.as_ref().unwrap().result,
+        ));
+        displaced_reach.push(Arc::downgrade(
+            &changed.reach_identity.as_ref().unwrap().result,
+        ));
+        displaced_determinism.push(Arc::downgrade(
+            &changed.determinism_identity.as_ref().unwrap().result,
+        ));
+        drop(current);
+        for old in displaced.iter().take(displaced.len().saturating_sub(2)) {
+            assert!(old.upgrade().is_none());
+        }
+        for old in displaced_linearity
+            .iter()
+            .take(displaced_linearity.len().saturating_sub(2))
+        {
+            assert!(old.upgrade().is_none());
+        }
+        for old in displaced_effects
+            .iter()
+            .take(displaced_effects.len().saturating_sub(2))
+        {
+            assert!(old.upgrade().is_none());
+        }
+        for old in displaced_reach
+            .iter()
+            .take(displaced_reach.len().saturating_sub(2))
+        {
+            assert!(old.upgrade().is_none());
+        }
+        for old in displaced_determinism
+            .iter()
+            .take(displaced_determinism.len().saturating_sub(2))
+        {
+            assert!(old.upgrade().is_none());
+        }
+        assert!(original.upgrade().is_some());
+    }
+    drop(first_client);
+    assert!(original.upgrade().is_some());
+    drop(second_client);
+    assert!(original.upgrade().is_none());
+}
+
+#[test]
+fn failed_overload_probes_keep_actual_negative_lookup_events() {
+    use crate::check::types::ModuleId;
+    use dependencies::Lookup;
+    let source = "fn choose(x: Int) -> Int { x }\nfn choose(x: Str) -> Str { x }\nfn main() { choose(absent_value) }\n";
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let world = checked.world();
+    let index = world
+        .fns
+        .iter()
+        .position(|info| info.name == "main" && info.module == ModuleId(STD_MODULES as u32))
+        .unwrap();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let lookups = LookupRecorder::new(&budget).unwrap();
+    let mut storage = infer::TableStorage::default();
+    let recorded = infer::check_fn_body_recording_in(
+        &budget,
+        world,
+        ModuleId(STD_MODULES as u32),
+        modules[0].ast(),
+        FnId(index as u32),
+        &checked.const_tys,
+        ModuleTables::default(),
+        &mut storage,
+        Some(&lookups),
+    )
+    .unwrap();
+    let mut storage = infer::TableStorage::default();
+    let fresh = infer::check_fn_body_in(
+        &budget,
+        world,
+        ModuleId(STD_MODULES as u32),
+        modules[0].ast(),
+        FnId(index as u32),
+        &checked.const_tys,
+        ModuleTables::default(),
+        &mut storage,
+    )
+    .unwrap();
+    assert_eq!(recorded, fresh);
+    let events = lookups.finish(&budget).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Lookup::Value { name, .. } if name == "choose"))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Lookup::Value { name, .. } if name == "absent_value"))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Lookup::Suggestions { .. }))
+    );
+}
+
+#[test]
+fn resolved_outline_catalog_covers_existing_definition_kinds() {
+    use identity::SourceModule;
+    use outline::Catalog;
+    let budget = CompilerControl::new(CompilerProfile::default());
+    for source in SOURCES {
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", (*source).to_owned()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let sources = modules
+            .iter()
+            .map(|module| SourceModule {
+                ast: module.ast(),
+                text: &module.source,
+            })
+            .collect::<Vec<_>>();
+        let catalog =
+            Catalog::create(&budget, checked.world(), &sources, &checked.const_tys).unwrap();
+        let coordinates =
+            components::Coordinates::create(&budget, checked.world(), &catalog.keys, &sources)
+                .unwrap();
+        for module in &coordinates.modules {
+            for (index, node) in module.expressions.iter().enumerate() {
+                assert_eq!(
+                    module
+                        .expression(&budget, node.owner, node.span, node.ordinal)
+                        .unwrap(),
+                    Some(crate::ast::ExprId(index as u32))
+                );
+            }
+            for (index, node) in module.patterns.iter().enumerate() {
+                assert_eq!(
+                    module
+                        .pattern(&budget, node.owner, node.span, node.ordinal)
+                        .unwrap(),
+                    Some(crate::ast::PatId(index as u32))
+                );
+            }
+        }
+
+        for keys in [
+            &catalog.keys.functions,
+            &catalog.keys.constants,
+            &catalog.keys.structs,
+            &catalog.keys.enums,
+            &catalog.keys.interfaces,
+            &catalog.keys.conformances,
+        ] {
+            for (index, key) in keys.iter().enumerate() {
+                let found = catalog
+                    .find(&budget, key)
+                    .unwrap()
+                    .expect("unique fixture declaration");
+                assert_eq!(found.index as usize, index);
+                assert!(found.outline.same(&budget, &found.outline).unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn resolved_outlines_ignore_implementation_edits_and_follow_reordered_declarations() {
+    use identity::{DefinitionKeys, SourceModule};
+    use outline::Outline;
+    let build = |source: &str| {
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.module_tables().iter().any(|table| {
+            table
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.severity == crate::diagnostics::Severity::Error)
+        }));
+        (modules, checked)
+    };
+    let (left_modules, left) = build(
+        "struct Unused { n: Int }\nstruct Item { n: Int }\nfn value(x: Item) -> Int { x.n }\nfn main() {}\n",
+    );
+    let (right_modules, right) = build(
+        "struct Item { n: Int }\nstruct Unused { n: Int }\nfn value(x: Item) -> Int { x.n + 1 }\nfn main() {}\n",
+    );
+    let budget = CompilerControl::new(CompilerProfile::default());
+    fn sources(modules: &[project::ModuleData]) -> Vec<SourceModule<'_>> {
+        modules
+            .iter()
+            .map(|module| SourceModule {
+                ast: module.ast(),
+                text: &module.source,
+            })
+            .collect::<Vec<_>>()
+    }
+    let left_sources = sources(&left_modules);
+    let right_sources = sources(&right_modules);
+    let left_keys = DefinitionKeys::create(&budget, left.world(), &left_sources).unwrap();
+    let right_keys = DefinitionKeys::create(&budget, right.world(), &right_sources).unwrap();
+    let left_fn = left
+        .world()
+        .fns
+        .iter()
+        .position(|info| info.name == "value")
+        .unwrap();
+    let right_fn = right
+        .world()
+        .fns
+        .iter()
+        .position(|info| info.name == "value")
+        .unwrap();
+    assert!(
+        left_keys.functions[left_fn]
+            .same(&budget, &right_keys.functions[right_fn])
+            .unwrap()
+    );
+    let left_outline =
+        Outline::function(&budget, left.world(), &left_keys, &left_sources, left_fn).unwrap();
+    let right_outline = Outline::function(
+        &budget,
+        right.world(),
+        &right_keys,
+        &right_sources,
+        right_fn,
+    )
+    .unwrap();
+    assert!(left_outline.same(&budget, &right_outline).unwrap());
+    let left_struct = left
+        .world()
+        .structs
+        .iter()
+        .position(|info| info.name == "Item")
+        .unwrap();
+    let right_struct = right
+        .world()
+        .structs
+        .iter()
+        .position(|info| info.name == "Item")
+        .unwrap();
+    assert!(
+        Outline::structure(&budget, left.world(), &left_keys, left_struct)
+            .unwrap()
+            .same(
+                &budget,
+                &Outline::structure(&budget, right.world(), &right_keys, right_struct).unwrap()
+            )
+            .unwrap()
+    );
+}
+
+#[test]
+fn semantic_outlines_compare_nominal_identity_instead_of_dense_ids() {
+    use crate::check::types::{StructId, Ty};
+    use identity::{Identity, Kind};
+    use outline::Outline;
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let left_key = Identity::create(&budget, Kind::Struct, "model", "Record", "", "").unwrap();
+    let other_key = Identity::create(&budget, Kind::Struct, "model", "Other", "", "").unwrap();
+    let right_key = Identity::create(&budget, Kind::Struct, "model", "Record", "", "").unwrap();
+    let mut left = Outline::new(&budget).unwrap();
+    left.ty(
+        &budget,
+        &Ty::List(Box::new(Ty::Struct(StructId(0), vec![Ty::Int]))),
+        &[left_key],
+        &[],
+    )
+    .unwrap();
+    let mut right = Outline::new(&budget).unwrap();
+    right
+        .ty(
+            &budget,
+            &Ty::List(Box::new(Ty::Struct(StructId(1), vec![Ty::Int]))),
+            &[other_key, right_key],
+            &[],
+        )
+        .unwrap();
+    assert!(left.same(&budget, &right).unwrap());
+    right.text(&budget, "added default").unwrap();
+    assert!(!left.same(&budget, &right).unwrap());
+}
+
+#[test]
+fn semantic_outline_growth_stops_before_every_unadmitted_owner() {
+    use crate::check::transaction::retire;
+    use crate::check::types::{StructId, Ty};
+    use identity::{Identity, Kind};
+    use outline::Outline;
+    let control = CompilerControl::new(CompilerProfile::default());
+    let keys = [Identity::create(&control, Kind::Struct, "model", "Record", "", "").unwrap()];
+    let ty = Ty::Tuple(vec![
+        Ty::Struct(StructId(0), vec![Ty::Int]),
+        Ty::List(Box::new(Ty::Str)),
+    ]);
+    let exercise = |budget: &dyn Budget| {
+        let mut outline = Outline::new(budget)?;
+        let outcome = (|| {
+            outline.ty(budget, &ty, &keys, &[])?;
+            outline.text(budget, "parameter default")?;
+            outline.scalar(budget, 3)?;
+            Ok(())
+        })();
+        retire::finish(budget, outline, outcome)
+    };
+    let trace = Stops::new(None);
+    exercise(&trace).unwrap();
+    for (admission, index) in (1..=trace.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+    {
+        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = Stops::new(Some((admission, index, kind)));
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
+            match (kind, result) {
+                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (Stop::Panic, Err(_)) => {}
+                _ => panic!("unexpected outline outcome at admission={admission}, index={index}"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+    }
+}
+
+#[test]
+fn stable_definition_identity_checks_bucket_collisions_and_owner_disambiguation() {
+    use identity::{Identity, Kind};
+    let budget = CompilerControl::new(CompilerProfile::default());
+    for kind in [
+        Kind::Function,
+        Kind::Constant,
+        Kind::Test,
+        Kind::Struct,
+        Kind::Enum,
+        Kind::Interface,
+        Kind::Conformance,
+    ] {
+        let original = Identity::create(&budget, kind, "module", "name", "owner", "Int").unwrap();
+        let same = Identity::create(&budget, kind, "module", "name", "owner", "Int").unwrap();
+        assert!(original.same(&budget, &same).unwrap());
+        let shared = Identity::share(&budget, &original).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&original, &shared));
+        for (owner, dispatch) in [("other", "Int"), ("owner", "Str")] {
+            let mut other =
+                Identity::create(&budget, kind, "module", "name", owner, dispatch).unwrap();
+            std::sync::Arc::get_mut(&mut other).unwrap().fingerprint = original.fingerprint;
+            assert!(!original.same(&budget, &other).unwrap());
+        }
+    }
+}
+
+#[test]
+fn stable_identity_admits_each_owner_before_every_abnormal_exit() {
+    use identity::{Identity, Kind};
+    let trace = Stops::new(None);
+    let original = Identity::create(&trace, Kind::Function, "main", "f", "", "Int").unwrap();
+    assert!(original.same(&trace, &original).unwrap());
+    let boundaries = (1..=trace.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)));
+    for (admission, index) in boundaries {
+        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = Stops::new(Some((admission, index, kind)));
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let candidate = Identity::create(&budget, Kind::Function, "main", "f", "", "Int")?;
+                candidate.same(&budget, &candidate)
+            }));
+            match (kind, result) {
+                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (Stop::Panic, Err(_)) => {}
+                _ => panic!("identity boundary admission={admission}, index={index}"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+    }
+}
+
+#[test]
+fn complete_table_rebinding_preserves_batch_facts_at_identity() {
+    use crate::ast::{ExprId, PatId};
+    use crate::check::types::{ConformanceId, ConstId, EnumId, InterfaceId, StructId};
+    use crate::span::Span;
+    for source in SOURCES {
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", (*source).to_string()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let world = checked.world();
+        let module_bindings = modules
+            .iter()
+            .enumerate()
+            .map(|(index, module)| {
+                let span = Span::new(0, module.source.len() as u32);
+                (
+                    STD_MODULES + index,
+                    rebind::ModuleBinding {
+                        target: STD_MODULES + index,
+                        expr_capacity: 0,
+                        pat_capacity: 0,
+                        span_capacity: 0,
+                        exprs: (0..module.ast().exprs.len())
+                            .map(|id| (id as u32, ExprId(id as u32)))
+                            .collect(),
+                        pats: (0..module.ast().pats.len())
+                            .map(|id| (id as u32, PatId(id as u32)))
+                            .collect(),
+                        spans: vec![rebind::SpanBinding {
+                            source: span,
+                            target: span,
+                        }],
+                    },
+                )
+            })
+            .collect();
+        let bindings = rebind::Bindings {
+            effects: (0..world.effects.len())
+                .map(|id| (id as u32, crate::check::effects::EffectId(id as u32)))
+                .collect(),
+            modules: module_bindings,
+            functions: world
+                .fns
+                .iter()
+                .enumerate()
+                .map(|(index, info)| {
+                    (
+                        index as u32,
+                        rebind::FunctionBinding {
+                            id: FnId(index as u32),
+                            source_module: info.module.0 as usize,
+                        },
+                    )
+                })
+                .collect(),
+            constants: (0..world.consts.len())
+                .map(|id| (id as u32, ConstId(id as u32)))
+                .collect(),
+            structs: (0..world.structs.len())
+                .map(|id| (id as u32, StructId(id as u32)))
+                .collect(),
+            enums: (0..world.enums.len())
+                .map(|id| (id as u32, EnumId(id as u32)))
+                .collect(),
+            interfaces: (0..world.interfaces.len())
+                .map(|id| (id as u32, InterfaceId(id as u32)))
+                .collect(),
+            conformances: (0..world.conformances.len())
+                .map(|id| (id as u32, ConformanceId(id as u32)))
+                .collect(),
+        };
+        let budget = CompilerControl::new(CompilerProfile::default());
+        for (index, expected) in checked.module_tables().iter().enumerate() {
+            let remap = rebind::Rebinding {
+                observer: None,
+                budget: &budget,
+                bindings: &bindings,
+                module: STD_MODULES + index,
+            };
+            let (_, body) = BodyResult::check(&budget, |mut tables, storage| {
+                remap.tables(expected, &mut tables, storage)?;
+                Ok(((), tables))
+            })
+            .unwrap();
+            let frozen = body.freeze(&budget).unwrap();
+            fn immutable_snapshot<T: Send + Sync>(_: &T) {}
+            immutable_snapshot(&frozen);
+            let body = frozen.rebound(&remap).unwrap();
+            let mut actual = ModuleTables::default();
+            body.assemble(&budget, &mut actual, &infer::TableStorage::default())
+                .unwrap();
+            assert_eq!(&actual, expected);
+        }
+    }
+}
+
+#[test]
 fn independent_inference_results_equal_cumulative_tables() {
     for source in SOURCES {
         let modules = project::with_prelude(vec![
@@ -298,5 +1367,299 @@ impl Budget for Stops {
         let index = self.admissions.get() + 1;
         self.admissions.set(index);
         self.stop(true, index)
+    }
+}
+
+#[test]
+fn determinism_diagnostic_modules_rebind_after_module_reordering() {
+    let helper = include_str!("../../../tests/fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi").replace("fn helper", "pub fn helper").replace("fn main", "pub fn probe");
+    let build = |reordered: bool| {
+        let main = project::analyze_source(
+            "main",
+            "main.wzi",
+            "import helpers as helpers\nfn main() {}\n".to_owned(),
+        )
+        .unwrap();
+        let helper = project::analyze_source("helpers", "helpers.wzi", helper.clone()).unwrap();
+        project::with_prelude(if reordered {
+            vec![helper, main]
+        } else {
+            vec![main, helper]
+        })
+        .unwrap()
+    };
+    let old_modules = build(false);
+    let new_modules = build(true);
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let counters = InferenceCounters::default();
+    let mut old_archive = None;
+    let old = project::check_modules_recording_inner(
+        &budget,
+        &old_modules,
+        0,
+        None,
+        None,
+        &counters,
+        &mut old_archive,
+    )
+    .unwrap();
+    let _old = old.prepare_publish(&budget, Ok(())).unwrap().publish();
+    let old_archive = old_archive.unwrap();
+    let mut new_archive = None;
+    let reused = project::check_modules_recording_inner(
+        &budget,
+        &new_modules,
+        1,
+        None,
+        Some(&old_archive),
+        &counters,
+        &mut new_archive,
+    )
+    .unwrap();
+    let reused = reused.prepare_publish(&budget, Ok(())).unwrap().publish();
+    let fresh = project::check_modules(&new_modules, 1).unwrap();
+    assert_eq!(reused.module_tables(), fresh.module_tables());
+    assert_eq!(reused.effects().fns, fresh.effects().fns);
+    let new_archive = new_archive.unwrap();
+    let old = old_archive
+        .bodies
+        .iter()
+        .find(|entry| entry.result.key.module == "helpers" && entry.result.key.name == "probe")
+        .unwrap();
+    let new = new_archive
+        .bodies
+        .iter()
+        .find(|entry| entry.result.key.module == "helpers" && entry.result.key.name == "probe")
+        .unwrap();
+    assert!(Arc::ptr_eq(
+        old.determinism.as_ref().unwrap(),
+        new.determinism.as_ref().unwrap()
+    ));
+    assert!(
+        reused.module_tables()[0]
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "deterministic-channel-aliased")
+    );
+    assert!(reused.module_tables()[1].diagnostics.is_empty());
+}
+
+fn checked_nominal_shapes(
+    source: &str,
+    previous: Option<&InferenceArchive>,
+    counters: &InferenceCounters,
+) -> (crate::check::Checked, InferenceArchive) {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut archive = None;
+    let checked = project::check_modules_recording_inner(
+        &budget,
+        &modules,
+        0,
+        None,
+        previous,
+        counters,
+        &mut archive,
+    )
+    .unwrap();
+    let checked = checked.prepare_publish(&budget, Ok(())).unwrap().publish();
+    assert!(
+        checked
+            .module_tables()
+            .iter()
+            .all(|tables| tables.diagnostics.is_empty()),
+        "{:?}",
+        checked
+            .module_tables()
+            .iter()
+            .flat_map(|tables| &tables.diagnostics)
+            .collect::<Vec<_>>()
+    );
+    (checked, archive.unwrap())
+}
+
+#[test]
+fn nominal_shape_components_reuse_actual_owners_and_shrink_to_bottom() {
+    fn rows(archive: &InferenceArchive) -> Vec<ShapeResult> {
+        archive
+            .shape_results(&CompilerControl::new(CompilerProfile::default()))
+            .unwrap()
+    }
+    fn same(left: &[ShapeResult], right: &[ShapeResult], name: &str) -> bool {
+        left.iter()
+            .find(|row| row.module == "main" && row.name == name)
+            .unwrap()
+            .identity
+            == right
+                .iter()
+                .find(|row| row.module == "main" && row.name == name)
+                .unwrap()
+                .identity
+    }
+    let original = "struct Seed { value: Int }\nstruct A { b: List<B>, seed: Seed }\nstruct B { a: List<A> }\nstruct Always { value: Channel<Int>, a: A }\nstruct User { value: Always }\nfn change() -> Int { 1 }\nfn main() {}\n";
+    let counters = InferenceCounters::default();
+    let (_, mut archive) = checked_nominal_shapes(original, None, &counters);
+    let mut old = rows(&archive);
+    for (next, expected, replaced) in [
+        (original.replace("{ 1 }", "{ 2 }"), 0, vec![]),
+        (
+            original.replace("value: Int", "value: Bool"),
+            1,
+            vec!["Seed"],
+        ),
+        (
+            original.replace("value: Int", "value: Channel<Int>"),
+            4,
+            vec!["Seed", "A", "B", "Always"],
+        ),
+        (original.to_owned(), 4, vec!["Seed", "A", "B", "Always"]),
+        (
+            format!("struct Before {{ value: Int }}\n{original}"),
+            1,
+            vec![],
+        ),
+        (
+            original.replace(
+                "b: List<B>, seed: Seed",
+                "b: List<B>, channel: Channel<Int>",
+            ),
+            3,
+            vec!["A", "B", "Always"],
+        ),
+        (
+            original.replace("b: List<B>, seed: Seed", "value: Int"),
+            3,
+            vec!["A", "B", "Always"],
+        ),
+    ] {
+        let before = counters.shape_executions.load(Ordering::Relaxed);
+        let (reused, next_archive) = checked_nominal_shapes(&next, Some(&archive), &counters);
+        let (fresh, _) = checked_nominal_shapes(&next, None, &InferenceCounters::default());
+        assert_eq!(reused.module_tables(), fresh.module_tables());
+        assert_eq!(reused.effects().fns, fresh.effects().fns);
+        assert_eq!(
+            counters.shape_executions.load(Ordering::Relaxed) - before,
+            expected
+        );
+        let new = rows(&next_archive);
+        for name in ["Seed", "A", "B", "Always", "User"] {
+            assert_eq!(same(&old, &new, name), !replaced.contains(&name), "{name}");
+        }
+        let a = next_archive
+            .shapes
+            .iter()
+            .find(|stored| stored.version.key.module == "main" && stored.version.key.name == "A")
+            .unwrap();
+        assert_eq!(
+            a.formula.always,
+            next.contains("struct Seed { value: Channel<Int>")
+                || next.contains("channel: Channel<Int>")
+        );
+        archive = next_archive;
+        old = new;
+    }
+}
+
+#[test]
+fn displaced_nominal_owners_are_bounded_by_versions_and_explicit_clients() {
+    let source = |index| {
+        format!(
+            "struct Change {{ field{index}: Int }}\nstruct Keep {{ value: Bool }}\nfn main() {{}}\n"
+        )
+    };
+    let counters = InferenceCounters::default();
+    let (_, mut active) = checked_nominal_shapes(&source(0), None, &counters);
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let client = active.shape_results(&budget).unwrap();
+    let original = Arc::downgrade(
+        &client
+            .iter()
+            .find(|row| row.module == "main" && row.name == "Change")
+            .unwrap()
+            .identity
+            .result,
+    );
+    let mut spare: Option<InferenceArchive> = None;
+    let mut weak = Vec::new();
+    for edit in 1..=16 {
+        let (_, next) = checked_nominal_shapes(&source(edit), Some(&active), &counters);
+        if let Some(displaced) = spare.take() {
+            retire::finish(&budget, displaced, Ok(())).unwrap();
+        }
+        spare = Some(std::mem::replace(&mut active, next));
+        let owner = active
+            .shapes
+            .iter()
+            .find(|stored| {
+                stored.version.key.module == "main" && stored.version.key.name == "Change"
+            })
+            .unwrap();
+        weak.push(Arc::downgrade(owner));
+        for old in weak.iter().take(weak.len().saturating_sub(2)) {
+            assert!(old.upgrade().is_none());
+        }
+        assert!(original.upgrade().is_some());
+    }
+    retire::finish(&budget, client, Ok(())).unwrap();
+    assert!(original.upgrade().is_none());
+    retire::finish(&budget, active, Ok(())).unwrap();
+    retire::finish(&budget, spare, Ok(())).unwrap();
+    assert!(weak.iter().all(|owner| owner.upgrade().is_none()));
+}
+
+#[test]
+fn generic_nominal_shape_dependencies_rebind_and_remove_parameter_bits() {
+    let first = "struct Pick<A, B> { value: A }\nstruct Wrap<X, Y> { value: Pick<X, Y> }\nenum Node<T> { End, Next(Wrap<T, Int>, List<Node<T>>) }\nfn main() {}\n";
+    let second = first.replace("value: A", "value: B");
+    let counters = InferenceCounters::default();
+    let (_, old) = checked_nominal_shapes(first, None, &counters);
+    let before = counters.shape_executions.load(Ordering::Relaxed);
+    let (reused, new) = checked_nominal_shapes(&second, Some(&old), &counters);
+    let (fresh, _) = checked_nominal_shapes(&second, None, &InferenceCounters::default());
+    assert_eq!(reused.module_tables(), fresh.module_tables());
+    assert_eq!(reused.effects().fns, fresh.effects().fns);
+    assert_eq!(
+        counters.shape_executions.load(Ordering::Relaxed) - before,
+        3
+    );
+    for (name, params) in [("Pick", vec![1]), ("Wrap", vec![1]), ("Node", vec![])] {
+        let previous = old
+            .shapes
+            .iter()
+            .find(|stored| stored.version.key.module == "main" && stored.version.key.name == name)
+            .unwrap();
+        let current = new
+            .shapes
+            .iter()
+            .find(|stored| stored.version.key.module == "main" && stored.version.key.name == name)
+            .unwrap();
+        assert!(!Arc::ptr_eq(previous, current));
+        assert!(!current.formula.always);
+        assert_eq!(current.formula.params, params);
+    }
+    let shifted = format!("struct Before {{ value: Bool }}\n{second}");
+    let before = counters.shape_executions.load(Ordering::Relaxed);
+    let (reused, shifted_archive) = checked_nominal_shapes(&shifted, Some(&new), &counters);
+    let (fresh, _) = checked_nominal_shapes(&shifted, None, &InferenceCounters::default());
+    assert_eq!(reused.module_tables(), fresh.module_tables());
+    assert_eq!(
+        counters.shape_executions.load(Ordering::Relaxed) - before,
+        1
+    );
+    for name in ["Pick", "Wrap", "Node"] {
+        let previous = new
+            .shapes
+            .iter()
+            .find(|stored| stored.version.key.module == "main" && stored.version.key.name == name)
+            .unwrap();
+        let current = shifted_archive
+            .shapes
+            .iter()
+            .find(|stored| stored.version.key.module == "main" && stored.version.key.name == name)
+            .unwrap();
+        assert!(Arc::ptr_eq(previous, current));
     }
 }

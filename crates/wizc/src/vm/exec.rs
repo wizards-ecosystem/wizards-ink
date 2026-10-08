@@ -970,14 +970,7 @@ impl<'a> Vm<'a> {
     }
 
     fn borrow_place(&mut self, base: usize, dst: Reg, src: Reg, path: u32, site: Site) -> Trap<()> {
-        use crate::interp::value::ValueProjection;
         let projections = &self.program.paths[path as usize];
-        if projections
-            .iter()
-            .any(|projection| !matches!(projection, Proj::Field(_)))
-        {
-            drop(self.project_slot(src, path, base, site, true)?);
-        }
         let mut fields = Vec::new();
         let mut owner = base + src as usize;
         loop {
@@ -995,28 +988,7 @@ impl<'a> Vm<'a> {
                 _ => break,
             }
         }
-        fields.reserve(projections.len());
-        for projection in projections {
-            fields.push(match projection {
-                Proj::Field(field) => ValueProjection::Field(*field as usize),
-                Proj::Index(index) => ValueProjection::Index(self.read_int(base, *index) as usize),
-                Proj::Key(key) => ValueProjection::Key(
-                    MapKey::of(&self.read_reg(base, *key)).expect("checked key"),
-                ),
-                Proj::Slice(range) => {
-                    let selected = if fields.is_empty() {
-                        self.read_absolute(owner)
-                    } else {
-                        self.read_borrowed_place(owner, &fields)
-                    };
-                    let Value::List(items) = selected else {
-                        unreachable!("checked slice base")
-                    };
-                    let (start, end) = self.slice_bounds(base, *range, items.len(), site)?;
-                    ValueProjection::Slice(start, end)
-                }
-            });
-        }
+        fields = self.resolve_projection_slot(owner, &fields, projections, base, site)?;
         self.regs[base + dst as usize] = Slot::BorrowedPlace {
             owner,
             path: fields,
@@ -1275,14 +1247,7 @@ impl<'a> Vm<'a> {
                 let base = f.base;
                 self.move_reg(base, slot)
             }
-            Root::Capture(index) => match &mut f.captures[index as usize] {
-                Capture::Cell(cell) => {
-                    Slot::from_value(std::mem::replace(&mut *cell.borrow_mut(), Value::unit()))
-                }
-                Capture::Snapshot(value) => {
-                    Slot::from_value(std::mem::replace(value, Value::unit()))
-                }
-            },
+            Root::Capture(index) => Slot::from_value(f.captures[index as usize].take()),
         }
     }
 
@@ -1885,7 +1850,10 @@ impl<'a> Vm<'a> {
             .cleanup
             .as_ref()
             .is_some_and(|cleanup| matches!(&cleanup.after, CleanupAfter::Delivery { .. }));
-        if !delivering {
+        let continuing_cleanup = self.frames[index].cleanup.as_ref().is_some_and(|cleanup| {
+            cleanup.pc == pc && matches!(&cleanup.after, CleanupAfter::Instruction)
+        });
+        if !delivering && !continuing_cleanup {
             self.frames[index].plan = info.unwind[pc];
             self.frames[index].taken.clear();
         }
@@ -2376,6 +2344,7 @@ impl<'a> Vm<'a> {
                         arg: src,
                         after: CleanupAfter::Instruction,
                     });
+                    self.resume_plan(index);
                 }
                 return self.drive_frame_cleanup(index);
             }
@@ -2408,6 +2377,7 @@ impl<'a> Vm<'a> {
                         displaced.push(previous);
                     }
                 }
+                self.resume_plan(index);
                 return self.finish_delivery(
                     DeliveryTarget {
                         frame: index,
@@ -2491,7 +2461,7 @@ impl<'a> Vm<'a> {
                     return Err(failure.panic);
                 }
             }
-            Op::TupleWrite(root, path, source, source_path) => {
+            Op::TupleWrite(root, path, source, source_path, _) => {
                 let value = self.swap_tuple_reg(base, source, source_path, Value::unit());
                 if let Err(failure) =
                     self.write_place(index, root, path, value, base, Site { module, span })
@@ -3479,14 +3449,7 @@ impl<'a> Vm<'a> {
                             path: 0,
                         },
                     mode: OperandMode::Move,
-                }) => match &mut self.frames[frame].captures[*index as usize] {
-                    Capture::Cell(cell) => {
-                        Capture::Snapshot(std::mem::replace(&mut *cell.borrow_mut(), Value::unit()))
-                    }
-                    Capture::Snapshot(value) => {
-                        Capture::Snapshot(std::mem::replace(value, Value::unit()))
-                    }
-                },
+                }) => Capture::Snapshot(self.frames[frame].captures[*index as usize].take()),
                 CaptureSrc::Snapshot(_) => unreachable!("verified snapshot operand"),
             })
             .collect();
@@ -3502,50 +3465,53 @@ impl<'a> Vm<'a> {
     fn validate_place(&self, frame: usize, root: Root, path: u32, site: Site) -> Trap<()> {
         let base = self.frames[frame].base;
         let projs = &self.program.paths[path as usize];
-        match root {
-            Root::Local(reg) => self.validate_absolute(base + reg as usize, &[], projs, base, site),
+        let resolved = match root {
+            Root::Local(reg) => {
+                self.resolve_projection_slot(base + reg as usize, &[], projs, base, site)
+            }
             Root::Capture(index) => match &self.frames[frame].captures[index as usize] {
                 Capture::Cell(cell) => {
-                    self.validate_projection(&cell.borrow(), &[], projs, base, site)
+                    self.resolve_projection(&cell.borrow(), &[], projs, base, site)
                 }
-                Capture::Snapshot(value) => self.validate_projection(value, &[], projs, base, site),
+                Capture::Snapshot(value) => self.resolve_projection(value, &[], projs, base, site),
             },
-        }
+        };
+        resolved.map(|_| ())
     }
 
-    fn validate_absolute(
+    fn resolve_projection_slot(
         &self,
         slot: usize,
         prefix: &[ValueProjection],
         projs: &[Proj],
         base: usize,
         site: Site,
-    ) -> Trap<()> {
+    ) -> Trap<Vec<ValueProjection>> {
         match self.resolved_slot(slot) {
-            Slot::Direct(value) => self.validate_projection(value, prefix, projs, base, site),
-            Slot::Cell(cell) => self.validate_projection(&cell.borrow(), prefix, projs, base, site),
+            Slot::Direct(value) => self.resolve_projection(value, prefix, projs, base, site),
+            Slot::Cell(cell) => self.resolve_projection(&cell.borrow(), prefix, projs, base, site),
             Slot::BorrowedPlace { owner, path } => {
                 let mut combined = path.clone();
                 combined.extend_from_slice(prefix);
-                self.validate_absolute(*owner, &combined, projs, base, site)
+                self.resolve_projection_slot(*owner, &combined, projs, base, site)
             }
             #[cfg(not(target_family = "wasm"))]
             Slot::Native(value) => {
-                self.validate_projection(&value.clone().into_value(), prefix, projs, base, site)
+                self.resolve_projection(&value.clone().into_value(), prefix, projs, base, site)
             }
-            _ if prefix.is_empty() && projs.is_empty() => Ok(()),
+            _ if prefix.is_empty() && projs.is_empty() => Ok(Vec::new()),
             _ => unreachable!("checked projection base"),
         }
     }
 
-    fn validate_projection(
+    fn resolve_projection(
         &self,
         value: &Value,
         prefix: &[ValueProjection],
         projs: &[Proj],
         base: usize,
         site: Site,
-    ) -> Trap<()> {
+    ) -> Trap<Vec<ValueProjection>> {
         let mut resolved = prefix.to_vec();
         for proj in projs {
             let selected = match proj {
@@ -3587,7 +3553,7 @@ impl<'a> Vm<'a> {
                 ));
             }
         }
-        Ok(())
+        Ok(resolved)
     }
 
     fn project_slot(

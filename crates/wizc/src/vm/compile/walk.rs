@@ -22,7 +22,18 @@ impl<'a> Compiler<'a> {
                         .get(&expr)
                         .and_then(scalar_type);
                     self.set_scalar_hint(dst, scalar);
-                    self.defer(move |compiler| compiler.clear_scalar_hint(dst));
+                    *self.frame().result_contexts.entry(dst).or_default() += 1;
+                    self.defer(move |compiler| {
+                        let contexts = &mut compiler.frame().result_contexts;
+                        let count = contexts
+                            .get_mut(&dst)
+                            .expect("an expression result context");
+                        *count -= 1;
+                        if *count == 0 {
+                            contexts.remove(&dst);
+                        }
+                        compiler.clear_scalar_hint(dst);
+                    });
                     self.expr_inner(expr, dst);
                 }
                 Step::Then(next) => next(self, ()),

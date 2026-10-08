@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use super::{ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage};
@@ -13,6 +14,7 @@ struct Operation {
     profile: CompilerProfile,
     budget_error: Arc<CompilerError>,
     state: Mutex<State>,
+    stopped: AtomicBool,
 }
 
 struct State {
@@ -41,6 +43,7 @@ impl CompilerControl {
             operation: Arc::new(Operation {
                 profile,
                 budget_error,
+                stopped: AtomicBool::new(false),
                 state: Mutex::new(State {
                     progress: Progress::Running,
                     usage: CompilerUsage::default(),
@@ -144,6 +147,7 @@ impl CompilerControl {
                     }
                     let error = Arc::clone(&self.operation.budget_error);
                     state.progress = Progress::Stopped(Arc::clone(&error));
+                    self.operation.stopped.store(true, Ordering::Release);
                     error
                 }
             }
@@ -235,6 +239,9 @@ impl super::materialize::Budget for CompilerControl {
 
 impl Operation {
     fn stop_reason(&self) -> Option<Arc<CompilerError>> {
+        if !self.stopped.load(Ordering::Acquire) && !self.state.is_poisoned() {
+            return None;
+        }
         let state = self.state.lock().unwrap();
         match &state.progress {
             Progress::Stopped(error) => Some(Arc::clone(error)),
@@ -253,6 +260,7 @@ impl Operation {
             return false;
         }
         state.progress = Progress::Stopped(error);
+        self.stopped.store(true, Ordering::Release);
         drop(state);
         true
     }
@@ -263,5 +271,30 @@ impl CancellationHandle {
         self.operation
             .upgrade()
             .is_some_and(|operation| operation.stop(CompilerError::Cancelled))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polling_keeps_poisoned_state_visible_before_and_after_a_stop() {
+        for stopped in [false, true] {
+            let control = CompilerControl::new(CompilerProfile::default());
+            if stopped {
+                assert!(control.stop(CompilerError::Cancelled));
+            }
+            let poisoning = control.clone();
+            assert!(
+                std::thread::spawn(move || {
+                    let _state = poisoning.operation.state.lock().unwrap();
+                    panic!("poison the compiler state");
+                })
+                .join()
+                .is_err()
+            );
+            assert!(std::panic::catch_unwind(|| control.poll()).is_err());
+        }
     }
 }

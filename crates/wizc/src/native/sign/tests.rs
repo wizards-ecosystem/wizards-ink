@@ -75,6 +75,7 @@ fn integer_program(code: Vec<Op>, registers: u32, params: u32, bools: &[Reg]) ->
 fn writeback(root: Reg, path: u32) -> Vec<Writeback> {
     vec![Writeback {
         param: 0,
+        ownership: crate::vm::code::OwnershipClass::None,
         source: crate::vm::code::Operand {
             place: crate::vm::code::Place {
                 root: Root::Local(root),
@@ -463,7 +464,13 @@ fn tuple_writes_kill_places_and_whole_moves_preserve_scalar_facts() {
         vec![
             Op::Int(0, 5),
             Op::Int(1, 5),
-            Op::TupleWrite(Root::Local(0), 0, 1, 0),
+            Op::TupleWrite(
+                Root::Local(0),
+                0,
+                1,
+                0,
+                crate::vm::code::OwnershipClass::Counted,
+            ),
             Op::Int(2, 5),
             Op::Load(
                 3,

@@ -5,6 +5,468 @@ use crate::runtime::RuntimeDriver;
 
 mod driver;
 
+#[test]
+fn consuming_cursor_is_disposed_before_its_frame_retires() {
+    for (items, body, expected, panics) in [
+        ("[]", "close(token)", "", false),
+        (
+            "[Token(n: 1), Token(n: 2)]",
+            "close(token)",
+            "closed 1\nclosed 2\n",
+            false,
+        ),
+        (
+            "[Token(n: 1), Token(n: 2)]",
+            "continue",
+            "closed 1\nclosed 2\n",
+            false,
+        ),
+        (
+            "[Token(n: 1), Token(n: 2)]",
+            "break",
+            "closed 1\nclosed 2\n",
+            false,
+        ),
+        (
+            "[Token(n: 1), Token(n: 2)]",
+            "return",
+            "closed 1\nclosed 2\n",
+            false,
+        ),
+        (
+            "[Token(n: 1), Token(n: 2)]",
+            "panic(\"stop\")",
+            "closed 1\nclosed 2\n",
+            true,
+        ),
+    ] {
+        let source = format!(
+            "resource Token {{ n: Int }}\n\
+             fn close(token: Token) uses io {{ match token {{ Token(n: n) => print(\"closed {{n}}\") }} }}\n\
+             fn main() uses io {{\nlet items: List<Token> = {items}\nfor token in items {{ {body} }}\n}}\n"
+        );
+        let (modules, checked) = load(&source);
+        let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+        let info = checked.world.fn_info(named(&checked, "main"));
+        let cursor = *checked.module_tables()[0]
+            .iter_slots
+            .values()
+            .next()
+            .unwrap();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        {
+            let mut driver =
+                crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+            let mut interp =
+                Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
+            let mut frame = interp.new_frame(info.module, info.body);
+            let result = interp.eval_expr(&mut frame, info.body);
+            assert_eq!(
+                matches!(result, Err(ref signal) if matches!(**signal, Signal::Panic(_))),
+                panics
+            );
+            assert!(
+                matches!(frame.slots[cursor as usize], Slot::Uninit),
+                "{items}: {body}"
+            );
+        }
+        assert_eq!(String::from_utf8(out).unwrap(), expected, "{items}: {body}");
+        assert!(err.is_empty());
+    }
+}
+
+#[test]
+fn mutating_loop_try_return_commits_the_current_element() {
+    let source = r#"
+resource Row { xs: List<Int> }
+fn close(row: Row) uses io {
+    match row { Row(xs: xs) => print("remaining {xs}") }
+}
+fn fail() -> Result<(), String> { Err("stopped") }
+fn attempt() -> Result<(), String> uses io {
+    var row = Row(xs: [1, 2])
+    for inout item in &row.xs {
+        item += 10
+        try fail()
+    }
+    Ok(())
+}
+"#;
+    let (out, result) = run(source, 32, "attempt");
+    assert_eq!(out, "remaining [11, 2]\n");
+    assert!(result.is_ok());
+}
+
+#[test]
+fn exact_vacancy_removal_uses_direct_cell_and_capture_roots_without_copying() {
+    let (modules, checked) = load("fn main() {}");
+    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut driver =
+        crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+    let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
+    for (root_kind, windowed) in (0..3).flat_map(|root| [false, true].map(|window| (root, window)))
+    {
+        let mut frame = interp.const_frame(ModuleId(0));
+        let value = Value::List(WzList::new(vec![Value::List(WzList::new(vec![
+            Value::unit(),
+            Value::unit(),
+            Value::Int(2),
+        ]))]));
+        let root = match root_kind {
+            0 => {
+                frame.slots.push(Slot::Direct(value));
+                NameRes::Local(0)
+            }
+            1 => {
+                frame.slots.push(Slot::Cell(Heap::new(RefCell::new(value))));
+                NameRes::Local(0)
+            }
+            _ => {
+                frame
+                    .captures
+                    .push(Capture::Cell(Heap::new(RefCell::new(value))));
+                NameRes::Capture(0)
+            }
+        };
+        let place = Place {
+            root,
+            projs: vec![Proj::ListIdx(0)],
+            span: Span::new(0, 0),
+        };
+        let allocation = interp
+            .with_place(&frame, &place, |value| {
+                let PlaceValue::Value(Value::List(items)) = value else {
+                    unreachable!()
+                };
+                items.as_slice().as_ptr()
+            })
+            .unwrap_or_else(|_| panic!("valid injected place"));
+        let mut selected = place.clone();
+        if windowed {
+            let range = |start, end| Value::Struct {
+                id: interp.world().range,
+                fields: Heap::new(vec![Value::Int(start), Value::Int(end), Value::Bool(false)]),
+            };
+            selected.projs.push(Proj::Slice(range(0, 3)));
+            selected.projs.push(Proj::Slice(range(1, 3)));
+        }
+        assert!(
+            interp
+                .remove_vacancy(&mut frame, &selected, usize::from(!windowed))
+                .is_ok()
+        );
+        interp
+            .with_place(&frame, &place, |value| {
+                let PlaceValue::Value(Value::List(items)) = value else {
+                    unreachable!()
+                };
+                assert!(matches!(items.as_slice(), [Value::Unit, Value::Int(2)]));
+                assert_eq!(items.as_slice().as_ptr(), allocation);
+            })
+            .unwrap_or_else(|_| panic!("valid injected place"));
+    }
+}
+
+#[test]
+fn mutating_loop_cleans_taken_and_unvisited_owners_after_close_failures() {
+    for closing in ["", "panic(\"close {n}\")"] {
+        let source = format!(
+            r#"
+resource Token {{ n: Int }}
+fn close(token: Token) uses io {{
+    match token {{ Token(n: n) => {{
+        print("closed {{n}}")
+        {closing}
+    }} }}
+}}
+fn main() uses io {{
+    var items = [Token(n: 1), Token(n: 2), Token(n: 3)]
+    for inout item in &items {{ panic("loop stopped") }}
+}}
+"#
+        );
+        let (out, result) = run(&source, 32, "main");
+        assert_eq!(out, "closed 1\nclosed 3\nclosed 2\n");
+        let panic = failure(result);
+        assert_eq!(panic.message, "loop stopped");
+        assert_eq!(
+            panic.suppressed.len(),
+            if closing.is_empty() { 0 } else { 3 }
+        );
+    }
+}
+
+#[test]
+fn mutating_loop_vacancy_uses_captured_nested_indices_and_preserves_units() {
+    let source = r#"
+resource Row { xs: List<()> }
+fn close(row: Row) uses io {
+    match row { Row(xs: xs) => print("remaining {xs}") }
+}
+fn main() uses io {
+    var row = Row(xs: [(), (), ()])
+    for inout item in &row.xs { panic("loop stopped") }
+}
+"#;
+    for collection in ["row.xs", "row.xs[1..3]", "row.xs[0..3][1..3]"] {
+        let source = source.replace("&row.xs {", &format!("&{collection} {{"));
+        let (out, result) = run(&source, 32, "main");
+        assert_eq!(out, "remaining [(), ()]\n", "{collection}");
+        assert_eq!(failure(result).message, "loop stopped");
+    }
+    let source = source
+        .replace("List<()>", "List<Int>")
+        .replace("[(), (), ()]", "[9, 1, 2, 8]")
+        .replace("&row.xs {", "&row.xs[0..4][1..3] {");
+    let (out, result) = run(&source, 32, "main");
+    assert_eq!(out, "remaining [9, 2, 8]\n");
+    assert_eq!(failure(result).message, "loop stopped");
+    let source = r#"
+resource Row { xs: List<List<Int>> }
+fn close(row: Row) uses io {
+    match row { Row(xs: xs) => print("remaining {xs}") }
+}
+fn index() -> Int uses io {
+    print("index")
+    1
+}
+fn main() uses io {
+    var row = Row(xs: [[9], [1, 2], [8]])
+    for inout item in &row.xs[index()] { panic("loop stopped") }
+}
+"#;
+    let (out, result) = run(source, 32, "main");
+    assert_eq!(out, "index\nremaining [[9], [2], [8]]\n");
+    assert_eq!(failure(result).message, "loop stopped");
+}
+
+#[test]
+fn mutating_loop_hides_only_the_transferred_vacancy_on_abnormal_exit() {
+    for (body, limit, expected, failed) in [
+        ("item += 10", 32, "remaining [11, 12]\n", false),
+        ("item += 10; continue", 32, "remaining [11, 12]\n", false),
+        ("item += 10; break", 32, "remaining [11, 2]\n", false),
+        ("item += 10; return", 32, "remaining [11, 2]\n", false),
+        ("stop()", 32, "remaining [2]\n", true),
+        ("stop()", 2, "remaining [2]\n", true),
+        ("exit(4)", 32, "remaining [2]\n", true),
+    ] {
+        let effects = if body == "exit(4)" { "io, proc" } else { "io" };
+        let body = body.replace("; ", "\n");
+        let source = format!(
+            r#"
+resource Row {{ xs: List<Int> }}
+fn close(row: Row) uses io {{
+    match row {{ Row(xs: xs) => print("remaining {{xs}}") }}
+}}
+fn stop() {{ deeper() }}
+fn deeper() {{ panic("loop stopped") }}
+fn main() uses {effects} {{
+    var row = Row(xs: [1, 2])
+    for inout item in &row.xs {{ {body} }}
+}}
+"#
+        );
+        let (out, result) = run(&source, limit, "main");
+        assert_eq!(out, expected, "{body}/{limit}");
+        assert_eq!(result.is_err(), failed, "{body}/{limit}");
+    }
+}
+
+#[test]
+fn tuple_delivery_closes_only_the_restored_prefix_and_remaining_rhs() {
+    for (target, limit, failed) in [
+        ("values[0]", 32, false),
+        ("values[4]", 32, true),
+        ("values[stop()]", 32, true),
+        ("values[stop()]", 2, true),
+        ("values[{ return }]", 32, false),
+    ] {
+        let source = format!(
+            r#"
+resource Marker {{ name: String }}
+fn close(value: Marker) uses io {{
+    match value {{ Marker(name: name) => print(name) }}
+}}
+fn stop() -> Int {{ deeper() }}
+fn deeper() -> Int {{ panic("target stopped") }}
+fn main() uses io {{
+    var first = Marker(name: "old-first")
+    var second = Marker(name: "old-second")
+    var values = [0]
+    close(first)
+    close(second)
+    (first, ({target}, second)) = (Marker(name: "new-first"), (1, Marker(name: "new-second")))
+}}
+"#
+        );
+        let (out, result) = run(&source, limit, "main");
+        assert_eq!(
+            out, "old-first\nold-second\nnew-second\nnew-first\n",
+            "{target}"
+        );
+        assert_eq!(result.is_err(), failed, "{target}");
+        if failed {
+            let panic = failure(result);
+            if limit == 2 {
+                resource_limit(&panic, limit, 3, "deeper");
+            }
+        }
+    }
+}
+
+#[test]
+fn consuming_list_slice_closes_residue_and_pending_result_on_every_exit() {
+    for (selection, closing, limit, expected, failed) in [
+        ("1..2", "", 32, "closed 3\nclosed 1\nclosed 2\n", false),
+        ("0..0", "", 32, "closed 3\nclosed 2\nclosed 1\n", false),
+        ("0..3", "", 32, "closed 3\nclosed 2\nclosed 1\n", false),
+        ("1..4", "", 32, "closed 3\nclosed 2\nclosed 1\n", true),
+        ("0..stop()", "", 32, "closed 3\nclosed 2\nclosed 1\n", true),
+        ("0..stop()", "", 2, "closed 3\nclosed 2\nclosed 1\n", true),
+        (
+            "1..4",
+            "panic(\"close {n}\")",
+            32,
+            "closed 3\nclosed 2\nclosed 1\n",
+            true,
+        ),
+        (
+            "1..2",
+            "panic(\"close {n}\")",
+            32,
+            "closed 3\nclosed 1\nclosed 2\n",
+            true,
+        ),
+    ] {
+        let source = format!(
+            r#"
+resource Token {{ n: Int }}
+fn close(token: Token) uses io {{
+    match token {{ Token(n: n) => {{
+        print("closed {{n}}")
+        {closing}
+    }} }}
+}}
+fn stop() -> Int {{ deeper() }}
+fn deeper() -> Int {{ panic("index stopped") }}
+fn main() uses io {{
+    let items = [Token(n: 1), Token(n: 2), Token(n: 3)]
+    let selected = items[{selection}]
+}}
+"#
+        );
+        let (out, result) = run(&source, limit, "main");
+        assert_eq!(out, expected, "{selection}/{closing}/{limit}");
+        assert_eq!(result.is_err(), failed, "{selection}/{closing}/{limit}");
+        if !closing.is_empty() {
+            let failure = failure(result);
+            let expected = if selection == "1..4" {
+                assert_eq!(failure.message, "slice 1..4 is out of bounds (length 3)");
+                vec!["close 3", "close 2", "close 1"]
+            } else {
+                assert_eq!(failure.message, "close 3");
+                vec!["close 1", "close 2"]
+            };
+            assert_eq!(
+                failure
+                    .suppressed
+                    .iter()
+                    .map(|failure| failure.message.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        } else if limit == 2 {
+            resource_limit(&failure(result), 2, 3, "deeper");
+        }
+    }
+    let source = "fn main() {\nlet items = [1, 2, 3]\nlet selected = items[1..2]\nassert selected[0] == 2\nassert items[0] == 1\n}";
+    let (out, result) = run(source, 32, "main");
+    assert!(result.is_ok());
+    assert!(out.is_empty());
+}
+
+#[test]
+fn consuming_slice_cleanup_failure_preserves_outer_owners() {
+    let source = r#"
+resource Token { n: Int }
+fn close(token: Token) uses io {
+    match token { Token(n: n) => {
+        print("closed {n}")
+        if n > 0 { panic("close {n}") }
+    } }
+}
+fn main() uses io {
+    let outer = Token(n: 0)
+    let items = [Token(n: 1), Token(n: 2), Token(n: 3)]
+    let selected = items[1..2]
+}
+"#;
+    let (out, result) = run(source, 32, "main");
+    assert_eq!(out, "closed 3\nclosed 1\nclosed 2\nclosed 0\n");
+    let failure = failure(result);
+    assert_eq!(failure.message, "close 3");
+    assert_eq!(
+        failure
+            .suppressed
+            .iter()
+            .map(|failure| failure.message.as_str())
+            .collect::<Vec<_>>(),
+        ["close 1", "close 2"]
+    );
+}
+
+#[test]
+fn successful_nested_slice_cleanup_leaves_later_caller_unwind_current() {
+    let source = r#"
+resource Token { n: Int }
+fn close(token: Token) uses io { match token { Token(n: n) => print("closed {n}") } }
+fn main() uses io {
+    let outer = Token(n: 0)
+    let selected = {
+        let items = [Token(n: 1), Token(n: 2), Token(n: 3)]
+        items[1..2]
+    }
+    print("after")
+    panic("later")
+}
+"#;
+    let (out, result) = run(source, 32, "main");
+    assert_eq!(out, "closed 3\nclosed 1\nafter\nclosed 2\nclosed 0\n");
+    let failure = failure(result);
+    assert_eq!(failure.message, "later");
+    assert!(failure.suppressed.is_empty());
+}
+
+#[test]
+fn consuming_slice_evaluates_base_then_index_once() {
+    for (end, trace, failed) in [
+        (2, "base\nindex\nclosed 3\nclosed 1\nclosed 2\n", false),
+        (4, "base\nindex\nclosed 3\nclosed 2\nclosed 1\n", true),
+    ] {
+        let source = format!(
+            r#"
+resource Token {{ n: Int }}
+fn close(token: Token) uses io {{ match token {{ Token(n: n) => print("closed {{n}}") }} }}
+fn make() -> List<Token> uses io {{
+    print("base")
+    [Token(n: 1), Token(n: 2), Token(n: 3)]
+}}
+fn end() -> Int uses io {{ print("index")
+    {end}
+}}
+fn main() uses io {{ let selected = make()[1..end()] }}
+"#
+        );
+        let (out, result) = run(&source, 32, "main");
+        assert_eq!(out, trace);
+        assert_eq!(result.is_err(), failed);
+    }
+}
+
 const ENTRY: &str =
     include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/entry-01.wzi");
 const CHAIN: &str =
@@ -24,13 +486,13 @@ const NESTED_TERMINATION_CLEANUP: &str = include_str!(
     "../../../tests/fixtures/embedded/programs/guest_depth_tree/nested-termination-cleanup-01.wzi"
 );
 
-fn profile(max_call_depth: u32) -> ExecutionProfile {
+pub(super) fn profile(max_call_depth: u32) -> ExecutionProfile {
     ExecutionOptions { max_call_depth }
         .validate()
         .expect("supported limit")
 }
 
-fn load(source: &str) -> (Vec<ModuleData>, Checked) {
+pub(super) fn load(source: &str) -> (Vec<ModuleData>, Checked) {
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
     ])
@@ -51,7 +513,7 @@ fn load(source: &str) -> (Vec<ModuleData>, Checked) {
     (modules, checked)
 }
 
-fn named(checked: &Checked, name: &str) -> FnId {
+pub(super) fn named(checked: &Checked, name: &str) -> FnId {
     let index = checked
         .world
         .fns
@@ -84,7 +546,7 @@ fn run(source: &str, limit: u32, name: &str) -> (String, Flow<Value>) {
     (String::from_utf8(out).expect("text output"), result)
 }
 
-fn failure(result: Flow<Value>) -> Panic {
+pub(super) fn failure(result: Flow<Value>) -> Panic {
     match result {
         Err(signal) => match *signal {
             Signal::Panic(panic) => panic,
@@ -543,4 +1005,84 @@ fn drivers_finish_once_after_success_root_refusal_and_configuration_refusal() {
             }
         }
     }
+}
+
+#[test]
+fn copy_inout_fields_keep_complete_nominal_owners_on_failure_and_refill_on_success() {
+    for (ty, initial, mutation, before, after) in [
+        ("Int", "1", "field += 1", "1", "2"),
+        (
+            "String",
+            "\"before\"",
+            "field = \"after\"",
+            "before",
+            "after",
+        ),
+        ("List<Int>", "[1]", "field.push(2)", "[1]", "[1, 2]"),
+    ] {
+        for fails in [false, true] {
+            let stop = if fails { "let zero = 1 / 0" } else { "" };
+            let source = format!(
+                r#"
+resource Owner {{ field: {ty} }}
+fn close(value: Owner) uses io {{
+    match value {{ Owner(field: field) => print("closed {{field}}") }}
+}}
+fn change(field: inout {ty}) {{
+    {mutation}
+    {stop}
+}}
+fn main() uses io {{
+    var owner = Owner(field: {initial})
+    change(&owner.field)
+}}
+"#
+            );
+            let (output, result) = run(&source, 8, "main");
+            assert_eq!(
+                output,
+                format!("closed {}\n", if fails { before } else { after })
+            );
+            if fails {
+                assert_eq!(failure(result).message, "division by zero");
+            } else {
+                assert!(result.is_ok());
+            }
+        }
+    }
+}
+
+#[test]
+fn resolved_named_ufcs_seating_preserves_disjoint_move_and_copy_siblings() {
+    let source = r#"
+resource Marker { name: String }
+struct Pair { first: Marker, count: Int, second: Marker }
+fn close(value: Marker) uses io {
+    match value { Marker(name: name) => print("closed {name}") }
+}
+fn change(first: inout Marker, count: inout Int, second: inout Marker, extra: Int = 3) uses io {
+    first.name = "changed first"
+    count += extra
+    second.name = "changed second"
+}
+fn forward<T>(value: inout T) {}
+fn index(value: Int) -> Int uses io {
+    print("index {value}")
+    value
+}
+fn main() uses io {
+    var pair = Pair(first: Marker(name: "first"), count: 1, second: Marker(name: "second"))
+    pair.first.change(second: &pair.second, count: &pair.count)
+    forward(&pair.first)
+    var counts = [10, 20]
+    change(second: &pair.second, count: &counts[index(1)], first: &pair.first)
+    print("counts {counts}, original {pair.count}")
+}
+"#;
+    let (output, result) = run(source, 8, "main");
+    assert!(result.is_ok());
+    assert_eq!(
+        output,
+        "index 1\ncounts [10, 23], original 4\nclosed changed second\nclosed changed first\n"
+    );
 }

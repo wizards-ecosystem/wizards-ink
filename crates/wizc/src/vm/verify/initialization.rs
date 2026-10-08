@@ -697,7 +697,7 @@ impl State {
                 }
                 self.place(program, body, root, path, site)?;
             }
-            Op::TupleWrite(root, path, src, _) => {
+            Op::TupleWrite(root, path, src, _, _) => {
                 self.read(src, site)?;
                 self.write(src);
                 if program.paths[path as usize].is_empty() {

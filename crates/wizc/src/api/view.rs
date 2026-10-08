@@ -12,13 +12,30 @@ use crate::project::{self, ModuleData};
 /// Borrowed sources and tables from one published or prepared program.
 #[derive(Clone, Copy)]
 pub struct ProgramView<'a> {
-    modules: &'a [ModuleData],
-    checked: &'a Checked,
+    pub(super) modules: &'a [ModuleData],
+    pub(super) checked: &'a Checked,
+    pub(super) indices: Option<&'a super::positions::ProgramIndices>,
 }
 
 impl<'a> ProgramView<'a> {
     pub(super) fn new(modules: &'a [ModuleData], checked: &'a Checked) -> Self {
-        Self { modules, checked }
+        Self {
+            modules,
+            checked,
+            indices: None,
+        }
+    }
+
+    pub(super) fn indexed(
+        modules: &'a [ModuleData],
+        checked: &'a Checked,
+        indices: &'a super::positions::ProgramIndices,
+    ) -> Self {
+        Self {
+            modules,
+            checked,
+            indices: Some(indices),
+        }
     }
 
     pub fn modules(self) -> impl ExactSizeIterator<Item = &'a ModuleData> {
@@ -39,15 +56,28 @@ impl<'a> ProgramView<'a> {
         file: &str,
     ) -> Result<Option<usize>, CompilerError> {
         let meter = request.control();
+        if let Some(indices) = self.indices {
+            indices.validate(meter, self.checked)?;
+        }
         let key = project::file_key_with_request(request, file)?;
         for (index, module) in self.modules().enumerate() {
             meter.work(1)?;
             if module.is_prelude() {
                 continue;
             }
-            let candidate = project::file_key_with_request(request, &module.path)?;
-            let matches = text_eq(meter, &candidate, &key)? || text_eq(meter, &module.name, file)?;
-            retire_owned_text(meter, candidate)?;
+            let matches = if let Some(indices) = self.indices {
+                let admitted = indices
+                    .get(index)
+                    .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+                admitted.validate_file(meter, module)?;
+                text_eq(meter, &admitted.file, &key)? || text_eq(meter, &module.name, file)?
+            } else {
+                let candidate = project::file_key_with_request(request, &module.path)?;
+                let matches =
+                    text_eq(meter, &candidate, &key)? || text_eq(meter, &module.name, file)?;
+                retire_owned_text(meter, candidate)?;
+                matches
+            };
             if matches {
                 retire_owned_text(meter, key)?;
                 return Ok(Some(index));
@@ -142,6 +172,13 @@ impl<'a> ProgramView<'a> {
         })
     }
 
+    pub(super) fn validate_snapshot(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        if let Some(indices) = self.indices {
+            indices.validate_snapshot(request.control(), self.modules, self.checked)?;
+        }
+        Ok(())
+    }
+
     pub fn diagnostics(self) -> Result<Vec<FileDiagnostic>, CompilerError> {
         super::publish_unbounded(|request| self.diagnostics_with_request(request))
     }
@@ -150,6 +187,7 @@ impl<'a> ProgramView<'a> {
         self,
         request: &CompilerRequest,
     ) -> Result<Vec<FileDiagnostic>, CompilerError> {
+        self.validate_snapshot(request)?;
         let meter = request.control();
         meter.work(1)?;
         if self.modules.len() > self.checked.module_tables.len() {
@@ -168,7 +206,22 @@ impl<'a> ProgramView<'a> {
                 .ok_or_else(|| meter.overflow_error())?;
             admit_collection_growth(meter, capacity, required)?;
             request.reserve_vec(&mut all, &mut capacity, required)?;
-            let lines = Index::new(meter, &module.source)?;
+            let owned_lines = match self.indices {
+                Some(_) => None,
+                None => Some(Index::new(meter, &module.source)?),
+            };
+            meter.work(1)?;
+            let lines = match self.indices {
+                Some(indices) => {
+                    &indices
+                        .get(index)
+                        .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
+                        .positions
+                }
+                None => owned_lines
+                    .as_ref()
+                    .expect("a standalone projection owns its index"),
+            };
             let found_has_shell = !found.is_empty();
             retire_collection(
                 meter,
@@ -176,7 +229,7 @@ impl<'a> ProgramView<'a> {
                 found_has_shell,
                 |meter, diagnostic| {
                     let slot = RetirementPermit::new(meter, 1)?;
-                    let diagnostic = project_diagnostic(meter, &lines, &module.path, diagnostic)?;
+                    let diagnostic = project_diagnostic(meter, lines, &module.path, diagnostic)?;
                     all.push(slot.create(|| diagnostic).into_inner());
                     meter.poll()
                 },
@@ -184,11 +237,13 @@ impl<'a> ProgramView<'a> {
             for diagnostic in semantic {
                 let slot = RetirementPermit::new(meter, 1)?;
                 let diagnostic = diagnostics::copy(meter, diagnostic)?;
-                let diagnostic = project_diagnostic(meter, &lines, &module.path, diagnostic)?;
+                let diagnostic = project_diagnostic(meter, lines, &module.path, diagnostic)?;
                 all.push(slot.create(|| diagnostic).into_inner());
                 meter.poll()?;
             }
-            lines.retire(meter)?;
+            if let Some(lines) = owned_lines {
+                lines.retire(meter)?;
+            }
             let count = u64::try_from(all.len() - from).map_err(|_| meter.overflow_error())?;
             meter.work(count.checked_mul(2).ok_or_else(|| meter.overflow_error())?)?;
             meter.sort(

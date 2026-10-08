@@ -92,6 +92,24 @@ impl Ty {
         walk::copy(self, &Controlled(budget))
     }
 
+    pub(in crate::check) fn copy_rebinding_in(
+        &self,
+        budget: &dyn Budget,
+        structs: impl FnMut(StructId) -> Result<StructId, CompilerError>,
+        enums: impl FnMut(EnumId) -> Result<EnumId, CompilerError>,
+    ) -> Result<Ty, CompilerError> {
+        walk::copy_rebinding(self, budget, structs, enums)
+    }
+
+    pub(in crate::check) fn copy_rebinding_prepaid_in(
+        &self,
+        budget: &dyn Budget,
+        structs: impl FnMut(StructId) -> Result<StructId, CompilerError>,
+        enums: impl FnMut(EnumId) -> Result<EnumId, CompilerError>,
+    ) -> Result<PrepaidTy, CompilerError> {
+        walk::copy_rebinding_prepaid(self, budget, structs, enums)
+    }
+
     pub(in crate::check) fn copy_prepaid_in(
         &self,
         budget: &dyn Budget,
@@ -174,9 +192,10 @@ pub const MAX_TYPE_NODES: usize = 512;
 /// diagnostic, not fewer.
 #[derive(Default, Debug, PartialEq)]
 pub struct Unifier {
-    bindings: Vec<Option<Ty>>,
+    bindings: Vec<unifier::Slot>,
     trail: Vec<(u32, Option<Ty>)>,
     transactions: u32,
+    term_heads: std::collections::HashMap<u64, u32>,
 }
 
 pub(super) struct UnifierCheckpoint {
@@ -186,6 +205,15 @@ pub(super) struct UnifierCheckpoint {
 }
 
 impl Unifier {
+    pub(in crate::check) fn intern_in(
+        &mut self,
+        ty: &Ty,
+        budget: &dyn Budget,
+        storage: &UnifierStorage,
+    ) -> Result<Ty, CompilerError> {
+        self.intern_with(ty, &Controlled(budget), storage)
+    }
+
     pub(crate) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
         Self::new_with(&Controlled(budget))
     }
@@ -197,7 +225,6 @@ impl Unifier {
         Self::with_temporary_with(&Controlled(budget), run)
     }
 
-    #[cfg(test)]
     pub(in crate::check) fn retirement_work_in(
         &self,
         budget: &dyn Budget,
@@ -280,9 +307,28 @@ impl Unifier {
         );
         while self.trail.len() > checkpoint.trail {
             let (var, binding) = self.trail.pop().expect("a binding after the checkpoint");
-            self.bindings[var as usize] = binding;
+            self.bindings[var as usize] = unifier::Slot::Variable(binding);
         }
-        self.bindings.truncate(checkpoint.bindings);
+        while self.bindings.len() > checkpoint.bindings {
+            if let unifier::Slot::Term {
+                fingerprint,
+                previous,
+                ..
+            } = self.bindings.pop().expect("a slot after the checkpoint")
+            {
+                match previous {
+                    Some(previous) => {
+                        *self
+                            .term_heads
+                            .get_mut(&fingerprint)
+                            .expect("a term bucket") = previous;
+                    }
+                    None => {
+                        self.term_heads.remove(&fingerprint);
+                    }
+                }
+            }
+        }
         self.transactions -= 1;
         debug_assert!(self.transactions > 0 || self.trail.is_empty());
     }

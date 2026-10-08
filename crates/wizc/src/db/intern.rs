@@ -6,27 +6,12 @@ use std::sync::Arc;
 
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, Prepaid, RetirementPermit, next_len, reserve_map, reserve_vec, text_eq, u64_len,
+    Budget, Prepaid, RetirementPermit, hash_text, next_len, reserve_map, reserve_vec, text_eq,
 };
 
 use super::arena::{Arena, Handle};
 
 pub(super) const FINGERPRINT_BYTES: u64 = 8;
-const FINGERPRINT_CHUNK: usize = 64;
-
-pub(super) fn hash_text(
-    budget: &dyn Budget,
-    state: &mut impl Hasher,
-    text: &str,
-) -> Result<(), CompilerError> {
-    budget.work(1)?;
-    state.write_u64(u64_len(budget, text.len())?);
-    for chunk in text.as_bytes().chunks(FINGERPRINT_CHUNK) {
-        budget.work(u64_len(budget, chunk.len())?)?;
-        state.write(chunk);
-    }
-    Ok(())
-}
 
 pub(super) fn fingerprint(
     budget: &dyn Budget,

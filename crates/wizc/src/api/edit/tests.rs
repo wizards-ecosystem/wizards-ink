@@ -664,7 +664,37 @@ fn whole_session_retirement_has_an_exact_sticky_request_boundary() {
     // the versions add their shell and active root, and the spare root's
     // option: 3 units with no spare, 4 with one.
     for (warm, retirement) in [(false, 43 + 3), (true, 43 + 4)] {
-        for work in [2 * retirement - 1, 2 * retirement] {
+        let indexed = session();
+        let index_work = 3
+            + 1
+            + indexed
+                .modules
+                .iter()
+                .map(|module| {
+                    let ast = module.ast();
+                    let expressions = ast
+                        .exprs
+                        .iter()
+                        .filter(|expr| expr.span.start < expr.span.end)
+                        .count() as u64;
+                    let patterns = ast
+                        .pats
+                        .iter()
+                        .filter(|pat| pat.span.start < pat.span.end)
+                        .count() as u64;
+                    let lines = module.source.chars().filter(|ch| *ch == '\n').count() as u64;
+                    let wide = module.source.chars().filter(|ch| !ch.is_ascii()).count() as u64;
+                    16 + u64::from(lines != 0)
+                        + lines
+                        + u64::from(wide != 0)
+                        + wide
+                        + u64::from(!ast.exprs.is_empty())
+                        + 5 * expressions
+                        + u64::from(!ast.pats.is_empty())
+                        + 5 * patterns
+                })
+                .sum::<u64>();
+        for work in [2 * retirement + index_work - 1, 2 * retirement + index_work] {
             let mut session = session();
             if warm {
                 drop(
@@ -687,14 +717,14 @@ fn whole_session_retirement_has_an_exact_sticky_request_boundary() {
                 .expect("the structural walk fits");
             assert_eq!(measured, retirement);
             let result = request.work(measured);
-            if work == 2 * retirement {
+            if work == 2 * retirement + index_work {
                 result.unwrap();
                 assert_eq!(request.usage().work, work);
                 request.try_publish().unwrap();
             } else {
                 let error = result.expect_err("one unit cannot retire the whole session");
                 assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-                assert_eq!(request.usage().work, retirement);
+                assert_eq!(request.usage().work, retirement + index_work);
                 assert_eq!(request.poll(), Err(error.clone()));
                 assert_eq!(request.try_publish(), Err(error));
             }
@@ -976,10 +1006,13 @@ fn a_session_owns_one_active_and_at_most_one_spare_version_whatever_its_edits_co
             .validate()
             .unwrap(),
         );
-        assert!(matches!(
-            fresh.prepare_edit_with_request(&refused, "values.wzi", CHANGED),
-            Err(CompilerError::BudgetExceeded { .. })
-        ));
+        let result = fresh.prepare_edit_with_request(&refused, "values.wzi", CHANGED);
+        assert!(
+            matches!(&result, Err(CompilerError::BudgetExceeded { .. })),
+            "{work} of {bill}: {:?}",
+            result.as_ref().err()
+        );
+        drop(result);
         drop(refused);
         let expected = if staged { (2, 2) } else { (1, 1) };
         assert_eq!(versions(&fresh), expected, "{work} of {bill}");
@@ -1014,4 +1047,22 @@ fn dropping_a_session_releases_every_record_cell_and_root() {
         ],
         [0; 8]
     );
+}
+
+#[test]
+fn publicly_mutated_source_cannot_be_reused_by_noop_or_unrelated_edit() {
+    for unrelated in [false, true] {
+        let mut session = session();
+        let original = session.checked.clone();
+        session.modules[1].source = VALUES.replace("41", "42");
+        let (file, source) = if unrelated {
+            ("main.wzi", MAIN)
+        } else {
+            ("values.wzi", "pub fn answer() -> Int { 42 }\n")
+        };
+        let result = session.prepare_edit(file, source.to_string());
+        assert!(matches!(result, Err(CompilerError::Invalidated)));
+        drop(result);
+        assert!(Arc::ptr_eq(&session.checked, &original));
+    }
 }
