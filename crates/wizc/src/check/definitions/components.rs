@@ -843,47 +843,12 @@ mod projection {
                     STD_MODULES + index,
                     STD_MODULES + index,
                 )?;
-                reserve_map(
-                    budget,
-                    &mut module.exprs,
-                    &mut module.expr_capacity,
+                budget.work(1)?;
+                module.identity = Some((
                     module_coordinates.expressions.len(),
-                )?;
-                for index in 0..module_coordinates.expressions.len() {
-                    let id = u32::try_from(index).map_err(|_| budget.overflow_error())?;
-                    Self::insert(
-                        budget,
-                        &mut module.exprs,
-                        &mut module.expr_capacity,
-                        id,
-                        Self::scalar(budget, ExprId(id))?,
-                    )?;
-                }
-                reserve_map(
-                    budget,
-                    &mut module.pats,
-                    &mut module.pat_capacity,
                     module_coordinates.patterns.len(),
-                )?;
-                for index in 0..module_coordinates.patterns.len() {
-                    let id = u32::try_from(index).map_err(|_| budget.overflow_error())?;
-                    Self::insert(
-                        budget,
-                        &mut module.pats,
-                        &mut module.pat_capacity,
-                        id,
-                        Self::scalar(budget, PatId(id))?,
-                    )?;
-                }
-                reserve_vec(budget, &mut module.spans, &mut module.span_capacity, 1)?;
-                let span = module_coordinates.owners[0].span;
-                module.spans.push(Self::scalar(
-                    budget,
-                    SpanBinding {
-                        source: span,
-                        target: span,
-                    },
-                )?);
+                    module_coordinates.owners[0].span,
+                ));
             }
             budget.poll()?;
             Ok(bindings)

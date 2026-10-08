@@ -40,6 +40,7 @@ pub(in crate::check) struct SpanBinding {
 
 pub(in crate::check) struct ModuleBinding {
     pub(in crate::check) target: usize,
+    pub(in crate::check) identity: Option<(usize, usize, Span)>,
     pub(in crate::check) exprs: HashMap<u32, ExprId>,
     pub(in crate::check) pats: HashMap<u32, PatId>,
     pub(in crate::check) spans: Vec<SpanBinding>,
@@ -103,6 +104,7 @@ impl ModuleBinding {
         Ok(owner
             .create(|| Self {
                 target,
+                identity: None,
                 exprs,
                 pats,
                 spans,
@@ -547,7 +549,14 @@ impl Rebinding<'_> {
         id: ExprId,
     ) -> Result<ExprId, CompilerError> {
         self.observe(BindingUse::Expr(module, id))?;
-        self.id(&self.module(module)?.exprs, id.0)
+        let module = self.module(module)?;
+        if let Some((expressions, _, _)) = module.identity {
+            self.budget.lookup(1)?;
+            return ((id.0 as usize) < expressions)
+                .then_some(id)
+                .ok_or_else(|| self.invalid());
+        }
+        self.id(&module.exprs, id.0)
     }
 
     pub(in crate::check) fn expr(&self, id: ExprId) -> Result<ExprId, CompilerError> {
@@ -556,12 +565,26 @@ impl Rebinding<'_> {
 
     pub(in crate::check) fn pat(&self, id: PatId) -> Result<PatId, CompilerError> {
         self.observe(BindingUse::Pat(self.module, id))?;
-        self.id(&self.module(self.module)?.pats, id.0)
+        let module = self.module(self.module)?;
+        if let Some((_, patterns, _)) = module.identity {
+            self.budget.lookup(1)?;
+            return ((id.0 as usize) < patterns)
+                .then_some(id)
+                .ok_or_else(|| self.invalid());
+        }
+        self.id(&module.pats, id.0)
     }
 
     pub(in crate::check) fn span(&self, span: Span) -> Result<Span, CompilerError> {
         self.observe(BindingUse::Span(self.module, span))?;
-        let owners = &self.module(self.module)?.spans;
+        let module = self.module(self.module)?;
+        if let Some((_, _, source)) = module.identity {
+            self.budget.lookup(1)?;
+            return (source.start <= span.start && span.end <= source.end)
+                .then_some(span)
+                .ok_or_else(|| self.invalid());
+        }
+        let owners = &module.spans;
         let (mut low, mut high) = (0, owners.len());
         while low < high {
             self.budget.lookup(8)?;

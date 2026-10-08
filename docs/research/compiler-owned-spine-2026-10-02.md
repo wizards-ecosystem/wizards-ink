@@ -1104,3 +1104,22 @@ correctly costs 16 work and 192 storage units less in total. ADR-0143's actual-a
 law requires that difference; candidate root release does not discard reusable backing
 capacity or invent a second cold charge. The cold and warm controls preserve both
 boundaries without changing compiler limits or published check-cell accounting.
+
+### 2026-10-07: current-coordinate copies use checked identity bounds
+
+Freezing a freshly inferred result copies its facts within the same checked module
+coordinates. The identity rebinder now retains each module's expression count, pattern
+count and source span instead of constructing an identity map entry for every AST node.
+Expression and pattern IDs still undergo bounds checks, spans must fit the source, and
+module lookup remains explicit. Semantic declaration maps and callee-default module
+bindings remain unchanged. The canonical field copiers still record every consumed
+coordinate in the compact result projection; retained results continue to validate and
+translate that projection against the next compilation.
+
+This removes actual temporary map entries, reservations and their retirement, rather
+than replaying or normalizing their old bill. Complete table comparisons cover both the
+explicit identity maps and the checked-bound path across defaults, captures, interfaces,
+resources and diagnostics. Exact and one-under work and storage controls and every
+admission and poll with failure, cancellation and panic cover construction and retirement;
+invalid expression, pattern, span and module coordinates still refuse. This change does
+not yet share a World or establish a scale threshold.

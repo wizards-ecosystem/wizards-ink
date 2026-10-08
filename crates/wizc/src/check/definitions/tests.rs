@@ -1019,6 +1019,7 @@ fn complete_table_rebinding_preserves_batch_facts_at_identity() {
                     STD_MODULES + index,
                     rebind::ModuleBinding {
                         target: STD_MODULES + index,
+                        identity: None,
                         expr_capacity: 0,
                         pat_capacity: 0,
                         span_capacity: 0,
@@ -1072,27 +1073,178 @@ fn complete_table_rebinding_preserves_batch_facts_at_identity() {
                 .collect(),
         };
         let budget = CompilerControl::new(CompilerProfile::default());
-        for (index, expected) in checked.module_tables().iter().enumerate() {
-            let remap = rebind::Rebinding {
-                observer: None,
-                budget: &budget,
-                bindings: &bindings,
-                module: STD_MODULES + index,
-            };
-            let (_, body) = BodyResult::check(&budget, |mut tables, storage| {
-                remap.tables(expected, &mut tables, storage)?;
-                Ok(((), tables))
+        let sources = modules
+            .iter()
+            .map(|module| SourceModule {
+                ast: module.ast(),
+                text: &module.source,
             })
-            .unwrap();
-            let frozen = body.freeze(&budget).unwrap();
-            fn immutable_snapshot<T: Send + Sync>(_: &T) {}
-            immutable_snapshot(&frozen);
-            let body = frozen.rebound(&remap).unwrap();
-            let mut actual = ModuleTables::default();
-            body.assemble(&budget, &mut actual, &infer::TableStorage::default())
+            .collect::<Vec<_>>();
+        let catalog =
+            outline::Catalog::create(&budget, world, &sources, &checked.const_tys).unwrap();
+        let coordinates =
+            components::Coordinates::create(&budget, world, &catalog.keys, &sources).unwrap();
+        let direct =
+            components::Projection::identity_bindings(&budget, world, &coordinates).unwrap();
+        assert!(
+            direct
+                .modules
+                .values()
+                .all(|module| module.identity.is_some()
+                    && module.exprs.is_empty()
+                    && module.pats.is_empty()
+                    && module.spans.is_empty())
+        );
+        for bindings in [&bindings, &direct] {
+            for (index, expected) in checked.module_tables().iter().enumerate() {
+                let remap = rebind::Rebinding {
+                    observer: None,
+                    budget: &budget,
+                    bindings,
+                    module: STD_MODULES + index,
+                };
+                let (_, body) = BodyResult::check(&budget, |mut tables, storage| {
+                    remap.tables(expected, &mut tables, storage)?;
+                    Ok(((), tables))
+                })
                 .unwrap();
-            assert_eq!(&actual, expected);
+                let frozen = body.freeze(&budget).unwrap();
+                fn immutable_snapshot<T: Send + Sync>(_: &T) {}
+                immutable_snapshot(&frozen);
+                let body = frozen.rebound(&remap).unwrap();
+                let mut actual = ModuleTables::default();
+                body.assemble(&budget, &mut actual, &infer::TableStorage::default())
+                    .unwrap();
+                assert_eq!(&actual, expected);
+            }
         }
+    }
+}
+
+#[test]
+fn identity_coordinates_have_exact_and_abnormal_boundaries() {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", "fn main() { let value = 1 }\n".into())
+            .unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let initial = CompilerControl::new(CompilerProfile::default());
+    let sources = modules
+        .iter()
+        .map(|module| SourceModule {
+            ast: module.ast(),
+            text: &module.source,
+        })
+        .collect::<Vec<_>>();
+    let catalog =
+        outline::Catalog::create(&initial, checked.world(), &sources, &checked.const_tys).unwrap();
+    let coordinates =
+        components::Coordinates::create(&initial, checked.world(), &catalog.keys, &sources)
+            .unwrap();
+    let exercise = |budget: &dyn Budget| {
+        let bindings =
+            components::Projection::identity_bindings(budget, checked.world(), &coordinates)?;
+        let result = (|| {
+            let rebinding = rebind::Rebinding {
+                budget,
+                bindings: &bindings,
+                module: STD_MODULES,
+                observer: None,
+            };
+            assert_eq!(
+                rebinding.expr(crate::ast::ExprId(0))?,
+                crate::ast::ExprId(0)
+            );
+            assert_eq!(rebinding.pat(crate::ast::PatId(0))?, crate::ast::PatId(0));
+            assert_eq!(
+                rebinding.span(crate::span::Span::new(0, 1))?,
+                crate::span::Span::new(0, 1)
+            );
+            assert!(
+                bindings
+                    .modules
+                    .values()
+                    .all(|module| module.exprs.is_empty()
+                        && module.pats.is_empty()
+                        && module.spans.is_empty())
+            );
+            Ok(())
+        })();
+        retire::finish(budget, bindings, result)
+    };
+    let measured = CompilerControl::new(CompilerProfile::default());
+    exercise(&measured).unwrap();
+    let usage = measured.usage();
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let outcome = exercise(&budget);
+        if success {
+            assert_eq!(outcome, Ok(()));
+            assert_eq!(budget.usage(), usage);
+        } else {
+            assert!(matches!(outcome, Err(CompilerError::BudgetExceeded { .. })));
+        }
+    }
+    let trace = Stops::new(None);
+    exercise(&trace).unwrap();
+    for (admission, index) in (1..=trace.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+    {
+        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = Stops::new(Some((admission, index, kind)));
+            let outcome =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
+            match (kind, outcome) {
+                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (Stop::Panic, Err(_)) => {}
+                _ => panic!("identity coordinate boundary {admission}/{index}"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+    }
+    let bindings =
+        components::Projection::identity_bindings(&initial, checked.world(), &coordinates).unwrap();
+    for invalid in 0..4 {
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let rebinding = rebind::Rebinding {
+            budget: &budget,
+            bindings: &bindings,
+            module: STD_MODULES,
+            observer: None,
+        };
+        let result = match invalid {
+            0 => rebinding
+                .expr(crate::ast::ExprId(modules[0].ast().exprs.len() as u32))
+                .map(|_| ()),
+            1 => rebinding
+                .pat(crate::ast::PatId(modules[0].ast().pats.len() as u32))
+                .map(|_| ()),
+            2 => rebinding
+                .span(crate::span::Span::new(
+                    0,
+                    modules[0].source.len() as u32 + 1,
+                ))
+                .map(|_| ()),
+            _ => rebinding
+                .expr_in(STD_MODULES + modules.len(), crate::ast::ExprId(0))
+                .map(|_| ()),
+        };
+        assert_eq!(result, Err(CompilerError::Invalidated));
     }
 }
 
