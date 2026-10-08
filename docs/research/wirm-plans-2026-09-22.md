@@ -716,5 +716,108 @@ fixture. Later borrowed-slot and scratch-liveness corrections expose the same fa
 specifies the correction at migration step 5: inserted instructions use their
 continuation target's plan. Dispatch resume plans, default evaluation and failed
 writeback delivery keep their existing meanings. Historical migration-step-1 identity
-measurements remain evidence of that step. Runtime normal and abnormal cleanup controls,
-the accepted corpus, portable output and memory gates remain pending for this correction.
+measurements remain evidence of that step. The developmental controls below exercise
+runtime cleanup; the accepted corpus, portable output and memory gates remain pending.
+
+
+## 2026-10-07: source moves and physical cleanup boundaries in development
+
+The step-4 consumer now emits selected `Load` operands with explicit paths and
+modes. Parameter and capture declarations and aligned `result_ownership` facts
+replace register-wide resource masks. Selected `Writeback.ownership` and
+`TupleWrite` classes come from canonical checked types under the caller's lexical
+bounds. These classifications remain trusted typed facts under ADR0145's stated
+boundary; they are not independent source-type proofs.
+
+A consuming nominal pattern uses an explicit whole-source decomposition with a
+checked identity, arity and field-product declaration. Execution retags the existing
+field heap into a structural tuple. Partial structural roots remain conservatively
+Linear until canonical `Cleanup`, including a residue whose fields are all holes.
+An extractor transfers only its selected value. Mutating iteration claims the exact
+vacant index; abnormal cleanup removes that slot before an owning nominal close,
+without scanning for Unit values or copying a composed slice window.
+
+Sparse checker trap spans did not describe cancellation before every generated
+instruction. Lowering now derives physical owner availability and constant holes
+from entry declarations and emitted operations, retaining block-entry states and
+replaying each block. Canonical plans anchor disposal and lexical order; their
+omissions do not establish physical absence. Compiler-private acquisition events
+distinguish a new source result or binding from relocation into an argument seat.
+The derived instruction plans use the existing cleanup pool and unwind vector;
+there is no runtime owner table. The independent validator does not use this
+producer flow.
+
+`Cleanup`, calls and displaced-map cleanup have explicit before-transfer active
+plans and after-transfer resume plans. Call return plans describe each resolved
+writeback prefix, including scalar ordinals. Exact index vacancies follow the same
+transfer and restoration phases. Default bodies retain the caller's pending plan,
+as ADR0147 requires. An exhaustive match's source-impossible fallback is terminal
+instead of fabricating a Unit result that joins successful Linear arms.
+
+Developmental controls test parameter binding prefixes, cancellation before a
+binder after a call restores its `inout` owner, pending block results when internal
+close fails, native entry and handback, and terminal fallback cleanup. The fourteen
+plan controls pass, as do ten coupled source ownership controls, five argument
+borrowing controls and four displaced-map controls. A broad library run reported
+1,947 passing tests and seven failures; targeted corrections cover those failures,
+including the native scalar overflow regression caused by the old match fallback.
+These results are `tested` developmental evidence, not the completed step-4 gate.
+
+The immutable, unqualified producer snapshot is retained externally as
+`wirm-physical-flow-terminal-coupled.patch`, SHA-256
+`829790ef6731ce218a72d6a4d3700f651f45d8a8cb73abd52cb81b91f1180333`,
+with the complete tracked-source manifest SHA-256
+`52bd10a0e8a8c2947974549aa3e64f02d8a4bd9bde92b264596f8355b7a90222`.
+Independent source validation, portable fixture identity, full-corpus comparisons,
+cost and memory counters, the frozen step-4 merge gate and step-5 qualification
+remain required. No new held-row or public guarantee follows from this snapshot.
+
+
+### Inserted continuation boundaries
+
+The corrective ADR0152 integration makes an inserted straight-line `Release` use
+the next original instruction's pre-operation plan, and a split-edge instruction
+use its target's plan. This preserves restored `inout` destinations and a newly
+published result after a successful call. The actual call still uses its distinct
+post-transfer resume plan while delivery owns those values. No straight-line
+instruction is inserted without an original continuation.
+
+The memory module's seventeen controls pass. A runtime matrix reaches an actual
+inserted `Release` with three Linear owners: a fresh result, or a result beside a
+restored whole or partial `inout` destination. Both VM and native-enabled execution cover
+normal completion, close failure, cancellation at that boundary, and fuel yield
+followed by either resume or cancellation. Yield leaves the instruction and plan
+unchanged; cancellation closes each owner once and preserves suppressed failures.
+A separate control witnesses an eligible scalar native callee returning immediately
+before that release. Native transition counters require an actual region and exclude
+fallback or export during that return; both subsequent cancellation and fuel yield
+retain the caller's continuation plan and close its three owners once. This does not
+establish native eligibility for resource-returning signatures.
+The independently authored validator's forty-four controls also pass against the
+exact insertion source, including unchanged resource and prelude programs before
+and after optimization and a mutation restoring the obsolete post-call plan.
+These are developmental controls; corpus, memory, cost and full migration gates
+still qualify the eventual frozen revision.
+
+### Disposal and native terminal handback corrections
+
+An existing `Release` now counts as a consuming use as well as a register definition
+in optimizer liveness. Treating it only as a definition inserted a second disposal
+immediately before it in the accepted mutating-iteration program. The independent
+verifier rejects that duplicate; the producer correction preserves a single disposal.
+
+The independent cleanup oracle no longer reads a callback scratch register before
+cleanup. A close may initialize that register; an empty cleanup does not. Paired
+controls preserve this distinction without inventing an initialized result.
+
+Direct native calls can retain a terminal panic suffix that hands its frames back
+to the VM. Eligibility admits a terminal `Panic`, or a `Str` and a chain of local
+assignments ending in a panic of that message, with no other incoming edge along
+the chain. Unsupported instructions still hand back before execution. A verified
+scalar fixture replaces its literal panic builtin with the equivalent `Panic`
+instruction and witnesses one native export containing four recursive frames.
+The VM preserves the primary message and stack, and closes the caller's held
+resource once. The unchanged Tree schema and seven native memory workload
+assertions pass with this correction. These targeted controls are `tested`
+developmental evidence; the combined corpus, portable and migration gates remain
+required before this stage is complete.

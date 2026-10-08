@@ -1,0 +1,2 @@
+fn before() {}
+fn unrelated() -> Int { 2 }

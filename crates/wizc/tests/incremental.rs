@@ -53,12 +53,16 @@ fn assert_summaries_match_fresh(session: &Session, fresh: &Session) {
 #[test]
 fn reused_consuming_cursor_rebinds_exhaustion_cleanup() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-    let body = "resource Token { n: Int }\n\
-        fn close(token: Token) { match token { Token(n: _) => {} } }\n\
-        fn main() { for token in [Token(n: 1)] { close(token) } }\n";
+    let body = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/reused_consuming_cursor_rebinds_exhaustion_cleanup-01.wzi"
+    );
     let first = format!("{body}\nfn independent() -> Int {{ 1 }}\n");
-    let second =
-        format!("struct Padding {{ flag: Bool }}\nfn independent() -> Int {{ 2 }}\n{body}");
+    let second = format!(
+        include_str!(
+            "fixtures/embedded/templates/incremental/reused_consuming_cursor_rebinds_exhaustion_cleanup-02.wzi"
+        ),
+        body = body
+    );
     let mut session = open(&first);
     assert!(!session.checked.has_errors());
     let request = CompilerRequest::new(CompilerProfile::default());
@@ -116,18 +120,15 @@ fn reused_consuming_cursor_rebinds_exhaustion_cleanup() {
 #[test]
 fn reused_consuming_slice_rebinds_complete_base_and_residue_cleanup() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-    let body = r#"
-resource Token { n: Int }
-fn close(token: Token) uses io { match token { Token(n: n) => print("{n}") } }
-fn main() uses io {
-    let items = [Token(n: 1), Token(n: 2), Token(n: 3)]
-    let selected = items[1..2]
-    let _ = selected
-}
-"#;
+    let body = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/reused_consuming_slice_rebinds_complete_base_and_residue_cleanup-01.wzi"
+    );
     let first = format!("{body}\nfn independent(token: Token) uses io {{ close(token) }}\n");
     let second = format!(
-        "struct Padding {{ flag: Bool }}\nfn independent(token: Token) uses io {{ let _ = token }}\n{body}"
+        include_str!(
+            "fixtures/embedded/templates/incremental/reused_consuming_slice_rebinds_complete_base_and_residue_cleanup-02.wzi"
+        ),
+        body = body
     );
     let mut session = open(&first);
     assert!(
@@ -199,21 +200,16 @@ fn main() uses io {
 #[test]
 fn reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-    let body = r#"
-resource Marker { value: Int }
-fn close(value: Marker) { match value { Marker(value: _) => {} } }
-fn main() {
-    var first = Marker(value: 1)
-    var second = Marker(value: 2)
-    var values = [0]
-    close(first)
-    close(second)
-    (first, (values[4], second)) = (Marker(value: 3), (1, Marker(value: 4)))
-}
-"#;
+    let body = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole-01.wzi"
+    );
     let first = format!("{body}\nfn independent() -> Int {{ 1 }}\n");
-    let second =
-        format!("struct Padding {{ flag: Bool }}\nfn independent() -> Int {{ 2 }}\n{body}");
+    let second = format!(
+        include_str!(
+            "fixtures/embedded/templates/incremental/reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole-02.wzi"
+        ),
+        body = body
+    );
     let mut session = open(&first);
     assert!(session.diagnostics().unwrap().is_empty());
     let request = CompilerRequest::new(CompilerProfile::default());
@@ -267,10 +263,12 @@ fn main() {
 #[test]
 fn comparison_loan_diagnostics_rebind_and_match_fresh_checking() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-    let first = "fn identity<T>(x: T) -> T { x }\nfn same<T: Eq>(x: T) -> Bool { x == identity(x) }\nfn unrelated() -> Int { 1 }\nfn main() {}\n";
+    let first = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/comparison_loan_diagnostics_rebind_and_match_fresh_checking-01.wzi"
+    );
     let second = first.replace(
         "fn unrelated() -> Int { 1 }",
-        "fn before() {}\nfn unrelated() -> Int { 2 }",
+        include_str!("fixtures/embedded/templates/incremental/comparison_loan_diagnostics_rebind_and_match_fresh_checking-02.wzi"),
     );
     let mut session = open(first);
     let request = CompilerRequest::new(CompilerProfile::default());
@@ -315,9 +313,12 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
         request.try_publish().unwrap();
         results
     }
-    let first = "fn change(x: Int) -> Int { x }\nfn keep() -> Int { change(1) }\nfn main() {}\n";
-    let second =
-        "fn change(x: Int) -> Int { x + 1 }\nfn keep() -> Int { change(1) }\nfn main() {}\n";
+    let first = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/implementation_edit_reuses_real_inference_results_and_matches_fresh_batch-01.wzi"
+    );
+    let second = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/implementation_edit_reuses_real_inference_results_and_matches_fresh_batch-02.wzi"
+    );
     let mut session = open(first);
     let old = results(&session);
     let before = session.semantic_query_counts();
@@ -419,7 +420,9 @@ fn recursive_effect_components_shrink_and_stop_at_unchanged_summaries() {
         request.try_publish().unwrap();
         results
     }
-    let first = "fn a(n: Int) uses io { if n > 0 { b(n - 1) } }\nfn b(n: Int) uses io { print(\"called\")\n if n > 0 { a(n - 1) } }\nfn caller() uses io { a(2) }\nfn independent() -> Int { 7 }\nfn main() {}\n";
+    let first = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/recursive_effect_components_shrink_and_stop_at_unchanged_summaries-01.wzi"
+    );
     let second = first.replace("print(\"called\")\n ", "");
     let mut session = open(first);
     let old = results(&session);
@@ -507,7 +510,9 @@ fn recursive_effect_components_shrink_and_stop_at_unchanged_summaries() {
 #[test]
 fn effect_dependencies_compare_facets_and_stop_when_full_summaries_match() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-    let first = "import std.io as io\nfn leaf() uses io { let _ = io.read_line() }\nfn caller() uses io { leaf() }\nfn barrier() uses io { caller()\n let _ = io.read_line() }\nfn outer() uses io { barrier() }\nfn main() {}\n";
+    let first = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/effect_dependencies_compare_facets_and_stop_when_full_summaries_match-01.wzi"
+    );
     let second = first.replacen("let _ = io.read_line()", "print(\"leaf\")", 1);
     let mut session = open(first);
     let previous = std::sync::Arc::clone(&session.checked);
@@ -564,7 +569,9 @@ fn effect_dependencies_compare_facets_and_stop_when_full_summaries_match() {
 
 #[test]
 fn shrinking_polymorphic_defaults_remove_obsolete_recursive_edges() {
-    let first = "fn leaf(f: fn()) { f() }\nfn supply(f: fn() = callback) { leaf(f) }\nfn callback() { supply() }\nfn independent() -> Int { 7 }\nfn main() {}\n";
+    let first = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/shrinking_polymorphic_defaults_remove_obsolete_recursive_edges-01.wzi"
+    );
     let second = first.replace("fn leaf(f: fn()) { f() }", "fn leaf(f: fn()) {}");
     let mut session = open(first);
     assert!(session.diagnostics().unwrap().is_empty());
@@ -589,7 +596,9 @@ fn shrinking_polymorphic_defaults_remove_obsolete_recursive_edges() {
 #[test]
 fn nominal_resource_property_invalidates_real_linearity_results() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-    let first = "struct Marker { n: Int }\nfn close(value: Marker) { match value { Marker(n: _) => () } }\nfn use_it() { let marker = Marker(n: 1) }\nfn independent() -> Int { 7 }\nfn main() {}\n";
+    let first = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/nominal_resource_property_invalidates_real_linearity_results-01.wzi"
+    );
     let second = first.replacen("struct Marker", "resource Marker", 1);
     let mut session = open(first);
     let request = CompilerRequest::new(CompilerProfile::default());
@@ -635,19 +644,16 @@ fn reused_inout_calls_rebind_source_modes_and_failed_writeback_facts() {
     use wizc::check::types::{StructId, Ty};
     use wizc::check::{InoutMode, InoutSource};
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-    let body = r#"
-resource Marker { n: Int }
-fn close(value: Marker) { match value { Marker(n: _) => () } }
-fn touch(number: inout Int, marker: inout Marker) { number += 1 }
-fn main() {
-    var number = 1
-    var marker = Marker(n: 2)
-    touch(marker: &marker, number: &number)
-}
-"#;
+    let body = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/reused_inout_calls_rebind_source_modes_and_failed_writeback_facts-01.wzi"
+    );
     let first = format!("{body}\nfn independent() -> Int {{ 1 }}\n");
-    let second =
-        format!("struct Padding {{ flag: Bool }}\nfn independent() -> Int {{ 2 }}\n{body}");
+    let second = format!(
+        include_str!(
+            "fixtures/embedded/templates/incremental/reused_inout_calls_rebind_source_modes_and_failed_writeback_facts-02.wzi"
+        ),
+        body = body
+    );
     let mut session = open(&first);
     assert!(session.diagnostics().unwrap().is_empty());
     let request = CompilerRequest::new(CompilerProfile::default());
@@ -733,8 +739,12 @@ fn main() {
 fn nonescaping_body_summary_edit_rechecks_callers_and_matches_fresh_batch() {
     use std::sync::Arc;
     use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
-    let first = "fn apply(f: fn()) { f() }\nfn use_it() {\nvar n = 0\napply(fn() { n = 1 })\n}\nfn independent() -> Int { 7 }\nfn main() {}\n";
-    let second = "fn apply(f: fn()) {\nlet kept = f\nkept()\n}\nfn use_it() {\nvar n = 0\napply(fn() { n = 1 })\n}\nfn independent() -> Int { 7 }\nfn main() {}\n";
+    let first = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/nonescaping_body_summary_edit_rechecks_callers_and_matches_fresh_batch-01.wzi"
+    );
+    let second = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/nonescaping_body_summary_edit_rechecks_callers_and_matches_fresh_batch-02.wzi"
+    );
     let mut session = open(first);
     assert!(
         session
@@ -808,9 +818,15 @@ fn nonescaping_body_summary_edit_rechecks_callers_and_matches_fresh_batch() {
 
 #[test]
 fn constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change() {
-    let first = "let base = 1\nlet dependent = base\nfn keep() -> Int { dependent }\nfn independent() -> Int { 7 }\nfn main() {}\n";
-    let second = "let base = 2\nlet dependent = base\nfn keep() -> Int { dependent }\nfn independent() -> Int { 7 }\nfn main() {}\n";
-    let third = "let base = true\nlet dependent = base\nfn keep() -> Int { dependent }\nfn independent() -> Int { 7 }\nfn main() {}\n";
+    let first = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change-01.wzi"
+    );
+    let second = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change-02.wzi"
+    );
+    let third = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change-03.wzi"
+    );
     let mut session = open(first);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.to_owned()).unwrap();
@@ -838,12 +854,20 @@ fn constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change
 fn missing_lookup_and_exported_layout_edits_match_fresh_batch() {
     for (first, second) in [
         (
-            "fn use_it() -> Int { missing() }\nfn independent() -> Int { 7 }\nfn main() {}\n",
-            "fn missing() -> Int { 1 }\nfn use_it() -> Int { missing() }\nfn independent() -> Int { 7 }\nfn main() {}\n",
+            include_str!(
+                "fixtures/embedded/layout-inputs/incremental/missing_lookup_and_exported_layout_edits_match_fresh_batch-01.wzi"
+            ),
+            include_str!(
+                "fixtures/embedded/layout-inputs/incremental/missing_lookup_and_exported_layout_edits_match_fresh_batch-02.wzi"
+            ),
         ),
         (
-            "pub struct Item { n: Int }\nfn use_it(x: Item) -> Int { x.n }\nfn independent() -> Int { 7 }\nfn main() {}\n",
-            "pub struct Item { n: Bool }\nfn use_it(x: Item) -> Int { x.n }\nfn independent() -> Int { 7 }\nfn main() {}\n",
+            include_str!(
+                "fixtures/embedded/layout-inputs/incremental/missing_lookup_and_exported_layout_edits_match_fresh_batch-03.wzi"
+            ),
+            include_str!(
+                "fixtures/embedded/layout-inputs/incremental/missing_lookup_and_exported_layout_edits_match_fresh_batch-04.wzi"
+            ),
         ),
     ] {
         let mut session = open(first);
@@ -863,8 +887,12 @@ fn missing_lookup_and_exported_layout_edits_match_fresh_batch() {
 fn refused_inference_candidates_preserve_published_results() {
     use std::sync::Arc;
     use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
-    let first = "fn change() -> Int { 1 }\nfn keep() -> Int { change() }\nfn main() {}\n";
-    let second = "fn change() -> Int { 2 }\nfn keep() -> Int { change() }\nfn main() {}\n";
+    let first = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/refused_inference_candidates_preserve_published_results-01.wzi"
+    );
+    let second = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/refused_inference_candidates_preserve_published_results-02.wzi"
+    );
     let mut measured = open(first);
     let request = CompilerRequest::new(CompilerProfile::default());
     let prepared = measured
@@ -915,13 +943,13 @@ fn changed_signature_revalidation_has_a_reproducible_exact_budget() {
                 analyze_source(
                     "main",
                     "main.wzi",
-                    "import values as values\nfn main() { let _: Int = values.answer() }\n".into(),
+                    include_str!("fixtures/embedded/layout-inputs/incremental/changed_signature_revalidation_has_a_reproducible_exact_budget-01.wzi").into(),
                 )
                 .unwrap(),
                 analyze_source(
                     "values",
                     "values.wzi",
-                    "pub fn answer() -> Int { 41 }\n".into(),
+                    include_str!("fixtures/embedded/layout-inputs/incremental/changed_signature_revalidation_has_a_reproducible_exact_budget-02.wzi").into(),
                 )
                 .unwrap(),
             ],
@@ -929,7 +957,9 @@ fn changed_signature_revalidation_has_a_reproducible_exact_budget() {
         )
         .unwrap()
     }
-    let replacement = "pub fn answer() -> Str { \"changed\" }\n";
+    let replacement = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/changed_signature_revalidation_has_a_reproducible_exact_budget-03.wzi"
+    );
     let mut measured = session();
     let request = CompilerRequest::new(CompilerProfile::default());
     let candidate = measured
@@ -963,7 +993,9 @@ fn changed_signature_revalidation_has_a_reproducible_exact_budget() {
             }
             assert_eq!(
                 session.source("values.wzi").unwrap(),
-                Some("pub fn answer() -> Int { 41 }\n")
+                Some(include_str!(
+                    "fixtures/embedded/layout-inputs/incremental/changed_signature_revalidation_has_a_reproducible_exact_budget-04.wzi"
+                ))
             );
         }
     }
@@ -1123,7 +1155,9 @@ fn speculative_queries_finish_without_mutating_the_live_database() {
 #[test]
 fn deterministic_scope_reach_shrinks_with_real_body_result_reuse() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-    let first = "fn a(c: Channel<Int>) { b(c) }\nfn b(c: Channel<Int>) {\nif false { a(c) }\nscope deterministic {}\n}\nfn unrelated() -> Int { 7 }\nfn main() {}\n";
+    let first = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/deterministic_scope_reach_shrinks_with_real_body_result_reuse-01.wzi"
+    );
     let second = first.replace("scope deterministic {}", "scope {}");
     let mut session = open(first);
     assert!(session.diagnostics().unwrap().is_empty());
@@ -1212,7 +1246,12 @@ fn determinism_diagnostics_rebind_without_executing_unchanged_bodies() {
     let first = include_str!(
         "fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi"
     );
-    let second = format!("fn before() {{}}\n{first}");
+    let second = format!(
+        include_str!(
+            "fixtures/embedded/templates/incremental/determinism_diagnostics_rebind_without_executing_unchanged_bodies-01.wzi"
+        ),
+        first = first
+    );
     let mut session = open(first);
     let request = CompilerRequest::new(CompilerProfile::default());
     let old = session.inference_results_with_request(&request).unwrap();
@@ -1258,9 +1297,16 @@ fn cross_module_determinism_outputs_keep_their_module_and_rebound_spans() {
         )
         .unwrap()
     }
-    let main = "import helpers as helpers\nfn main() {}\n";
+    let main = include_str!(
+        "fixtures/embedded/layout-inputs/incremental/cross_module_determinism_outputs_keep_their_module_and_rebound_spans-01.wzi"
+    );
     let first = include_str!("fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi").replace("fn helper", "pub fn helper").replace("fn main", "pub fn probe");
-    let second = format!("pub fn before() {{}}\n{first}");
+    let second = format!(
+        include_str!(
+            "fixtures/embedded/templates/incremental/cross_module_determinism_outputs_keep_their_module_and_rebound_spans-02.wzi"
+        ),
+        first = first
+    );
     let mut reused = session(main, &first);
     let request = CompilerRequest::new(CompilerProfile::default());
     let old = reused.inference_results_with_request(&request).unwrap();
@@ -1302,14 +1348,14 @@ fn transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics() {
                 analyze_source(
                     "main",
                     "main.wzi",
-                    "import bridge as bridge\nfn probe(value: bridge.Wrap<Int>) {}\nfn main() {}\n"
+                    include_str!("fixtures/embedded/layout-inputs/incremental/transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics-01.wzi")
                         .to_owned(),
                 )
                 .unwrap(),
                 analyze_source(
                     "bridge",
                     "bridge.wzi",
-                    "import shapes as shapes\npub struct Wrap<T> { root: shapes.Root<T> }\n"
+                    include_str!("fixtures/embedded/layout-inputs/incremental/transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics-02.wzi")
                         .to_owned(),
                 )
                 .unwrap(),
@@ -1326,7 +1372,10 @@ fn transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics() {
             ""
         };
         let first = format!(
-            "pub struct Leaf<T> {{ value: T, payload: Int }}\npub struct Root<T> {{ leaf: Leaf<T>{tail} }}\n"
+            include_str!(
+                "fixtures/embedded/templates/incremental/transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics-03.wzi"
+            ),
+            tail = tail
         );
         let second = first.replace("payload: Int", "payload: Channel<Int>");
         let mut reused = session(&first);

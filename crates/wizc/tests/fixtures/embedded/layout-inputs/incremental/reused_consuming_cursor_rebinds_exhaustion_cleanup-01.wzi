@@ -1,0 +1,3 @@
+resource Token { n: Int }
+fn close(token: Token) { match token { Token(n: _) => {} } }
+fn main() { for token in [Token(n: 1)] { close(token) } }

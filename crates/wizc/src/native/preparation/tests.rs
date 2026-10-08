@@ -205,7 +205,7 @@ fn shared_dependencies_are_revisited_after_each_predecessor() {
 /// before proves nothing about it; the register it moved to keeps the kind.
 #[test]
 fn a_kind_proof_stops_at_a_consumed_register() {
-    let program = without_scalar_annotations(
+    let mut program = without_scalar_annotations(
         vec![
             Op::Int(0, 5),
             Op::Assign(
@@ -219,21 +219,21 @@ fn a_kind_proof_stops_at_a_consumed_register() {
                 },
             ),
             Op::Int(2, 1),
-            Op::Project(
+            Op::Load(
                 0,
                 Operand {
                     place: Place {
                         root: Root::Local(2),
-                        path: 0,
+                        path: 1,
                     },
                     mode: OperandMode::Move,
                 },
-                0,
             ),
             Op::Return(0),
         ],
         3,
     );
+    program.paths.push(vec![Proj::Field(0)]);
     let body = &program.bodies[0];
     let kinds = register_kinds(body, &program);
     assert!(scalar_kind_at(body, &program, &kinds, 3, 1) == Some(ScalarKind::Int));

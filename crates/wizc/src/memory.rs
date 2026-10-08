@@ -126,10 +126,14 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                         _ => None,
                     };
                     for writeback in &program.writebacks[*writebacks as usize] {
-                        add("threaded", writeback.path, writeback.span, callee.clone())?;
+                        add(
+                            "threaded",
+                            writeback.source.place.path,
+                            writeback.span,
+                            callee.clone(),
+                        )?;
                     }
                 }
-                Op::TakePlace(_, _, path) => add("threaded", *path, *span, None)?,
                 Op::WritePath(
                     Place { root: _, path },
                     Operand {
@@ -141,7 +145,7 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                         mode: OperandMode::Copy | OperandMode::Move,
                     },
                 )
-                | Op::TupleWrite(_, path, _, _) => add("written", *path, *span, None)?,
+                | Op::TupleWrite(_, path, _, _, _) => add("written", *path, *span, None)?,
                 _ => {}
             }
         }

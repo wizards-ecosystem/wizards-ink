@@ -5,6 +5,13 @@ impl<'a> Compiler<'a> {
     fn inout_for(&mut self, pat: PatId, iterable: ExprId, body: ExprId, span: Span) {
         let module = self.module();
         let mark = self.mark();
+        let element_ty = self.tables(module).pat_tys[&pat].clone();
+        let element_scalar = scalar_type(&element_ty);
+        let collection_ownership = self.ownership_class(
+            module,
+            &Ty::List(Box::new(element_ty)),
+            &self.frames.last().expect("an iteration body").param_bounds,
+        );
         self.place_of(
             iterable,
             Box::new(move |this, (root, collection_path)| {
@@ -12,38 +19,30 @@ impl<'a> Compiler<'a> {
                 let limit = this.temp();
                 let collection = this.temp();
                 this.emit(Op::Int(index, 0), span);
-                if this.program.paths[collection_path as usize].is_empty() {
-                    this.emit(
-                        Op::Load(
-                            collection,
-                            Operand {
-                                place: Place { root, path: 0 },
-                                mode: OperandMode::Copy,
+                this.note_ownership(collection, collection_ownership);
+                this.emit(
+                    Op::Load(
+                        collection,
+                        Operand {
+                            place: Place {
+                                root,
+                                path: collection_path,
                             },
-                        ),
-                        span,
-                    );
-                } else {
-                    let base = this.temp();
-                    this.emit(
-                        Op::Load(
-                            base,
-                            Operand {
-                                place: Place { root, path: 0 },
-                                mode: OperandMode::Copy,
+                            mode: if collection_ownership == OwnershipClass::Linear {
+                                OperandMode::Borrow
+                            } else {
+                                OperandMode::Copy
                             },
-                        ),
-                        span,
-                    );
-                    this.emit(Op::ReadPlace(collection, base, collection_path), span);
-                    this.emit(Op::Release(base), span);
-                }
+                        },
+                    ),
+                    span,
+                );
                 this.emit(Op::IterLen(limit, collection), span);
                 this.emit(Op::Release(collection), span);
 
                 let mut element_path = this.program.paths[collection_path as usize].clone();
                 element_path.push(Proj::Index(index));
-                let element_path = this.program.intern_path(element_path);
+                let element_path = this.intern_path(element_path);
                 let Some(PatRes::Binding(binder)) = this.tables(module).pat_res.get(&pat) else {
                     unreachable!("a mutating iteration binder survived checking without one slot")
                 };
@@ -56,19 +55,35 @@ impl<'a> Compiler<'a> {
 
                 let top = this.here();
                 let exit = this.emit(Op::JumpIfIntGe(index, limit, 0), span);
-                let item = this.temp();
-                this.emit(Op::TakePlace(item, root, element_path), span);
+                let ownership = this
+                    .frames
+                    .last()
+                    .expect("an iteration body")
+                    .slot_ownership[binder as usize];
+                this.note_ownership(binder, ownership);
+                this.set_scalar_hint(binder, element_scalar);
+                let acquisition = this.here() as usize;
                 this.emit(
-                    Op::Store(
-                        Place {
-                            root: Root::Local(binder),
-                            path: 0,
+                    Op::Load(
+                        binder,
+                        Operand {
+                            place: Place {
+                                root,
+                                path: element_path,
+                            },
+                            mode: OperandMode::Move,
                         },
-                        Operand::local(item, OperandMode::Move),
                     ),
                     span,
                 );
 
+                this.frame()
+                    .acquisitions
+                    .push(super::super::memory::Acquisition {
+                        pc: acquisition,
+                        reg: binder,
+                        binding: true,
+                    });
                 let scopes = this.frame().scopes;
                 this.frame().loops.push(LoopCtx {
                     scopes,
@@ -167,6 +182,15 @@ impl<'a> Compiler<'a> {
                             this.patch(before_limit, enter);
                         }
                     }
+                    let ty = &this.tables(module).pat_tys[&pat];
+                    let ownership = this.ownership_class(
+                        module,
+                        ty,
+                        &this.frames.last().expect("loop body").param_bounds,
+                    );
+                    let scalar = scalar_type(ty);
+                    this.note_ownership(item, ownership);
+                    this.set_scalar_hint(item, scalar);
                     if is_range {
                         this.emit(
                             Op::Assign(item, Operand::local(index, OperandMode::Copy)),
@@ -239,13 +263,17 @@ impl<'a> Compiler<'a> {
                                 this.emit(Op::Jump(top), span);
                             }
                         }
-                        let end = this.here();
+                        let exhausted = this.here();
                         for exit in exits {
-                            this.patch(exit, end);
+                            this.patch(exit, exhausted);
                         }
                         if let Some(jump) = done {
-                            this.patch(jump, end);
+                            this.patch(jump, exhausted);
                         }
+                        if linear {
+                            this.abandon(span);
+                        }
+                        let end = this.here();
                         for jump in ctx.breaks {
                             this.patch(jump, end);
                         }
@@ -287,30 +315,9 @@ impl<'a> Compiler<'a> {
                     } else {
                         let inclusive = self.temp();
                         self.after_expr(iterable, collection, move |this| {
-                            this.emit(
-                                Op::Project(
-                                    index,
-                                    Operand::local(collection, OperandMode::Copy),
-                                    0,
-                                ),
-                                span,
-                            );
-                            this.emit(
-                                Op::Project(
-                                    limit,
-                                    Operand::local(collection, OperandMode::Copy),
-                                    1,
-                                ),
-                                span,
-                            );
-                            this.emit(
-                                Op::Project(
-                                    inclusive,
-                                    Operand::local(collection, OperandMode::Copy),
-                                    2,
-                                ),
-                                span,
-                            );
+                            this.emit_field(index, collection, OperandMode::Copy, 0, span);
+                            this.emit_field(limit, collection, OperandMode::Copy, 1, span);
+                            this.emit_field(inclusive, collection, OperandMode::Copy, 2, span);
                             prepared(this, LoopLimit::Dynamic(inclusive));
                         });
                     }

@@ -57,14 +57,7 @@ fn build_program(
             .ok_or(BuildError::InvalidCompilerProgram(
                 "reachable body is out of bounds",
             ))?;
-        if !source.cells.is_empty()
-            || source
-                .resource_masks
-                .iter()
-                .flatten()
-                .copied()
-                .any(|held| held)
-        {
+        if !source.cells.is_empty() || source.has_linear() {
             return Err(BuildError::UnsupportedBodyState {
                 body: owned(&source.name)?,
             });
@@ -458,7 +451,7 @@ fn lower_instruction(
             if program
                 .cleanups
                 .get(cleanup as usize)
-                .is_some_and(|plan| plan.entries.is_empty()) =>
+                .is_some_and(|plan| plan.entries.is_empty() && plan.vacancies.is_empty()) =>
         {
             I::Nop
         }
@@ -533,6 +526,7 @@ fn owned(source: &str) -> Result<String, BuildError> {
 
 fn instruction_name(instruction: Op) -> &'static str {
     match instruction {
+        Op::Decompose(..) => "Decompose",
         Op::Float(..) => "floating-point literal",
         Op::FnRef(..) | Op::BuiltinRef(..) | Op::StructCtorRef(..) | Op::VariantRef(..) => {
             "function or constructor value"
@@ -581,9 +575,7 @@ fn instruction_name(instruction: Op) -> &'static str {
                 mode: OperandMode::Copy | OperandMode::Move,
                 ..
             },
-            _,
         )
-        | Op::ReadPlace(..)
         | Op::WritePath(
             _,
             Operand {
@@ -592,16 +584,7 @@ fn instruction_name(instruction: Op) -> &'static str {
             },
         )
         | Op::TupleWrite(..)
-        | Op::CheckPlace(..)
-        | Op::TakePlace(..)
-        | Op::Project(
-            _,
-            Operand {
-                mode: OperandMode::Copy | OperandMode::Move,
-                ..
-            },
-            _,
-        ) => "aggregate projection",
+        | Op::CheckPlace(..) => "aggregate projection",
         Op::Concat(..) | Op::Format(..) => "string formatting",
         Op::IsVariant(..)
         | Op::Some(
@@ -677,7 +660,6 @@ fn instruction_name(instruction: Op) -> &'static str {
         | Op::Store(..)
         | Op::ReadPath(..)
         | Op::WritePath(..)
-        | Op::Project(..)
         | Op::Some(..)
         | Op::IterElem(..) => "invalid operand domain",
     }
@@ -778,9 +760,18 @@ mod tests {
             scalar: vec![true; registers as usize],
             scalar_types: vec![None; registers as usize],
             scalar_results: vec![None; code.len()],
+            result_ownership: code
+                .iter()
+                .map(|op| {
+                    if op.assigned_reg().is_some() && !matches!(op, Op::Store(..)) {
+                        crate::vm::code::OwnershipClass::Counted
+                    } else {
+                        crate::vm::code::OwnershipClass::None
+                    }
+                })
+                .collect(),
             result_scalar: Some(ScalarType::Unit),
-            resource_masks: Vec::new(),
-            resource_states: vec![0; code.len()],
+
             unwind: vec![0; code.len()],
             reuse_capacity: 0,
             cells: Vec::new(),

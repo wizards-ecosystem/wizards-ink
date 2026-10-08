@@ -5,6 +5,7 @@
 //! context switch nothing but returning to the loop, which is how green threads
 //! will work without any assembly ([docs/design/concurrency.md]).
 
+use crate::interp::value::ValueProjection;
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 use std::cell::RefCell;
@@ -24,7 +25,7 @@ use crate::interp::value::{
     Capture, ChanSender, ChanState, ClosureValue, Heap, MapKey, TaskKey, TaskResult, Value, WzList,
     WzMap, WzSet, checked_float, cleanup_plan, cleanup_values, compare_values, drain_deferred,
     float_binary, format_value, iter_advance, iter_element, iter_len, range_slice_bounds,
-    render_display, slice_list, take_field, take_iter_element, values_equal,
+    render_display, slice_list, take_iter_element, values_equal,
 };
 use crate::interp::{CallAdmission, Panic, StackEntry};
 use crate::span::Span;
@@ -115,6 +116,10 @@ enum Slot {
     Native(crate::native::NativeObject),
     Cell(Heap<RefCell<Value>>),
     Borrowed(usize),
+    BorrowedPlace {
+        owner: usize,
+        path: Vec<crate::interp::value::ValueProjection>,
+    },
 }
 
 impl Slot {
@@ -133,7 +138,7 @@ fn parameter_drops(args: &[Slot]) -> Vec<CleanupDrop> {
     args.iter()
         .enumerate()
         .rev()
-        .filter(|(_, slot)| !matches!(slot, Slot::Borrowed(_)))
+        .filter(|(_, slot)| !matches!(slot, Slot::Borrowed(_) | Slot::BorrowedPlace { .. }))
         .map(|(slot, _)| CleanupDrop {
             slot: slot as u32,
             moved: Vec::new(),
@@ -241,6 +246,7 @@ enum UnwindResume {
 
 struct FrameUnwind {
     site: Site,
+    vacancies: Vec<Place>,
     drops: Vec<CleanupDrop>,
     next: usize,
     leaves: VecDeque<(FnId, Value)>,
@@ -428,6 +434,7 @@ impl Scope {
 
 pub struct Vm<'a> {
     program: &'a Program,
+    ownership: Vec<super::memory::OwnershipFlow>,
     checked: &'a Checked,
     driver: &'a mut dyn crate::runtime::RuntimeDriver,
     consts: Vec<Option<Value>>,
@@ -523,6 +530,11 @@ impl<'a> Vm<'a> {
     ) -> Self {
         let root_heap = TaskContext::new(true);
         Vm {
+            ownership: program
+                .bodies
+                .iter()
+                .map(|body| super::memory::OwnershipFlow::new(program, body))
+                .collect(),
             program,
             checked,
             driver,
@@ -697,7 +709,7 @@ impl<'a> Vm<'a> {
                 Slot::Native(value) => Slot::Cell(Heap::new(RefCell::new(value.into_value()))),
                 Slot::Uninit => Slot::Uninit,
                 Slot::Cell(_) => unreachable!("session state stores values, not runtime cells"),
-                Slot::Borrowed(_) => {
+                Slot::Borrowed(_) | Slot::BorrowedPlace { .. } => {
                     unreachable!("session state stores values, not runtime borrows")
                 }
             };
@@ -934,9 +946,54 @@ impl<'a> Vm<'a> {
             #[cfg(not(target_family = "wasm"))]
             Slot::Native(value) => Slot::Native(value.clone()),
             Slot::Cell(cell) => Slot::from_value(cell.borrow().clone()),
+            Slot::BorrowedPlace { owner, path } => {
+                Slot::from_value(self.read_borrowed_place(*owner, path))
+            }
             Slot::Borrowed(_) => unreachable!("resolved slots are not borrowed"),
             Slot::Uninit => unreachable!("the checker guarantees definite assignment"),
         }
+    }
+
+    fn read_borrowed_place(
+        &self,
+        owner: usize,
+        path: &[crate::interp::value::ValueProjection],
+    ) -> Value {
+        match self.resolved_slot(owner) {
+            Slot::Direct(value) => value.copy_selected(path),
+            Slot::Cell(cell) => cell.borrow().copy_selected(path),
+            #[cfg(not(target_family = "wasm"))]
+            Slot::Native(value) => value.clone().into_value().copy_selected(path),
+            _ => None,
+        }
+        .expect("a verified field borrow reaches its live selected value")
+    }
+
+    fn borrow_place(&mut self, base: usize, dst: Reg, src: Reg, path: u32, site: Site) -> Trap<()> {
+        let projections = &self.program.paths[path as usize];
+        let mut fields = Vec::new();
+        let mut owner = base + src as usize;
+        loop {
+            match &self.regs[owner] {
+                Slot::Borrowed(parent) => owner = *parent,
+                Slot::BorrowedPlace {
+                    owner: parent,
+                    path: prefix,
+                } => {
+                    let mut combined = prefix.clone();
+                    combined.append(&mut fields);
+                    fields = combined;
+                    owner = *parent;
+                }
+                _ => break,
+            }
+        }
+        fields = self.resolve_projection_slot(owner, &fields, projections, base, site)?;
+        self.regs[base + dst as usize] = Slot::BorrowedPlace {
+            owner,
+            path: fields,
+        };
+        Ok(())
     }
 
     fn read_absolute(&self, slot: usize) -> Value {
@@ -949,6 +1006,7 @@ impl<'a> Vm<'a> {
             #[cfg(not(target_family = "wasm"))]
             Slot::Native(value) => value.clone().into_value(),
             Slot::Cell(cell) => cell.borrow().clone(),
+            Slot::BorrowedPlace { owner, path } => self.read_borrowed_place(*owner, path),
             Slot::Borrowed(_) => unreachable!("resolved slots are not borrowed"),
             Slot::Uninit => unreachable!("the checker guarantees definite assignment"),
         }
@@ -962,6 +1020,10 @@ impl<'a> Vm<'a> {
         match self.resolved_slot(slot) {
             Slot::Int(value) => *value,
             Slot::Direct(Value::Int(value)) => *value,
+            Slot::BorrowedPlace { owner, path } => match self.read_borrowed_place(*owner, path) {
+                Value::Int(value) => value,
+                _ => unreachable!("a verified scalar field borrow has its declared representation"),
+            },
             Slot::Cell(cell) => match &*cell.borrow() {
                 Value::Int(value) => *value,
                 _ => unreachable!("an Int register survived checking with another value"),
@@ -978,6 +1040,10 @@ impl<'a> Vm<'a> {
         match self.resolved_slot(slot) {
             Slot::Float(value) => *value,
             Slot::Direct(Value::Float(value)) => *value,
+            Slot::BorrowedPlace { owner, path } => match self.read_borrowed_place(*owner, path) {
+                Value::Float(value) => value,
+                _ => unreachable!("a verified scalar field borrow has its declared representation"),
+            },
             Slot::Cell(cell) => match &*cell.borrow() {
                 Value::Float(value) => *value,
                 _ => unreachable!("a Float register survived checking with another value"),
@@ -994,6 +1060,10 @@ impl<'a> Vm<'a> {
         match self.resolved_slot(slot) {
             Slot::Bool(value) => *value,
             Slot::Direct(Value::Bool(value)) => *value,
+            Slot::BorrowedPlace { owner, path } => match self.read_borrowed_place(*owner, path) {
+                Value::Bool(value) => value,
+                _ => unreachable!("a verified scalar field borrow has its declared representation"),
+            },
             Slot::Cell(cell) => match &*cell.borrow() {
                 Value::Bool(value) => *value,
                 _ => unreachable!("a Bool register survived checking with another value"),
@@ -1104,6 +1174,7 @@ impl<'a> Vm<'a> {
             Slot::Native(value) => value.into_value(),
             Slot::Cell(cell) => cell.borrow().clone(),
             Slot::Borrowed(owner) => self.read_absolute(owner),
+            Slot::BorrowedPlace { owner, path } => self.read_borrowed_place(owner, &path),
             Slot::Uninit => unreachable!("an initialized slot is materialized"),
         }
     }
@@ -1119,6 +1190,7 @@ impl<'a> Vm<'a> {
             Slot::Native(value) => value.clone().into_value(),
             Slot::Cell(cell) => cell.borrow().clone(),
             Slot::Borrowed(owner) => self.read_absolute(*owner),
+            Slot::BorrowedPlace { owner, path } => self.read_borrowed_place(*owner, path),
             Slot::Uninit => unreachable!("an initialized slot is read"),
         }
     }
@@ -1127,7 +1199,7 @@ impl<'a> Vm<'a> {
         let at = base + reg as usize;
         match std::mem::replace(&mut self.regs[at], Slot::Uninit) {
             Slot::Cell(cell) => {
-                let value = cell.borrow().clone();
+                let value = std::mem::replace(&mut *cell.borrow_mut(), Value::unit());
                 self.regs[at] = Slot::Cell(cell);
                 Slot::from_value(value)
             }
@@ -1156,7 +1228,9 @@ impl<'a> Vm<'a> {
                 self.regs[at] = Slot::Cell(cell);
                 value
             }
-            Slot::Borrowed(_) => unreachable!("cleanup owners are not borrowed"),
+            Slot::Borrowed(_) | Slot::BorrowedPlace { .. } => {
+                unreachable!("cleanup owners are not borrowed")
+            }
             slot => self.materialize(slot),
         }
     }
@@ -1167,18 +1241,13 @@ impl<'a> Vm<'a> {
     }
 
     fn take_root_slot(&mut self, frame: usize, root: Root) -> Slot {
-        let f = &self.frames[frame];
+        let f = &mut self.frames[frame];
         match root {
             Root::Local(slot) => {
                 let base = f.base;
                 self.move_reg(base, slot)
             }
-            Root::Capture(index) => match &f.captures[index as usize] {
-                Capture::Cell(cell) => {
-                    Slot::from_value(std::mem::replace(&mut *cell.borrow_mut(), Value::unit()))
-                }
-                Capture::Snapshot(value) => Slot::from_value(value.clone()),
-            },
+            Root::Capture(index) => Slot::from_value(f.captures[index as usize].take()),
         }
     }
 
@@ -1323,6 +1392,9 @@ impl<'a> Vm<'a> {
                     Slot::Native(value) => Some(value.clone().into_value()),
                     Slot::Cell(cell) => Some(cell.borrow().clone()),
                     Slot::Borrowed(owner) => Some(self.read_absolute(*owner)),
+                    Slot::BorrowedPlace { owner, path } => {
+                        Some(self.read_borrowed_place(*owner, path))
+                    }
                 })
                 .collect();
             self.saved_main = Some(MainState { slots });
@@ -1414,6 +1486,7 @@ impl<'a> Vm<'a> {
             .collect();
         FrameUnwind {
             site,
+            vacancies: self.program.cleanups[frame.plan as usize].vacancies.clone(),
             drops,
             next: 0,
             leaves: VecDeque::new(),
@@ -1436,6 +1509,7 @@ impl<'a> Vm<'a> {
         {
             Some((base, count)) => FrameUnwind {
                 site,
+                vacancies: Vec::new(),
                 drops: parameter_drops(&self.regs[base..base + count]),
                 next: 0,
                 leaves: VecDeque::new(),
@@ -1553,6 +1627,36 @@ impl<'a> Vm<'a> {
             };
             if let Some(drop) = drop {
                 let base = self.frames.last().expect("frame being unwound").base;
+                let (vacancies, site) = {
+                    let cursor = &mut self
+                        .unwind
+                        .as_mut()
+                        .expect("active unwind")
+                        .contexts
+                        .last_mut()
+                        .expect("unwind context")
+                        .cursor;
+                    let mut selected = Vec::new();
+                    cursor.vacancies.retain(|place| {
+                        if place.root == Root::Local(drop.slot) {
+                            selected.push(*place);
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    (selected, cursor.site)
+                };
+                for vacancy in vacancies {
+                    if let Err(failure) = self.retire_vacancy(vacancy, site) {
+                        self.unwind
+                            .as_mut()
+                            .expect("active unwind")
+                            .primary
+                            .suppressed
+                            .push(*failure);
+                    }
+                }
                 let value = self.take_cleanup_reg(base, drop.slot);
                 let leaves = cleanup_plan(value, &self.checked.world, &drop.moved);
                 self.unwind
@@ -1566,6 +1670,27 @@ impl<'a> Vm<'a> {
                 continue;
             }
 
+            let (vacancies, site) = {
+                let cursor = &mut self
+                    .unwind
+                    .as_mut()
+                    .expect("active unwind")
+                    .contexts
+                    .last_mut()
+                    .expect("unwind context")
+                    .cursor;
+                (std::mem::take(&mut cursor.vacancies), cursor.site)
+            };
+            for vacancy in vacancies {
+                if let Err(failure) = self.retire_vacancy(vacancy, site) {
+                    self.unwind
+                        .as_mut()
+                        .expect("active unwind")
+                        .primary
+                        .suppressed
+                        .push(*failure);
+                }
+            }
             let (target_depth, resume) = {
                 let context = self
                     .unwind
@@ -1725,7 +1850,10 @@ impl<'a> Vm<'a> {
             .cleanup
             .as_ref()
             .is_some_and(|cleanup| matches!(&cleanup.after, CleanupAfter::Delivery { .. }));
-        if !delivering {
+        let continuing_cleanup = self.frames[index].cleanup.as_ref().is_some_and(|cleanup| {
+            cleanup.pc == pc && matches!(&cleanup.after, CleanupAfter::Instruction)
+        });
+        if !delivering && !continuing_cleanup {
             self.frames[index].plan = info.unwind[pc];
             self.frames[index].taken.clear();
         }
@@ -1875,6 +2003,78 @@ impl<'a> Vm<'a> {
                     )?;
                 }
             }
+            Op::Decompose(
+                dst,
+                Operand {
+                    place: Place { root, path: 0 },
+                    mode: OperandMode::Move,
+                },
+                declaration,
+            ) => {
+                let declaration = &self.program.decompositions[declaration as usize];
+                let (nominal, arity) = (declaration.nominal, declaration.fields.len());
+                let value = self.take_root(index, root);
+                match value.decompose(nominal, arity) {
+                    Ok(value) => self.set_reg(base, dst, value),
+                    Err(value) => {
+                        self.write_root(root, value);
+                        return Err(self.raise_boxed(
+                            module,
+                            span,
+                            "invalid WIR nominal decomposition".into(),
+                        ));
+                    }
+                }
+            }
+            Op::Load(
+                dst,
+                Operand {
+                    place: Place { root, path },
+                    mode,
+                },
+            ) if path != 0 => {
+                let site = Site { module, span };
+                let value = match mode {
+                    OperandMode::Copy => match root {
+                        Root::Local(src) => self.project_slot(src, path, base, site, true)?,
+                        Root::Capture(_) => {
+                            let source = self.read_root(index, root);
+                            self.project(source, path, base, site, true)?
+                        }
+                    },
+                    OperandMode::Move => {
+                        let mut target = self.take_root(index, root);
+                        let projs = self.program.paths[path as usize].clone();
+                        let result = if projs
+                            .iter()
+                            .all(|projection| matches!(projection, Proj::Field(_)))
+                        {
+                            let fields: Vec<_> = projs
+                                .iter()
+                                .map(|projection| match projection {
+                                    Proj::Field(field) => *field,
+                                    _ => unreachable!(),
+                                })
+                                .collect();
+                            target.take_fields(&fields).ok_or_else(|| {
+                                self.raise_boxed(module, span, "invalid WIR field transfer".into())
+                            })
+                        } else {
+                            self.take_projected(&mut target, &projs, base, site)
+                        };
+                        self.write_root(root, target);
+                        result?
+                    }
+                    OperandMode::Borrow => {
+                        let Root::Local(src) = root else {
+                            unreachable!("field borrows root in local slots")
+                        };
+                        self.borrow_place(base, dst, src, path, site)?;
+                        return Ok(None);
+                    }
+                };
+                self.set_reg(base, dst, value);
+            }
             Op::Load(
                 dst,
                 Operand {
@@ -1896,7 +2096,7 @@ impl<'a> Vm<'a> {
                     mode: OperandMode::Borrow,
                 },
             ) => {
-                self.set_slot(base, dst, Slot::Borrowed(base + slot as usize));
+                self.regs[base + dst as usize] = Slot::Borrowed(base + slot as usize);
             }
             Op::Load(
                 dst,
@@ -1916,9 +2116,14 @@ impl<'a> Vm<'a> {
                 },
             ) => {
                 let preserves = match root {
-                    Root::Local(slot) => self.frames[index]
-                        .persistent_slots
-                        .is_some_and(|count| (slot as usize) < count),
+                    Root::Local(slot) => {
+                        self.frames[index]
+                            .persistent_slots
+                            .is_some_and(|count| (slot as usize) < count)
+                            && self.program.body(self.frames[index].body).result_ownership
+                                [self.frames[index].pc - 1]
+                                != super::code::OwnershipClass::Linear
+                    }
                     Root::Capture(_) => false,
                 };
                 let slot = if preserves {
@@ -2139,6 +2344,7 @@ impl<'a> Vm<'a> {
                         arg: src,
                         after: CleanupAfter::Instruction,
                     });
+                    self.resume_plan(index);
                 }
                 return self.drive_frame_cleanup(index);
             }
@@ -2171,6 +2377,7 @@ impl<'a> Vm<'a> {
                         displaced.push(previous);
                     }
                 }
+                self.resume_plan(index);
                 return self.finish_delivery(
                     DeliveryTarget {
                         frame: index,
@@ -2195,51 +2402,27 @@ impl<'a> Vm<'a> {
                     place:
                         Place {
                             root: Root::Local(src),
-                            path: 0,
+                            path,
                         },
-                    mode: OperandMode::Copy,
+                    mode,
                 },
-                path,
             ) => {
-                let value = self.project_slot(src, path, base, Site { module, span }, false)?;
-                self.set_reg(base, dst, value);
-            }
-            Op::ReadPath(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-                path,
-            ) => {
-                let value = if matches!(self.regs[base + src as usize], Slot::Borrowed(_)) {
+                let value = if mode == OperandMode::Copy {
                     self.project_slot(src, path, base, Site { module, span }, false)?
                 } else {
-                    let value = self.take_reg(base, src);
-                    self.project(value, path, base, Site { module, span }, false)?
+                    let mut value = self.take_reg(base, src);
+                    let projs = self.program.paths[path as usize].clone();
+                    let selected =
+                        self.take_rvalue_projected(&mut value, &projs, base, Site { module, span });
+                    self.set_reg(base, src, value);
+                    selected?
                 };
-                self.set_reg(base, dst, value);
-            }
-            Op::ReadPlace(dst, src, path) => {
-                let value = self.project_slot(src, path, base, Site { module, span }, true)?;
                 self.set_reg(base, dst, value);
             }
             Op::CheckPlace(root, path) => {
                 if !self.program.paths[path as usize].is_empty() {
-                    let value = self.read_root(index, root);
-                    self.project(value, path, base, Site { module, span }, true)?;
+                    self.validate_place(index, root, path, Site { module, span })?;
                 }
-            }
-            Op::TakePlace(dst, root, path) => {
-                let mut target = self.take_root(index, root);
-                let projs = self.program.paths[path as usize].clone();
-                let taken = self.take_projected(&mut target, &projs, base, Site { module, span });
-                self.write_root(root, target);
-                self.set_reg(base, dst, taken?);
             }
             Op::WritePath(
                 Place { root, path },
@@ -2278,7 +2461,7 @@ impl<'a> Vm<'a> {
                     return Err(failure.panic);
                 }
             }
-            Op::TupleWrite(root, path, source, source_path) => {
+            Op::TupleWrite(root, path, source, source_path, _) => {
                 let value = self.swap_tuple_reg(base, source, source_path, Value::unit());
                 if let Err(failure) =
                     self.write_place(index, root, path, value, base, Site { module, span })
@@ -2287,72 +2470,6 @@ impl<'a> Vm<'a> {
                     debug_assert!(matches!(displaced, Value::Unit));
                     return Err(failure.panic);
                 }
-            }
-            Op::Project(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy,
-                },
-                field,
-            ) => {
-                let value = match self.read_reg(base, src) {
-                    Value::Struct { fields, .. } => fields[field as usize].clone(),
-                    Value::Tuple(items) => items[field as usize].clone(),
-                    Value::List(items) => items[field as usize].clone(),
-                    Value::Enum { payload, .. } => payload[field as usize].clone(),
-                    other => unreachable!("projection of {other:?} survived checking"),
-                };
-                self.set_reg(base, dst, value);
-            }
-            Op::Project(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-                field,
-            ) => {
-                let value = self.move_reg(base, src);
-                #[cfg(not(target_family = "wasm"))]
-                let value = match value {
-                    Slot::Native(value) => {
-                        let value = value
-                            .take_project(field as usize)
-                            .expect("native projection survived checking");
-                        let value = match value {
-                            crate::native::NativeOwned::Scalar(
-                                crate::native::NativeValue::Int(value),
-                            ) => Slot::Int(value),
-                            crate::native::NativeOwned::Scalar(
-                                crate::native::NativeValue::Float(value),
-                            ) => Slot::Float(value),
-                            crate::native::NativeOwned::Scalar(
-                                crate::native::NativeValue::Bool(value),
-                            ) => Slot::Bool(value),
-                            crate::native::NativeOwned::Scalar(
-                                crate::native::NativeValue::Unit,
-                            ) => Slot::Unit,
-                            crate::native::NativeOwned::Object(value) => Slot::Native(value),
-                        };
-                        self.set_slot(base, dst, value);
-                        return Ok(None);
-                    }
-                    value => value,
-                };
-                self.set_reg(
-                    base,
-                    dst,
-                    take_field(self.materialize(value), field as usize),
-                );
             }
 
             Op::Spawn(dst, src) => {
@@ -2367,6 +2484,16 @@ impl<'a> Vm<'a> {
             }
 
             Op::Call(dst, callee, start, argc, writebacks) => {
+                for writeback in &self.program.writebacks[writebacks as usize] {
+                    let Place { root, path } = writeback.source.place;
+                    if path != 0 {
+                        let site = Site {
+                            module,
+                            span: writeback.span,
+                        };
+                        self.validate_place(index, root, path, site)?;
+                    }
+                }
                 // Only a pending-call plan runs the owners its call has taken.
                 let pending = matches!(
                     self.program.cleanups[self.frames[index].plan as usize].kind,
@@ -2375,16 +2502,32 @@ impl<'a> Vm<'a> {
                 for writeback in &self.program.writebacks[writebacks as usize] {
                     let Writeback {
                         param,
-                        root,
-                        path,
+                        source:
+                            Operand {
+                                place: Place { root, path },
+                                mode,
+                            },
                         span,
                         ..
                     } = *writeback;
-                    let mut target = self.take_root(index, root);
-                    let projs = self.program.paths[path as usize].clone();
-                    let taken =
-                        self.take_projected(&mut target, &projs, base, Site { module, span });
-                    self.write_root(root, target);
+                    let taken = if mode == OperandMode::Copy {
+                        match root {
+                            Root::Local(source) => {
+                                self.project_slot(source, path, base, Site { module, span }, true)
+                            }
+                            Root::Capture(_) => {
+                                let value = self.read_root(index, root);
+                                self.project(value, path, base, Site { module, span }, true)
+                            }
+                        }
+                    } else {
+                        let mut target = self.take_root(index, root);
+                        let projs = self.program.paths[path as usize].clone();
+                        let taken =
+                            self.take_projected(&mut target, &projs, base, Site { module, span });
+                        self.write_root(root, target);
+                        taken
+                    };
                     self.set_reg(base, start + param, taken?);
                     if pending {
                         self.frames[index].taken.push(start + param);
@@ -2558,7 +2701,7 @@ impl<'a> Vm<'a> {
                 let value = match &mut self.regs[base + src as usize] {
                     Slot::Direct(value) => take_iter_element(value, at as usize),
                     Slot::Cell(cell) => take_iter_element(&mut cell.borrow_mut(), at as usize),
-                    Slot::Borrowed(_) => {
+                    Slot::Borrowed(_) | Slot::BorrowedPlace { .. } => {
                         unreachable!("a consuming iterator cannot borrow its collection")
                     }
                     Slot::Int(_) | Slot::Float(_) | Slot::Bool(_) | Slot::Unit => {
@@ -2580,7 +2723,7 @@ impl<'a> Vm<'a> {
             | Op::Load(..)
             | Op::Store(..)
             | Op::WritePath(..)
-            | Op::Project(..)
+            | Op::Decompose(..)
             | Op::ReadPath(..)
             | Op::Some(..)
             | Op::IterElem(..) => unreachable!("verified operand domain"),
@@ -2734,9 +2877,17 @@ impl<'a> Vm<'a> {
         state.set_pc(pc);
         let body_info = self.program.body(body);
         let registers = body_info.registers as usize;
-        for reg in 0..registers {
+        let field_owners: BTreeSet<_> = self.regs[base..base + registers]
+            .iter()
+            .filter_map(|slot| match slot {
+                Slot::BorrowedPlace { owner, .. } => Some(*owner),
+                _ => None,
+            })
+            .collect();
+        let ownership = self.ownership[body.0 as usize].state_before(self.program, body_info, pc);
+        for (reg, class) in ownership.iter().enumerate().take(registers) {
             let at = base + reg;
-            if body_info.holds_resource(pc, reg as Reg) {
+            if *class == super::code::OwnershipClass::Linear || field_owners.contains(&at) {
                 state.mark_opaque(reg as Reg);
                 continue;
             }
@@ -2763,6 +2914,10 @@ impl<'a> Vm<'a> {
                 Slot::Bool(value) => Some(NativeValue::Bool(*value)),
                 Slot::Unit => Some(NativeValue::Unit),
                 Slot::Native(_) => unreachable!("native slots were imported first"),
+                Slot::BorrowedPlace { .. } => {
+                    state.mark_opaque(reg as Reg);
+                    continue;
+                }
                 Slot::Borrowed(_) => continue,
                 Slot::Direct(_) | Slot::Cell(_) => {
                     state.mark_opaque(reg as Reg);
@@ -3031,8 +3186,8 @@ impl<'a> Vm<'a> {
             // second chance to trap, not a formality.
             if let Err(failure) = self.write_place(
                 frame,
-                writeback.root,
-                writeback.path,
+                writeback.source.place.root,
+                writeback.source.place.path,
                 final_value,
                 caller,
                 Site { module, span: at },
@@ -3294,12 +3449,7 @@ impl<'a> Vm<'a> {
                             path: 0,
                         },
                     mode: OperandMode::Move,
-                }) => match &mut self.frames[frame].captures[*index as usize] {
-                    Capture::Cell(cell) => Capture::Snapshot(cell.borrow().clone()),
-                    Capture::Snapshot(value) => {
-                        Capture::Snapshot(std::mem::replace(value, Value::unit()))
-                    }
-                },
+                }) => Capture::Snapshot(self.frames[frame].captures[*index as usize].take()),
                 CaptureSrc::Snapshot(_) => unreachable!("verified snapshot operand"),
             })
             .collect();
@@ -3311,6 +3461,100 @@ impl<'a> Vm<'a> {
     }
 
     // ---- projection ----
+
+    fn validate_place(&self, frame: usize, root: Root, path: u32, site: Site) -> Trap<()> {
+        let base = self.frames[frame].base;
+        let projs = &self.program.paths[path as usize];
+        let resolved = match root {
+            Root::Local(reg) => {
+                self.resolve_projection_slot(base + reg as usize, &[], projs, base, site)
+            }
+            Root::Capture(index) => match &self.frames[frame].captures[index as usize] {
+                Capture::Cell(cell) => {
+                    self.resolve_projection(&cell.borrow(), &[], projs, base, site)
+                }
+                Capture::Snapshot(value) => self.resolve_projection(value, &[], projs, base, site),
+            },
+        };
+        resolved.map(|_| ())
+    }
+
+    fn resolve_projection_slot(
+        &self,
+        slot: usize,
+        prefix: &[ValueProjection],
+        projs: &[Proj],
+        base: usize,
+        site: Site,
+    ) -> Trap<Vec<ValueProjection>> {
+        match self.resolved_slot(slot) {
+            Slot::Direct(value) => self.resolve_projection(value, prefix, projs, base, site),
+            Slot::Cell(cell) => self.resolve_projection(&cell.borrow(), prefix, projs, base, site),
+            Slot::BorrowedPlace { owner, path } => {
+                let mut combined = path.clone();
+                combined.extend_from_slice(prefix);
+                self.resolve_projection_slot(*owner, &combined, projs, base, site)
+            }
+            #[cfg(not(target_family = "wasm"))]
+            Slot::Native(value) => {
+                self.resolve_projection(&value.clone().into_value(), prefix, projs, base, site)
+            }
+            _ if prefix.is_empty() && projs.is_empty() => Ok(Vec::new()),
+            _ => unreachable!("checked projection base"),
+        }
+    }
+
+    fn resolve_projection(
+        &self,
+        value: &Value,
+        prefix: &[ValueProjection],
+        projs: &[Proj],
+        base: usize,
+        site: Site,
+    ) -> Trap<Vec<ValueProjection>> {
+        let mut resolved = prefix.to_vec();
+        for proj in projs {
+            let selected = match proj {
+                Proj::Field(field) => ValueProjection::Field(*field as usize),
+                Proj::Index(reg) => {
+                    let len = value
+                        .selected_list_len(&resolved)
+                        .expect("checked list base");
+                    let at = self.read_int(base, *reg);
+                    let index = usize::try_from(at)
+                        .ok()
+                        .filter(|index| *index < len)
+                        .ok_or_else(|| {
+                            self.raise_boxed(
+                                site.module,
+                                site.span,
+                                format!("index {at} is out of bounds (length {len})"),
+                            )
+                        })?;
+                    ValueProjection::Index(index)
+                }
+                Proj::Key(reg) => ValueProjection::Key(
+                    MapKey::of(&self.read_reg(base, *reg)).expect("checked key"),
+                ),
+                Proj::Slice(reg) => {
+                    let len = value
+                        .selected_list_len(&resolved)
+                        .expect("checked slice base");
+                    let (start, end) = self.slice_bounds(base, *reg, len, site)?;
+                    ValueProjection::Slice(start, end)
+                }
+            };
+            resolved.push(selected);
+            if !value.has_selected(&resolved) {
+                return Err(self.raise_boxed(
+                    site.module,
+                    site.span,
+                    "no value for this key".to_string(),
+                ));
+            }
+        }
+        Ok(resolved)
+    }
 
     fn project_slot(
         &self,
@@ -3334,6 +3578,13 @@ impl<'a> Vm<'a> {
             Slot::Int(_) | Slot::Float(_) | Slot::Bool(_) | Slot::Unit => {
                 unreachable!("a projected value survived checking as a scalar")
             }
+            Slot::BorrowedPlace { owner, path } => self.project_ref(
+                &self.read_borrowed_place(*owner, path),
+                projs,
+                base,
+                site,
+                as_place,
+            ),
             Slot::Borrowed(_) => unreachable!("resolved slots are not borrowed"),
             Slot::Uninit => unreachable!("a projected register is initialized"),
         }
@@ -3423,9 +3674,14 @@ impl<'a> Vm<'a> {
         let projs = self.program.paths[path as usize].clone();
         for proj in &projs {
             value = match (proj, &value) {
-                (Proj::Field(index), Value::Struct { fields, .. }) => {
-                    fields[*index as usize].clone()
-                }
+                (
+                    Proj::Field(index),
+                    Value::Struct { fields, .. }
+                    | Value::Tuple(fields)
+                    | Value::Enum {
+                        payload: fields, ..
+                    },
+                ) => fields[*index as usize].clone(),
                 (Proj::Index(reg), Value::List(items)) => {
                     let at = self.read_int(base, *reg);
                     match usize::try_from(at).ok().filter(|i| *i < items.len()) {
@@ -3475,7 +3731,7 @@ impl<'a> Vm<'a> {
     }
 
     fn slice_bounds(
-        &mut self,
+        &self,
         base: usize,
         range: Reg,
         len: usize,
@@ -3503,6 +3759,10 @@ impl<'a> Vm<'a> {
         base: usize,
         site: Site,
     ) -> Result<(), WriteFailure> {
+        if self.program.paths[path as usize].is_empty() {
+            self.write_root(root, new);
+            return Ok(());
+        }
         let mut target = self.take_root(frame, root);
         let projs = self.program.paths[path as usize].clone();
         let mut new = Some(new);
@@ -3540,6 +3800,35 @@ impl<'a> Vm<'a> {
     /// Every hop on the way is uniquified exactly once (the design's
     /// uniquify-chain) so a nested `&a.b[i].c` costs one clone per shared
     /// hop rather than a copy-out and copy-in of every level.
+    fn take_rvalue_projected(
+        &mut self,
+        value: &mut Value,
+        projs: &[Proj],
+        base: usize,
+        site: Site,
+    ) -> Trap<Value> {
+        if let [Proj::Key(reg)] = projs {
+            let key = MapKey::of(&self.read_reg(base, *reg)).expect("a checked map key");
+            if let Value::Map(map) = value {
+                let selected = if map.get(&key).is_some() {
+                    Some(
+                        map.make_mut()
+                            .insert(key, Value::Unit)
+                            .expect("an existing map key"),
+                    )
+                } else {
+                    None
+                };
+                return Ok(Value::Enum {
+                    id: self.checked.world.option,
+                    variant: u32::from(selected.is_none()),
+                    payload: Heap::from_values(selected.into_iter()),
+                });
+            }
+        }
+        self.take_projected(value, projs, base, site)
+    }
+
     fn take_projected(
         &mut self,
         target: &mut Value,
@@ -3552,7 +3841,14 @@ impl<'a> Vm<'a> {
             return Ok(std::mem::replace(target, Value::unit()));
         };
         match (first, target) {
-            (Proj::Field(index), Value::Struct { fields, .. }) => {
+            (
+                Proj::Field(index),
+                Value::Struct { fields, .. }
+                | Value::Tuple(fields)
+                | Value::Enum {
+                    payload: fields, ..
+                },
+            ) => {
                 let fields = fields.make_mut();
                 self.take_projected(&mut fields[*index as usize], rest, base, site)
             }
@@ -3597,18 +3893,69 @@ impl<'a> Vm<'a> {
                 let len = items.len();
                 let (a, b) = self.slice_bounds(base, *range, len, site)?;
                 if rest.is_empty() {
-                    return Ok(Value::List(items.slice(a, b)));
+                    let selected = items.as_mut_slice()[a..b]
+                        .iter_mut()
+                        .map(|value| std::mem::replace(value, Value::unit()))
+                        .collect();
+                    return Ok(Value::List(WzList::new(selected)));
                 }
-                let mut inner = Value::List(items.slice(a, b));
-                let taken = self.take_projected(&mut inner, rest, base, site)?;
+                let selected = items.as_mut_slice()[a..b]
+                    .iter_mut()
+                    .map(|value| std::mem::replace(value, Value::unit()))
+                    .collect();
+                let mut inner = Value::List(WzList::new(selected));
+                let taken = self.take_projected(&mut inner, rest, base, site);
                 let Value::List(segment) = inner else {
                     unreachable!()
                 };
                 items.replace_range(a..b, segment);
-                Ok(taken)
+                taken
             }
             (proj, value) => unreachable!("{proj:?} through {value:?} survived checking"),
         }
+    }
+
+    fn retire_vacancy(&mut self, place: Place, site: Site) -> Trap<()> {
+        use crate::interp::value::ValueProjection;
+        let frame = self.frames.len() - 1;
+        let base = self.frames[frame].base;
+        let path = &self.program.paths[place.path as usize];
+        let mut root = match place.root {
+            Root::Local(slot) => self.take_cleanup_reg(base, slot),
+            Root::Capture(_) => self.take_root(frame, place.root),
+        };
+        let result = (|| {
+            let mut resolved = Vec::with_capacity(path.len());
+            for projection in path {
+                resolved.push(match projection {
+                    Proj::Field(field) => ValueProjection::Field(*field as usize),
+                    Proj::Index(index) => {
+                        ValueProjection::Index(self.read_int(base, *index) as usize)
+                    }
+                    Proj::Key(key) => ValueProjection::Key(
+                        MapKey::of(&self.read_reg(base, *key)).expect("checked key"),
+                    ),
+                    Proj::Slice(range) => {
+                        let len = root.selected_list_len(&resolved).ok_or_else(|| {
+                            self.raise_boxed(
+                                site.module,
+                                site.span,
+                                "invalid list vacancy".to_string(),
+                            )
+                        })?;
+                        let (start, end) = self.slice_bounds(base, *range, len, site)?;
+                        ValueProjection::Slice(start, end)
+                    }
+                });
+            }
+            if root.remove_selected_vacancy(&resolved) {
+                Ok(())
+            } else {
+                Err(self.raise_boxed(site.module, site.span, "invalid list vacancy".to_string()))
+            }
+        })();
+        self.write_root(place.root, root);
+        result
     }
 
     fn write_projected(
@@ -3625,7 +3972,14 @@ impl<'a> Vm<'a> {
             return Ok(());
         };
         match (first, target) {
-            (Proj::Field(index), Value::Struct { fields, .. }) => {
+            (
+                Proj::Field(index),
+                Value::Struct { fields, .. }
+                | Value::Tuple(fields)
+                | Value::Enum {
+                    payload: fields, ..
+                },
+            ) => {
                 let fields = fields.make_mut();
                 self.write_projected(&mut fields[*index as usize], rest, new, base, site)
             }
@@ -3702,9 +4056,10 @@ impl<'a> Vm<'a> {
             .expect("a call instruction is active");
         let body = self.program.body(owner.body);
         let writebacks = &self.program.writebacks[writebacks as usize];
+        let ownership = self.ownership[owner.body.0 as usize].state_before(self.program, body, pc);
         let mut retain = RetainMask::default();
         for offset in 0..count {
-            let kept = body.holds_resource(pc, start + offset)
+            let kept = ownership[(start + offset) as usize] == super::code::OwnershipClass::Linear
                 || writebacks.iter().any(|entry| entry.param == offset);
             retain.push(kept);
         }
@@ -3729,9 +4084,14 @@ impl<'a> Vm<'a> {
                         .first()
                         .copied()
                         .expect("an inout builtin has a place");
-                    if let Err(failure) =
-                        self.write_place(frame, entry.root, entry.path, new_first, base, site)
-                    {
+                    if let Err(failure) = self.write_place(
+                        frame,
+                        entry.source.place.root,
+                        entry.source.place.path,
+                        new_first,
+                        base,
+                        site,
+                    ) {
                         self.frames[frame].plan = entry.return_plan;
                         primary = Some(failure.panic);
                         success.owned.push(crate::interp::builtins::OwnedValue {
@@ -5329,6 +5689,16 @@ mod tests {
             assert!(matches!(*cell.borrow(), Value::Unit));
             assert!(vm.read_absolute_bool(0));
             assert!(vm.read_absolute_bool(1));
+
+            *cell.borrow_mut() = Value::Int(9);
+            assert!(matches!(vm.read_reg(0, 2), Value::Int(9)));
+            assert!(matches!(*cell.borrow(), Value::Int(9)));
+            let moved = vm.move_reg(0, 2);
+            assert!(matches!(moved, Slot::Int(9)));
+            assert!(matches!(*cell.borrow(), Value::Unit));
+            assert!(matches!(vm.regs[2], Slot::Cell(_)));
+            vm.write_slot_slot(0, 2, Slot::Int(11));
+            assert!(matches!(vm.read_reg(0, 2), Value::Int(11)));
         })
         .join()
         .expect("slot traversal fits the ordinary thread stack");

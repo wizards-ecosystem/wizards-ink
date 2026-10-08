@@ -1,9 +1,6 @@
 //! WIR-M ownership insertion.
 //!
-//! Bytecode is first emitted with explicit copy operands. This pass solves
-//! register liveness over the finished control-flow graph and turns the last
-//! use of an owned value into a transfer. The runtime therefore sees the
-//! precise dup/drop boundary instead of guessing from an `Rc` count.
+//! Source moves remain fixed; liveness strengthens copies and retires residues.
 
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
@@ -11,6 +8,881 @@ use super::code::{
     Body, Callee, CaptureSrc, CleanupPlan, Op, PlanKind, Program, Proj, Reg, Root, Writeback,
     resume_plan,
 };
+
+use super::code::OwnershipClass;
+
+pub(crate) struct OwnershipFlow {
+    entries: Vec<(usize, Vec<OwnershipClass>)>,
+}
+
+fn block_starts(body: &Body) -> Vec<usize> {
+    let mut starts = std::collections::BTreeSet::from([0]);
+    for (pc, op) in body.code.iter().enumerate() {
+        if matches!(
+            op,
+            Op::Jump(..)
+                | Op::JumpIfFalse(..)
+                | Op::JumpIfTrue(..)
+                | Op::JumpIfIntGe(..)
+                | Op::IncrementInt(..)
+                | Op::Return(..)
+                | Op::Panic(..)
+        ) {
+            starts.extend(
+                successors(&body.code, pc)
+                    .into_iter()
+                    .filter(|&next| next < body.code.len()),
+            );
+            if pc + 1 < body.code.len() {
+                starts.insert(pc + 1);
+            }
+        }
+    }
+    starts.into_iter().collect()
+}
+
+impl OwnershipFlow {
+    pub(crate) fn new(program: &Program, body: &Body) -> Self {
+        let starts = block_starts(body);
+        let mut states = vec![None; starts.len()];
+        let mut initial = vec![OwnershipClass::None; body.registers as usize];
+        for (slot, param) in body.params.iter().enumerate() {
+            initial[slot] = param.ownership;
+        }
+        states[0] = Some(initial);
+        let mut queue = std::collections::VecDeque::from([0]);
+        while let Some(block) = queue.pop_front() {
+            let end = starts.get(block + 1).copied().unwrap_or(body.code.len());
+            let mut state = states[block].clone().expect("a scheduled ownership block");
+            for pc in starts[block]..end {
+                Self::step(program, body, pc, &mut state);
+            }
+            if end == 0 {
+                continue;
+            }
+            for next in successors(&body.code, end - 1) {
+                if next >= body.code.len() {
+                    continue;
+                }
+                let target = starts
+                    .binary_search(&next)
+                    .expect("a successor starts a block");
+                let changed = match &mut states[target] {
+                    None => {
+                        states[target] = Some(state.clone());
+                        true
+                    }
+                    Some(previous) => {
+                        let mut changed = false;
+                        for (old, new) in previous.iter_mut().zip(&state) {
+                            let joined = match (*old, *new) {
+                                (OwnershipClass::Linear, _) | (_, OwnershipClass::Linear) => {
+                                    OwnershipClass::Linear
+                                }
+                                (OwnershipClass::Counted, _) | (_, OwnershipClass::Counted) => {
+                                    OwnershipClass::Counted
+                                }
+                                _ => OwnershipClass::None,
+                            };
+                            changed |= *old != joined;
+                            *old = joined;
+                        }
+                        changed
+                    }
+                };
+                if changed && !queue.contains(&target) {
+                    queue.push_back(target);
+                }
+            }
+        }
+        Self {
+            entries: starts
+                .into_iter()
+                .zip(states)
+                .map(|(pc, state)| {
+                    (
+                        pc,
+                        state
+                            .unwrap_or_else(|| vec![OwnershipClass::None; body.registers as usize]),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    pub(crate) fn state_before(
+        &self,
+        program: &Program,
+        body: &Body,
+        pc: usize,
+    ) -> Vec<OwnershipClass> {
+        let block = self
+            .entries
+            .partition_point(|(start, _)| *start <= pc)
+            .saturating_sub(1);
+        let (start, entry) = &self.entries[block];
+        let mut state = entry.clone();
+        for at in *start..pc {
+            Self::step(program, body, at, &mut state);
+        }
+        state
+    }
+
+    pub(crate) fn walk(
+        &self,
+        program: &Program,
+        body: &Body,
+        mut visit: impl FnMut(usize, &[OwnershipClass]),
+    ) {
+        for (block, (start, entry)) in self.entries.iter().enumerate() {
+            let end = self
+                .entries
+                .get(block + 1)
+                .map(|(pc, _)| *pc)
+                .unwrap_or(body.code.len());
+            let mut state = entry.clone();
+            for pc in *start..end {
+                visit(pc, &state);
+                Self::step(program, body, pc, &mut state);
+            }
+        }
+    }
+
+    fn step(program: &Program, body: &Body, pc: usize, state: &mut [OwnershipClass]) {
+        let op = body.code[pc];
+        let stored = match op {
+            Op::TupleWrite(Root::Local(dst), 0, _, _, ownership) => Some((dst, ownership)),
+            Op::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                operand,
+            ) => {
+                let class = match operand.place.root {
+                    Root::Local(src) => state[src as usize],
+                    Root::Capture(src) => body.captures[src as usize].ownership,
+                };
+                Some((dst, class))
+            }
+            _ => None,
+        };
+        let restored: Vec<_> = match op {
+            Op::Call(_, _, _, _, table) => program.writebacks[table as usize]
+                .iter()
+                .filter_map(|wb| match wb.source.place.root {
+                    Root::Local(reg) if program.paths[wb.source.place.path as usize].is_empty() => {
+                        Some((reg, state[reg as usize]))
+                    }
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        for reg in 0..state.len() as Reg {
+            if consumes(op, reg, &program.captures) || clears(op, reg) {
+                state[reg as usize] = OwnershipClass::None;
+            }
+        }
+        if let Op::Cleanup(_, plan) = op {
+            for drop in &program.cleanups[plan as usize].entries {
+                state[drop.slot as usize] = OwnershipClass::None;
+            }
+        }
+        if let Some(dst) = op.assigned_reg()
+            && !matches!(op, Op::Store(..))
+        {
+            state[dst as usize] = body.result_ownership[pc];
+        }
+        if let Some((dst, class)) = stored {
+            state[dst as usize] = class;
+        }
+        for (reg, class) in restored {
+            state[reg as usize] = class;
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Acquisition {
+    pub pc: usize,
+    pub reg: Reg,
+    pub binding: bool,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct PhysicalOwner {
+    drop: super::code::CleanupDrop,
+    acquired: usize,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct PhysicalState {
+    owners: Vec<PhysicalOwner>,
+}
+
+struct PhysicalInput<'a> {
+    body: &'a Body,
+    paths: &'a [Vec<Proj>],
+    captures: &'a [Vec<CaptureSrc>],
+    writebacks: &'a [Vec<Writeback>],
+    cleanups: &'a [CleanupPlan],
+    acquisitions: &'a std::collections::HashMap<usize, Vec<Acquisition>>,
+    bindings: &'a std::collections::HashMap<Reg, usize>,
+}
+
+impl PhysicalState {
+    fn initial(body: &Body) -> Self {
+        Self {
+            owners: body
+                .params
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|(_, param)| param.ownership == OwnershipClass::Linear)
+                .map(|(reg, _)| PhysicalOwner {
+                    drop: super::code::CleanupDrop {
+                        slot: reg as Reg,
+                        moved: Vec::new(),
+                    },
+                    acquired: reg,
+                })
+                .collect(),
+        }
+    }
+
+    fn take(&mut self, reg: Reg) -> Option<PhysicalOwner> {
+        let index = self
+            .owners
+            .iter()
+            .position(|owner| owner.drop.slot == reg)?;
+        Some(self.owners.remove(index))
+    }
+
+    fn acquire(&mut self, reg: Reg, acquired: usize) {
+        self.take(reg);
+        self.owners.push(PhysicalOwner {
+            drop: super::code::CleanupDrop {
+                slot: reg,
+                moved: Vec::new(),
+            },
+            acquired,
+        });
+        self.sort();
+    }
+
+    fn sort(&mut self) {
+        self.owners
+            .sort_by_key(|owner| std::cmp::Reverse(owner.acquired));
+    }
+
+    fn selected(&mut self, root: Root, path: &[Proj], refill: bool) {
+        let Root::Local(reg) = root else {
+            return;
+        };
+        let Some(owner) = self.owners.iter_mut().find(|owner| owner.drop.slot == reg) else {
+            return;
+        };
+        let Some(fields) = path
+            .iter()
+            .map(|projection| match projection {
+                Proj::Field(field) => Some(*field),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        if refill {
+            owner.drop.moved.retain(|moved| !moved.starts_with(&fields));
+        } else if !owner.drop.moved.contains(&fields) {
+            owner.drop.moved.push(fields);
+        }
+    }
+
+    fn move_operand(
+        &mut self,
+        input: &PhysicalInput<'_>,
+        operand: Operand,
+    ) -> Option<PhysicalOwner> {
+        if operand.mode != OperandMode::Move {
+            return None;
+        }
+        let path = &input.paths[operand.place.path as usize];
+        if path.is_empty() {
+            match operand.place.root {
+                Root::Local(reg) => self.take(reg),
+                Root::Capture(_) => None,
+            }
+        } else {
+            self.selected(operand.place.root, path, false);
+            None
+        }
+    }
+
+    fn write(
+        &mut self,
+        input: &PhysicalInput<'_>,
+        target: Place,
+        owner: Option<PhysicalOwner>,
+        class: OwnershipClass,
+        pc: usize,
+    ) {
+        let path = &input.paths[target.path as usize];
+        if path.is_empty() {
+            if let Root::Local(reg) = target.root {
+                self.take(reg);
+                if class == OwnershipClass::Linear {
+                    let acquired = input
+                        .bindings
+                        .get(&reg)
+                        .copied()
+                        .or_else(|| owner.as_ref().map(|owner| owner.acquired))
+                        .unwrap_or(input.body.params.len() + pc + 1);
+                    let moved = owner.map_or_else(Vec::new, |owner| owner.drop.moved);
+                    self.owners.push(PhysicalOwner {
+                        drop: super::code::CleanupDrop { slot: reg, moved },
+                        acquired,
+                    });
+                    self.sort();
+                }
+            }
+        } else {
+            self.selected(target.root, path, true);
+        }
+    }
+
+    fn transfer(&mut self, input: &PhysicalInput<'_>, pc: usize) {
+        let op = input.body.code[pc];
+        let result_class = input.body.result_ownership[pc];
+        let acquired = input.body.params.len() + pc + 1;
+        match op {
+            Op::Load(dst, source)
+            | Op::ReadPath(dst, source)
+            | Op::Assign(dst, source)
+            | Op::Decompose(dst, source, _) => {
+                let owner = self.move_operand(input, source);
+                self.take(dst);
+                if result_class == OwnershipClass::Linear && source.mode != OperandMode::Borrow {
+                    if let Some(mut owner) = owner {
+                        owner.drop.slot = dst;
+                        self.owners.push(owner);
+                        self.sort();
+                    } else {
+                        self.acquire(dst, acquired);
+                    }
+                }
+            }
+            Op::Store(target, source) | Op::WritePath(target, source) => {
+                let owner = self.move_operand(input, source);
+                let class = if owner.is_some() {
+                    OwnershipClass::Linear
+                } else {
+                    OwnershipClass::None
+                };
+                self.write(input, target, owner, class, pc);
+            }
+            Op::TupleWrite(root, path, source, selected, class) => {
+                self.selected(Root::Local(source), &input.paths[selected as usize], false);
+                self.write(input, Place { root, path }, None, class, pc);
+            }
+            Op::Cleanup(_, cleanup) => {
+                for drop in &input.cleanups[cleanup as usize].entries {
+                    self.take(drop.slot);
+                }
+            }
+            Op::IterElem(dst, _, _) => {
+                self.take(dst);
+                if result_class == OwnershipClass::Linear {
+                    self.acquire(dst, acquired);
+                }
+            }
+            Op::Call(dst, _, start, count, _) => {
+                self.owners
+                    .retain(|owner| !in_range(owner.drop.slot, start, count));
+                if result_class == OwnershipClass::Linear {
+                    self.acquire(dst, acquired);
+                }
+            }
+            _ => {
+                self.owners
+                    .retain(|owner| !consumes(op, owner.drop.slot, input.captures));
+                if let Some(dst) = op.assigned_reg() {
+                    self.take(dst);
+                    if result_class == OwnershipClass::Linear {
+                        self.acquire(dst, acquired);
+                    }
+                }
+            }
+        }
+        if let Some(events) = input.acquisitions.get(&pc) {
+            for event in events {
+                if let Some(owner) = self
+                    .owners
+                    .iter_mut()
+                    .find(|owner| owner.drop.slot == event.reg)
+                {
+                    owner.acquired = acquired;
+                }
+            }
+            self.sort();
+        }
+    }
+
+    fn call_transfer(&mut self, input: &PhysicalInput<'_>, start: Reg, count: u32, table: u32) {
+        self.owners
+            .retain(|owner| !in_range(owner.drop.slot, start, count));
+        for writeback in &input.writebacks[table as usize] {
+            self.move_operand(input, writeback.source);
+        }
+    }
+
+    fn restore(&mut self, input: &PhysicalInput<'_>, before: &Self, writeback: &Writeback) {
+        if writeback.source.mode != OperandMode::Move {
+            return;
+        }
+        let target = writeback.source.place;
+        if input.paths[target.path as usize].is_empty() {
+            if let Root::Local(reg) = target.root {
+                self.take(reg);
+                if let Some(owner) = before.owners.iter().find(|owner| owner.drop.slot == reg) {
+                    self.owners.push(owner.clone());
+                    self.sort();
+                }
+            }
+        } else {
+            self.selected(target.root, &input.paths[target.path as usize], true);
+        }
+    }
+
+    fn entries(&self, anchor: &CleanupPlan) -> Vec<super::code::CleanupDrop> {
+        if anchor.entries.len() == self.owners.len()
+            && self.owners.iter().all(|owner| {
+                anchor
+                    .entries
+                    .iter()
+                    .any(|drop| drop.slot == owner.drop.slot)
+            })
+        {
+            anchor
+                .entries
+                .iter()
+                .map(|drop| {
+                    self.owners
+                        .iter()
+                        .find(|owner| owner.drop.slot == drop.slot)
+                        .unwrap()
+                        .drop
+                        .clone()
+                })
+                .collect()
+        } else {
+            self.owners.iter().map(|owner| owner.drop.clone()).collect()
+        }
+    }
+
+    fn join(&mut self, other: &Self) -> bool {
+        let previous = self.clone();
+        for incoming in &other.owners {
+            if let Some(owner) = self
+                .owners
+                .iter_mut()
+                .find(|owner| owner.drop.slot == incoming.drop.slot)
+            {
+                owner.acquired = owner.acquired.max(incoming.acquired);
+                for path in &incoming.drop.moved {
+                    if !owner.drop.moved.contains(path) {
+                        owner.drop.moved.push(path.clone());
+                    }
+                }
+            } else {
+                self.owners.push(incoming.clone());
+            }
+        }
+        self.sort();
+        *self != previous
+    }
+}
+
+pub(crate) fn annotate_disposition(
+    program: &mut Program,
+    id: super::code::BodyId,
+    events: &[Acquisition],
+    plans: &mut std::collections::HashMap<CleanupPlan, u32>,
+) {
+    fn intern(
+        cleanups: &mut Vec<CleanupPlan>,
+        plans: &mut std::collections::HashMap<CleanupPlan, u32>,
+        entries: Vec<super::code::CleanupDrop>,
+        kind: PlanKind,
+    ) -> u32 {
+        let plan = CleanupPlan {
+            entries,
+            kind,
+            vacancies: Vec::new(),
+        };
+        if let Some(&index) = plans.get(&plan) {
+            return index;
+        }
+        let index = cleanups.len() as u32;
+        cleanups.push(plan.clone());
+        plans.insert(plan, index);
+        index
+    }
+    let mut acquisitions = std::collections::HashMap::<usize, Vec<Acquisition>>::new();
+    let mut bindings: std::collections::HashMap<Reg, usize> = program
+        .body(id)
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(_, param)| param.ownership == OwnershipClass::Linear)
+        .map(|(reg, _)| (reg as Reg, reg))
+        .collect();
+    for event in events {
+        acquisitions.entry(event.pc).or_default().push(*event);
+        if event.binding {
+            bindings.insert(event.reg, program.body(id).params.len() + event.pc + 1);
+        }
+    }
+    let starts = block_starts(program.body(id));
+    let body = &program.bodies[id.0 as usize];
+    let mut states = vec![None::<PhysicalState>; starts.len()];
+    states[0] = Some(PhysicalState::initial(body));
+    let mut queue = std::collections::VecDeque::from([0]);
+    while let Some(block) = queue.pop_front() {
+        let end = starts.get(block + 1).copied().unwrap_or(body.code.len());
+        let mut state = states[block]
+            .clone()
+            .expect("a scheduled physical ownership block");
+        let input = PhysicalInput {
+            body,
+            paths: &program.paths,
+            captures: &program.captures,
+            writebacks: &program.writebacks,
+            cleanups: &program.cleanups,
+            acquisitions: &acquisitions,
+            bindings: &bindings,
+        };
+        for pc in starts[block]..end {
+            state.transfer(&input, pc);
+        }
+        if end == 0 {
+            continue;
+        }
+        for successor in successors(&body.code, end - 1) {
+            if successor >= body.code.len() {
+                continue;
+            }
+            let target = starts
+                .binary_search(&successor)
+                .expect("a physical ownership block target");
+            let changed = if let Some(previous) = &mut states[target] {
+                previous.join(&state)
+            } else {
+                states[target] = Some(state.clone());
+                true
+            };
+            if changed && !queue.contains(&target) {
+                queue.push_back(target);
+            }
+        }
+    }
+    let Program {
+        bodies,
+        cleanups,
+        writebacks,
+        paths,
+        captures,
+        ..
+    } = program;
+    let body = &mut bodies[id.0 as usize];
+    for (block, &start) in starts.iter().enumerate() {
+        let end = starts.get(block + 1).copied().unwrap_or(body.code.len());
+        let Some(mut state) = states[block].clone() else {
+            continue;
+        };
+        for pc in start..end {
+            let original = body.unwind[pc];
+            let before = state.clone();
+            let entries = before.entries(&cleanups[original as usize]);
+            let op = body.code[pc];
+            let mut delivery = None;
+            let mut return_entries = Vec::new();
+            {
+                let input = PhysicalInput {
+                    body,
+                    paths,
+                    captures,
+                    writebacks,
+                    cleanups,
+                    acquisitions: &acquisitions,
+                    bindings: &bindings,
+                };
+                if let Op::Call(_, _, window, count, table) = op {
+                    let mut pending = before.clone();
+                    pending.call_transfer(&input, window, count, table);
+                    delivery = Some(pending.clone());
+                    for writeback in &writebacks[table as usize] {
+                        return_entries
+                            .push(pending.entries(&cleanups[writeback.return_plan as usize]));
+                        pending.restore(&input, &before, writeback);
+                    }
+                }
+                state.transfer(&input, pc);
+            }
+            let kind = match op {
+                Op::Call(..) => {
+                    let pending = delivery.expect("a call transfer state");
+                    let resume = intern(
+                        cleanups,
+                        plans,
+                        pending.owners.into_iter().map(|owner| owner.drop).collect(),
+                        PlanKind::Scope,
+                    );
+                    PlanKind::PendingCall { resume }
+                }
+                Op::Cleanup(..) => {
+                    let resume = intern(
+                        cleanups,
+                        plans,
+                        state
+                            .owners
+                            .iter()
+                            .map(|owner| owner.drop.clone())
+                            .collect(),
+                        PlanKind::Scope,
+                    );
+                    PlanKind::PendingCall { resume }
+                }
+                Op::MapLit(_, window, pairs, _) => {
+                    let entries = before
+                        .owners
+                        .iter()
+                        .filter(|owner| !in_range(owner.drop.slot, window, pairs * 2))
+                        .map(|owner| owner.drop.clone())
+                        .collect();
+                    let resume = intern(cleanups, plans, entries, PlanKind::Scope);
+                    PlanKind::PendingCall { resume }
+                }
+                _ => cleanups[original as usize].kind,
+            };
+            body.unwind[pc] = intern(cleanups, plans, entries, kind);
+            if let Op::Call(dst, callee, window, count, table) = op {
+                let mut updated = writebacks[table as usize].clone();
+                for (writeback, entries) in updated.iter_mut().zip(return_entries) {
+                    writeback.return_plan = intern(cleanups, plans, entries, PlanKind::Scope);
+                }
+                let index = if let Some(index) =
+                    writebacks.iter().position(|existing| *existing == updated)
+                {
+                    index as u32
+                } else {
+                    let index = writebacks.len() as u32;
+                    writebacks.push(updated);
+                    index
+                };
+                body.code[pc] = Op::Call(dst, callee, window, count, index);
+            }
+        }
+    }
+}
+
+pub(crate) fn annotate_vacancies(
+    program: &mut Program,
+    plans: &mut std::collections::HashMap<CleanupPlan, u32>,
+) {
+    fn step(
+        program: &Program,
+        body: &Body,
+        pc: usize,
+        classes: &[OwnershipClass],
+        state: &mut Vec<Place>,
+    ) {
+        match body.code[pc] {
+            Op::Load(
+                _,
+                Operand {
+                    place,
+                    mode: OperandMode::Move,
+                },
+            )
+            | Op::ReadPath(
+                _,
+                Operand {
+                    place,
+                    mode: OperandMode::Move,
+                },
+            ) if matches!(
+                program.paths[place.path as usize].last(),
+                Some(Proj::Index(_))
+            ) =>
+            {
+                let class = match place.root {
+                    Root::Local(root) => classes[root as usize],
+                    Root::Capture(root) => body.captures[root as usize].ownership,
+                };
+                if class == OwnershipClass::Linear && !state.contains(&place) {
+                    state.push(place);
+                }
+            }
+            Op::WritePath(Place { root, path }, _) | Op::TupleWrite(root, path, _, _, _) => {
+                state.retain(|place| *place != Place { root, path });
+            }
+            Op::Cleanup(_, plan) => state.retain(|place| {
+                !matches!(place.root, Root::Local(root)
+                if program.cleanups[plan as usize].entries.iter().any(|drop| drop.slot == root))
+            }),
+            _ => {}
+        }
+    }
+    fn decorate(
+        program: &mut Program,
+        plans: &mut std::collections::HashMap<CleanupPlan, u32>,
+        plan: u32,
+        vacancies: &[Place],
+    ) -> u32 {
+        if program.cleanups[plan as usize].vacancies == vacancies {
+            return plan;
+        }
+        let mut claim = program.cleanups[plan as usize].clone();
+        claim.vacancies = vacancies.to_vec();
+        if let Some(index) = plans.get(&claim) {
+            *index
+        } else {
+            let index = program.cleanups.len() as u32;
+            program.cleanups.push(claim.clone());
+            plans.insert(claim, index);
+            index
+        }
+    }
+    for index in 0..program.bodies.len() {
+        let body = &program.bodies[index];
+        let flow = OwnershipFlow::new(program, body);
+        let mut entries = vec![None::<Vec<Place>>; flow.entries.len()];
+        entries[0] = Some(Vec::new());
+        let mut queue = std::collections::VecDeque::from([0]);
+        while let Some(block) = queue.pop_front() {
+            let start = flow.entries[block].0;
+            let end = flow
+                .entries
+                .get(block + 1)
+                .map(|entry| entry.0)
+                .unwrap_or(body.code.len());
+            let mut state = entries[block].clone().expect("scheduled vacancy block");
+            let mut classes = flow.entries[block].1.clone();
+            for pc in start..end {
+                step(program, body, pc, &classes, &mut state);
+                OwnershipFlow::step(program, body, pc, &mut classes);
+            }
+            if end == 0 {
+                continue;
+            }
+            for next in successors(&body.code, end - 1) {
+                if next >= body.code.len() {
+                    continue;
+                }
+                let target = flow
+                    .entries
+                    .binary_search_by_key(&next, |entry| entry.0)
+                    .expect("vacancy block target");
+                let changed = match &mut entries[target] {
+                    None => {
+                        entries[target] = Some(state.clone());
+                        true
+                    }
+                    Some(previous) => {
+                        let old = previous.len();
+                        for place in &state {
+                            if !previous.contains(place) {
+                                previous.push(*place);
+                            }
+                        }
+                        previous.len() != old
+                    }
+                };
+                if changed && !queue.contains(&target) {
+                    queue.push_back(target);
+                }
+            }
+        }
+        let mut replacements = Vec::new();
+        for (block, (start, initial)) in flow.entries.iter().enumerate() {
+            let end = flow
+                .entries
+                .get(block + 1)
+                .map(|entry| entry.0)
+                .unwrap_or(body.code.len());
+            let mut state = entries[block].clone().unwrap_or_default();
+            let mut classes = initial.clone();
+            for pc in *start..end {
+                let mut transferred = state.clone();
+                let mut returns = Vec::new();
+                match body.code[pc] {
+                    Op::Call(_, _, window, count, table) => {
+                        transferred.retain(|place| !matches!(place.root, Root::Local(root) if in_range(root, window, count)));
+                        for writeback in &program.writebacks[table as usize] {
+                            let source = writeback.source;
+                            if source.mode != OperandMode::Move { continue; }
+                            let path = &program.paths[source.place.path as usize];
+                            if path.is_empty() {
+                                transferred.retain(|place| place.root != source.place.root);
+                            } else if matches!(path.last(), Some(Proj::Index(_))) {
+                                let class = match source.place.root {
+                                    Root::Local(root) => classes[root as usize],
+                                    Root::Capture(root) => body.captures[root as usize].ownership,
+                                };
+                                if class == OwnershipClass::Linear && !transferred.contains(&source.place) {
+                                    transferred.push(source.place);
+                                }
+                            }
+                        }
+                        let mut restored = transferred.clone();
+                        for writeback in &program.writebacks[table as usize] {
+                            returns.push(restored.clone());
+                            if writeback.source.mode == OperandMode::Move {
+                                restored.retain(|place| *place != writeback.source.place);
+                            }
+                        }
+                    }
+                    Op::Cleanup(_, plan) => transferred.retain(|place| !matches!(place.root, Root::Local(root)
+                        if program.cleanups[plan as usize].entries.iter().any(|drop| drop.slot == root))),
+                    Op::MapLit(_, window, pairs, _) => transferred.retain(|place| !matches!(place.root, Root::Local(root) if in_range(root, window, pairs * 2))),
+                    _ => {}
+                }
+                replacements.push((pc, body.unwind[pc], state.clone(), transferred, returns));
+                step(program, body, pc, &classes, &mut state);
+                OwnershipFlow::step(program, body, pc, &mut classes);
+            }
+        }
+        for (pc, plan, state, transferred, returns) in replacements {
+            let mut plan = decorate(program, plans, plan, &state);
+            if let PlanKind::PendingCall { resume } = program.cleanups[plan as usize].kind {
+                let resume = decorate(program, plans, resume, &transferred);
+                let mut claim = program.cleanups[plan as usize].clone();
+                claim.kind = PlanKind::PendingCall { resume };
+                plan = if let Some(&existing) = plans.get(&claim) {
+                    existing
+                } else {
+                    let next = program.cleanups.len() as u32;
+                    program.cleanups.push(claim.clone());
+                    plans.insert(claim, next);
+                    next
+                };
+            }
+            program.bodies[index].unwind[pc] = plan;
+            if let Op::Call(_, _, _, _, table) = program.bodies[index].code[pc] {
+                let mut writebacks = program.writebacks[table as usize].clone();
+                for (writeback, state) in writebacks.iter_mut().zip(returns) {
+                    writeback.return_plan = decorate(program, plans, writeback.return_plan, &state);
+                }
+                let table = program.intern_writebacks(writebacks);
+                if let Op::Call(_, _, _, _, current) = &mut program.bodies[index].code[pc] {
+                    *current = table;
+                }
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod oracle;
@@ -26,34 +898,152 @@ pub(crate) fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
     let flows: Vec<_> = body
         .code
         .iter()
-        .map(|op| {
-            flow(
+        .enumerate()
+        .map(|(pc, op)| {
+            let mut flow = flow(
                 op,
                 &program.paths,
                 &program.captures,
                 &program.cleanups,
                 &program.writebacks,
-            )
+            );
+            for vacancy in &program.cleanups[body.unwind[pc] as usize].vacancies {
+                use_root(&mut flow.uses, vacancy.root);
+                use_path(&mut flow.uses, &program.paths[vacancy.path as usize]);
+            }
+            flow
         })
         .collect();
     solve_liveness(&body.code, &flows, body.registers as usize).0
 }
 
+fn strengthen_inout_seating(program: &mut Program) {
+    let mut replacements = Vec::new();
+    for (body_index, body) in program.bodies.iter().enumerate() {
+        let borrowed: Vec<_> = body
+            .code
+            .iter()
+            .filter_map(|op| match op {
+                Op::Load(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(root),
+                                ..
+                            },
+                        mode: OperandMode::Borrow,
+                    },
+                ) => Some(*root),
+                _ => None,
+            })
+            .collect();
+        let cleanup =
+            plan_owned_registers(&program.cleanups, &program.writebacks, &program.paths, body);
+        let flow = OwnershipFlow::new(program, body);
+        flow.walk(program, body, |pc, classes| {
+            let Op::Call(_, _, _, _, table) = body.code[pc] else {
+                return;
+            };
+            let mut entries = program.writebacks[table as usize].clone();
+            let mut changed = false;
+            for entry in &mut entries {
+                let Operand {
+                    place:
+                        Place {
+                            root: Root::Local(root),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                } = entry.source
+                else {
+                    continue;
+                };
+                if classes[root as usize] != OwnershipClass::Linear
+                    && !body.cells.contains(&root)
+                    && !borrowed.contains(&root)
+                    && !cleanup.contains(&root)
+                {
+                    entry.source.mode = OperandMode::Move;
+                    changed = true;
+                }
+            }
+            if changed {
+                replacements.push((body_index, pc, entries));
+            }
+        });
+    }
+    for (body, pc, entries) in replacements {
+        let table = program.intern_writebacks(entries);
+        if let Op::Call(_, _, _, _, current) = &mut program.bodies[body].code[pc] {
+            *current = table;
+        }
+    }
+}
+
 pub(crate) fn optimize(program: &mut Program) {
+    strengthen_inout_seating(program);
+    let borrowable: Vec<Vec<bool>> = program
+        .bodies
+        .iter()
+        .map(|body| {
+            body.params
+                .iter()
+                .map(|param| {
+                    param.ownership != OwnershipClass::Linear
+                        && param.mode == super::code::ParamMode::ByValue
+                })
+                .collect()
+        })
+        .collect();
+    let fns = &program.fns;
     let paths = &program.paths;
     let captures = &program.captures;
     let cleanups = &program.cleanups;
     let writebacks = &program.writebacks;
 
-    for body in program.bodies.iter_mut() {
-        let unwound = plan_owned_registers(cleanups, writebacks, body);
+    let load_classes: Vec<Vec<OwnershipClass>> = program
+        .bodies
+        .iter()
+        .map(|body| {
+            let classes = OwnershipFlow::new(program, body);
+            let mut loads = vec![OwnershipClass::None; body.code.len()];
+            classes.walk(program, body, |pc, state| {
+                if let Op::Load(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(owner),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) = body.code[pc]
+                {
+                    loads[pc] = state[owner as usize];
+                }
+            });
+            loads
+        })
+        .collect();
+    for (body, load_classes) in program.bodies.iter_mut().zip(&load_classes) {
+        let unwound = plan_owned_registers(cleanups, writebacks, paths, body);
         let flows: Vec<Flow> = body
             .code
             .iter()
             .map(|op| flow(op, paths, captures, cleanups, writebacks))
             .collect();
         let (_, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
-        borrow_call_arguments(body, &flows, &live_out, writebacks);
+        borrow_call_arguments(
+            body,
+            &flows,
+            &live_out,
+            writebacks,
+            load_classes,
+            fns,
+            &borrowable,
+        );
         let cells = &body.cells;
         let cleanup_slots: Vec<Reg> = body
             .code
@@ -77,7 +1067,7 @@ pub(crate) fn optimize(program: &mut Program) {
                         place:
                             Place {
                                 root: Root::Local(slot),
-                                path: 0,
+                                path: _,
                             },
                         mode: OperandMode::Borrow,
                     },
@@ -86,6 +1076,63 @@ pub(crate) fn optimize(program: &mut Program) {
             })
             .collect();
 
+        let mut borrowed_values = vec![false; body.registers as usize];
+        let mut transfers = vec![Vec::new(); body.registers as usize];
+        let mut pending_borrows = Vec::new();
+        for op in &body.code {
+            match *op {
+                Op::Load(
+                    dst,
+                    Operand {
+                        mode: OperandMode::Borrow,
+                        ..
+                    },
+                ) => pending_borrows.push(dst),
+                Op::Assign(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        ..
+                    },
+                )
+                | Op::Load(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                )
+                | Op::Store(
+                    Place {
+                        root: Root::Local(dst),
+                        path: 0,
+                    },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                ) => transfers[src as usize].push(dst),
+                _ => {}
+            }
+        }
+        while let Some(reg) = pending_borrows.pop() {
+            if std::mem::replace(&mut borrowed_values[reg as usize], true) {
+                continue;
+            }
+            pending_borrows.extend_from_slice(&transfers[reg as usize]);
+        }
         let params = body.param_count();
         for (pc, op) in body.code.iter_mut().enumerate() {
             let live = &live_out[pc];
@@ -138,6 +1185,36 @@ pub(crate) fn optimize(program: &mut Program) {
                         },
                     )
                 }
+                Op::Load(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) if path != 0
+                    && src >= params
+                    && !borrowed_values[src as usize]
+                    && !live[src as usize]
+                    && !cells.contains(&src)
+                    && !cleanup_slots.contains(&src)
+                    && !unwound.contains(&src)
+                    && !borrowed_roots.contains(&src) =>
+                {
+                    Op::Load(
+                        dst,
+                        Operand {
+                            place: Place {
+                                root: Root::Local(src),
+                                path,
+                            },
+                            mode: OperandMode::Move,
+                        },
+                    )
+                }
                 Op::Store(
                     Place { root, path: 0 },
                     Operand {
@@ -158,28 +1235,6 @@ pub(crate) fn optimize(program: &mut Program) {
                         mode: OperandMode::Move,
                     },
                 ),
-                Op::ReadPath(
-                    dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy,
-                    },
-                    path,
-                ) if !live[src as usize] => Op::ReadPath(
-                    dst,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                        mode: OperandMode::Move,
-                    },
-                    path,
-                ),
                 Op::WritePath(
                     Place { root, path },
                     Operand {
@@ -199,28 +1254,6 @@ pub(crate) fn optimize(program: &mut Program) {
                         },
                         mode: OperandMode::Move,
                     },
-                ),
-                Op::Project(
-                    dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy,
-                    },
-                    field,
-                ) if !live[src as usize] => Op::Project(
-                    dst,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                        mode: OperandMode::Move,
-                    },
-                    field,
                 ),
                 Op::Some(
                     dst,
@@ -259,6 +1292,7 @@ pub(crate) fn optimize(program: &mut Program) {
 fn plan_owned_registers(
     cleanups: &[CleanupPlan],
     writebacks: &[Vec<Writeback>],
+    paths: &[Vec<Proj>],
     body: &Body,
 ) -> Vec<Reg> {
     let resumes = body.unwind.iter().map(|&plan| resume_plan(cleanups, plan));
@@ -280,7 +1314,15 @@ fn plan_owned_registers(
         .copied()
         .chain(resumes)
         .chain(returns)
-        .flat_map(|plan| cleanups[plan as usize].entries.iter().map(|drop| drop.slot))
+        .flat_map(|plan| {
+            let plan = &cleanups[plan as usize];
+            let mut regs: Vec<_> = plan.entries.iter().map(|drop| drop.slot).collect();
+            for vacancy in &plan.vacancies {
+                use_root(&mut regs, vacancy.root);
+                use_path(&mut regs, &paths[vacancy.path as usize]);
+            }
+            regs
+        })
         .collect();
     owned.sort_unstable();
     owned.dedup();
@@ -292,9 +1334,12 @@ fn borrow_call_arguments(
     flows: &[Flow],
     live_out: &[Vec<bool>],
     writebacks: &[Vec<Writeback>],
+    load_classes: &[OwnershipClass],
+    fns: &[super::code::BodyId],
+    borrowable: &[Vec<bool>],
 ) {
     let entries = branch_entries(&body.code);
-    for load in 0..body.code.len() {
+    for (load, class) in load_classes.iter().enumerate().take(body.code.len()) {
         let Op::Load(
             mut value,
             Operand {
@@ -309,7 +1354,7 @@ fn borrow_call_arguments(
         else {
             continue;
         };
-        if value == owner || body.cells.contains(&owner) || body.holds_resource(load, owner) {
+        if value == owner || body.cells.contains(&owner) || *class == OwnershipClass::Linear {
             continue;
         }
         for pc in load + 1..body.code.len() {
@@ -334,8 +1379,9 @@ fn borrow_call_arguments(
             {
                 break;
             }
-            if let Op::Call(_, Callee::Fn(_), start, count, plan) = op {
+            if let Op::Call(_, Callee::Fn(callee), start, count, plan) = op {
                 if in_range(value, start, count)
+                    && borrowable[fns[callee.0 as usize].0 as usize][(value - start) as usize]
                     && !in_range(owner, start, count)
                     && !live_out[pc][value as usize]
                     && !writebacks[plan as usize]
@@ -480,8 +1526,7 @@ fn borrow_projection_bases(
             if !live_out[consumer][value as usize]
                 && matches!(
                     body.code[consumer],
-                    Op::ReadPath(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Copy | OperandMode::Move }, _)
-                        | Op::ReadPlace(_, src, _)
+                    Op::ReadPath(_, Operand { place: Place { root: Root::Local(src), path: _ }, mode: OperandMode::Copy | OperandMode::Move })
                         if src == value
                 )
             {
@@ -537,7 +1582,7 @@ fn insert_releases(
                 place:
                     Place {
                         root: Root::Local(reg),
-                        path: 0,
+                        path: _,
                     },
                 mode: OperandMode::Borrow,
             },
@@ -586,7 +1631,8 @@ fn insert_releases(
             | Op::IncrementInt(_, _)
             | Op::Return(_)
             | Op::Panic(_)
-            | Op::Release(_) => {}
+            | Op::Release(_)
+            | Op::Cleanup(..) => {}
             _ => {
                 for &reg in &flows[pc].uses {
                     if !live_out[pc][reg as usize]
@@ -611,6 +1657,10 @@ fn insert_releases(
         }
     }
 
+    if let Some(tail) = after.last_mut() {
+        tail.clear();
+    }
+
     let mut mapping = vec![0_u32; body.code.len()];
     let mut next = 0_u32;
     for pc in 0..body.code.len() {
@@ -628,26 +1678,15 @@ fn insert_releases(
 
     let old_code = std::mem::take(&mut body.code);
     let old_spans = std::mem::take(&mut body.spans);
-    let old_resource_states = std::mem::take(&mut body.resource_states);
     let old_scalar_results = std::mem::take(&mut body.scalar_results);
+    let old_result_ownership = std::mem::take(&mut body.result_ownership);
     let old_unwind = std::mem::take(&mut body.unwind);
     debug_assert_eq!(old_code.len(), old_spans.len());
-    debug_assert_eq!(old_code.len(), old_resource_states.len());
     debug_assert_eq!(old_code.len(), old_scalar_results.len());
     debug_assert_eq!(old_code.len(), old_unwind.len());
-    // An inserted instruction runs with the argument owners of a pending
-    // instruction it precedes, and otherwise with the resume plan of the
-    // instruction it follows.
-    let inserted_plan = |from: usize, before: usize| {
-        old_unwind
-            .get(before)
-            .copied()
-            .filter(|&plan| matches!(cleanups[plan as usize].kind, PlanKind::PendingCall { .. }))
-            .unwrap_or_else(|| resume_plan(cleanups, old_unwind[from]))
-    };
+    let inserted_plan = |before: usize| old_unwind[before];
     body.code.reserve(end as usize);
     body.spans.reserve(end as usize);
-    body.resource_states.reserve(end as usize);
     body.scalar_results.reserve(end as usize);
     body.unwind.reserve(end as usize);
     for (pc, (op, span)) in old_code
@@ -658,15 +1697,16 @@ fn insert_releases(
     {
         body.code.push(remap_op(op, &mapping, edge_at[pc], end));
         body.spans.push(span);
-        body.resource_states.push(old_resource_states[pc]);
         body.scalar_results.push(old_scalar_results[pc]);
+        body.result_ownership.push(old_result_ownership[pc]);
         body.unwind.push(old_unwind[pc]);
-        let plan = inserted_plan(pc, pc + 1);
         for &reg in &after[pc] {
+            let plan = inserted_plan(pc + 1);
             body.code.push(Op::Release(reg));
             body.spans.push(span);
-            body.resource_states.push(old_resource_states[pc]);
             body.scalar_results.push(None);
+            body.result_ownership
+                .push(crate::vm::code::OwnershipClass::None);
             body.unwind.push(plan);
         }
     }
@@ -681,23 +1721,24 @@ fn insert_releases(
             | Op::JumpIfIntGe(_, _, target) => target,
             _ => unreachable!("only a conditional has a split target edge"),
         };
-        let plan = inserted_plan(pc, target as usize);
+        let plan = inserted_plan(target as usize);
         for &reg in &target_edges[pc] {
             body.code.push(Op::Release(reg));
             body.spans.push(span);
-            body.resource_states.push(old_resource_states[pc]);
             body.scalar_results.push(None);
+            body.result_ownership
+                .push(crate::vm::code::OwnershipClass::None);
             body.unwind.push(plan);
         }
         body.code
             .push(Op::Jump(remap_target(target, &mapping, end)));
         body.spans.push(span);
-        body.resource_states.push(old_resource_states[pc]);
         body.scalar_results.push(None);
+        body.result_ownership
+            .push(crate::vm::code::OwnershipClass::None);
         body.unwind.push(plan);
     }
     debug_assert_eq!(body.code.len(), body.spans.len());
-    debug_assert_eq!(body.code.len(), body.resource_states.len());
     debug_assert_eq!(body.code.len(), body.scalar_results.len());
     debug_assert_eq!(body.code.len(), body.unwind.len());
     debug_assert_eq!(body.code.len(), end as usize);
@@ -723,11 +1764,12 @@ fn consumes(op: Op, reg: Reg, captures: &[Vec<CaptureSrc>]) -> bool {
     match op {
         Op::Assign(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move })
         | Op::Store(Place { root: _, path: 0 }, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move })
-        | Op::ReadPath(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move }, _)
+        | Op::ReadPath(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move })
         | Op::WritePath(Place { root: _, path: _ }, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move })
-        | Op::Project(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move }, _)
+
         | Op::Some(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move }) => src == reg,
-        Op::Load(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move }) => src == reg,
+        Op::Load(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move })
+        | Op::Decompose(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move }, _) => src == reg,
         Op::List(_, start, count) | Op::Tuple(_, start, count) => in_range(reg, start, count),
         Op::MapLit(_, start, count, _) => in_range(reg, start, count * 2),
         Op::Closure(_, _, capture) => captures[capture as usize]
@@ -877,7 +1919,37 @@ fn flow(
         | Op::None(dst)
         | Op::CallDefault(dst, _) => def_reg(dst),
 
-        Op::Release(reg) => def_reg(reg),
+        Op::Release(reg) => {
+            use_reg(reg);
+            def_reg(reg);
+        }
+
+        Op::Decompose(
+            dst,
+            Operand {
+                place: Place { root, path: 0 },
+                ..
+            },
+            _,
+        ) => {
+            use_root(&mut flow.uses, root);
+            def_root(&mut flow.defs, root);
+            push_once(&mut flow.defs, dst);
+        }
+
+        Op::Load(
+            dst,
+            Operand {
+                place: Place { root, path },
+                ..
+            },
+        ) if path != 0 => {
+            if let Root::Local(src) = root {
+                use_reg(src);
+            }
+            use_path(&mut flow.uses, &paths[path as usize]);
+            def_reg(dst);
+        }
 
         Op::Assign(
             dst,
@@ -999,7 +2071,6 @@ fn flow(
             use_reg(reg);
         }
         Op::Cleanup(reg, cleanup) => {
-            use_reg(reg);
             def_reg(reg);
             for drop in &cleanups[cleanup as usize].entries {
                 use_reg(drop.slot);
@@ -1071,13 +2142,11 @@ fn flow(
                 place:
                     Place {
                         root: Root::Local(src),
-                        path: 0,
+                        path,
                     },
                 mode: OperandMode::Copy | OperandMode::Move,
             },
-            path,
-        )
-        | Op::ReadPlace(dst, src, path) => {
+        ) => {
             use_reg(src);
             use_path(&mut flow.uses, &paths[path as usize]);
             def_reg(dst);
@@ -1105,8 +2174,10 @@ fn flow(
             use_reg(src);
             def_root(&mut flow.defs, root);
         }
-        Op::TupleWrite(root, path, source, source_path) => {
-            if let Some(reg) = root_local(root) {
+        Op::TupleWrite(root, path, source, source_path, _) => {
+            if !paths[path as usize].is_empty()
+                && let Some(reg) = root_local(root)
+            {
                 use_reg(reg);
             }
             for proj in &paths[path as usize] {
@@ -1131,29 +2202,6 @@ fn flow(
             use_root(&mut flow.uses, root);
             use_path(&mut flow.uses, &paths[path as usize]);
         }
-        Op::TakePlace(dst, root, path) => {
-            use_root(&mut flow.uses, root);
-            use_path(&mut flow.uses, &paths[path as usize]);
-            if let Some(reg) = root_local(root) {
-                def_reg(reg);
-            }
-            def_reg(dst);
-        }
-        Op::Project(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-            _field,
-        ) => {
-            use_reg(src);
-            def_reg(dst);
-        }
 
         Op::Call(dst, callee, start, count, writeback) => {
             if let Callee::Value(reg) = callee {
@@ -1166,11 +2214,11 @@ fn flow(
                 }
             }
             for writeback in writebacks {
-                if let Some(reg) = root_local(writeback.root) {
+                if let Some(reg) = root_local(writeback.source.place.root) {
                     use_reg(reg);
                     def_reg(reg);
                 }
-                for proj in &paths[writeback.path as usize] {
+                for proj in &paths[writeback.source.place.path as usize] {
                     match proj {
                         Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => use_reg(*reg),
                         Proj::Field(_) => {}
@@ -1208,7 +2256,7 @@ fn flow(
         | Op::Load(..)
         | Op::Store(..)
         | Op::WritePath(..)
-        | Op::Project(..)
+        | Op::Decompose(..)
         | Op::ReadPath(..)
         | Op::Some(..)
         | Op::IterElem(..) => unreachable!("verified operand domain"),
@@ -1281,14 +2329,289 @@ mod tests {
             scalar: vec![false; registers as usize],
             scalar_types: vec![None; registers as usize],
             scalar_results: vec![None; code.len()],
+            result_ownership: code
+                .iter()
+                .map(|op| {
+                    if op.assigned_reg().is_some() && !matches!(op, Op::Store(..)) {
+                        crate::vm::code::OwnershipClass::Counted
+                    } else {
+                        crate::vm::code::OwnershipClass::None
+                    }
+                })
+                .collect(),
             result_scalar: None,
-            resource_masks: vec![Vec::new()],
-            resource_states: vec![0; code.len()],
+
             unwind: vec![0; code.len()],
             reuse_capacity: code.len() as u32,
             cells: Vec::new(),
             spans: vec![Span::new(0, 0); code.len()],
             code,
+        }
+    }
+
+    #[test]
+    fn vacancy_claims_follow_cleanup_transfer_and_call_delivery_prefixes() {
+        use crate::vm::code::{BodyId, CleanupDrop, ParamDecl, ParamMode};
+        let selected = Place {
+            root: Root::Local(0),
+            path: 1,
+        };
+        for call in [false, true] {
+            let code = if call {
+                vec![Op::Call(2, Callee::Value(3), 4, 0, 1), Op::Return(2)]
+            } else {
+                vec![
+                    Op::Load(
+                        2,
+                        Operand {
+                            place: selected,
+                            mode: OperandMode::Move,
+                        },
+                    ),
+                    Op::Unit(3),
+                    Op::Cleanup(3, 1),
+                    Op::Return(3),
+                ]
+            };
+            let mut b = body(5, code);
+            b.params = vec![
+                ParamDecl {
+                    mode: ParamMode::ByValue,
+                    ownership: OwnershipClass::Linear,
+                },
+                ParamDecl {
+                    mode: ParamMode::ByValue,
+                    ownership: OwnershipClass::None,
+                },
+            ];
+            b.result_ownership.fill(OwnershipClass::None);
+            if !call {
+                b.result_ownership[0] = OwnershipClass::Linear;
+            }
+            let mut program = Program {
+                bodies: vec![b],
+                paths: vec![Vec::new(), vec![Proj::Index(1)]],
+                ..Program::default()
+            };
+            program.cleanups.push(CleanupPlan {
+                entries: vec![CleanupDrop {
+                    slot: 0,
+                    moved: Vec::new(),
+                }],
+                kind: PlanKind::Scope,
+                vacancies: Vec::new(),
+            });
+            if call {
+                program.writebacks.push(vec![Writeback {
+                    param: 0,
+                    source: Operand {
+                        place: selected,
+                        mode: OperandMode::Move,
+                    },
+                    ownership: OwnershipClass::Linear,
+                    span: Span::new(0, 0),
+                    return_plan: 1,
+                }]);
+            }
+            let mut plans = std::collections::HashMap::new();
+            annotate_disposition(&mut program, BodyId(0), &[], &mut plans);
+            annotate_vacancies(&mut program, &mut plans);
+            let pc = if call { 0 } else { 2 };
+            let active = &program.cleanups[program.bodies[0].unwind[pc] as usize];
+            let PlanKind::PendingCall { resume } = active.kind else {
+                panic!("ownership handoff")
+            };
+            let resume = &program.cleanups[resume as usize];
+            if call {
+                assert!(active.vacancies.is_empty());
+                assert_eq!(resume.vacancies, [selected]);
+                let Op::Call(_, _, _, _, table) = program.bodies[0].code[0] else {
+                    unreachable!()
+                };
+                assert_eq!(
+                    program.cleanups[program.writebacks[table as usize][0].return_plan as usize]
+                        .vacancies,
+                    [selected]
+                );
+                assert!(
+                    program.cleanups[program.bodies[0].unwind[1] as usize]
+                        .vacancies
+                        .is_empty()
+                );
+            } else {
+                assert_eq!(active.vacancies, [selected]);
+                assert!(resume.vacancies.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn cleanup_callback_scratch_is_not_live_on_an_alternative_edge() {
+        let mut b = body(
+            4,
+            vec![
+                Op::Bool(0, true),
+                Op::JumpIfFalse(0, 4),
+                Op::Cleanup(1, 1),
+                Op::Jump(6),
+                Op::Str(1, 0),
+                Op::Panic(1),
+                Op::Unit(2),
+                Op::Return(2),
+            ],
+        );
+        b.scalar[0] = true;
+        let mut program = Program {
+            bodies: vec![b],
+            strings: vec!["unreachable".into()],
+            cleanups: vec![CleanupPlan::EMPTY_SCOPE, CleanupPlan::EMPTY_SCOPE],
+            ..Program::default()
+        };
+        optimize(&mut program);
+        assert!(!program.bodies[0].code.contains(&Op::Release(1)));
+    }
+
+    #[test]
+    fn a_tail_without_an_original_continuation_has_no_inserted_release() {
+        let code = vec![Op::Str(0, 0), Op::Format(1, 0, 0)];
+        let mut program = Program {
+            bodies: vec![body(2, code.clone())],
+            ..Program::default()
+        };
+        optimize(&mut program);
+        assert_eq!(program.bodies[0].code, code);
+    }
+
+    #[test]
+    fn cleanup_callback_scratch_is_not_an_owner_to_release() {
+        let mut b = body(3, vec![Op::Cleanup(1, 1), Op::Unit(2), Op::Return(2)]);
+        b.params.push(crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: OwnershipClass::Linear,
+        });
+        b.result_ownership.fill(OwnershipClass::None);
+        let mut program = Program {
+            bodies: vec![b],
+            ..Program::default()
+        };
+        program.cleanups.push(CleanupPlan {
+            entries: vec![super::super::code::CleanupDrop {
+                slot: 0,
+                moved: Vec::new(),
+            }],
+            vacancies: Vec::new(),
+            kind: PlanKind::Scope,
+        });
+        optimize(&mut program);
+        assert!(!program.bodies[0].code.contains(&Op::Release(1)));
+    }
+
+    #[test]
+    fn ownership_flow_keeps_only_block_entries_and_replays_moves_and_cleanup() {
+        let mut b = body(
+            3,
+            vec![
+                Op::Assign(1, Operand::local(0, OperandMode::Move)),
+                Op::Unit(2),
+                Op::Cleanup(2, 1),
+                Op::Return(2),
+            ],
+        );
+        b.params.push(crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: OwnershipClass::Linear,
+        });
+        b.result_ownership = vec![
+            OwnershipClass::Linear,
+            OwnershipClass::None,
+            OwnershipClass::None,
+            OwnershipClass::None,
+        ];
+        let mut program = Program {
+            bodies: vec![b],
+            ..Program::default()
+        };
+        program.cleanups.push(CleanupPlan {
+            vacancies: Vec::new(),
+            entries: vec![super::super::code::CleanupDrop {
+                slot: 1,
+                moved: Vec::new(),
+            }],
+            kind: PlanKind::Scope,
+        });
+        let body = &program.bodies[0];
+        let flow = OwnershipFlow::new(&program, body);
+        assert_eq!(flow.entries.len(), 1);
+        assert_eq!(
+            flow.state_before(&program, body, 0),
+            [
+                OwnershipClass::Linear,
+                OwnershipClass::None,
+                OwnershipClass::None
+            ]
+        );
+        assert_eq!(
+            flow.state_before(&program, body, 1),
+            [
+                OwnershipClass::None,
+                OwnershipClass::Linear,
+                OwnershipClass::None
+            ]
+        );
+        assert_eq!(
+            flow.state_before(&program, body, 3),
+            [OwnershipClass::None; 3]
+        );
+    }
+
+    #[test]
+    fn ownership_flow_joins_linear_classes_and_reaches_loop_fixed_point() {
+        let mut b = body(
+            3,
+            vec![
+                Op::JumpIfFalse(0, 3),
+                Op::Assign(2, Operand::local(1, OperandMode::Copy)),
+                Op::Jump(4),
+                Op::Unit(2),
+                Op::JumpIfFalse(0, 1),
+                Op::Return(0),
+            ],
+        );
+        b.params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: OwnershipClass::None,
+            },
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: OwnershipClass::Linear,
+            },
+        ];
+        b.result_ownership = vec![
+            OwnershipClass::None,
+            OwnershipClass::Linear,
+            OwnershipClass::None,
+            OwnershipClass::None,
+            OwnershipClass::None,
+            OwnershipClass::None,
+        ];
+        let program = Program {
+            bodies: vec![b],
+            ..Program::default()
+        };
+        let body = &program.bodies[0];
+        let flow = OwnershipFlow::new(&program, body);
+        assert_eq!(
+            flow.state_before(&program, body, 4)[2],
+            OwnershipClass::Linear
+        );
+        let mut visited = Vec::new();
+        flow.walk(&program, body, |pc, classes| {
+            visited.push((pc, classes.to_vec()))
+        });
+        assert_eq!(visited.len(), body.code.len());
+        for (pc, classes) in visited {
+            assert_eq!(classes, flow.state_before(&program, body, pc));
         }
     }
 
@@ -1351,6 +2674,31 @@ mod tests {
     }
 
     #[test]
+    fn an_existing_release_remains_the_only_disposal() {
+        let mut program = Program {
+            bodies: vec![body(
+                3,
+                vec![
+                    Op::Str(0, 0),
+                    Op::Format(1, 0, 0),
+                    Op::Release(0),
+                    Op::Return(1),
+                ],
+            )],
+            ..Program::default()
+        };
+        optimize(&mut program);
+        assert_eq!(
+            program.bodies[0]
+                .code
+                .iter()
+                .filter(|op| matches!(op, Op::Release(0)))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn a_dead_non_consuming_use_is_released_immediately() {
         let mut program = Program {
             bodies: vec![body(
@@ -1399,7 +2747,6 @@ mod tests {
                             },
                             mode: OperandMode::Copy,
                         },
-                        0,
                     ),
                     Op::Return(3),
                 ],
@@ -1472,7 +2819,6 @@ mod tests {
                             },
                             mode: OperandMode::Copy,
                         },
-                        0,
                     ),
                     Op::Return(3),
                 ],
@@ -1537,8 +2883,11 @@ mod tests {
             };
             1
         ];
+        let mut callee = body(3, vec![Op::Format(2, 0, 0), Op::Return(2)]);
+        callee.params = caller.params.clone();
         Program {
-            bodies: vec![caller],
+            bodies: vec![caller, callee],
+            fns: vec![crate::vm::code::BodyId(1)],
             ..Program::default()
         }
     }
@@ -1653,7 +3002,7 @@ mod tests {
         ));
 
         let mut resource = argument_program(Vec::new());
-        resource.bodies[0].resource_masks[0] = vec![true];
+        resource.bodies[0].params[0].ownership = OwnershipClass::Linear;
         optimize(&mut resource);
         assert!(matches!(
             resource.bodies[0].code[0],
@@ -1735,6 +3084,15 @@ mod tests {
             ],
         ] {
             let mut program = argument_program(Vec::new());
+            let count = code
+                .iter()
+                .find_map(|op| match op {
+                    Op::Call(_, _, _, count, _) => Some(*count),
+                    _ => None,
+                })
+                .unwrap();
+            let declaration = program.bodies[1].params[0];
+            program.bodies[1].params.resize(count as usize, declaration);
             program.bodies[0] = body(5, code);
             program.bodies[0].params = vec![
                 crate::vm::code::ParamDecl {
@@ -1746,8 +3104,14 @@ mod tests {
             program.paths.push(Vec::new());
             program.writebacks.push(vec![super::super::code::Writeback {
                 param: 0,
-                root: Root::Local(4),
-                path: 0,
+                ownership: crate::vm::code::OwnershipClass::Counted,
+                source: crate::vm::code::Operand {
+                    place: crate::vm::code::Place {
+                        root: Root::Local(4),
+                        path: 0,
+                    },
+                    mode: crate::vm::code::Mode::Move,
+                },
                 span: Span::new(0, 0),
                 return_plan: 0,
             }]);
@@ -1770,8 +3134,10 @@ mod tests {
         let mut program = argument_program(Vec::new());
         program.bodies[0].code.push(Op::Jump(1));
         program.bodies[0].spans.push(Span::new(0, 0));
-        program.bodies[0].resource_states.push(0);
         program.bodies[0].scalar_results.push(None);
+        program.bodies[0]
+            .result_ownership
+            .push(OwnershipClass::None);
         program.bodies[0].unwind.push(0);
         optimize(&mut program);
         assert!(matches!(

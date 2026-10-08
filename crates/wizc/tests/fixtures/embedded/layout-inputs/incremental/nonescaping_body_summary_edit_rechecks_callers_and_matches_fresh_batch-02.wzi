@@ -1,0 +1,10 @@
+fn apply(f: fn()) {
+let kept = f
+kept()
+}
+fn use_it() {
+var n = 0
+apply(fn() { n = 1 })
+}
+fn independent() -> Int { 7 }
+fn main() {}

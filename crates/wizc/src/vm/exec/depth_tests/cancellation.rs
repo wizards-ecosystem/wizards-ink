@@ -147,8 +147,8 @@ fn staged_arguments(vm: &Vm<'_>, base: usize, call: &Call, resources: bool) {
         panic!("one inout argument")
     };
     assert_eq!(writeback.param, 1);
-    assert!(vm.program.paths[writeback.path as usize].is_empty());
-    let Root::Local(slot) = writeback.root else {
+    assert!(vm.program.paths[writeback.source.place.path as usize].is_empty());
+    let Root::Local(slot) = writeback.source.place.root else {
         panic!("the caller's local owns the inout value")
     };
     let Slot::Direct(Value::Struct { fields, .. }) = vm.resolved_slot(base + slot as usize) else {

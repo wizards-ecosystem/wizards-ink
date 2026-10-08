@@ -1,0 +1,3 @@
+import bridge as bridge
+fn probe(value: bridge.Wrap<Int>) {}
+fn main() {}

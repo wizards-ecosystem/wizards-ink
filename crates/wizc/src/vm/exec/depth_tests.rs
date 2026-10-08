@@ -342,7 +342,7 @@ fn a_failed_writeback_retains_callee_depth_through_owned_return_cleanup() {
         assert_eq!(vm.task(0).depth.active(), 2);
         let entries = &program.writebacks[frame.writebacks as usize];
         assert_eq!(entries.len(), 1);
-        let Root::Local(slot) = entries[0].root else {
+        let Root::Local(slot) = entries[0].source.place.root else {
             panic!("a local list owns this place")
         };
         let caller_base = frame.caller_base;
@@ -362,10 +362,12 @@ fn a_failed_writeback_retains_callee_depth_through_owned_return_cleanup() {
     };
     assert_eq!(failure.cause, FailureCause::Panic);
     assert!(failure.message.contains("out of bounds"), "{failure:?}");
-    assert_eq!(failure.suppressed.len(), 2);
-    for cleanup in &failure.suppressed {
+    assert_eq!(failure.suppressed.len(), 3, "{failure:?}");
+    for cleanup in &failure.suppressed[..2] {
         assert_eq!(limit(cleanup, 2, 3).callee.name, "helper");
     }
+    assert_eq!(failure.suppressed[2].cause, FailureCause::Panic);
+    assert_eq!(failure.suppressed[2].message, "invalid list vacancy");
     assert_eq!(
         String::from_utf8(output).expect("text"),
         "closed argument\nclosed result\n"

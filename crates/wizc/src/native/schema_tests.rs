@@ -193,6 +193,18 @@ fn an_inout_loop_releases_its_elements_inline() {
     let native = NativeProgram::compile(&program).expect("the program lowers natively");
     RELEASE_CALLS.set(0);
     let (_, transitions) = super::list_guard_tests::compare(&program, &checked, &native);
-    assert_eq!(transitions.region_starts, 1, "{transitions:?}");
+    let refused: Vec<_> = program
+        .bodies
+        .iter()
+        .enumerate()
+        .flat_map(|(index, body)| {
+            let native = super::tests::native_instructions(&program, index);
+            body.code
+                .iter()
+                .enumerate()
+                .filter_map(move |(pc, op)| (!native[pc]).then_some((body.name.as_str(), pc, op)))
+        })
+        .collect();
+    assert_eq!(transitions.region_starts, 1, "{transitions:?}: {refused:?}");
     assert_eq!(RELEASE_CALLS.get(), 20);
 }

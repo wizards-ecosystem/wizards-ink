@@ -1,0 +1,5 @@
+let base = 2
+let dependent = base
+fn keep() -> Int { dependent }
+fn independent() -> Int { 7 }
+fn main() {}

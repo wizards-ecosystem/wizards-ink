@@ -1,0 +1,4 @@
+fn identity<T>(x: T) -> T { x }
+fn same<T: Eq>(x: T) -> Bool { x == identity(x) }
+fn unrelated() -> Int { 1 }
+fn main() {}

@@ -167,7 +167,6 @@ fn construct_project_struct(
     project: u32,
     construct: u32,
     local: u32,
-    taken: u32,
     start: u32,
     count: u32,
     id: u32,
@@ -180,7 +179,6 @@ fn construct_project_struct(
             project,
             construct,
             local,
-            taken,
             start,
             count,
             id,
@@ -189,9 +187,14 @@ fn construct_project_struct(
     }
 }
 
-fn take_project_object(state: &mut NativeState, dst: u32, src: u32, field: u32) -> i32 {
+fn select_and_release(state: &mut NativeState, dst: u32, src: u32, field: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
-    unsafe { super::take_project_object(std::ptr::from_mut(state), dst, src, field) }
+    let result =
+        unsafe { super::select_field_object(std::ptr::from_mut(state), dst, src, field, 1) };
+    if result == HELPER_SUCCESS {
+        state.clear_register(src);
+    }
+    result
 }
 
 fn list_push(state: &mut NativeState, dst: u32, list: u32, value: u32, writeback: u32) -> i32 {
@@ -206,7 +209,7 @@ fn clone_object(state: &mut NativeState, dst: u32, src: u32) -> i32 {
 
 fn list_read(state: &mut NativeState, dst: u32, src: u32, index: u32) -> i32 {
     // SAFETY: the state is live and exclusively borrowed for the call.
-    unsafe { super::list_read(std::ptr::from_mut(state), dst, src, index) }
+    unsafe { super::list_read(std::ptr::from_mut(state), dst, src, index, 0) }
 }
 
 fn list_write(state: &mut NativeState, root: u32, index: u32, value: u32) -> i32 {
@@ -315,11 +318,11 @@ fn every_helper_refuses_a_null_state() {
             super::construct_struct(null, 0, 0, 0, BOX.0),
             super::construct_enum(null, 0, 0, 0, CHOICE.0, 0),
             super::construct_aggregate_pair(null, 0, 0, 0, 0, 0, BOX.0, 0, 0, BOX.0, 0),
-            super::construct_project_struct(null, 0, 0, 0, 0, 0, 1, BOX.0, 0),
-            super::take_project_object(null, 0, 0, 0),
+            super::construct_project_struct(null, 0, 0, 0, 0, 1, BOX.0, 0),
+            super::select_field_object(null, 0, 0, 0, 1),
             super::list_push(null, 0, 0, 0, 0),
             super::clone_object(null, 0, 0),
-            super::list_read(null, 0, 0, 0),
+            super::list_read(null, 0, 0, 0, 0),
             super::list_write(null, 0, 0, 0),
             super::list_new(null, 0),
             super::map_new(null, 0),
@@ -704,13 +707,13 @@ fn construct_project_struct_moves_the_projected_field() {
     for materialized in [false, true] {
         let mut state = state(6);
         state.materialize_elided_allocations = materialized;
-        for reg in 1..4 {
+        for reg in 1..3 {
             state.write(reg, NativeValue::Unit);
         }
         state.write(4, NativeValue::Int(1));
         state.write(5, NativeValue::Bool(true));
         assert_eq!(
-            construct_project_struct(&mut state, 0, 1, 2, 3, 4, 2, PAIR.0, 1),
+            construct_project_struct(&mut state, 0, 1, 2, 4, 2, PAIR.0, 1),
             HELPER_SUCCESS
         );
         assert_eq!(state.read(0), Some(NativeValue::Bool(true)));
@@ -725,20 +728,19 @@ fn construct_project_struct_refuses_bad_registers_and_fields_unchanged() {
     state.write(4, NativeValue::Int(1));
     assert_eq!(construct_struct(&mut state, 5, 0, 0, BOX.0), HELPER_SUCCESS);
     let before = state.registers.clone();
-    for ([project, construct, local, moved], start, count, field) in [
-        ([0, 1, 2, 3], u32::MAX, 1, 0),
-        ([6, 1, 2, 3], 4, 1, 0),
-        ([0, 6, 2, 3], 4, 1, 0),
-        ([0, 1, 6, 3], 4, 1, 0),
-        ([0, 1, 2, 6], 4, 1, 0),
-        ([0, 1, 2, 3], 5, 2, 0),
-        ([0, 1, 2, 3], 4, 1, 1),
-        ([0, 1, 2, 3], 3, 2, 1),
-        ([0, 1, 2, 3], 4, 2, 0),
+    for ([project, construct, local], start, count, field) in [
+        ([0, 1, 2], u32::MAX, 1, 0),
+        ([6, 1, 2], 4, 1, 0),
+        ([0, 6, 2], 4, 1, 0),
+        ([0, 1, 6], 4, 1, 0),
+        ([0, 1, 2], 5, 2, 0),
+        ([0, 1, 2], 4, 1, 1),
+        ([0, 1, 2], 3, 2, 1),
+        ([0, 1, 2], 4, 2, 0),
     ] {
         assert_eq!(
             construct_project_struct(
-                &mut state, project, construct, local, moved, start, count, PAIR.0, field,
+                &mut state, project, construct, local, start, count, PAIR.0, field,
             ),
             HELPER_FALLBACK
         );
@@ -746,11 +748,9 @@ fn construct_project_struct_refuses_bad_registers_and_fields_unchanged() {
     }
 }
 
-/// `take_project_object` takes a tree's scalar field, a nested tree's inner
-/// tree, and a field of a guest, packed or optional object, consuming the
-/// source.
+/// Selection and an explicit release retire the structural residue.
 #[test]
-fn take_project_object_takes_tree_and_object_fields() {
+fn select_and_release_takes_tree_and_object_fields() {
     let mut state = state(3);
     state.write(0, NativeValue::Int(7));
     let registers = state.registers.as_mut_ptr();
@@ -758,12 +758,12 @@ fn take_project_object_takes_tree_and_object_fields() {
         construct_tree_at(&mut state, registers, 3, 1, 0, 1, 2),
         HELPER_SUCCESS
     );
-    assert_eq!(take_project_object(&mut state, 2, 1, 0), HELPER_SUCCESS);
+    assert_eq!(select_and_release(&mut state, 2, 1, 0), HELPER_SUCCESS);
     assert_eq!(
         [tag(&state, 1), tag(&state, 2)],
         [SLOT_UNINIT, SLOT_TREE_OBJECT]
     );
-    assert_eq!(take_project_object(&mut state, 0, 2, 0), HELPER_SUCCESS);
+    assert_eq!(select_and_release(&mut state, 0, 2, 0), HELPER_SUCCESS);
     assert_eq!(state.read(0), Some(NativeValue::Int(7)));
     assert_eq!(tag(&state, 2), SLOT_UNINIT);
 
@@ -774,11 +774,11 @@ fn take_project_object_takes_tree_and_object_fields() {
         )
     };
     state.write_object(1, pair());
-    assert_eq!(take_project_object(&mut state, 0, 1, 0), HELPER_SUCCESS);
+    assert_eq!(select_and_release(&mut state, 0, 1, 0), HELPER_SUCCESS);
     assert_eq!(state.read(0), Some(NativeValue::Int(1)));
     assert_eq!(tag(&state, 1), SLOT_UNINIT);
     state.write_object(1, pair());
-    assert_eq!(take_project_object(&mut state, 0, 1, 1), HELPER_SUCCESS);
+    assert_eq!(select_and_release(&mut state, 0, 1, 1), HELPER_SUCCESS);
     assert_eq!(tag(&state, 0), SLOT_OBJECT);
     assert_eq!(
         take_value(&mut state, 0),
@@ -790,10 +790,10 @@ fn take_project_object_takes_tree_and_object_fields() {
         construct_struct(&mut state, 2, 1, 1, WRAPPER.0),
         HELPER_SUCCESS
     );
-    assert_eq!(take_project_object(&mut state, 0, 2, 0), HELPER_SUCCESS);
+    assert_eq!(select_and_release(&mut state, 0, 2, 0), HELPER_SUCCESS);
     assert_eq!(
         [tag(&state, 0), tag(&state, 2)],
-        [SLOT_PACKED_OBJECT, SLOT_UNINIT]
+        [SLOT_SHARED_PACKED_OBJECT, SLOT_UNINIT]
     );
     assert_eq!(
         take_value(&mut state, 0),
@@ -807,13 +807,13 @@ fn take_project_object_takes_tree_and_object_fields() {
             value: Some(5),
         },
     );
-    assert_eq!(take_project_object(&mut state, 0, 1, 0), HELPER_SUCCESS);
+    assert_eq!(select_and_release(&mut state, 0, 1, 0), HELPER_SUCCESS);
     assert_eq!(state.read(0), Some(NativeValue::Int(5)));
     assert!(state.owns_nothing());
 }
 
 #[test]
-fn take_project_object_refuses_missing_fields_and_objects_unchanged() {
+fn select_and_release_refuses_missing_fields_and_objects_unchanged() {
     let mut state = state(5);
     state.write(0, NativeValue::Int(7));
     assert_eq!(construct_struct(&mut state, 1, 0, 1, BOX.0), HELPER_SUCCESS);
@@ -830,7 +830,7 @@ fn take_project_object_refuses_missing_fields_and_objects_unchanged() {
         (4, 3, 0),
     ] {
         assert_eq!(
-            take_project_object(&mut state, dst, src, field),
+            select_and_release(&mut state, dst, src, field),
             HELPER_FALLBACK
         );
         assert_eq!(state.registers, before);
@@ -849,7 +849,7 @@ fn take_project_object_refuses_missing_fields_and_objects_unchanged() {
     let before = state.registers.clone();
     for (src, field) in [(0, 1), (1, 0), (2, 0), (3, 0)] {
         assert_eq!(
-            take_project_object(&mut state, 4, src, field),
+            select_and_release(&mut state, 4, src, field),
             HELPER_FALLBACK
         );
         assert_eq!(state.registers, before);
@@ -999,8 +999,7 @@ fn clone_object_refuses_bad_registers_and_missing_objects_unchanged() {
     }
 }
 
-/// `list_read` reads a scalar element of an owned list, consuming the list, or
-/// of a borrowed list, consuming only the borrow.
+/// `list_read` preserves the source and any borrow while selecting a scalar.
 #[test]
 fn list_read_reads_an_element_of_an_owned_or_borrowed_list() {
     let mut state = state(4);
@@ -1009,14 +1008,13 @@ fn list_read_reads_an_element_of_an_owned_or_borrowed_list() {
     state.write_object(0, ints());
     assert_eq!(list_read(&mut state, 2, 0, 1), HELPER_SUCCESS);
     assert_eq!(state.read(2), Some(NativeValue::Int(6)));
-    assert_eq!(tag(&state, 0), SLOT_UNINIT);
-    assert!(state.owns_nothing());
+    assert_eq!(tag(&state, 0), SLOT_INT_LIST_OBJECT);
 
     state.write_object(0, list(vec![GuestValue::Bool(true), GuestValue::Int(4)]));
     assert_eq!(tag(&state, 0), SLOT_OBJECT);
     assert_eq!(list_read(&mut state, 2, 0, 1), HELPER_SUCCESS);
     assert_eq!(state.read(2), Some(NativeValue::Int(4)));
-    assert!(state.owns_nothing());
+    assert_eq!(tag(&state, 0), SLOT_OBJECT);
 
     state.write_object(0, ints());
     assert!(state.write_borrowed(3, 0));
@@ -1024,8 +1022,36 @@ fn list_read_reads_an_element_of_an_owned_or_borrowed_list() {
     assert_eq!(state.read(2), Some(NativeValue::Int(6)));
     assert_eq!(
         [tag(&state, 3), tag(&state, 0)],
-        [SLOT_UNINIT, SLOT_INT_LIST_OBJECT]
+        [SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT]
     );
+}
+
+#[test]
+fn fused_list_read_retires_only_after_success() {
+    let mut state = state(3);
+    state.write_object(0, list(vec![GuestValue::Int(5)]));
+    state.write(1, NativeValue::Int(9));
+    let before = state.registers.clone();
+    // SAFETY: this live state is exclusively borrowed for each call.
+    unsafe {
+        assert_eq!(
+            super::list_read(std::ptr::from_mut(&mut state), 2, 0, 1, 1),
+            HELPER_FALLBACK
+        );
+        assert_eq!(state.registers, before);
+        assert_eq!(
+            super::list_read(std::ptr::from_mut(&mut state), 2, 0, 1, 2),
+            HELPER_FALLBACK
+        );
+        assert_eq!(state.registers, before);
+        state.write(1, NativeValue::Int(0));
+        assert_eq!(
+            super::list_read(std::ptr::from_mut(&mut state), 2, 0, 1, 1),
+            HELPER_SUCCESS
+        );
+    }
+    assert_eq!(state.read(2), Some(NativeValue::Int(5)));
+    assert_eq!(tag(&state, 0), SLOT_UNINIT);
 }
 
 #[test]
@@ -1134,7 +1160,7 @@ fn list_new_and_map_new_write_an_empty_collection_in_range() {
 }
 
 /// `map_write` writes an Int entry of an owned Int map in place, and
-/// `map_read` reads an entry into an option, consuming the map; the option is
+/// `map_read` preserves the map and reads an entry into an option; the option is
 /// compact unless allocations are materialized.
 #[test]
 fn map_write_and_map_read_write_and_read_an_entry() {
@@ -1155,7 +1181,7 @@ fn map_write_and_map_read_write_and_read_an_entry() {
             );
             state.write(2, NativeValue::Int(key));
             assert_eq!(map_read(&mut state, 3, 0, 2, CHOICE.0), HELPER_SUCCESS);
-            assert_eq!(tag(&state, 0), SLOT_UNINIT);
+            assert_eq!(tag(&state, 0), SLOT_INT_MAP_OBJECT);
             let handle = state.object_handle(3).expect("the option");
             let compact = matches!(
                 &state.objects[handle],
@@ -1164,6 +1190,7 @@ fn map_write_and_map_read_write_and_read_an_entry() {
             assert_eq!(compact, !materialized);
             assert_eq!(take_value(&mut state, 3), read);
         }
+        state.clear_register(0);
         assert!(state.owns_nothing());
     }
 }
@@ -1198,7 +1225,6 @@ fn map_write_and_map_read_refuse_bad_registers_keys_and_maps_unchanged() {
         (6, 0, 7),
         (6, 0, 2),
         (6, 1, 1),
-        (6, 3, 1),
         (6, 5, 1),
         (6, 4, 1),
     ] {
@@ -1208,6 +1234,12 @@ fn map_write_and_map_read_refuse_bad_registers_keys_and_maps_unchanged() {
         );
         assert_eq!(state.registers, before);
     }
+    assert_eq!(map_read(&mut state, 6, 3, 1, CHOICE.0), HELPER_SUCCESS);
+    assert_eq!(&state.registers[..12], &before[..12]);
+    assert_eq!(
+        take_value(&mut state, 6),
+        "Enum { id: EnumId(5), variant: 1, payload: [] }"
+    );
 }
 
 /// `is_variant` compares the variant of an owned or borrowed tree, or of a
@@ -1666,4 +1698,21 @@ fn stage_call_fails_the_staging_for_a_bad_window_range_or_root() {
             (BodyId(0), 2, 0)
         );
     }
+}
+
+#[test]
+fn selected_field_preserves_the_source_until_explicit_retirement() {
+    let mut state = state(2);
+    state.write_object(
+        0,
+        structure(PAIR, vec![GuestValue::Int(1), GuestValue::Int(2)]),
+    );
+    // SAFETY: the live state contains the declared field and destination.
+    let result = unsafe { super::select_field_object(std::ptr::from_mut(&mut state), 1, 0, 0, 1) };
+    assert_eq!(result, HELPER_SUCCESS);
+    assert_eq!(state.read(1), Some(NativeValue::Int(1)));
+    assert_eq!(
+        take_value(&mut state, 0),
+        "Struct { id: StructId(80), fields: [Unit, Int(2)] }"
+    );
 }

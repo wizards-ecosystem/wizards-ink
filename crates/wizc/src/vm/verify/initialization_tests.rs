@@ -25,9 +25,18 @@ fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
         scalar: vec![false; registers as usize],
         scalar_types: vec![None; registers as usize],
         scalar_results: vec![None; code.len()],
+        result_ownership: code
+            .iter()
+            .map(|op| {
+                if op.assigned_reg().is_some() && !matches!(op, Op::Store(..)) {
+                    crate::vm::code::OwnershipClass::Counted
+                } else {
+                    crate::vm::code::OwnershipClass::None
+                }
+            })
+            .collect(),
         result_scalar: None,
-        resource_masks: vec![Vec::new()],
-        resource_states: vec![0; code.len()],
+
         unwind: vec![0; code.len()],
         reuse_capacity: 0,
         cells: Vec::new(),
@@ -74,6 +83,13 @@ fn branch_join_requires_initialization_on_every_incoming_path() {
     );
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[3] = Op::Jump(4);
+    program.bodies[0].result_ownership[3] = if program.bodies[0].code[3].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[3], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 4);
 }
 
@@ -100,6 +116,13 @@ fn backward_edge_can_remove_an_entry_initialization_fact() {
     );
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[1] = Op::Release(0);
+    program.bodies[0].result_ownership[1] = if program.bodies[0].code[1].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[1], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0);
 }
 
@@ -248,6 +271,13 @@ fn entry_initializes_parameters_without_initializing_other_cell_slots() {
     program.bodies[0].cells = vec![0, 1];
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[0] = Op::Return(1);
+    program.bodies[0].result_ownership[0] = if program.bodies[0].code[0].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[0], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0);
 }
 
@@ -359,6 +389,13 @@ fn a_join_preserves_a_cell_only_when_every_incoming_path_created_it() {
     program.bodies[0].cells = vec![1];
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[3] = Op::Unit(1);
+    program.bodies[0].result_ownership[3] = if program.bodies[0].code[3].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[3], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 5);
 }
 
@@ -395,6 +432,13 @@ fn initialization_bits_distinguish_registers_across_machine_words() {
     );
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[4] = Op::Return(64);
+    program.bodies[0].result_ownership[4] = if program.bodies[0].code[4].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[4], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 4);
 }
 
@@ -426,6 +470,7 @@ fn inout_program(code: Vec<Op>) -> Program {
         }
     }
     program.cleanups.push(CleanupPlan {
+        vacancies: Vec::new(),
         entries: Vec::new(),
         kind: PlanKind::PendingCall { resume: 0 },
     });
@@ -435,8 +480,14 @@ fn inout_program(code: Vec<Op>) -> Program {
     program.paths.push(Vec::new());
     program.writebacks.push(vec![Writeback {
         param: 0,
-        root: Root::Local(0),
-        path: 0,
+        ownership: crate::vm::code::OwnershipClass::Counted,
+        source: crate::vm::code::Operand {
+            place: crate::vm::code::Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: crate::vm::code::Mode::Move,
+        },
         span: Span::new(0, 0),
         return_plan: 0,
     }]);
@@ -514,8 +565,14 @@ fn a_writeback_parameter_cannot_name_multiple_destinations() {
     program.bodies[1].params[1].mode = crate::vm::code::ParamMode::Inout;
     program.writebacks[1].push(Writeback {
         param: 1,
-        root: Root::Local(3),
-        path: 0,
+        ownership: crate::vm::code::OwnershipClass::Counted,
+        source: crate::vm::code::Operand {
+            place: crate::vm::code::Place {
+                root: Root::Local(3),
+                path: 0,
+            },
+            mode: crate::vm::code::Mode::Move,
+        },
         span: Span::new(0, 0),
         return_plan: 0,
     });
@@ -534,6 +591,7 @@ fn a_writeback_parameter_cannot_name_multiple_destinations() {
 fn cleanup_program(params: u32, code: Vec<Op>) -> Program {
     let mut program = program(2, params, code);
     program.cleanups.push(CleanupPlan {
+        vacancies: Vec::new(),
         entries: vec![CleanupDrop {
             slot: 0,
             moved: Vec::new(),
@@ -657,11 +715,10 @@ fn projected_reads_require_every_dynamic_path_operand() {
                     Operand {
                         place: Place {
                             root: Root::Local(0),
-                            path: 0,
+                            path: 1,
                         },
                         mode: OperandMode::Copy,
                     },
-                    1,
                 ),
                 Op::Return(2),
             ],
@@ -721,22 +778,31 @@ fn taking_a_place_retains_the_initialized_whole_slot() {
         2,
         1,
         vec![
-            Op::TakePlace(1, Root::Local(0), 1),
-            Op::Project(
+            Op::Load(
                 1,
                 Operand {
                     place: Place {
                         root: Root::Local(0),
-                        path: 0,
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 2,
                     },
                     mode: OperandMode::Copy,
                 },
-                1,
             ),
             Op::Return(1),
         ],
     );
     program.paths.push(vec![Proj::Field(0)]);
+    program.paths.push(vec![Proj::Field(1)]);
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].params = vec![
         crate::vm::code::ParamDecl {
@@ -759,11 +825,10 @@ fn consuming_projection_operands_cannot_be_read_later_in_the_instruction() {
                 Operand {
                     place: Place {
                         root: Root::Local(0),
-                        path: 0,
+                        path: 1,
                     },
                     mode: OperandMode::Move,
                 },
-                1,
             ),
             Op::Return(1),
         ],
@@ -836,7 +901,20 @@ fn place_writes_take_the_root_before_reading_dynamic_path_operands() {
     program.paths.push(vec![Proj::Index(0)]);
     refuses(&program, 0);
     program.paths.push(Vec::new());
-    program.bodies[0].code[0] = Op::TupleWrite(Root::Local(0), 1, 1, 2);
+    program.bodies[0].code[0] = Op::TupleWrite(
+        Root::Local(0),
+        1,
+        1,
+        2,
+        crate::vm::code::OwnershipClass::Counted,
+    );
+    program.bodies[0].result_ownership[0] = if program.bodies[0].code[0].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[0], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0);
 }
 
@@ -966,7 +1044,6 @@ fn taking_a_projection_from_a_borrow_preserves_its_source_slot() {
                     },
                     mode: OperandMode::Move,
                 },
-                0,
             ),
             Op::Assign(
                 3,
@@ -1045,7 +1122,6 @@ fn slot_transfers_preserve_borrow_tags_and_consume_the_source() {
                         },
                         mode: OperandMode::Move,
                     },
-                    0,
                 ),
                 Op::Assign(
                     3,
@@ -1136,7 +1212,6 @@ fn copied_borrows_materialize_while_the_original_borrow_stays_initialized() {
                         },
                         mode: OperandMode::Move,
                     },
-                    0,
                 ),
                 Op::Assign(
                     3,
@@ -1203,7 +1278,6 @@ fn a_join_preserves_a_borrow_only_when_every_incoming_path_has_one() {
                     },
                     mode: OperandMode::Move,
                 },
-                0,
             ),
             Op::Assign(
                 2,
@@ -1220,6 +1294,13 @@ fn a_join_preserves_a_borrow_only_when_every_incoming_path_has_one() {
     );
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[3] = Op::Unit(1);
+    program.bodies[0].result_ownership[3] = if program.bodies[0].code[3].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[3], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 5);
 }
 
@@ -1262,7 +1343,6 @@ fn a_possible_cell_materializes_a_borrow_before_a_slot_transfer() {
                     },
                     mode: OperandMode::Move,
                 },
-                0,
             ),
             Op::Assign(
                 3,
@@ -1292,6 +1372,7 @@ fn a_possible_cell_materializes_a_borrow_before_a_slot_transfer() {
             mode: OperandMode::Copy,
         },
     );
+    program.bodies[0].result_ownership[1] = crate::vm::code::OwnershipClass::None;
     refuses(&program, 7);
 }
 
@@ -1322,7 +1403,6 @@ fn overwriting_a_borrow_clears_its_old_slot_tag() {
                         },
                         mode: OperandMode::Move,
                     },
-                    0,
                 ),
                 Op::Return(1),
             ],
@@ -1347,7 +1427,13 @@ fn tuple_write_materializes_its_borrowed_source() {
                     mode: OperandMode::Borrow,
                 },
             ),
-            Op::TupleWrite(Root::Local(0), 0, 2, 1),
+            Op::TupleWrite(
+                Root::Local(0),
+                0,
+                2,
+                1,
+                crate::vm::code::OwnershipClass::Counted,
+            ),
             Op::ReadPath(
                 3,
                 Operand {
@@ -1357,7 +1443,6 @@ fn tuple_write_materializes_its_borrowed_source() {
                     },
                     mode: OperandMode::Move,
                 },
-                0,
             ),
             Op::Return(2),
         ],
@@ -1392,7 +1477,6 @@ fn possible_cleanup_calls_clear_a_borrowed_scratch_tag() {
                     },
                     mode: OperandMode::Move,
                 },
-                0,
             ),
             Op::Assign(
                 3,

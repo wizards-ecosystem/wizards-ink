@@ -144,14 +144,6 @@ impl NativeIntList {
 }
 
 impl WzList {
-    pub(crate) fn remove(&mut self, index: usize) -> Value {
-        assert!(index < self.len);
-        self.detach_visible_if_shared();
-        let value = self.storage.make_mut().remove(self.start + index);
-        self.len -= 1;
-        value
-    }
-
     pub(crate) fn new(values: Vec<Value>) -> Self {
         let len = values.len();
         Self {
@@ -226,6 +218,14 @@ impl WzList {
         if value.is_some() {
             self.len -= 1;
         }
+        value
+    }
+
+    pub(crate) fn remove(&mut self, index: usize) -> Value {
+        assert!(index < self.len);
+        self.detach_visible_if_shared();
+        let value = self.storage.make_mut().remove(self.start + index);
+        self.len -= 1;
         value
     }
 
@@ -536,11 +536,24 @@ impl Value {
         Some((value, window))
     }
 
+    pub(crate) fn has_selected(&self, path: &[ValueProjection]) -> bool {
+        self.selected_window(path).is_some()
+    }
+
     pub(crate) fn selected_list_len(&self, path: &[ValueProjection]) -> Option<usize> {
         let (Value::List(items), window) = self.selected_window(path)? else {
             return None;
         };
         Some(window.map_or(items.len(), |(start, end)| end - start))
+    }
+
+    pub(crate) fn copy_selected(&self, path: &[ValueProjection]) -> Option<Value> {
+        let (value, window) = self.selected_window(path)?;
+        match (value, window) {
+            (Value::List(items), Some((start, end))) => Some(Value::List(items.slice(start, end))),
+            (value, None) => Some(value.clone()),
+            _ => None,
+        }
     }
 
     pub(crate) fn remove_selected_vacancy(&mut self, path: &[ValueProjection]) -> bool {
@@ -608,6 +621,57 @@ impl Value {
             }
         }
         false
+    }
+
+    pub(crate) fn copy_fields(&self, fields: &[u32]) -> Option<Value> {
+        let mut value = self;
+        for field in fields {
+            value = match value {
+                Value::Struct { fields, .. } | Value::Tuple(fields) => {
+                    fields.get(*field as usize)?
+                }
+                Value::Enum { payload, .. } => payload.get(*field as usize)?,
+                Value::List(items) => items.get(*field as usize)?,
+                _ => return None,
+            };
+        }
+        Some(value.clone())
+    }
+
+    pub(crate) fn take_fields(&mut self, path: &[u32]) -> Option<Value> {
+        let Some((first, rest)) = path.split_first() else {
+            return Some(std::mem::replace(self, Value::unit()));
+        };
+        match self {
+            Value::Struct { fields, .. }
+            | Value::Tuple(fields)
+            | Value::Enum {
+                payload: fields, ..
+            } => {
+                if fields.is_unique() {
+                    fields
+                        .make_mut()
+                        .get_mut(*first as usize)?
+                        .take_fields(rest)
+                } else {
+                    fields.get(*first as usize)?.copy_fields(rest)
+                }
+            }
+            Value::List(items) => items
+                .as_mut_slice()
+                .get_mut(*first as usize)?
+                .take_fields(rest),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn decompose(self, nominal: StructId, arity: usize) -> Result<Value, Value> {
+        match self {
+            Value::Struct { id, fields } if id == nominal && fields.len() == arity => {
+                Ok(Value::Tuple(fields))
+            }
+            other => Err(other),
+        }
     }
 
     pub fn unit() -> Value {
@@ -906,6 +970,13 @@ pub enum Capture {
 }
 
 impl Capture {
+    pub(crate) fn take(&mut self) -> Value {
+        match self {
+            Capture::Cell(cell) => std::mem::replace(&mut *cell.borrow_mut(), Value::unit()),
+            Capture::Snapshot(value) => std::mem::replace(value, Value::unit()),
+        }
+    }
+
     pub fn read(&self) -> Value {
         match self {
             Capture::Cell(cell) => cell.borrow().clone(),
@@ -2875,6 +2946,47 @@ mod vacancy_tests {
     use super::*;
 
     #[test]
+    fn composed_vacancy_windows_mutate_the_unique_backing_in_place() {
+        let list = WzList::new(vec![
+            Value::Unit,
+            Value::Int(1),
+            Value::Unit,
+            Value::Int(3),
+            Value::Unit,
+            Value::Int(5),
+        ]);
+        let allocation = list.storage.as_ptr();
+        let mut root = Value::Tuple(Heap::new(vec![Value::List(list)]));
+        let path = [
+            ValueProjection::Field(0),
+            ValueProjection::Slice(1, 5),
+            ValueProjection::Slice(1, 3),
+        ];
+        assert_eq!(root.selected_list_len(&path), Some(2));
+        let mut selected = path.to_vec();
+        selected.push(ValueProjection::Index(0));
+        assert!(root.remove_selected_vacancy(&selected));
+        let Value::Tuple(fields) = &root else {
+            unreachable!()
+        };
+        let Value::List(list) = &fields[0] else {
+            unreachable!()
+        };
+        assert_eq!(allocation, list.storage.as_ptr());
+        assert!(matches!(
+            list.as_slice(),
+            [
+                Value::Unit,
+                Value::Int(1),
+                Value::Int(3),
+                Value::Unit,
+                Value::Int(5)
+            ]
+        ));
+        assert!(!root.remove_selected_vacancy(&selected));
+    }
+
+    #[test]
     fn removing_an_exact_vacancy_preserves_real_units_and_slice_storage() {
         let whole = WzList::new(vec![
             Value::Int(9),
@@ -2909,5 +3021,27 @@ mod vacancy_tests {
             [Value::Int(9), Value::Unit, Value::Int(2), Value::Int(8)]
         ));
         assert!(matches!(unique.as_slice(), [Value::Unit, Value::Int(2)]));
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    #[test]
+    fn capture_moves_empty_the_payload_and_copy_reads_preserve_it() {
+        let cell = Heap::new(RefCell::new(Value::Int(7)));
+        let mut captures = [
+            Capture::Cell(cell.clone()),
+            Capture::Snapshot(Value::Int(9)),
+        ];
+        for (capture, expected) in captures.iter_mut().zip([7, 9]) {
+            assert!(matches!(capture.read(), Value::Int(value) if value == expected));
+            assert!(matches!(capture.take(), Value::Int(value) if value == expected));
+            assert!(matches!(capture.read(), Value::Unit));
+        }
+        assert!(matches!(*cell.borrow(), Value::Unit));
+        *cell.borrow_mut() = Value::Int(11);
+        assert!(matches!(captures[0].read(), Value::Int(11)));
     }
 }

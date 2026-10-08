@@ -14,7 +14,7 @@ struct CallState {
     writebacks: Vec<Writeback>,
     filled: Vec<bool>,
     receiver_reg: Option<Reg>,
-    none_jump: Option<usize>,
+    none_jump: Option<(usize, Option<Reg>)>,
     given: Vec<Reg>,
 }
 
@@ -199,11 +199,10 @@ impl<'a> Compiler<'a> {
             pending,
         );
         let index = self.temp();
-        self.emit_pending(
-            Op::Project(index, Operand::local(dictionary, OperandMode::Copy), 0),
-            span,
-            pending,
-        );
+        {
+            let operand = self.field_operand(dictionary, OperandMode::Copy, 0);
+            self.emit_pending(Op::Load(index, operand), span, pending)
+        };
         let hint = self
             .frame()
             .scalar_hints
@@ -222,15 +221,10 @@ impl<'a> Compiler<'a> {
                 None
             };
             for nested in 0..size {
-                self.emit_pending(
-                    Op::Project(
-                        window + count + nested,
-                        Operand::local(dictionary, OperandMode::Copy),
-                        1 + nested,
-                    ),
-                    span,
-                    pending,
-                );
+                {
+                    let operand = self.field_operand(dictionary, OperandMode::Copy, 1 + nested);
+                    self.emit_pending(Op::Load(window + count + nested, operand), span, pending)
+                };
             }
             let returns = scalar_type(&self.checked.world.fn_info(implementation).ret);
             let target = if hint.flatten() == returns {
@@ -315,7 +309,7 @@ impl<'a> Compiler<'a> {
     ) {
         let module = self.module();
         let mark = self.mark();
-        self.after_temp(base, move |this, callee| {
+        self.after_read(base, move |this, mut callee| {
             let mut none_jump = None;
             if optional {
                 let is_some = this.temp();
@@ -324,16 +318,15 @@ impl<'a> Compiler<'a> {
                     span,
                 );
                 none_jump = Some(this.emit(Op::JumpIfFalse(is_some, 0), span));
-                this.emit(
-                    Op::Project(callee, Operand::local(callee, OperandMode::Copy), 0),
-                    span,
-                );
+                let payload = this.temp();
+                this.copy_ownership(payload, callee);
+                this.emit_field(payload, callee, OperandMode::Borrow, 0, span);
+                callee = payload;
             }
             let field = this.tables(module).field_res[&expr];
-            this.emit(
-                Op::Project(callee, Operand::local(callee, OperandMode::Copy), field),
-                span,
-            );
+            let function = this.temp();
+            this.emit_field(function, callee, OperandMode::Copy, field, span);
+            let callee = function;
             let count = args.len() as u32;
             let expressions: Vec<_> = args.into_iter().map(|arg| arg.value).collect();
             this.expr_values(
@@ -359,7 +352,7 @@ impl<'a> Compiler<'a> {
                         let end = this.here();
                         this.patch(to_end, end);
                     }
-                    this.abandon(span);
+                    this.complete_expr(expr, dst, span, false);
                     this.release(mark);
                 }),
             );
@@ -427,12 +420,26 @@ impl<'a> Compiler<'a> {
                         let (_, param) = seat.expect("an inout receiver is a parameter");
                         this.emit(Op::CheckPlace(root, path), at);
                         state.filled[param as usize] = true;
+                        let fact = state
+                            .res
+                            .inout_sources
+                            .iter()
+                            .find(|fact| fact.param == param)
+                            .expect("checked inout receiver");
+                        let ownership = this.ownership_class(
+                            module,
+                            &fact.ty,
+                            &this.frames.last().expect("call body").param_bounds,
+                        );
                         state.writebacks.push(Writeback {
                             param,
-                            root,
-                            path,
+                            ownership,
+                            source: Operand {
+                                place: Place { root, path },
+                                mode: OperandMode::Move,
+                            },
                             span: at,
-                            return_plan: this.scope_plan(at),
+                            return_plan: 0,
                         });
                         this.call_arguments(state);
                     }),
@@ -443,11 +450,33 @@ impl<'a> Compiler<'a> {
                         let option = this.checked.world.option;
                         let is_some = this.temp();
                         this.emit(Op::IsVariant(is_some, reg, option, 0), span);
-                        state.none_jump = Some(this.emit(Op::JumpIfFalse(is_some, 0), span));
-                        this.emit(
-                            Op::Project(reg, Operand::local(reg, OperandMode::Copy), 0),
-                            span,
+                        let mode = this.source_mode(base);
+                        state.none_jump = Some((
+                            this.emit(Op::JumpIfFalse(is_some, 0), span),
+                            (mode == OperandMode::Move).then_some(reg),
+                        ));
+                        let payload = this.temp();
+                        let Ty::Enum(_, types) = &this.tables(module).expr_tys[&base] else {
+                            unreachable!("checked optional receiver")
+                        };
+                        let ty = &types[0];
+                        let ownership = this.ownership_class(
+                            module,
+                            ty,
+                            &this
+                                .frames
+                                .last()
+                                .expect("an optional receiver body")
+                                .param_bounds,
                         );
+                        let scalar = scalar_type(ty);
+                        this.note_ownership(payload, ownership);
+                        this.set_scalar_hint(payload, scalar);
+                        this.emit_field(payload, reg, mode, 0, span);
+                        if mode == OperandMode::Move {
+                            this.dispose_residue(reg, vec![vec![0]], span);
+                        }
+                        this.move_into(reg, payload, span);
                     }
                     state.receiver_reg = Some(reg);
                     this.call_arguments(state);
@@ -472,12 +501,26 @@ impl<'a> Compiler<'a> {
                             .expect("a ref argument is a parameter");
                         this.emit(Op::CheckPlace(root, path), at);
                         state.filled[param as usize] = true;
+                        let fact = state
+                            .res
+                            .inout_sources
+                            .iter()
+                            .find(|fact| fact.param == param)
+                            .expect("checked inout argument");
+                        let ownership = this.ownership_class(
+                            module,
+                            &fact.ty,
+                            &this.frames.last().expect("call body").param_bounds,
+                        );
                         state.writebacks.push(Writeback {
                             param,
-                            root,
-                            path,
+                            ownership,
+                            source: Operand {
+                                place: Place { root, path },
+                                mode: OperandMode::Move,
+                            },
                             span: at,
-                            return_plan: this.scope_plan(at),
+                            return_plan: 0,
                         });
                         state.given.push(slot);
                         this.call_arguments(state);
@@ -503,7 +546,7 @@ impl<'a> Compiler<'a> {
             optional,
             dst,
             span,
-            writebacks,
+            mut writebacks,
             filled,
             receiver_reg,
             none_jump,
@@ -539,16 +582,21 @@ impl<'a> Compiler<'a> {
                     };
                     let body = self.default_body(callee_module, *default, bounds_key);
                     let bounds = &self.tables(callee_module).bodies[&bounds_key].param_bounds;
-                    let resource = self
+                    let ownership = self
                         .tables(callee_module)
                         .expr_tys
                         .get(default)
-                        .is_some_and(|ty| {
-                            self.checked.world.holds_resource_with_bounds(ty, bounds)
-                        });
-                    self.note_resource(slot, resource);
+                        .map(|ty| self.ownership_class(callee_module, ty, bounds))
+                        .unwrap_or(OwnershipClass::None);
+                    let scalar = self
+                        .tables(callee_module)
+                        .expr_tys
+                        .get(default)
+                        .and_then(scalar_type);
+                    self.note_ownership(slot, ownership);
+                    self.set_scalar_hint(slot, scalar);
                     self.emit_pending(Op::CallDefault(slot, body), span, &pending);
-                    if resource {
+                    if ownership == OwnershipClass::Linear {
                         pending.insert(
                             0,
                             CleanupDrop {
@@ -561,6 +609,19 @@ impl<'a> Compiler<'a> {
             }
         }
 
+        writebacks.sort_by_key(|entry| entry.param);
+        for (ordinal, entry) in writebacks.iter_mut().enumerate() {
+            entry.return_plan = self.writeback_plan(expr, ordinal as u32);
+            let fact = res
+                .inout_sources
+                .iter()
+                .find(|fact| fact.param == entry.param)
+                .expect("a checked inout source");
+            entry.source.mode = match fact.mode {
+                crate::check::InoutMode::Copy => OperandMode::Copy,
+                crate::check::InoutMode::Move => OperandMode::Move,
+            };
+        }
         let table = self.program.intern_writebacks(writebacks);
         let count = res.args.len() as u32;
         let callee = match res.target {
@@ -601,9 +662,12 @@ impl<'a> Compiler<'a> {
         if optional {
             self.rewrap_optional(expr, dst, span);
             let jump_end = self.emit(Op::Jump(0), span);
-            if let Some(jump) = none_jump {
+            if let Some((jump, owner)) = none_jump {
                 let none_at = self.here();
                 self.patch(jump, none_at);
+                if let Some(owner) = owner {
+                    self.dispose_residue(owner, Vec::new(), span);
+                }
                 self.emit(Op::None(dst), span);
             }
             let end = self.here();

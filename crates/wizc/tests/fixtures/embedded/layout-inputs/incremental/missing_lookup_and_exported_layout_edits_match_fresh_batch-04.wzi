@@ -1,0 +1,4 @@
+pub struct Item { n: Bool }
+fn use_it(x: Item) -> Int { x.n }
+fn independent() -> Int { 7 }
+fn main() {}

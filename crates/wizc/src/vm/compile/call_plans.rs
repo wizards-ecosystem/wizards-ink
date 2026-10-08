@@ -18,6 +18,25 @@ impl Compiler<'_> {
             .collect()
     }
 
+    pub(super) fn writeback_plan(&mut self, expr: ExprId, ordinal: u32) -> u32 {
+        let entries = self
+            .tables(self.module())
+            .writeback_drops
+            .get(&(expr, ordinal))
+            .expect("checked writeback delivery state")
+            .iter()
+            .map(|drop| CleanupDrop {
+                slot: drop.slot,
+                moved: drop.moved.clone(),
+            })
+            .collect();
+        self.intern_plan(CleanupPlan {
+            vacancies: Vec::new(),
+            entries,
+            kind: PlanKind::Scope,
+        })
+    }
+
     pub(super) fn intern_plan(&mut self, plan: CleanupPlan) -> u32 {
         if let Some(index) = self.plans.get(&plan) {
             return *index;
@@ -44,6 +63,7 @@ impl Compiler<'_> {
                     })
                     .collect();
                 self.intern_plan(CleanupPlan {
+                    vacancies: Vec::new(),
                     entries,
                     kind: PlanKind::Scope,
                 })
@@ -57,6 +77,7 @@ impl Compiler<'_> {
     pub(super) fn emit_pending(&mut self, op: Op, span: Span, pending: &[CleanupDrop]) -> usize {
         let resume = self.scope_plan(span);
         let plan = self.intern_plan(CleanupPlan {
+            vacancies: Vec::new(),
             entries: pending.to_vec(),
             kind: PlanKind::PendingCall { resume },
         });

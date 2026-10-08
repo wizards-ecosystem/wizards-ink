@@ -1,0 +1,5 @@
+fn leaf(f: fn()) { f() }
+fn supply(f: fn() = callback) { leaf(f) }
+fn callback() { supply() }
+fn independent() -> Int { 7 }
+fn main() {}

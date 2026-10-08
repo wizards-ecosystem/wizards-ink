@@ -114,8 +114,9 @@ pub(super) fn scalar_kind_at(
         match step {
             ScalarStep::Enter(query @ (before, reg)) => {
                 let shape_changes = body.code.iter().copied().any(|op| {
-                    matches!(op, Op::VariantRef(dst, _, _) | Op::Project(dst, Operand { place: Place { root: Root::Local(_), path: 0 }, mode: OperandMode::Move }, _)
+                    matches!(op, Op::VariantRef(dst, _, _)
                         | Op::Call(dst, _, _, _, _) if dst == reg)
+                        || matches!(op, Op::Load(dst, Operand { place: Place { path, .. }, .. }) if dst == reg && path != 0)
                 });
                 if !shape_changes && let Some(kind) = kinds[reg as usize] {
                     result = Some(kind);
