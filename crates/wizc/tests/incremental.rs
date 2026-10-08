@@ -632,6 +632,7 @@ fn nominal_resource_property_invalidates_real_linearity_results() {
 
 #[test]
 fn reused_inout_calls_rebind_source_modes_and_failed_writeback_facts() {
+    use wizc::check::types::{StructId, Ty};
     use wizc::check::{InoutMode, InoutSource};
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let body = r#"
@@ -672,16 +673,37 @@ fn main() {
         .iter()
         .find(|(_, call)| call.inout_sources.len() == 2)
         .unwrap();
+    let marker = StructId(
+        session
+            .checked
+            .world()
+            .structs
+            .iter()
+            .position(|info| info.name == "Marker")
+            .unwrap() as u32,
+    );
+    let prior_marker = StructId(
+        open(&first)
+            .checked
+            .world()
+            .structs
+            .iter()
+            .position(|info| info.name == "Marker")
+            .unwrap() as u32,
+    );
+    assert_ne!(marker, prior_marker);
     assert_eq!(
         resolution.inout_sources,
         [
             InoutSource {
                 param: 0,
-                mode: InoutMode::Copy
+                mode: InoutMode::Copy,
+                ty: Ty::Int,
             },
             InoutSource {
                 param: 1,
-                mode: InoutMode::Move
+                mode: InoutMode::Move,
+                ty: Ty::Struct(marker, Vec::new()),
             },
         ]
     );

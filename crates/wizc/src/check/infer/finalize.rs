@@ -531,10 +531,9 @@ impl Checker<'_> {
         let result = (|| {
             self.budget.work(1)?;
             let ty = self.resolve(&pending.ty)?;
-            let linear = self
-                .world
-                .is_linear_in(self.budget, self.module_id, &ty, &pending.bounds);
-            let linear = retire::finish(self.budget, ty, linear)?;
+            let linear =
+                self.world
+                    .is_linear_in(self.budget, self.module_id, &ty, &pending.bounds)?;
             self.budget.lookup(4)?;
             let resolution = self
                 .tables
@@ -560,6 +559,7 @@ impl Checker<'_> {
                 } else {
                     InoutMode::Copy
                 },
+                ty,
             })?;
             resolution.inout_sources.push(source);
             self.insert_call_res(pending.call, resolution)?;

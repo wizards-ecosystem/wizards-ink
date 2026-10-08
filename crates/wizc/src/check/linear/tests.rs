@@ -2072,6 +2072,7 @@ fn writeback_fixture(budget: &dyn Budget, partial: bool) -> Result<ModuleOutput>
                 .map(|param| crate::check::InoutSource {
                     param,
                     mode: crate::check::InoutMode::Move,
+                    ty: Ty::Int,
                 })
                 .collect(),
             target: CallTarget::Value,
@@ -2347,7 +2348,8 @@ fn main() {{
             tables.call_res[&call].inout_sources,
             [crate::check::InoutSource {
                 param: 0,
-                mode: crate::check::InoutMode::Copy
+                mode: crate::check::InoutMode::Copy,
+                ty: Ty::Int,
             }]
         );
         assert!(

@@ -22,7 +22,6 @@ fixed!(
     StorageRoot,
     CallTarget,
     ArgSource,
-    InoutSource,
     IndexKind,
     CaptureSource,
     Evidence
@@ -97,6 +96,12 @@ impl Retirement for Binding {
 impl Retirement for CallRes {
     fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
         record(budget, [&self.args as &dyn Retirement, &self.inout_sources])
+    }
+}
+
+impl Retirement for InoutSource {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        record(budget, [&self.ty])
     }
 }
 
