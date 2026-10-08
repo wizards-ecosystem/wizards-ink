@@ -469,7 +469,147 @@ pub(crate) fn float_binary(op: BinOp, a: f64, b: f64) -> Result<f64, &'static st
     })
 }
 
+#[derive(Clone)]
+pub(crate) enum ValueProjection {
+    Field(usize),
+    Index(usize),
+    Key(MapKey),
+    Slice(usize, usize),
+}
+
 impl Value {
+    fn selected_ref(&self, path: &[ValueProjection]) -> Option<&Value> {
+        let mut value = self;
+        for projection in path {
+            value = match (projection, value) {
+                (
+                    ValueProjection::Field(index),
+                    Value::Struct { fields, .. }
+                    | Value::Tuple(fields)
+                    | Value::Enum {
+                        payload: fields, ..
+                    },
+                ) => fields.get(*index)?,
+                (
+                    ValueProjection::Field(index) | ValueProjection::Index(index),
+                    Value::List(items),
+                ) => items.get(*index)?,
+                (ValueProjection::Key(key), Value::Map(map)) => map.get(key)?,
+                _ => return None,
+            };
+        }
+        Some(value)
+    }
+
+    fn selected_window(
+        &self,
+        path: &[ValueProjection],
+    ) -> Option<(&Value, Option<(usize, usize)>)> {
+        let mut value = self;
+        let mut window = None;
+        for projection in path {
+            match (projection, &value) {
+                (ValueProjection::Slice(start, end), Value::List(items)) => {
+                    let (offset, limit) = window.unwrap_or((0, items.len()));
+                    if start > end || *end > limit - offset {
+                        return None;
+                    }
+                    window = Some((offset + start, offset + end));
+                }
+                (
+                    ValueProjection::Index(index) | ValueProjection::Field(index),
+                    Value::List(items),
+                ) => {
+                    let (offset, limit) = window.unwrap_or((0, items.len()));
+                    if *index >= limit - offset {
+                        return None;
+                    }
+                    value = items.get(offset + index)?;
+                    window = None;
+                }
+                _ if window.is_none() => {
+                    value = value.selected_ref(std::slice::from_ref(projection))?
+                }
+                _ => return None,
+            }
+        }
+        Some((value, window))
+    }
+
+    pub(crate) fn selected_list_len(&self, path: &[ValueProjection]) -> Option<usize> {
+        let (Value::List(items), window) = self.selected_window(path)? else {
+            return None;
+        };
+        Some(window.map_or(items.len(), |(start, end)| end - start))
+    }
+
+    pub(crate) fn remove_selected_vacancy(&mut self, path: &[ValueProjection]) -> bool {
+        let mut value = self;
+        let mut window = None;
+        for (at, projection) in path.iter().enumerate() {
+            match projection {
+                ValueProjection::Slice(start, end) => {
+                    let Value::List(items) = value else {
+                        return false;
+                    };
+                    let (offset, limit) = window.unwrap_or((0, items.len()));
+                    if start > end || *end > limit - offset {
+                        return false;
+                    }
+                    window = Some((offset + start, offset + end));
+                }
+                ValueProjection::Index(index) => {
+                    let Value::List(items) = value else {
+                        return false;
+                    };
+                    let (offset, limit) = window.unwrap_or((0, items.len()));
+                    if *index >= limit - offset {
+                        return false;
+                    }
+                    if at + 1 == path.len() {
+                        if !matches!(items.as_slice()[offset + index], Value::Unit) {
+                            return false;
+                        }
+                        drop(items.remove(offset + index));
+                        return true;
+                    }
+                    value = &mut items.as_mut_slice()[offset + index];
+                    window = None;
+                }
+                ValueProjection::Field(index) => {
+                    if window.is_some() {
+                        return false;
+                    }
+                    let fields = match value {
+                        Value::Struct { fields, .. }
+                        | Value::Tuple(fields)
+                        | Value::Enum {
+                            payload: fields, ..
+                        } => fields,
+                        _ => return false,
+                    };
+                    let Some(selected) = fields.make_mut().get_mut(*index) else {
+                        return false;
+                    };
+                    value = selected;
+                }
+                ValueProjection::Key(key) => {
+                    if window.is_some() {
+                        return false;
+                    }
+                    let Value::Map(map) = value else {
+                        return false;
+                    };
+                    let Some(selected) = map.make_mut().get_mut(key) else {
+                        return false;
+                    };
+                    value = selected;
+                }
+            }
+        }
+        false
+    }
+
     pub fn unit() -> Value {
         Value::Unit
     }

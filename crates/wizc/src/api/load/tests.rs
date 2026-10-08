@@ -596,6 +596,7 @@ fn isolated_same_database_candidate_reuses_semantics_and_releases_its_owners() {
     assert_eq!(session.module_files, files);
     assert_eq!(session.revisions, revisions);
     assert!(!session.versions.has_spare());
+    assert!(weak.upgrade().is_none());
     request.try_publish().unwrap();
     drop(request);
     assert!(weak.upgrade().is_none());
@@ -636,13 +637,16 @@ fn isolated_candidate_answer_cancellation_and_panic_preserve_the_published_sessi
         let checked = Arc::clone(&session.checked);
         let request = CompilerRequest::new(CompilerProfile::default());
         let boundary = std::cell::Cell::new(CompilerUsage::default());
+        let candidate_identity = std::cell::RefCell::new(None);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             session.with_candidate(
                 &request,
                 &session.role,
                 session.entry,
                 |index, module| candidate_input(&request, index, module),
-                |_| -> Result<(), CompilerError> {
+                |view| -> Result<(), CompilerError> {
+                    *candidate_identity.borrow_mut() =
+                        Some(Arc::downgrade(view.modules[0].execution_identity()));
                     boundary.set(request.usage());
                     if panic {
                         panic!("candidate answer boundary");
@@ -661,6 +665,14 @@ fn isolated_candidate_answer_cancellation_and_panic_preserve_the_published_sessi
         assert!(Arc::ptr_eq(&session.checked, &checked));
         assert_eq!(session.modules[0].source, CANDIDATE_ORIGINAL);
         assert!(!session.versions.has_spare());
+        assert!(
+            candidate_identity
+                .borrow()
+                .as_ref()
+                .expect("the candidate reached its answer")
+                .upgrade()
+                .is_none()
+        );
     }
 }
 

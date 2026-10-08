@@ -75,8 +75,7 @@ fn assert_sticky_budget_refusal(session: &Session, file: &Path, at: u32, limits:
     ));
 }
 
-#[test]
-fn semantic_rename_has_an_exact_work_boundary_and_sticky_refusal() {
+fn semantic_rename_budget_boundary(work: bool, warm: bool) {
     let root = semantic_project();
     let models = root.join("src/models.wzi");
     let session = Session::open_project(&root).expect("project opens");
@@ -87,98 +86,96 @@ fn semantic_rename_has_an_exact_work_boundary_and_sticky_refusal() {
         .unwrap()
         .to_string();
 
+    let warmup = CompilerRequest::new(CompilerLimits::V1.validate().unwrap());
+    if warm {
+        session
+            .rename_with_request(&warmup, &models.display().to_string(), at, "user_id")
+            .unwrap();
+        warmup.try_publish().unwrap();
+    }
     let baseline = CompilerRequest::new(CompilerLimits::V1.validate().unwrap());
     let expected = session
         .rename_with_request(&baseline, &models.display().to_string(), at, "user_id")
         .unwrap();
-    let required = baseline.usage().work;
+    let required = if work {
+        baseline.usage().work
+    } else {
+        baseline.usage().storage
+    };
     assert!(required > 0);
     baseline.try_publish().unwrap();
 
-    let exact = CompilerRequest::new(
+    let exact_session = (!warm).then(|| Session::open_project(&root).expect("project opens"));
+    let exact_session = exact_session.as_ref().unwrap_or(&session);
+    let limits = if work {
         CompilerLimits {
             work: required,
             ..CompilerLimits::V1
         }
-        .validate()
-        .unwrap(),
-    );
-    let change = session
-        .rename_with_request(&exact, &models.display().to_string(), at, "user_id")
-        .unwrap();
-    assert_eq!(
-        serde_json::to_value(change).unwrap(),
-        serde_json::to_value(expected).unwrap()
-    );
-    assert_eq!(exact.usage().work, required);
-    exact.try_publish().unwrap();
-
-    assert_sticky_budget_refusal(
-        &session,
-        &models,
-        at,
-        CompilerLimits {
-            work: required - 1,
-            ..CompilerLimits::V1
-        },
-    );
-    assert_eq!(
-        session.source(&models.display().to_string()).unwrap(),
-        Some(original.as_str())
-    );
-}
-
-#[test]
-fn semantic_rename_has_an_exact_storage_boundary_and_sticky_refusal() {
-    let root = semantic_project();
-    let models = root.join("src/models.wzi");
-    let session = Session::open_project(&root).expect("project opens");
-    let at = offset(&session, &models, "fn make<T>(id: T") + "fn make<T>(".len() as u32;
-    let original = session
-        .source(&models.display().to_string())
-        .unwrap()
-        .unwrap()
-        .to_string();
-
-    let baseline = CompilerRequest::new(CompilerLimits::V1.validate().unwrap());
-    let expected = session
-        .rename_with_request(&baseline, &models.display().to_string(), at, "user_id")
-        .unwrap();
-    let required = baseline.usage().storage;
-    assert!(required > 0);
-    baseline.try_publish().unwrap();
-
-    let exact = CompilerRequest::new(
+    } else {
         CompilerLimits {
             storage: required,
             ..CompilerLimits::V1
         }
-        .validate()
-        .unwrap(),
-    );
-    let change = session
+    };
+    let exact = CompilerRequest::new(limits.validate().unwrap());
+    let change = exact_session
         .rename_with_request(&exact, &models.display().to_string(), at, "user_id")
         .unwrap();
     assert_eq!(
         serde_json::to_value(change).unwrap(),
         serde_json::to_value(expected).unwrap()
     );
-    assert_eq!(exact.usage().storage, required);
+    assert_eq!(
+        if work {
+            exact.usage().work
+        } else {
+            exact.usage().storage
+        },
+        required
+    );
     exact.try_publish().unwrap();
 
-    assert_sticky_budget_refusal(
-        &session,
-        &models,
-        at,
+    let refusal_session = (!warm).then(|| Session::open_project(&root).expect("project opens"));
+    let refusal_session = refusal_session.as_ref().unwrap_or(&session);
+    let limits = if work {
+        CompilerLimits {
+            work: required - 1,
+            ..CompilerLimits::V1
+        }
+    } else {
         CompilerLimits {
             storage: required - 1,
             ..CompilerLimits::V1
-        },
-    );
-    assert_eq!(
-        session.source(&models.display().to_string()).unwrap(),
-        Some(original.as_str())
-    );
+        }
+    };
+    assert_sticky_budget_refusal(refusal_session, &models, at, limits);
+    for observed in [&session, exact_session, refusal_session] {
+        assert_eq!(
+            observed.source(&models.display().to_string()).unwrap(),
+            Some(original.as_str())
+        );
+    }
+}
+
+#[test]
+fn semantic_rename_has_an_exact_work_boundary_and_sticky_refusal() {
+    semantic_rename_budget_boundary(true, false);
+}
+
+#[test]
+fn semantic_rename_has_an_exact_storage_boundary_and_sticky_refusal() {
+    semantic_rename_budget_boundary(false, false);
+}
+
+#[test]
+fn warm_semantic_rename_has_an_exact_work_boundary_and_sticky_refusal() {
+    semantic_rename_budget_boundary(true, true);
+}
+
+#[test]
+fn warm_semantic_rename_has_an_exact_storage_boundary_and_sticky_refusal() {
+    semantic_rename_budget_boundary(false, true);
 }
 
 #[test]

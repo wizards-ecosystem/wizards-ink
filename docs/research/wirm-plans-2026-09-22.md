@@ -694,3 +694,27 @@ and the site check. The site checked 45 files with zero diagnostics. The receipt
 `57a0e79a8dfe4f5b58e36c45ec915e07778a733c4fe2514f6eeabd6668282b49`.
 Source moves, pointwise classes and independent disposition and cleanup validation
 remain the next required stages.
+
+## 2026-10-07: Inserted instructions after successful return
+
+Independent ownership validation of the unchanged
+[resources fixture](../../examples/v0.2/resources.wzi) found a disagreement between
+ADR-0147's insertion rule and the caller state after successful return. Against the
+frozen step-4/5 producer patch `54cffc717a2f37e7660832d6eab872923c15c0cb0412e6accb91120e979b941e`,
+`combine` calls `record` at instruction 15 and then releases a counted value at
+instruction 16. The call restores the linear ledger `a` to register 2, but the inserted
+release inherits the call's empty resume plan. `handoff` has the same disagreement at
+instruction 15, with its restored ledger in register 1. The next original instruction
+already carries the plan for the restored caller state in both cases.
+
+This is a static rejection, not an observed runtime leak. The retained diagnostic is
+`validator-try-scratch-source-diagnosis.log`. The independent validator derives live
+owners from bytecode and refuses the missing ledger without an exception for the
+fixture. Later borrowed-slot and scratch-liveness corrections expose the same failure.
+
+[ADR-0152](../decisions/0152-inserted-instructions-use-continuation-ownership.md)
+specifies the correction at migration step 5: inserted instructions use their
+continuation target's plan. Dispatch resume plans, default evaluation and failed
+writeback delivery keep their existing meanings. Historical migration-step-1 identity
+measurements remain evidence of that step. Runtime normal and abnormal cleanup controls,
+the accepted corpus, portable output and memory gates remain pending for this correction.

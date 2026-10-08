@@ -904,10 +904,12 @@ legitimate `()` values are never searched for or removed by value. This follows
 abnormal exits do not write the binder back, and the collection owns every
 remaining element.
 
-Place writes, takes and vacancy removal use the same mutable traversal. Slice
-windows carry borrowed offsets through that traversal, without constructing an
-owning temporary list. The shared list removal operation preserves unique sliced
-backing storage and detaches a genuinely shared snapshot. Iteration reads its
+Place writes and takes use the same mutable traversal. Vacancy removal resolves
+the captured projection through the shared Value storage operation; slice windows
+carry offsets without constructing an owning temporary list. The exact selected
+slot must contain the transferred hole; an invalid claim fails without removing a
+present value. The shared list removal operation preserves unique sliced backing
+storage and detaches a genuinely shared snapshot. Iteration reads its
 initial length through the existing borrowed place projection, so startup does
 not create an artificial COW alias.
 
@@ -920,7 +922,8 @@ unvisited elements, and close failures remain suppressed beneath the original
 loop panic.
 
 Private controls separately exercise direct, cell and captured-cell roots and
-composed slice windows, preserving the unique backing allocation. Combined source
+composed slice windows, preserving the unique backing allocation after both a valid
+removal and an invalid claim. Combined source
 controls also exercise slice collections and composed windows: removing the first
 taken element of `[9, 1, 2, 8][0..4][1..3]` leaves `[9, 2, 8]` in the resource.
 These walker controls do not establish a VM, native or compiler-scale gate.

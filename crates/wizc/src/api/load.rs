@@ -359,58 +359,59 @@ impl Session {
                 return Err(request.fail(CompilerError::Invalidated).into());
             }
         }
-        let db = self.db.database();
-        let mut files = Vec::new();
-        let mut capacity = 0;
-        request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
-        let result = (|| {
-            for (index, module) in self.modules.iter().enumerate() {
-                meter.work(1)?;
-                let file = match changed(index, module)? {
-                    Some((name, path, source)) => {
-                        let file = project::module_input(
-                            request,
-                            db,
-                            &name,
-                            &path,
-                            source,
-                            module.is_prelude(),
-                        )?;
-                        crate::compiler_control::materialize::retire_owned_text(meter, name)?;
-                        crate::compiler_control::materialize::retire_owned_text(meter, path)?;
-                        file
-                    }
-                    None => self.module_files[index],
-                };
-                request.push_vec(&mut files, &mut capacity, file)?;
-            }
-            let program = Program::new(request, db, &files, entry)?;
-            let (pair, version) =
-                request.checked_program_reusing_in(db, program, role, Some(&previous))?;
-            let versions = Versions::new(meter, db, version)?;
-            let result = ask(ProgramView::new(&pair.modules, &pair.checked));
-            if let Some(inference) = &pair.inference {
-                inference.prepare_retirement(meter)?;
-            }
-            meter.work(5)?;
-            drop((pair, versions));
+        self.db.with_database(|db| {
+            let mut files = Vec::new();
+            let mut capacity = 0;
+            request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
+            let result = (|| {
+                for (index, module) in self.modules.iter().enumerate() {
+                    meter.work(1)?;
+                    let file = match changed(index, module)? {
+                        Some((name, path, source)) => {
+                            let file = project::module_input(
+                                request,
+                                db,
+                                &name,
+                                &path,
+                                source,
+                                module.is_prelude(),
+                            )?;
+                            crate::compiler_control::materialize::retire_owned_text(meter, name)?;
+                            crate::compiler_control::materialize::retire_owned_text(meter, path)?;
+                            file
+                        }
+                        None => self.module_files[index],
+                    };
+                    request.push_vec(&mut files, &mut capacity, file)?;
+                }
+                let program = Program::new(request, db, &files, entry)?;
+                let (pair, version) =
+                    request.checked_program_reusing_in(db, program, role, Some(&previous))?;
+                let versions = Versions::new(meter, db, version)?;
+                let result = ask(ProgramView::new(&pair.modules, &pair.checked));
+                if let Some(inference) = &pair.inference {
+                    inference.prepare_retirement(meter)?;
+                }
+                meter.work(5)?;
+                drop((pair, versions));
+                result
+            })();
+            let result = crate::compiler_control::materialize::finish_owned(
+                meter,
+                files,
+                result,
+                |meter, files| {
+                    crate::compiler_control::materialize::retire_collection(
+                        meter,
+                        files.iter(),
+                        capacity != 0,
+                        |meter, _| meter.work(1),
+                    )
+                },
+            );
+            meter.work(2)?;
             result
-        })();
-        let result = crate::compiler_control::materialize::finish_owned(
-            meter,
-            files,
-            result,
-            |meter, files| {
-                crate::compiler_control::materialize::retire_collection(
-                    meter,
-                    files.iter(),
-                    capacity != 0,
-                    |meter, _| meter.work(1),
-                )
-            },
-        );
-        meter.work(2)?;
-        result
+        })
     }
 
     pub(super) fn assemble(

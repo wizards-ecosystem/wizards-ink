@@ -48,6 +48,12 @@ the last successful program. These declaration checks are `implemented` and `tes
 in [the WIR-M record](../research/wirm-plans-2026-09-22.md#2026-10-07-ownership-declarations-migration-step-2);
 independent move-path disposition and cleanup exactness remain later migration steps.
 
+An instruction inserted by the ownership pass must carry the cleanup plan for the
+continuation it enters. In particular, an inserted `Release` after a successful call
+must include restored `inout` destinations and any published linear result. This is
+`specified` by [ADR-0152](../decisions/0152-inserted-instructions-use-continuation-ownership.md)
+for migration step 5; its runtime and independent-validation gates remain pending.
+
 MLIR's lesson, applied: **don't erase semantic information prematurely**: diagnostics,
 security audits (`wzi effects`, `wzi capabilities`), `wzi explain-memory`, and AI tooling
 all read WIR-H. Backend order: tree-walking interpreter over typed AST (v0.1) → bytecode

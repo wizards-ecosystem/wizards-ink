@@ -162,6 +162,7 @@ decision instead.
 | [0149](0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md) | A row may start once its design dependencies hold; hardening dependencies gate only its held declaration, and each dependency edge is marked start or hold |
 | [0150](0150-work-reaches-main-daily-by-reviewed-pull-request.md) | One integrator updates `main`; contributors hand work over as pull requests from their own worktrees, reviewed by someone other than the author, merged daily through the merge tier; owner questions wait for the weekly sitting |
 | [0151](0151-failed-writeback-cleanup-follows-delivery-ownership.md) | A failed writeback selects cleanup for the caller ownership left by that delivery; transfers and writebacks follow resolved parameter order while argument expressions retain written order |
+| [0152](0152-inserted-instructions-use-continuation-ownership.md) | An inserted Release or Jump uses its continuation target's ownership plan, including restored destinations and published results after a successful call |
 
 ## Researched and not taken
 

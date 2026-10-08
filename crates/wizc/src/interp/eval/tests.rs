@@ -153,6 +153,25 @@ fn exact_vacancy_removal_uses_direct_cell_and_capture_roots_without_copying() {
             selected.projs.push(Proj::Slice(range(0, 3)));
             selected.projs.push(Proj::Slice(range(1, 3)));
         }
+        let signal = interp
+            .remove_vacancy(&mut frame, &selected, if windowed { 1 } else { 2 })
+            .expect_err("a present value is not the transferred vacancy");
+        let Signal::Panic(panic) = *signal else {
+            panic!("an invalid vacancy raises a panic")
+        };
+        assert_eq!(panic.message, "invalid list vacancy");
+        interp
+            .with_place(&frame, &place, |value| {
+                let PlaceValue::Value(Value::List(items)) = value else {
+                    unreachable!()
+                };
+                assert!(matches!(
+                    items.as_slice(),
+                    [Value::Unit, Value::Unit, Value::Int(2)]
+                ));
+                assert_eq!(items.as_slice().as_ptr(), allocation);
+            })
+            .unwrap_or_else(|_| panic!("a failed vacancy removal restores the root"));
         assert!(
             interp
                 .remove_vacancy(&mut frame, &selected, usize::from(!windowed))

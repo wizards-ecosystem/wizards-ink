@@ -1075,3 +1075,32 @@ one vector owner, twelve entry owners, and twelve slots. The temporary Checked a
 module-registration controls retain this owner-derived increment. Refreshing an empty
 unsettled cache instead adds only the vector shell (two work and 64 storage units) and
 one retirement admission; its every-admission abnormal control includes that new owner.
+
+### 2026-10-07: candidate roots end with candidate validation
+
+Semantic rename opens an existing bounded database use around candidate input
+creation, checking, comparison and retirement. The use owns its temporary program,
+role and phase roots, and releases them when validation returns or unwinds. The
+original session still owns its unchanged module inputs and semantic results;
+candidate checking uses those actual inputs and the existing inference archive.
+
+Previously, a caller's still-live Request retained a completed candidate's roots.
+A repeated rename could then hit its published check cell and receive the ordinary
+cache-hit bill, while the first rename paid to check it. The existing bounded-use
+mechanism fixes that lifetime mismatch without changing published check-cell
+accounting or clearing the database. Candidate identity controls now require release
+before the caller drops its Request, including cancellation and panic at the answer.
+Exact and one-under work and storage controls cover both a fresh session and the same
+session after a completed warmup. Each baseline and boundary check starts from the same
+capacity state, while the earlier Requests remain live. They compare complete rename
+answers, retain sticky refusal and publication checks, and verify the original source
+on every session involved.
+
+The original controls compared first-use allocation with released-slot reuse. In their
+two-module candidate, source and module backing storage grows from four slots to eight
+on first use. Each owner pays four record-relocation work units, four index-growth work
+units and 96 storage units for record, free-list and index capacity. Reusing that capacity
+correctly costs 16 work and 192 storage units less in total. ADR-0143's actual-allocation
+law requires that difference; candidate root release does not discard reusable backing
+capacity or invent a second cold charge. The cold and warm controls preserve both
+boundaries without changing compiler limits or published check-cell accounting.
