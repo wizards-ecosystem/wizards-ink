@@ -31,6 +31,8 @@ mod continuation;
 mod dataflow;
 #[cfg(test)]
 mod helper_tests;
+#[cfg(debug_assertions)]
+mod invariants;
 #[cfg(test)]
 mod list_guard_tests;
 mod preparation;

@@ -89,6 +89,11 @@ pub(super) fn register_kinds(body: &Body, program: &Program) -> Vec<Option<Scala
             }
         }
         if !dropped {
+            #[cfg(debug_assertions)]
+            assert!(
+                super::invariants::preparation(body, &kinds),
+                "native preparation annotations"
+            );
             return kinds;
         }
     }

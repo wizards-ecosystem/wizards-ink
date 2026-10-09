@@ -2144,4 +2144,31 @@ fn main() {
             assert!(preloads > 0, "optimized={optimized}");
         }
     }
+
+    #[test]
+    fn scalar_inout_calls_retain_typed_arguments_before_and_after_optimization() {
+        let source = include_str!("../../../../examples/v0.1/inout.wzi");
+        let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
+        let modules = project::with_prelude(vec![module]).unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.has_errors());
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let mut program = lower(&checked, &units);
+        for optimized in [false, true] {
+            if optimized {
+                crate::vm::memory::optimize(&mut program);
+            }
+            assert_eq!(
+                crate::vm::verify::verify(&program),
+                Ok(()),
+                "optimized={optimized}: {:?}",
+                (
+                    &program.bodies[2].code,
+                    &program.bodies[2].scalar_results,
+                    &program.bodies[2].scalar_types,
+                    &program.writebacks
+                )
+            );
+        }
+    }
 }

@@ -550,7 +550,7 @@ impl<D: Clone> Fixpoint<D> {
 /// block that is its own successor reads its own old state. `join` learns
 /// whether its edge is retreating: its target does not come after its source
 /// in reverse postorder. Every cycle has such an edge.
-pub(super) fn forward<D: Clone>(
+pub(super) fn forward<D: Clone + PartialEq>(
     body: &Body,
     entry: D,
     mut transfer: impl FnMut(usize, usize, &D) -> D,
@@ -601,7 +601,17 @@ pub(super) fn forward<D: Clone>(
             for (successor, out) in outgoing {
                 let retreating = position[successor] <= position[last];
                 let changed = match &mut fixpoint.entries[successor] {
-                    Some(current) => join(successor, retreating, current, &out),
+                    Some(current) => {
+                        #[cfg(debug_assertions)]
+                        let before = current.clone();
+                        let changed = join(successor, retreating, current, &out);
+                        #[cfg(debug_assertions)]
+                        assert!(
+                            changed == (*current != before),
+                            "native join reports its actual change"
+                        );
+                        changed
+                    }
                     slot @ None => {
                         *slot = Some(out);
                         true
@@ -614,5 +624,10 @@ pub(super) fn forward<D: Clone>(
             }
         }
     }
+    #[cfg(debug_assertions)]
+    assert!(
+        super::invariants::dataflow(body, &fixpoint.leader, &fixpoint.entries),
+        "native dataflow block coverage"
+    );
     fixpoint
 }

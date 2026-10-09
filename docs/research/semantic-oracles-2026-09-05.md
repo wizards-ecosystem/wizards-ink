@@ -1237,3 +1237,60 @@ integration base. The empty parse DAG changes from work 26/storage 1088 to work
 41/storage 1536. The three exact database assertions exposed those changes and remain
 pending, with their original release formulas preserved. This source stage does not
 complete G-023 or declare a held row.
+
+## 2026-10-09 WIR and native pass inspections
+
+Bytecode validation now derives pointwise primitive representations from intrinsic
+instructions, flat copies and reachable control flow, `implemented`. Sparse block
+states retain conflicting known representations at joins. Typed primitive operands,
+direct-call parameters, returns and scalar annotations must agree with those facts.
+Unknown projected, dynamic and producer-classified values remain a trusted boundary:
+this inspection is not an independent source typechecker or a translation proof.
+Existing initialization, ownership, borrow and failure-origin checks remain active.
+
+Debug ownership rewrites check that only permitted copy-to-move or copy-to-borrow
+changes occur and retain writeback parameter, destination and delivery facts.
+Insertion compares original instructions and aligned facts, normalizes branch targets
+through one continuation map, and requires inserted Releases and Jumps to use their
+actual continuation's unwind plans and boundary probes. Float literals compare their
+bits, including signed zero and NaN payloads. These relational checks preserve the
+rewrite skeleton; existing independent initialization, ownership and borrow analyses
+still decide whether the resulting transfers and cleanup claims are legal.
+
+Debug native preparation permits only scalar claims present in the input body.
+The shared native dataflow solver checks that a join's reported change equals its
+actual state change, then independently checks leader and reachable-entry shape.
+These checks do not replay every native transfer or prove native translation.
+They add debug inspection work and state; release builds omit them.
+
+Writing controls pass the original four representation cases, all 163 validator tests, four
+relational-memory controls, 19 memory tests, four independent memory-oracle controls,
+three native invariant controls, 11 native dataflow tests and four preparation tests,
+`tested`. The existing backward-edge initialization positive fixture now overwrites
+its Boolean loop condition with Bool rather than Unit. Its initialization experiment,
+Release mutation and refusal-at-PC-0 assertions remain unchanged.
+
+The first touched tier passed 429 of 430 selected tests; the native unchecked-access
+guard control exposed a new inspection error in unchanged `examples/v0.1/inout.wzi`.
+At main's call PC 24, the first argument window still holds an earlier String.
+The VM seats its Int inout parameter from the declared Local(1) writeback place
+immediately before dispatch. Pointwise validation now inspects that actual taken place,
+which independently carries Int(90), and ordinary arguments still inspect their
+window values. The exact example validates before and after optimization and the
+unchanged native guard control passes. A separate control admits stale and uninitialized
+inout windows and refuses a known Float taken place at the call. Seating is sequential:
+a sparse temporary state applies every ordered writeback before checking the final
+argument window. An earlier seating can overwrite a later source; this remains visible
+even when the earlier parameter has no scalar annotation. The admitted overlap control
+uses a declared cell; an ordinary consumed window slot is already refused by existing
+initializedness. Disjoint windows and lawful cell overlap pass beside wrong-dispatch
+typing and ordinary-argument refusals, with six focused representation controls and
+12 seating cases, `tested`. No fact is
+replaced with Unknown to admit the source call.
+
+Three failure-origin controls pin scalar-only fast-path admission and linear facts
+from parameters, captures, calls, defaults, projections and literals. Nonempty cleanup
+entries, vacancy-only plans, map cleanup and writeback return plans remain declared
+even when the body has no linear producer fact. These are capability checks, not
+runtime coverage. The widened Core references, finite native translation domain and
+isolated wrong transformations remain separate completion requirements for G-023.
