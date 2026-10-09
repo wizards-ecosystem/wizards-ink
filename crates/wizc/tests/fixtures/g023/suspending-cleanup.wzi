@@ -10,8 +10,18 @@ fn close(value: Waiting) uses io {
     match value {
         Waiting(name: name, cleanup: cleanup) => {
             scope {
-                let _ = spawn cleanup.send(1)
+                let _ = spawn {
+                    print("cleanup helper sending")
+                    cleanup.send(1)
+                    var checkpoints = 0
+                    while checkpoints < 8001 {
+                        checkpoints += 1
+                    }
+                    print("cleanup helper done")
+                }
+                print("cleanup receive")
                 let _ = cleanup.receive()
+                print("cleanup received")
             }
             print("closed {name}")
             if close_failure {
