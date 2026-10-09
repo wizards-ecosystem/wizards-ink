@@ -224,3 +224,30 @@ instrumentation overhead. Later table totals are 124.5948ms and 121.6596ms, with
 `build/compiler-spine-reports/table-probe/receipt.json`. Public result materialization and
 retirement still require engineering; the largest category calls the existing controlled
 type-copy producer.
+
+## Instrumented catalog and type diagnostics at `83a721a8`
+
+The next regular 100K diagnostic uses the same two repeats and two clients on clean
+`83a721a80f264e2610822c78a939ea3ed9fb3a4d`, with complete request catalog preparation
+timed once. Its receipt at `build/compiler-spine-reports/catalog-type-probe/receipt.json`
+retains committed and instrumented sources, the binary and unchanged raw output hashes,
+and verifies exact committed-byte restoration and a clean checkout. Other stream work
+remains permitted. These instrumented, contended timings do not qualify either quiet tier
+or establish an isolated wall-time improvement.
+
+Catalog preparation costs 0.0028ms on the first proven implementation edit and
+0.0025ms/0.0021ms on repeats; fresh or new-World construction costs about 61 to 68ms.
+The first edit's table total is 258.5257ms, with repeats 161.0419ms and 148.4390ms.
+The diagnostic partitions actual `Rebinding::ty` calls, which occur in several table
+categories: 190,717 scalar calls, 11,302 zero-child container or nominal calls and
+150 composite calls. Their first-edit times are 19.8001ms, 12.1069ms and 0.1417ms;
+repeat sums are 21.2622ms and 20.3413ms. These are subsets of table work, not additive
+to its categories, and the new per-call timers and counts add overhead. The type-map
+category is 110.8490ms on the first edit and 66.0164ms/61.7889ms on repeats. The
+surrounding map and key work therefore merits investigation before a general composite
+type representation change; scalar copying already has an admitted leaf path.
+
+The complete wall times are cold open 5.4327234s, implementation edit 0.7048981s,
+completion 1.3740967s and rename 3.1056912s. The edit's real request bill is
+86,568,005 work and 818,601,479 storage. Public table materialization, retirement and
+the coordinated production Tier A/B matrix remain acceptance work.

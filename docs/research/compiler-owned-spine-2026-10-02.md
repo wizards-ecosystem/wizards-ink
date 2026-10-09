@@ -1639,3 +1639,20 @@ and the owner's weekly declaration.
 The [scale results](../../benchmarks/scale/RESULTS.md) retain the instrumented cost
 diagnostics that motivated this split. Public table materialization, retirement and the
 coordinated quiet Tier A/B matrix remain outstanding.
+
+## 2026-10-09 checked map entry transfer
+
+Table rebinding uses a single map entry probe to check whether a rebound key already
+exists and, if it is vacant, insert its new value. Complete source key rebinding and range
+checks remain before that probe. The temporary entry owns the key, so its key/pair
+retirement is admitted before construction. Only a vacant entry constructs a value;
+duplicate keys still refuse with invalidation. Capacity admission, metered key lookup,
+value construction and full normal payload retirement remain in place.
+
+The entry borrows a request-private map while constructing its value; no shared state
+lock covers that work. A refused, cancelled or panicking value callback drops the vacant
+carrier without inserting a key or value. Direct controls pin those outcomes, duplicate
+target preservation and success at exact and one-under work/storage. The existing
+rebinding admission/poll controls and fresh incremental comparisons cover the production
+callers. The [scale results](../../benchmarks/scale/RESULTS.md) record the narrowed
+diagnostic that motivates this change. Quiet Tier A/B qualification remains pending.
