@@ -1262,3 +1262,24 @@ Storage and all other usage dimensions match the retained normal-hint sample.
 Source and binary stayed unchanged, and agents paused builds during measurement.
 The raw evidence is `canonical-phase-usage-20261009-tier-a-100k.json`. This single
 sample establishes neither a speedup nor final integrated matrix qualification.
+
+
+### 2026-10-08: syntax spans accumulated at attachment
+
+Tree construction now carries each already-resolved token or child-node span into
+its existing attachment. The frame retains the first raw child start and the
+significant extent; closing it reads those scalars instead of rescanning children.
+Trivia and EOF do not extend the extent, empty nodes are excluded, and empty
+significant tokens retain their previous behavior. The original MAX sentinel and
+first-child fallback remain unchanged. An independent old scan is retained only
+as a test oracle for recovered, wrapped and synthetic boundary trees.
+
+One accumulator-update work unit replaces the removed two units per child for
+scan and indexed resolution. Existing attachment admissions remain; the empty
+fallback still costs one unit. The EOF-only empty parse therefore changes from
+13 to 12 work, the empty parse DAG's underlying term from 15 to 14, and the lower
+DAG's term from 17 to 16. Storage stays unchanged: scalar state belongs to the
+existing frame, with no new owner or collection. Exact and one-under controls
+preserve typed refusal and unchanged storage requirements. Refusal and
+cancellation before attachment preserve the frame's children and scalar state.
+Release code and a coordinated sample remain pending; no speedup is claimed.
