@@ -1213,3 +1213,19 @@ before and after measurement. Other agents paused compiler work during the sampl
 This single regular workload does not establish a speedup or qualify the final
 integrated shape, repeat, client and resident-memory matrix. The raw sample remains
 external immutable evidence named `inline-20261008-tier-a-100k.json`.
+
+
+A follow-up `#[inline(always)]` hint for checked_add on clean `1468cfb9` removes
+its remaining phase-charge call in release assembly; no accounting body changed.
+One separately retained coordinated regular 100K sample recorded cold 5.4866223s
+and first edit 0.9836606s, with peak resident memory 662,573,056 bytes. Cold still
+fails 5s and edit passes 1s. This sample shows no observed latency benefit over the
+normal hint, despite confirmed call removal; single samples do not establish a
+causal regression either. Reuse identities, other required latencies, source and
+binary guards remain intact. The raw external evidence is
+`inline-always-20261008-tier-a-100k.json`; broader inlining is not justified by
+these measurements alone.
+
+The stronger hint was reverted to the reviewed normal inline hint because the
+measurement did not establish a benefit. Both attempted-source evidence and the
+earlier normal-hint measurement remain retained; no latency limit changed.
