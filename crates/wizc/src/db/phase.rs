@@ -3,7 +3,6 @@ pub(crate) mod scan;
 mod storage;
 mod text;
 
-use std::cell::Cell;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -19,8 +18,8 @@ use super::accounting::{
 use super::operation::{self, Active, Bound, Request};
 
 /// Admitted before a phase's work: the result's shell and its retirement, the
-/// cell's reference to it, and the scalar revalidation of its record.
-const PUBLICATION_WORK: u64 = 1 + 1 + 1;
+/// cell's reference, and revalidation of its record and canonical account.
+const PUBLICATION_WORK: u64 = 1 + 1 + 1 + 1;
 const PUBLICATION_NODES: u64 = 1;
 
 /// `key`'s result in this operation: the request's own, the one the database
@@ -66,7 +65,6 @@ pub(crate) struct PhaseMeter<'db> {
     role: RoleHandle,
     key: PhaseKey,
     account: PhaseAccount,
-    exclusive: Cell<CompilerUsage>,
     phase_control: CompilerControl,
     database: PhantomData<&'db dyn Db>,
 }
@@ -94,19 +92,21 @@ impl<'db> PhaseMeter<'db> {
             role: active.role,
             key,
             account,
-            exclusive: Cell::new(CompilerUsage::default()),
             phase_control,
             database: PhantomData,
         })
     }
 
     pub(crate) fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        let exclusive =
-            self.bound
-                .ledger()?
-                .precharge_with(&self.phase_control, &self.account, usage)?;
-        self.exclusive.set(exclusive);
-        Ok(())
+        self.bound
+            .ledger()?
+            .precharge_with(&self.phase_control, &self.account, usage)
+    }
+
+    fn exclusive(&self) -> Result<CompilerUsage, CompilerError> {
+        self.bound
+            .ledger()?
+            .charged_with(&self.phase_control, &self.account)
     }
 
     pub(crate) fn work(&self, work: u64) -> Result<(), CompilerError> {
@@ -154,7 +154,8 @@ impl<'db> PhaseMeter<'db> {
         dependencies: PhaseDependencies,
     ) -> Result<Arc<CompletedPhase>, CompilerError> {
         self.poll()?;
-        let node = CompletedPhase::new(self.key, value, self.exclusive.get(), dependencies);
+        let exclusive = self.exclusive()?;
+        let node = CompletedPhase::new(self.key, value, exclusive, dependencies);
         self.bound
             .store()
             .prepare_cell(&self, self.key)?

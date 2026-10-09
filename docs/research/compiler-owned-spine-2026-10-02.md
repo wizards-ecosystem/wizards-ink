@@ -1229,3 +1229,24 @@ these measurements alone.
 The stronger hint was reverted to the reviewed normal inline hint because the
 measurement did not establish a benefit. Both attempted-source evidence and the
 earlier normal-hint measurement remain retained; no latency limit changed.
+
+### 2026-10-08: canonical frontend phase usage
+
+The ledger entry now owns the only frontend phase usage record. Each charge keeps
+its existing account validation, checked addition and request charge, then updates
+that entry. `PhaseMeter` no longer copies the full record into a mirror after every
+charge. Finish reads the validated live account once before creating `CompletedPhase`;
+the temporary ledger lease ends before result construction or store publication.
+Charges made by `prepare_cell` remain outside the recorded exclusive usage.
+The existing database lifetime marker preserves `PhaseMeter`'s auto traits.
+
+The new account snapshot prepays one distinct validation work unit at phase begin.
+Publication therefore admits four work units instead of three, with unchanged storage;
+the getter polls and validates without charging that unit again. Source phase overhead
+is derived from those four units and the existing two text resolutions. Exact and
+one-under assertions retain their original refusal and rollback requirements. Live
+cumulative usage, invalid account lifecycle, sticky refusal, cancellation, panic and
+foreign-account publication controls exercise the canonical record directly. Earlier
+three-unit bills and failed latency samples above remain historical evidence. Release
+code generation and a separately named coordinated sample will measure this change;
+no latency improvement is claimed before that evidence.

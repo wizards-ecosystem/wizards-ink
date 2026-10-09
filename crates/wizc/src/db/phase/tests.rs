@@ -111,7 +111,7 @@ fn assert_lower_dag(node: &CompletedPhase) {
 // publication before it.
 fn lex_phase(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, CompilerError> {
     phase(db, key(db, file, PhaseKey::Lex)?, |meter| {
-        assert_eq!(meter.exclusive.get(), PUBLISHED);
+        assert_eq!(meter.exclusive()?, PUBLISHED);
         meter.charge(usage(1, 8))?;
         meter.charge(usage(1, 8))?;
         let end = end(db, file);
@@ -128,7 +128,7 @@ fn lex_phase(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, Compi
 
 fn parse_phase(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, CompilerError> {
     phase(db, key(db, file, PhaseKey::Parse)?, |meter| {
-        assert_eq!(meter.exclusive.get(), PUBLISHED);
+        assert_eq!(meter.exclusive()?, PUBLISHED);
         meter.charge(usage(1, 8))?;
         let lex = lex_phase(db, file)?;
         meter.charge(usage(2, 16))?;
@@ -160,7 +160,7 @@ fn lower_with(
     during: impl FnOnce(&PhaseMeter<'_>) -> Result<(), CompilerError>,
 ) -> Result<Arc<CompletedPhase>, CompilerError> {
     phase(db, key(db, file, PhaseKey::Lower)?, |meter| {
-        assert_eq!(meter.exclusive.get(), PUBLISHED);
+        assert_eq!(meter.exclusive()?, PUBLISHED);
         meter.charge(usage(2, 16))?;
         let lex = lex_phase(db, file)?;
         let parse = parse_phase(db, file)?;
@@ -648,4 +648,62 @@ fn a_record_and_its_cells_die_with_their_last_owner_and_a_later_miss_recomputes(
     assert_eq!(db.query_counts().lower, 2);
     drop((later, again, original));
     assert_eq!(db.arena_store().counts().sources, 0);
+}
+
+#[test]
+fn canonical_snapshot_precedes_publication_and_rejects_a_foreign_account() {
+    for stale in [false, true] {
+        let db = Database::default();
+        let request = request();
+        let file = input_source(&request, &db, "ordinary.wzi", "");
+        let result = operation::run(&db, &request, &check(), || {
+            let key = key(&db, file, PhaseKey::Lex)?;
+            let mut meter = PhaseMeter::begin(&db, key)?;
+            meter.charge(usage(7, 24))?;
+            let expected = PUBLISHED.checked_add(usage(7, 24)).unwrap();
+            assert_eq!(meter.exclusive()?, expected);
+            if stale {
+                let active = operation::context(&db);
+                let mut foreign = crate::db::accounting::Ledger::new(CompilerControl::new(
+                    CompilerProfile::INTERNAL_UNBOUNDED,
+                ));
+                meter.account = foreign.begin(active.role, key)?;
+            }
+            let value = PhaseValue::Lex(Arc::new(Lexed {
+                tokens: Vec::new(),
+                diagnostics: Vec::new(),
+            }));
+            let result = meter.finish(value, PhaseDependencies::Lex);
+            if stale {
+                assert_eq!(result.err(), Some(CompilerError::Invalidated));
+                assert!(
+                    db.arena_store()
+                        .published(
+                            &CompilerControl::new(CompilerProfile::INTERNAL_UNBOUNDED),
+                            key
+                        )?
+                        .is_none()
+                );
+            } else {
+                let node = result?;
+                assert_eq!(node.exclusive, expected);
+                assert_eq!(
+                    operation::context(&db)
+                        .bound
+                        .ledger()?
+                        .lookup(operation::context(&db).role, key)?
+                        .unwrap()
+                        .exclusive,
+                    expected
+                );
+            }
+            Ok(())
+        });
+        if stale {
+            assert_eq!(result, Err(CompilerError::Invalidated));
+        } else {
+            result.unwrap();
+            request.try_publish().unwrap();
+        }
+    }
 }

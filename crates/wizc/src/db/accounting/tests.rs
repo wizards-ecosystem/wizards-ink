@@ -1424,3 +1424,79 @@ fn a_release_returns_the_lease_before_dropping_what_a_freed_record_held() {
         (0, 0, 0, 0)
     );
 }
+
+#[test]
+fn canonical_phase_usage_reads_the_live_entry_and_refuses_invalid_accounts() {
+    for invalid in 0..4 {
+        let fixture = Fixture::new();
+        let graph = graph(&fixture);
+        let control = generous_control();
+        let mut ledger = Ledger::new(control.clone());
+        let mut account = ledger
+            .begin(fixture.role(AnalysisPurpose::Check), graph.lex.key())
+            .unwrap();
+        assert_eq!(
+            ledger.charged_with(&control, &account).unwrap(),
+            CompilerUsage::default()
+        );
+        ledger.precharge(&account, usage(2, 16)).unwrap();
+        ledger.precharge(&account, usage(3, 24)).unwrap();
+        assert_eq!(
+            ledger.charged_with(&control, &account).unwrap(),
+            usage(5, 40)
+        );
+        let before = control.usage();
+        let charged = ledger.entries[0].charged;
+        match invalid {
+            0 => account.brand = Arc::new(()),
+            1 => account.index = usize::MAX,
+            2 => ledger.entries[0].begun = false,
+            3 => {
+                ledger.entries[0].completed = Some(graph.lex);
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            ledger.charged_with(&control, &account),
+            Err(CompilerError::Invalidated)
+        );
+        assert_eq!(
+            ledger.charged_with(&control, &account),
+            Err(CompilerError::Invalidated)
+        );
+        assert_eq!(ledger.entries[0].charged, charged);
+        assert_eq!(control.usage(), before);
+    }
+}
+
+#[test]
+fn canonical_phase_snapshot_preserves_usage_on_error_cancellation_and_panic() {
+    let fixture = Fixture::new();
+    let graph = graph(&fixture);
+    let control = generous_control();
+    let mut ledger = Ledger::new(control.clone());
+    let account = ledger
+        .begin(fixture.role(AnalysisPurpose::Check), graph.lex.key())
+        .unwrap();
+    ledger.precharge(&account, usage(5, 40)).unwrap();
+    let cancelled = ProbeBudget::new(generous_control(), Fault::CancelBeforePoll(1));
+    assert_eq!(
+        ledger.charged_with(&cancelled, &account),
+        Err(CompilerError::Cancelled)
+    );
+    let refused = self::control(0, 0);
+    let error = refused.work(1).unwrap_err();
+    assert_eq!(ledger.charged_with(&refused, &account), Err(error));
+    let panicking = ProbeBudget::new(generous_control(), Fault::None)
+        .watching(|| panic!("injected snapshot poll panic"));
+    assert!(
+        catch_unwind(AssertUnwindSafe(
+            || ledger.charged_with(&panicking, &account)
+        ))
+        .is_err()
+    );
+    assert_eq!(
+        ledger.charged_with(&control, &account).unwrap(),
+        usage(5, 40)
+    );
+}

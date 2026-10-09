@@ -42,7 +42,7 @@ fn usage(work: u64, storage: u64) -> CompilerUsage {
 /// nine bytes and none), its publication, and the five resolutions that read
 /// the module's name, path and source.
 const ANALYZE_EXCLUSIVE: CompilerUsage = CompilerUsage {
-    work: (1 + 5 + 9) + (1 + 1 + 1) + 5,
+    work: (1 + 5 + 9) + (1 + 1 + 1 + 1) + 5,
     storage: (2 * LOGICAL_NODE_BYTES + 9 * 8 + 5 + 9) + LOGICAL_NODE_BYTES,
     operation_source_bytes: 0,
     modules: 0,
