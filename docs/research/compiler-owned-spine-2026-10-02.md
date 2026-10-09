@@ -1229,3 +1229,36 @@ these measurements alone.
 The stronger hint was reverted to the reviewed normal inline hint because the
 measurement did not establish a benefit. Both attempted-source evidence and the
 earlier normal-hint measurement remain retained; no latency limit changed.
+
+### 2026-10-08: canonical frontend phase usage
+
+The ledger entry now owns the only frontend phase usage record. Each charge keeps
+its existing account validation, checked addition and request charge, then updates
+that entry. `PhaseMeter` no longer copies the full record into a mirror after every
+charge. Finish reads the validated live account once before creating `CompletedPhase`;
+the temporary ledger lease ends before result construction or store publication.
+Charges made by `prepare_cell` remain outside the recorded exclusive usage.
+The existing database lifetime marker preserves `PhaseMeter`'s auto traits.
+
+The new account snapshot prepays one distinct validation work unit at phase begin.
+Publication therefore admits four work units instead of three, with unchanged storage;
+the getter polls and validates without charging that unit again. Source phase overhead
+is derived from those four units and the existing two text resolutions. Exact and
+one-under assertions retain their original refusal and rollback requirements. Live
+cumulative usage, invalid account lifecycle, sticky refusal, cancellation, panic and
+foreign-account publication controls exercise the canonical record directly. Earlier
+three-unit bills and failed latency samples above remain historical evidence.
+
+Production release assembly on clean `1945f7b9` retains only the canonical ledger
+usage store on successful charge; the full-usage return and mirror stores are gone.
+One coordinated regular 100K sample recorded cold 5.2914628s, first edit 0.9717887s,
+no-op 1.1852ms, hover 0.7919ms, completion 1.2787294s, rename 3.0034991s and
+cancellation response 0.1705ms, with peak resident memory 662,441,984 bytes. Cold
+still fails 5s; the other required latency bounds pass. Five body phases each
+execute one owner and reuse 16,806 actual owners; all 5,607 shape owners remain.
+Cold and edit each add exactly 328 logical work units: 82 admitted module DAGs
+times four phase accounts times the new snapshot unit, including replayed phases.
+Storage and all other usage dimensions match the retained normal-hint sample.
+Source and binary stayed unchanged, and agents paused builds during measurement.
+The raw evidence is `canonical-phase-usage-20261009-tier-a-100k.json`. This single
+sample establishes neither a speedup nor final integrated matrix qualification.

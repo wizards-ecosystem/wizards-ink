@@ -2118,7 +2118,7 @@ impl Ledger {
         &mut self,
         account: &PhaseAccount,
         usage: CompilerUsage,
-    ) -> Result<CompilerUsage, CompilerError> {
+    ) -> Result<(), CompilerError> {
         let control = self.control.clone();
         self.precharge_with(&control, account, usage)
     }
@@ -2129,7 +2129,7 @@ impl Ledger {
         budget: &impl Budget,
         account: &PhaseAccount,
         usage: CompilerUsage,
-    ) -> Result<CompilerUsage, CompilerError> {
+    ) -> Result<(), CompilerError> {
         budget.poll()?;
         if !Arc::ptr_eq(&self.brand, &account.brand) {
             return invalid(budget);
@@ -2145,7 +2145,25 @@ impl Ledger {
         };
         budget.charge(usage)?;
         entry.charged = next;
-        Ok(next)
+        Ok(())
+    }
+
+    pub(super) fn charged_with(
+        &self,
+        budget: &impl Budget,
+        account: &PhaseAccount,
+    ) -> Result<CompilerUsage, CompilerError> {
+        budget.poll()?;
+        if !Arc::ptr_eq(&self.brand, &account.brand) {
+            return invalid(budget);
+        }
+        let Some(entry) = self.entries.get(account.index) else {
+            return invalid(budget);
+        };
+        if !entry.begun || entry.completed.is_some() {
+            return invalid(budget);
+        }
+        Ok(entry.charged)
     }
 
     pub(super) fn admit(

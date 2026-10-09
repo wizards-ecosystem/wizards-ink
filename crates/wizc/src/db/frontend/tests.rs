@@ -64,10 +64,10 @@ fn parse_dag_usage(node: &CompletedPhase) -> CompilerUsage {
 
 /// What a source phase pays beyond its own work: its publication, admitted
 /// before the work (the result's shell and its retirement, the cell's
-/// reference, the record's revalidation), and the two resolutions that read
+/// reference, record and account revalidation), and the two resolutions that read
 /// its text.
 pub(in crate::db) const SOURCE_PHASE_OVERHEAD: CompilerUsage = CompilerUsage {
-    work: (1 + 1 + 1) + 2,
+    work: (1 + 1 + 1 + 1) + 2,
     storage: LOGICAL_NODE_BYTES,
     operation_source_bytes: 0,
     modules: 0,
