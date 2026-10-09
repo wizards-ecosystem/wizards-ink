@@ -88,6 +88,17 @@ impl FailureMetadata {
             site,
             phase: FailureProbePhase::Boundary,
         });
+        if body
+            .params
+            .iter()
+            .any(|param| param.ownership == OwnershipClass::Linear)
+        {
+            let site = self.declare(FailureSiteKind::Cleanup, FailureOrigin::HostEntry);
+            self.entry_probes.push(FailureProbe {
+                site,
+                phase: FailureProbePhase::Boundary,
+            });
+        }
         for (pc, &op) in body.code.iter().enumerate() {
             self.boundary(pc, FailureSiteKind::Cancellation, body);
             self.boundary(pc, FailureSiteKind::ChildTaskFailure, body);

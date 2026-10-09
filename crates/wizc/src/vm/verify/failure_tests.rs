@@ -197,10 +197,20 @@ fn entry_admission_has_an_entry_anchor_without_an_instruction() {
     let program = compiled();
     for body in &program.bodies {
         let metadata = body.failure_metadata.as_ref().unwrap();
-        assert_eq!(metadata.entry_probes.len(), 1);
+        let owned = body
+            .params
+            .iter()
+            .any(|param| param.ownership == crate::vm::code::OwnershipClass::Linear);
+        assert_eq!(metadata.entry_probes.len(), 1 + usize::from(owned));
         let site = metadata.sites[metadata.entry_probes[0].site.0 as usize];
         assert_eq!(site.origin, FailureOrigin::HostEntry);
         assert_eq!(site.kind, FailureSiteKind::ResourceLimit);
+        if owned {
+            let cleanup = metadata.sites[metadata.entry_probes[1].site.0 as usize];
+            assert_eq!(cleanup.origin, FailureOrigin::HostEntry);
+            assert_eq!(cleanup.kind, FailureSiteKind::Cleanup);
+            assert_eq!(metadata.entry_probes[1].phase, FailureProbePhase::Boundary);
+        }
         assert!(
             metadata
                 .instructions
@@ -210,4 +220,70 @@ fn entry_admission_has_an_entry_anchor_without_an_instruction() {
                     != FailureOrigin::HostEntry)
         );
     }
+}
+
+#[test]
+fn owned_entry_cleanup_refuses_missing_duplicate_and_source_anchors() {
+    use crate::vm::code::OwnershipClass;
+    for corrupt in 0..4 {
+        let mut program = compiled();
+        let index = program
+            .bodies
+            .iter()
+            .position(|body| {
+                body.params
+                    .iter()
+                    .any(|param| param.ownership == OwnershipClass::Linear)
+            })
+            .unwrap();
+        let body = &mut program.bodies[index];
+        let metadata = body.failure_metadata.as_mut().unwrap();
+        let cleanup = metadata
+            .entry_probes
+            .iter()
+            .copied()
+            .find(|probe| metadata.sites[probe.site.0 as usize].kind == FailureSiteKind::Cleanup)
+            .unwrap();
+        match corrupt {
+            0 => metadata.entry_probes.retain(|probe| *probe != cleanup),
+            1 => metadata.entry_probes.push(cleanup),
+            2 => {
+                metadata.sites[cleanup.site.0 as usize].origin = FailureOrigin::Source {
+                    module: body.module,
+                    span: body.span,
+                }
+            }
+            _ => {
+                metadata
+                    .entry_probes
+                    .iter_mut()
+                    .find(|probe| **probe == cleanup)
+                    .unwrap()
+                    .phase = FailureProbePhase::Signal
+            }
+        }
+        assert!(
+            matches!(verify(&program), Err(ExecutionError::InvalidBytecode { body: Some(id), pc: None, .. }) if id == index as u32),
+            "corruption {corrupt}"
+        );
+    }
+    let mut program = compiled();
+    let index = program
+        .bodies
+        .iter()
+        .position(|body| {
+            body.params
+                .iter()
+                .all(|param| param.ownership != OwnershipClass::Linear)
+        })
+        .unwrap();
+    let metadata = program.bodies[index].failure_metadata.as_mut().unwrap();
+    let site = metadata.declare(FailureSiteKind::Cleanup, FailureOrigin::HostEntry);
+    metadata.entry_probes.push(crate::vm::code::FailureProbe {
+        site,
+        phase: FailureProbePhase::Boundary,
+    });
+    assert!(
+        matches!(verify(&program), Err(ExecutionError::InvalidBytecode { body: Some(id), pc: None, .. }) if id == index as u32)
+    );
 }

@@ -1,4 +1,20 @@
+#[path = "core_oracle/captures.rs"]
+mod captures;
+#[path = "core_oracle/cleanup.rs"]
+mod cleanup;
 mod core_reference;
+#[path = "core_oracle/observations.rs"]
+mod observations;
+#[path = "core_oracle/suspension.rs"]
+mod suspension;
+
+#[test]
+fn literal_and_empty_block_unit_values_have_the_same_cross_backend_equality() {
+    for run in observations::sequential(include_str!("fixtures/g023/native-translation.wzi"), 32) {
+        assert_eq!(run.observation.stdout, "true\n", "{:?}", run.backend);
+        assert!(run.observation.failure.is_none());
+    }
+}
 
 use core_reference::calls::{self, Arg, Expr, Program, Stmt, Taken};
 use core_reference::loops::Loop;

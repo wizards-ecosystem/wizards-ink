@@ -1372,6 +1372,29 @@ impl<'a> Compiler<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finite_scalar_fixture_validates_before_and_after_optimization() {
+        let source = include_str!("../../tests/fixtures/g023/native-translation.wzi");
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.has_errors());
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let mut program = super::lower(&checked, &units);
+        assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+        for body in program
+            .bodies
+            .iter()
+            .filter(|body| body.name == "unit_value")
+        {
+            assert!(matches!(body.code.as_slice(), [Op::Unit(0), Op::Return(0)]));
+            assert_eq!(body.scalar_results[0], Some(ScalarType::Unit));
+        }
+        crate::vm::memory::optimize(&mut program);
+        assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+    }
     use super::*;
     use crate::project;
 

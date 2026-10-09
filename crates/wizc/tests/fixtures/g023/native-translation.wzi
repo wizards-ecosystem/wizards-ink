@@ -1,0 +1,191 @@
+fn int_add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn int_sub(a: Int, b: Int) -> Int {
+    a - b
+}
+
+fn int_mul(a: Int, b: Int) -> Int {
+    a * b
+}
+
+fn int_div(a: Int, b: Int) -> Int {
+    a / b
+}
+
+fn int_rem(a: Int, b: Int) -> Int {
+    a % b
+}
+
+fn int_neg(a: Int) -> Int {
+    -a
+}
+
+fn int_eq(a: Int, b: Int) -> Bool {
+    a == b
+}
+
+fn int_ne(a: Int, b: Int) -> Bool {
+    a != b
+}
+
+fn int_lt(a: Int, b: Int) -> Bool {
+    a < b
+}
+
+fn int_le(a: Int, b: Int) -> Bool {
+    a <= b
+}
+
+fn int_gt(a: Int, b: Int) -> Bool {
+    a > b
+}
+
+fn int_ge(a: Int, b: Int) -> Bool {
+    a >= b
+}
+
+fn int_select(flag: Bool, a: Int, b: Int) -> Int {
+    if flag { a } else { b }
+}
+
+fn float_add(a: Float, b: Float) -> Float {
+    a + b
+}
+
+fn float_sub(a: Float, b: Float) -> Float {
+    a - b
+}
+
+fn float_mul(a: Float, b: Float) -> Float {
+    a * b
+}
+
+fn float_div(a: Float, b: Float) -> Float {
+    a / b
+}
+
+fn float_rem(a: Float, b: Float) -> Float {
+    a % b
+}
+
+fn float_neg(a: Float) -> Float {
+    -a
+}
+
+fn float_eq(a: Float, b: Float) -> Bool {
+    a == b
+}
+
+fn float_ne(a: Float, b: Float) -> Bool {
+    a != b
+}
+
+fn float_lt(a: Float, b: Float) -> Bool {
+    a < b
+}
+
+fn float_le(a: Float, b: Float) -> Bool {
+    a <= b
+}
+
+fn float_gt(a: Float, b: Float) -> Bool {
+    a > b
+}
+
+fn float_ge(a: Float, b: Float) -> Bool {
+    a >= b
+}
+
+fn float_select(flag: Bool, a: Float, b: Float) -> Float {
+    if flag { a } else { b }
+}
+
+fn bool_and(a: Bool, b: Bool) -> Bool {
+    a && b
+}
+
+fn bool_or(a: Bool, b: Bool) -> Bool {
+    a || b
+}
+
+fn bool_eq(a: Bool, b: Bool) -> Bool {
+    a == b
+}
+
+fn bool_ne(a: Bool, b: Bool) -> Bool {
+    a != b
+}
+
+fn bool_not(a: Bool) -> Bool {
+    !a
+}
+
+fn int_add_immediate(a: Int) -> Int {
+    a + 2
+}
+
+fn int_sub_immediate(a: Int) -> Int {
+    a - 2
+}
+
+fn int_mul_immediate(a: Int) -> Int {
+    a * 2
+}
+
+fn int_div_immediate(a: Int) -> Int {
+    a / 2
+}
+
+fn int_rem_immediate(a: Int) -> Int {
+    a % 2
+}
+
+fn sum_while(limit: Int) -> Int {
+    var result = 0
+    var index = 0
+    while index < limit {
+        result += index
+        index += 1
+    }
+    result
+}
+
+fn sum_break_continue(limit: Int) -> Int {
+    var result = 0
+    for index in 0..limit {
+        if index == 2 { continue }
+        if index == 5 { break }
+        result += index
+    }
+    result
+}
+
+fn int_nested(a: Int, b: Int) -> Int {
+    int_add(a, b)
+}
+
+fn int_guarded_div(flag: Bool, a: Int, b: Int) -> Int {
+    if flag { a / b } else { a }
+}
+
+fn bool_guarded_and(flag: Bool, a: Int, b: Int) -> Bool {
+    flag && a / b > 0
+}
+
+fn bool_guarded_or(flag: Bool, a: Int, b: Int) -> Bool {
+    flag || a / b > 0
+}
+
+fn unit_value() {
+    ()
+}
+
+fn unit_equal() -> Bool {
+    () == {}
+}
+
+fn main() uses io {
+    print("{unit_equal()}")
+}

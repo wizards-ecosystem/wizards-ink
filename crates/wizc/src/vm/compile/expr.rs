@@ -411,6 +411,9 @@ impl<'a> Compiler<'a> {
                     this.release(mark);
                 });
             }
+            ExprKind::Tuple(elems) if elems.is_empty() => {
+                self.emit(Op::Unit(dst), span);
+            }
             ExprKind::List(elems) | ExprKind::Tuple(elems) => {
                 let mark = self.mark();
                 let tuple = matches!(self.ast(module).expr(expr).kind, ExprKind::Tuple(_));
