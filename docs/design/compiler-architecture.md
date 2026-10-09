@@ -215,8 +215,12 @@ Per-definition linearity and cleanup results also reuse their actual immutable o
 when inference and consumed bindings remain valid. Their temporary layouts, cleanup
 plans and diagnostics are rebound into the current program; this is `implemented`
 and `tested` in the [linearity record](../research/compiler-owned-spine-2026-10-02.md#2026-10-07-consumed-per-definition-linearity-results).
-Effects and determinism still run over the complete assembled program; recursive
-summary components and inferred-type sharing remain required.
+Effects, reachability, determinism and channel-shape analyses retain immutable
+results with validated semantic dependencies. Dirty recursive summary components
+are solved together. The unifier shares canonical composite types while expanded
+type size still obeys ADR-0121. These mechanisms are `implemented` and `tested` in
+the [spine record](../research/compiler-owned-spine-2026-10-02.md); final integrated
+scale qualification remains open.
 [STATUS.md](../../STATUS.md) states the invalidation limit and
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) owns
 the finer invalidation, at the tiers
@@ -244,8 +248,9 @@ The row requires semantic decomposition with these boundaries:
 
 Invalidation is sound before it is minimal: a reused result must equal what a fresh
 batch check computes. `Session::query_counts` reports the existing frontend/program
-queries; `Session::semantic_query_counts` reports actual inference and linearity executions and
-validated reuses, including work later discarded. `inference_results_with_request`
+queries; `Session::semantic_query_counts` reports actual semantic analysis executions
+and validated reuses, including work later discarded. Recursive-solver observations
+report actual component work. `inference_results_with_request`
 returns identities of the real retained results. Those observations and comparisons
 of complete diagnostics and summaries establish the reuse boundary; they do not
 substitute for the row's latency and memory measurements.

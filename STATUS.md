@@ -69,9 +69,13 @@ restrictions; hosted platform qualification remains open.
   Editor queries retain source and position indices and prepare isolated candidates on
   the same database after validating the complete public snapshot
   ([implementation and development measurements](benchmarks/scale/RESULTS.md#2026-10-07-consumed-inference-evidence-and-editor-admission)).
-  Effects and determinism still run over the assembled program.
-  Global summary reuse, recursive components, type interning and
-  final scale qualification remain G-028 work in the [program map](ROADMAP.md#program-map).
+  Dependency-validated effects, reachability, determinism and channel-shape results
+  retain their actual immutable owners; recursive summaries solve dirty components.
+  Inference uses shared composite types while preserving the expanded-type ceiling.
+  These mechanisms are `implemented` and `tested` in the
+  [spine record](docs/research/compiler-owned-spine-2026-10-02.md).
+  Final integrated latency and memory qualification remains G-028 work in the
+  [program map](ROADMAP.md#program-map).
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
   editor operations it supports. One answer differs in precision: catalogued `members`
   returns a list, so a position that is no member access and one whose receiver admits
