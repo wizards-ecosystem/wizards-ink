@@ -1282,9 +1282,6 @@ DAG's term from 17 to 16. Storage stays unchanged: scalar state belongs to the
 existing frame, with no new owner or collection. Exact and one-under controls
 preserve typed refusal and unchanged storage requirements. Refusal and
 cancellation before attachment preserve the frame's children and scalar state.
-Release code and a coordinated sample remain pending; no speedup is claimed.
-
-
 The clean `7884d6d9` production release has no span-rescan loop; bounded assembly
 shows the existing attachment calls feeding scalar min/max updates. One coordinated
 regular 100K sample recorded cold 5.1324713s, first edit 0.9207431s, no-op 1.213ms,
