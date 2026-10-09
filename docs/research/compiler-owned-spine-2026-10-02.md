@@ -1456,3 +1456,26 @@ The 122 compiler-control, accounting and phase tests, 25 incremental tests and
 44 query tests pass, together with format and compiler checks. This is `tested`
 correctness evidence. The scalar correction's production measurement and the
 complete integrated scale matrix remain required.
+
+### 2026-10-09: final integrated scale evidence
+
+The production compiler at clean `bfb8a059` meets every original Tier A bound in
+the [final integrated matrix](../../benchmarks/scale/RESULTS.md#2026-10-09-final-integrated-compiler-matrix).
+That record owns the timings, repeated-edit observations, client measurements and
+process resident-memory results. Tier B still misses its edit, completion and
+rename bounds; no roadmap row is declared held by this measurement.
+
+All ten workloads complete the original eight repetitions and four-client runs.
+The observations retain implementation, exported-type, changed-summary, recursive,
+import-graph, refused-candidate and repeated/client cases, with actual execution
+counts and immutable-owner comparisons. The incremental and query tests at this
+revision retain complete fresh-check comparisons and unchanged-publication controls.
+Those `tested` semantic controls remain separate from measured latency.
+
+The scalar admission correction preserves the preceding production build's complete
+cold and edit usage vectors and retained-owner counts on the same generated inputs.
+The matrix uses the unchanged public profiles and thresholds. Source bytes and the
+production binary stay unchanged across the run, and independent review checks all
+workload results and exact client/repeat pairs. Earlier failed, instrumented and
+contended samples remain evidence for their original revisions. Runtime ownership
+migration costs and the final integration merge gate are separate qualifications.

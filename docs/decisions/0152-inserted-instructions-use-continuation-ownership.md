@@ -1,6 +1,6 @@
 # ADR-0152: Inserted instructions use continuation ownership
 
-- Status: accepted; implementation and qualification at ADR-0145 step 5 remain pending
+- Status: accepted; implemented and tested at ADR-0145 step 5
 - Date: 2026-10-07
 - Amends: [ADR-0147](0147-an-abnormal-exit-plan-follows-the-frame.md) section 7, only the ownership-pass insertion paragraph, at ADR-0145 step 5
 - Reaffirms: [ADR-0145](0145-wir-m-states-every-move.md) independent ownership validation, [ADR-0151](0151-failed-writeback-cleanup-follows-delivery-ownership.md) ordered delivery and caller ownership, and [ADR-0082](0082-linearity-is-structural.md) cleanup
@@ -52,7 +52,7 @@ Memory retains the existing counted-frame retirement rule. Release eligibility, 
 
 ## Migration status
 
-This corrective decision is **specified** for ADR-0145 step 5. Its implementation and qualification are pending. ADR-0147 step 1 remains a behavior-preserving historical representation step: its bytecode, lookup comparison, 38,107 lookups, 8,233 nonempty plans, 184 entry-parameter exits and realignment counts remain retained evidence of that step. They are not rewritten as evidence of the corrected step-5 rule. The correction becomes **tested** only after the controls below pass on the coupled implementation.
+This corrective decision is **implemented** and **tested** for ADR-0145 step 5. Coupled continuation controls and the corrected corpus, portable, runtime-counter and measured-cost evidence are retained in [the final WIR-M record](../research/wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence). ADR-0147 step 1 remains a behavior-preserving historical representation step: its bytecode, lookup comparison, 38,107 lookups, 8,233 nonempty plans, 184 entry-parameter exits and realignment counts remain retained evidence of that step. They are not rewritten as evidence of the corrected step-5 rule.
 
 ## Acceptance
 

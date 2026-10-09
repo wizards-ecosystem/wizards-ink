@@ -52,7 +52,8 @@ independently authored ownership validator derives live owners, moved paths, ind
 vacancies and call-delivery state from those operations before and after ownership
 optimization. This analysis is `implemented`; reviewed source controls are `tested`,
 and the focused validator family passes 145 tests, including 53 independent ownership
-controls. Final integrated corpus, cost and full-gate qualification remains pending.
+controls. The corrected original corpus, codec, runtime-counter and compiler-cost results are
+`tested` in [the final semantic-oracle record](../research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs).
 Pointwise ownership classes remain trusted typed facts. Cleanup order remains the
 checker's reverse lexical order, tested by ordered runtime traces; the validator
 compares sets and moved paths, not order.
@@ -64,7 +65,8 @@ generic caller's context. Those classes remain trusted typed facts; the validato
 actual transfers against them without downgrading caller ownership. Ordinary direct
 function calls retain their existing compatibility rule. This declaration is `implemented`
 with [focused tests](../research/wirm-plans-2026-09-22.md#2026-10-09-erased-dictionary-call-controls);
-final qualification remains pending at ADR-0145 step 5.
+the coupled stage-5 corpus, runtime and measured declaration costs are `tested`
+in [the final semantic-oracle record](../research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs).
 
 An instruction inserted by the ownership pass must carry the cleanup plan for the
 continuation it enters. In particular, an inserted `Release` after a successful call
@@ -72,7 +74,8 @@ must include restored `inout` destinations and any published linear result. This
 `specified` by [ADR-0152](../decisions/0152-inserted-instructions-use-continuation-ownership.md)
 and `implemented` in release insertion, with `tested` runtime controls in
 [the WIR-M record](../research/wirm-plans-2026-09-22.md). Its independent validator
-is adopted for migration step 5; final integrated qualification remains pending.
+is adopted for migration step 5 with the corrected coupled controls and
+[measured-cost evidence](../research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs), `tested`.
 
 MLIR's lesson, applied: **don't erase semantic information prematurely**: diagnostics,
 security audits (`wzi effects`, `wzi capabilities`), `wzi explain-memory`, and AI tooling
@@ -239,8 +242,9 @@ Effects, reachability, determinism and channel-shape analyses retain immutable
 results with validated semantic dependencies. Dirty recursive summary components
 are solved together. The unifier shares canonical composite types while expanded
 type size still obeys ADR-0121. These mechanisms are `implemented` and `tested` in
-the [spine record](../research/compiler-owned-spine-2026-10-02.md); final integrated
-scale qualification remains open.
+the [spine record](../research/compiler-owned-spine-2026-10-02.md). The
+[final integrated matrix](../../benchmarks/scale/RESULTS.md#2026-10-09-final-integrated-compiler-matrix)
+meets Tier A; Tier B retains its edit, completion and rename misses.
 [STATUS.md](../../STATUS.md) states the invalidation limit and
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) owns
 the finer invalidation, at the tiers
@@ -282,8 +286,8 @@ isolated candidates on the session's database, retaining unchanged module inputs
 altering its published versions. Request-local source admission shares genuine immutable
 owners after validation; full-value collision checks and source limits remain enforced.
 These paths are `implemented` and `tested`; their full-source validation cost remains
-inside the [scale measurements](../../benchmarks/scale/RESULTS.md#2026-10-07-consumed-inference-evidence-and-editor-admission).
-Final integrated latency and memory qualification remains open.
+inside the [final scale measurements](../../benchmarks/scale/RESULTS.md#2026-10-09-final-integrated-compiler-matrix),
+alongside repeated edits, concurrent clients and process resident memory.
 
 Execution is a fallible transition, not a convention between those queries and a backend.
 Only a diagnostic-free check bound to the exact analyzed module order can compile or run;
@@ -453,7 +457,7 @@ a recovered program and not a semantic verdict.
 | --- | --- | --- | --- | --- | --- |
 | Source to lossless tree and arena AST | A source admitted under the declared compiler profile (`source_bytes` and the other limits); a request above the ceiling is refused with `compiler-unsupported-limits` before any work | For an operation that completes: the bytes reconstruct, and literal meaning and the surface evaluation order are preserved | Recoverable mistakes become diagnostics, error nodes and marks, including the parser's nesting limit and ADR-0121's type ceiling, each reported once | A recoverable mistake never stops the tree ([ADR-0029](../decisions/0029-marked-core.md)); an operation that exceeds its budget, is cancelled, cannot allocate or is invalidated stops with the typed `compiler-budget-exceeded`, `compiler-cancelled`, `compiler-allocation-failed` or `compiler-invalidated` outcome and publishes no tree | G-023, with the formatter and reconstruction gates; G-024 for the typed stops |
 | Checked program to WIR-M bytecode | A diagnostic-free check bound to the exact analyzed modules ([ADR-0100](../decisions/0100-only-bound-clean-programs-execute.md)) | Resolved calls, evaluation order, places and writebacks, ownership metadata, cleanup plans and their order, source attribution | Type-specialized opcodes, register assignment, explicit duplicates | A structured preparation error | G-023: the Core and scalar models (the Core model also admits bounded `for` and `while` loops and direct calls with `inout` writeback between generated functions: 96 programs match it on the tree walker and the VM, and it rejects both backends when a range's lowering is made wrong in an isolated copy, `tested`), the bytecode validator, and the metamorphic relations: renaming a binding, trading independent statements or functions, inlining a pure `let` read once, extracting statements into a function with `inout` writebacks and adding a dead branch leave the VM's output, panic message and exit unchanged on 720 generated programs per rewrite (`tested`), and each relation catches a deliberately wrong rewrite of its class applied in an isolated copy (`tested`) |
-| Ownership optimization (WIR-M) | Structurally valid bytecode with explicit duplicates and unwind metadata | Observable values; every cleanup obligation and its order; for a linear resource, exactly one owner and exactly one close; for an ordinary value, which any number of counted references may share, every retain matched by one release and no read of a released reference; aligned metadata | Last-use transfers, projection borrows of stable bases, release placement on CFG edges | None needed: a shape the pass cannot prove keeps its explicit duplicate | G-023: the relational ownership model on both sides of the pass, validation before and after. The validator's place-hole and capture-window checks are `implemented`: no read, projection or transfer reaches a hole a `TakePlace`, `TupleWrite` or consuming iteration left unfilled, and every closure capture window covers the captures its body uses. Declared capture arity and storage, parameter modes, exact direct-call writebacks and inout initialization at return are also checked (ADR-0145 migration step 2, `implemented` and `tested`). Explicit operand modes supply transfer operations from which the independent ownership validator derives live-owner, moved-path, vacancy and resolved writeback-delivery state. Its analysis is `implemented` and its reviewed source controls are `tested`; final integrated stage-5 corpus, cost and full-gate qualification remains pending. Pointwise classes remain trusted typed facts, and cleanup order is tested separately by ordered traces. The metamorphic relations move last uses, call boundaries and writebacks around the pass, and the VM's observations do not change (`tested`, 720 generated programs per rewrite) |
+| Ownership optimization (WIR-M) | Structurally valid bytecode with explicit duplicates and unwind metadata | Observable values; every cleanup obligation and its order; for a linear resource, exactly one owner and exactly one close; for an ordinary value, which any number of counted references may share, every retain matched by one release and no read of a released reference; aligned metadata | Last-use transfers, projection borrows of stable bases, release placement on CFG edges | None needed: a shape the pass cannot prove keeps its explicit duplicate | G-023: the relational ownership model on both sides of the pass, validation before and after. The validator's place-hole and capture-window checks are `implemented`: no read, projection or transfer reaches a hole a `TakePlace`, `TupleWrite` or consuming iteration left unfilled, and every closure capture window covers the captures its body uses. Declared capture arity and storage, parameter modes, exact direct-call writebacks and inout initialization at return are also checked (ADR-0145 migration step 2, `implemented` and `tested`). Explicit operand modes supply transfer operations from which the independent ownership validator derives live-owner, moved-path, vacancy and resolved writeback-delivery state. Its analysis is `implemented` and its reviewed source controls are `tested`; corrected stage-5 corpus, codec, runtime-counter and compiler-cost evidence is `tested` in the [semantic-oracle record](../research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs). Pointwise classes remain trusted typed facts, and cleanup order is tested separately by ordered traces. The metamorphic relations move last uses, call boundaries and writebacks around the pass, and the VM's observations do not change (`tested`, 720 generated programs per rewrite) |
 | WIR-M to native (Cranelift) | Pointwise representation facts and hot-path eligibility ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)) | Results, traps and defined signals; the order of guest-visible effects; cleanup obligations and their specified order; logical call admission under the declared profile ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)); the source attribution the language promises; the live state a tier exit transports; and, as [ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md)'s differential obligation on the tier rather than a guest-observable fact, agreement with the VM on driver observations and memory counters for every operation the lowering implements, with scheduler turns kept at the fuel checkpoints where cancellation is delivered | Representation specialization, register allocation, local optimization | An eligibility refusal, or a fallback to the VM that transfers live values, cleanup and permits without replay or recharge | G-023 and G-027: scalar vectors, the differential gate, the transition reference, the Core reference's 96 loop-and-call programs on the VM with native regions, where runs start a native region 67 times, in 32 of the programs (in the other 64 no native code runs), and native code compiles none of their generated functions whole (`tested`), and all five metamorphic relations natively on 96 generated programs each (`tested`), extraction since the repair of the native miscompilation of a `match` passed as a call argument that it exposed ([native correctness record](../research/native-correctness-2026-09-26.md#a-match-passed-as-a-call-argument-2026-10-03); [oracle record](../research/semantic-oracles-2026-09-05.md#metamorphic-relations-2026-10-02)) |
 | WIR-M to the portable image (WIR-L) | The admitted scalar contract | The contract and its budgets ([ADR-0114](../decisions/0114-portable-bytecode-is-a-closed-runtime-contract.md), [ADR-0115](../decisions/0115-portable-images-are-verified-and-budgeted.md)) | Canonical encoding | Validation failure before any effect | The artifact, runtime and runner gates |
 

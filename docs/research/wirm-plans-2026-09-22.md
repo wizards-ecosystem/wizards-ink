@@ -1073,3 +1073,24 @@ optimization, and all 35 unchanged concurrency tests pass, including native chil
 starts, guest-depth refusal and bounded deferred cleanup. These are `tested` local
 controls; the corrected full commit gate and final migration qualification remain
 pending.
+
+## 2026-10-09: corrected stage-5 evidence
+
+The independent validator is `implemented` and its coupled source and bytecode
+controls are `tested` at `bfb8a059`. It derives live owners, moved paths, vacancies,
+call transfer and ordered delivery states from explicit operations before and after
+optimization. Pending defaults retain caller-owned arguments; each failed writeback
+plan describes its restored prefix. Inserted instructions use their continuation
+state. Dictionary declarations preserve the canonical erased formal signature and
+single target without relaxing ordinary direct calls. Pointwise classes remain
+trusted declarations, and cleanup order remains a separate ordered-trace expectation.
+
+The corrected corpus, portable codec, memory counters, declaration inventory and
+paired compiler costs are recorded in
+[the canonical semantic-oracle appendix](semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs).
+This final record closes the current migration handoffs above; their dated failed
+runs and prior pending checkpoints remain historical. Original capture refusals and
+lawful counterparts retain distinct source identities. The documented revision's
+integration outcome is recorded separately from the measured source pin. Neither
+the finite validator controls nor the passing differential claims a general theorem;
+wider semantic-oracle and native-translation work remains open.

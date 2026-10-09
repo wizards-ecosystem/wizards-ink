@@ -144,8 +144,9 @@ selected places. Lowering emits source-required Linear moves; the ownership pass
 strengthens eligible copies to last-use transfers, borrows stable projections and
 places releases on control-flow edges. Independent bytecode validation of live
 owners, moved paths, vacancies and call-delivery state is `implemented` before and
-after that pass. Reviewed source controls are `tested`; final integrated stage-5
-qualification remains pending in [the WIR-M record](../research/wirm-plans-2026-09-22.md).
+after that pass. Reviewed source controls and corrected corpus, codec, runtime-counter
+and measured-cost results are `tested` in
+[the WIR-M record](../research/wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence).
 Pointwise classes remain trusted typed facts, and ordered cleanup is tested separately.
 Borrow inference today remains that pass: liveness
 turns a last use into a transfer, parameters, closure cells, borrowed roots and

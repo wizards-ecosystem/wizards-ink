@@ -1,6 +1,6 @@
 # ADR-0153: Dictionary calls declare their erased ownership ABI
 
-- Status: accepted; implemented with focused tests, final ADR-0145 step-5 qualification pending
+- Status: accepted; implemented and tested at ADR-0145 step 5
 - Date: 2026-10-09
 - Extends: [ADR-0145](0145-wir-m-states-every-move.md) sections 4 and 5, for interface dispatch across erased parameter types
 - Reaffirms: [ADR-0133](0133-an-interface-is-conformed-to-explicitly.md) explicit conformance and ADR-0145's independent transfer and cleanup validation
@@ -76,7 +76,10 @@ closed set. Self-hosting uses the same finite declarations and transfer rules.
 This representation correction is `implemented` for ADR-0145 migration step 5 in M1.
 Its focused producer, validator and runtime controls are `tested` in the
 [WIR-M record](../research/wirm-plans-2026-09-22.md#2026-10-09-erased-dictionary-call-controls).
-Final corpus, portable, runtime-cost and integration qualification remain pending.
+Corrected corpus and portable checks, runtime-counter equality and measured
+declaration-pool and validator costs are `tested` in
+[the final semantic-oracle record](../research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs).
+The documented revision's integration outcome is retained separately.
 Source syntax and accepted interface semantics do not change; pinned source projects
 keep their meanings. Bytecode consumers must handle the explicit callee before accepting
 it. The earlier stage-4 qualification remains evidence for its original revision.

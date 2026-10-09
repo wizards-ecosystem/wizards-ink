@@ -1,12 +1,12 @@
 # Scale measurement results
 
 Every number here is one sample from one machine, read from the retained records
-beside this file. The method and the two published tiers are in
-[README.md](README.md#thresholds). Nothing here declares a gate held: the 2026-09-06
-record meets every Tier A bound at 100K lines and misses Tier B's edit and completion
-bounds at 1M lines, and
-[G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) is held
-only when the owner declares it.
+identified with its table. An external record is identified by its path and SHA-256.
+The method and the two published tiers are in [README.md](README.md#thresholds).
+The final integrated October record meets Tier A and retains Tier B's edit,
+completion and rename misses. No measurement declares
+[G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
+held; the owner makes that declaration.
 
 ## 2026-09-06
 
@@ -139,3 +139,60 @@ retained-identity evidence for the known implementation edit. Thirteen controls 
 both tiers' semantic evidence and the duplicate client/repeat refusal. Final 10K/100K/1M
 shape measurements, global semantic counters and the original mandatory latency thresholds
 remain required after integration; the retained baseline misses are unchanged.
+
+## 2026-10-09: final integrated compiler matrix
+
+The clean compiler at `bfb8a059` meets every Tier A bound at regular 100K lines. All ten
+workloads completed eight repeated edits and all 32 responses from four clients. Tier B at
+regular 1M lines misses the edit, completion and rename bounds; its cold, no-op, hover and
+cancellation bounds pass. This record does not declare a roadmap row held.
+
+Host: Windows 11 (10.0.26200), Intel Core i7-13700KF, 24 logical processors, `rustc
+1.97.1`, release profile. Recorded processor load was 13 percent before and 11 percent
+after the matrix. These host observations and coordinated scheduling do not establish
+general latency guarantees.
+
+| Shape | Actual lines | Cold (s) | Edit (s) | Completion (s) | Rename (s) | Peak working set (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| regular | 10,093 | 0.451 | 0.098 | 0.129 | 0.271 | 81.5 |
+| regular | 100,885 | 4.520 | 0.810 | 1.111 | 2.591 | 638.3 |
+| regular | 1,002,500 | 50.257 | 11.993 | 15.472 | 14.382 | 5978.2 |
+| irregular | 10,152 | 0.470 | 0.109 | 0.132 | 0.473 | 92.1 |
+| irregular | 101,916 | 4.681 | 0.832 | 1.108 | 4.837 | 755.6 |
+| irregular | 1,053,377 | 54.366 | 13.006 | 15.550 | 16.220 | 6100.5 |
+| holes | 10,109 | 0.450 | 0.115 | 0.129 | 0.275 | 86.4 |
+| holes | 101,045 | 4.562 | 0.993 | 1.104 | 2.596 | 681.7 |
+| holes | 1,004,090 | 49.982 | 14.560 | 15.216 | 14.272 | 6463.5 |
+| selfhost | 2,376 | 0.152 | 0.019 | 0.023 | 0.042 | 29.8 |
+
+| Regular workload | No-op (ms) | Hover (ms) | Cancellation answer (ms) |
+| --- | ---: | ---: | ---: |
+| 100,885 lines | 1.0752 | 0.6896 | 0.1503 |
+| 1,002,500 lines | 9.0033 | 6.4945 | 0.1806 |
+
+At regular 100K, a one-token edit executes one inference, linearity, effect, reachability
+and determinism body result and validates 16,806 reused results in each phase. Their
+actual immutable owners retain 16,806 identities and replace one. All 5,607 nominal
+channel-shape owners remain unchanged. Complete fresh-batch comparisons remain the
+semantic acceptance evidence; latency counters do not replace them.
+
+At regular 100K, eight distinct-source repeated edits range from 0.9296875s to 0.9522171s.
+The nearest-rank p50 is 0.9314626s; p95 and p99 both select the observed maximum,
+0.9522171s. These eight samples describe this run, not population tail latency. Four
+clients completed 32 responses in 21.0301ms of wall time. The raw record separates
+submission backpressure, queue, service and response intervals; the session owner serves
+compiler requests serially.
+
+The retained external matrix is
+`C:\Users\isaac\Documents\wizards-ecosystem\language\wizards-ink.tasks\three-streams-2026-10-07\final-compiler-matrix-bfb8a059-20261009.json`
+(SHA-256 `a43334ff3f8def37a76ba7651abc1766fd35fd99cc3ede4543ce3516a391871d`); guard
+receipt SHA-256 is `8c54cbc1bc6a0d45370dd6ea27db3b099f17187833226c74e5794dd2aa4e0d73`.
+Source bytes remain unchanged. Production release binary SHA-256 is
+`a1e1129d2956c74d4acea6fd3a6b26f2a937443d46b71cffdb1217dffd91a460`. The coordinator
+reserved a quiet window; no compiler jobs were observed before or after. The runner alone
+does not establish quiet-host conditions. Peak working set describes the whole benchmark
+process, not cumulative logical storage. Concurrent client requests are served serially by
+the session owner.
+
+The original 2026-10-07 gate and all earlier failed or contended development records
+remain unchanged.

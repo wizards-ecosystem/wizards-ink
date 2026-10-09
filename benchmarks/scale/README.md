@@ -151,7 +151,9 @@ The runner does not establish a quiet host. Bounded smoke runs while other work 
 validate the measurement path; their timings do not establish a regression or a Tier A
 pass. The coordinator retains separate pre-change and final integrated release
 artifacts and schedules qualification on a quiet host. Raw samples from one machine do
-not establish a general latency distribution. The harness checkpoint does not deliver
-final scale acceptance. Inference reuse and opaque identities now come from the
-integrated checker API; the compiler's independent semantic and rollback controls are
-separate evidence from this latency harness.
+not establish a general latency distribution. The
+[final integrated matrix](RESULTS.md#2026-10-09-final-integrated-compiler-matrix)
+meets Tier A and retains the wider workload, repeat, client and memory observations;
+Tier B's edit, completion and rename misses remain explicit. Semantic reuse counts and
+opaque identities come from the integrated checker API; the compiler's independent
+semantic and rollback controls are separate evidence from this latency harness.

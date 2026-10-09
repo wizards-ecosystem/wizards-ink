@@ -1069,3 +1069,108 @@ bind each observation. The runtime comparison is
 (SHA-256 `b5ccf3e6ac2dc5241117cf2c5cdd9444c1254ca94166d0a6f63de99d4e915c67`).
 The owner qualification record is `stage4-owner-final-qualification-20261009.json`.
 [The WIR-M record](wirm-plans-2026-09-22.md) owns the migration mechanism and disposition.
+
+## 2026-10-09: corrected stage-5 corpus and measured costs
+
+The independent ownership validator and its coupled corrections are `implemented`
+and `tested` at `bfb8a059`. The unchanged original corpus completes all 1,505
+classified contexts with 867 compilations. All 59 portable-v1 artifacts preserve
+their original bytes and pass explicit decode/re-encode checks. The seven memory
+workloads complete all 28 variants without a retain, COW or allocation increase
+against either qualified baseline. Their outcomes, counters, instruction counts and
+native-transition fields match stage 4 exactly; only the independently verified
+source path differs. Integration acceptance is recorded separately at the documented
+revision; these finite measurements do not claim general semantic preservation.
+
+Four raw diagnostic differences remain in both the original and actual stage-4
+comparisons. One original resource-capturing program changes from compiled to
+`resource-captured` refusal under the existing resource law. Its already-refused
+module group keeps the three original naming errors in order alongside the new
+capture error. Two existing refused capture cases keep their messages and fix-its;
+attribution moves from the captured name to closure or spawn creation. Original
+inputs and failed comparator reports are preserved. The byte-identical negative and
+lawful named-`inout` counterpart remain a separate supplement, not replacements for
+original corpus identities.
+
+### Paired compiler costs
+
+The primary measurement manifest retains 1,201 entry identities. The paired table
+uses the 713 compiled identities common to each historical baseline and the final
+compiler, with 1,239 compiler invocations paired by entry and local ordinal. The
+lawfully refused original capture source had two baseline invocations and no final
+compiled invocation; it is unpaired, not a zero cost or inferred improvement. The
+historical stage-4 table above retains its original 714-entry scope.
+
+| Source, paired 713 entries | Bodies | Instructions | Interned cleanup plans | Lowering total (s) | Ownership-pass total (s) | Validation before (s) | Validation after (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Step 2 | 6,113 | 178,639 | 11,017 | 1.5992264 | 2.5919664 | 0.3149381 | 0.3265529 |
+| Step 3 | 6,113 | 178,639 | 11,017 | 1.3455824 | 2.2795401 | 0.2562940 | 0.2511079 |
+| Stage 5 `bfb8a059` | 6,113 | 183,160 | 23,391 | 3.8858482 | 5.3515900 | 5.0400009 | 5.4952126 |
+
+These are timer-only wall observations with the default Rust dev build profile,
+distinct from Wizzy's compiler-operation budget. Probe overhead includes dictionary
+pool reporting. No team build ran concurrently, but the post-sample host observation
+found unrelated cargo processes 8556/40560 and rustc processes 21828/38172. Their
+overlap was not sampled: no idle-host or uncontended timing claim is made. Sample-mode
+times are excluded. These values are neither release latencies nor compiler Tier A
+measurements. Higher validation time and instruction/plan growth are reported costs,
+not exceptions to the portable-byte or runtime-counter gates.
+
+The complete static inventory separately covers all 1,505 classified contexts:
+867 programs, 7,561 bodies, 217,089 instructions and 29,154 interned cleanup plans.
+Their dictionary pools contain 96 declarations, 161 parameter entries and 96 call
+references. The dynamic pool-capacity winner is primary entry 526,
+`an_interface_bound_dispatches_on_every_backend-01.wzi`, invocation 444: 33
+declarations and 44 parameter entries occupy 2,136 vector-capacity payload bytes,
+with a separate 24-byte outer vector shell. This is retained declaration sizing,
+not process memory; historical absence is unavailable, not a synthetic zero.
+
+### Sampled ownership state
+
+The observers report separate simultaneous payload estimates. Initialization's
+winning entry is `a_tombstoned_container_keeps_its_order-01.wzi`, index 1,017,
+invocation 939: 15,366 bytes before optimization and 20,676 bytes after. They retain
+the historical bitset/map/set accounting and its exclusions for allocator and
+BTree-node overhead, unused BTree capacity, program pools, uncounted stack state and
+intra-transfer temporaries. Empty/global-only bodies have no dataflow samples.
+
+The producer's winning entry is
+`deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi`, index 626,
+invocation 628. Its payload snapshot has 8 states, 1,036 containers, 3,071 cells and
+114,832 bytes. Its separate cell winner has 4 states, 1,030 containers, 3,073 cells
+and 114,712 bytes. Incoming block states, working and transfer copies, ordered owner
+buffers and sampled cleanup vectors are included; map/allocator overhead and
+unsampled transient overlap remain excluded.
+
+The independent validator's payload winner is the same entry and invocation,
+body 0, pc 4,014 at `parameter-seated`. Before and after optimization, validator
+ordinals 1,255 and 1,256 each report 232,305 bytes, 5 states and 5,375 slots, including
+16,125 cell/occupied storage flags. The independent slot-winning snapshots each
+have 5,375 slots and 232,265 bytes. The observer counts incoming, working, seated
+and final states, CFG/queue buffers, holes, vacancies and sampled claim temporaries.
+Map/node/allocator overhead, program inputs, observer bookkeeping and unsampled
+intra-operation overlap remain excluded. Per-block storage avoids an instruction
+matrix but can approach it when each instruction occupies its own block.
+
+These are sampled payload estimates, not allocator peaks, RSS or total compiler
+memory. Winning raw snapshots and identities remain in the summary. Independent
+maxima are not summed, and the new producer and ownership families have no invented
+historical zero.
+
+The source-bound summary is
+`corpus-baseline/stage5-corrected-final-bfb8-metrics-summary-20261009.json`
+(SHA-256 `9a602ebe0788f249bc1b2a27236d6c9be49e10ee8e007a4848df1414f858915c`).
+The all-corpus inventory is `stage5-corrected-final-bfb8-all1505-static-costs-20261009.json`
+(SHA-256 `b419697d9dfd4bb04477a67de85c180aecd12a6c8139df933513f1aa86d6a832`).
+The exact stage-4 runtime comparison is
+`stage5-corrected-final-bfb8-runtime-vs-stage4-20261009-v2.json`
+(SHA-256 `6b036f15d8f143a7604f140cacc6280dc4131b22f4d48af333d8f4a2495d01da`).
+The original baseline comparison retains SHA-256
+`2c775bf963a88b5d2687e27a5d537ddfadd91cee094425100335c50cef393239`.
+Corpus review, explicit codec identities and host observation are retained as
+`stage5-requalified-bfb8-corpus-cap-review-20261009.json`,
+`stage5-requalified-bfb8a059-codec-20261009/receipt.json` and
+`stage5-corrected-final-bfb8-cost-host-observation-20261009.json`.
+[The WIR-M record](wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence)
+owns the mechanism and source-law disposition. Wider Core and native semantic
+preservation work remains within the open G-023 roadmap scope.

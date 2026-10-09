@@ -30,7 +30,7 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 | Core language | The v0.1 and v0.2 surfaces run, format, and check | An experimental implementation, not a stability promise |
 | Tree walker | The reference interpreter | Shared non-concurrent subset only; it refuses concurrency explicitly |
 | Bytecode VM | The default runner for `run` and `test` | Where structured concurrency lives |
-| Independent semantic checks | Mathematical integer expectations, bounded Core call/control and ownership-pass references; structural and initialization checks surround ownership optimization. An independently authored live-owner, moved-path, vacancy and call-delivery validator is adopted; final integrated qualification remains pending. Pointwise classes remain trusted, and cleanup order is tested separately | [Selected conformance and sensitivity evidence](docs/research/semantic-oracles-2026-09-05.md); wider Core and semantic-preservation gates remain open |
+| Independent semantic checks | Mathematical integer expectations, bounded Core call/control and ownership-pass references; structural and initialization checks surround ownership optimization. An independently authored live-owner, moved-path, vacancy and call-delivery validator is implemented with tested source/bytecode controls, corrected corpus and codec checks, exact runtime counters and measured compiler costs. Pointwise classes remain trusted, and cleanup order is tested separately | [Selected conformance and sensitivity evidence](docs/research/semantic-oracles-2026-09-05.md); wider Core and semantic-preservation gates remain open |
 | Interfaces | Explicit `interface` and `conform` declarations, coherent conditional conformance, UFCS requirements and authority ceilings; the eight interface crucibles run on the applicable backends | [Implementation and tests](docs/research/explicit-interfaces-2026-10-02.md); G-046 remains open pending its hold dependencies and declaration. The prelude has `ConvertsTo`; implicit error conversion by `try` remains G-057 work |
 | Effects | Rank-1 inference across the call graph; `uses` checked both ways | Effect rows in stored function types are M1 work |
 | Authority | Compiler-computed report; whole-program `--allow` and `--deny-all` narrowing at launch, for `run`, `test` and `repl`; the root `Caps` it authorizes handed to `fn main(caps: Caps)` | Attenuation, scoped grants, capability-taking primitives, and package approval are M2 work |
@@ -74,8 +74,10 @@ restrictions; hosted platform qualification remains open.
   Inference uses shared composite types while preserving the expanded-type ceiling.
   These mechanisms are `implemented` and `tested` in the
   [spine record](docs/research/compiler-owned-spine-2026-10-02.md).
-  Final integrated latency and memory qualification remains G-028 work in the
-  [program map](ROADMAP.md#program-map).
+  The [final integrated matrix](benchmarks/scale/RESULTS.md#2026-10-09-final-integrated-compiler-matrix)
+  meets Tier A and retains all ten workloads, repeated edits, concurrent clients and
+  resident-memory observations. Tier B still misses edit, completion and rename limits;
+  it gates the Foundation Baseline separately in the [program map](ROADMAP.md#program-map).
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
   editor operations it supports. One answer differs in precision: catalogued `members`
   returns a list, so a position that is no member access and one whose receiver admits
@@ -158,8 +160,10 @@ restrictions; hosted platform qualification remains open.
   ([implementation record](docs/research/compiler-budgets-2026-09-06.md)). The
   ceilings were recalibrated on 2026-09-06 so the [scale measurement](benchmarks/scale/RESULTS.md)
   admits its 1M-line target. The retained pre-reuse measurements show an edit,
-  completion or rename re-checking the whole program; the new inference reuse above
-  has not yet received final scale qualification.
+  completion or rename re-checking the whole program. The
+  [final scale matrix](benchmarks/scale/RESULTS.md#2026-10-09-final-integrated-compiler-matrix)
+  qualifies the inference reuse above within every Tier A bound; Tier B edit,
+  completion and rename still miss their separate Foundation bounds.
 
 - **Guest-call budget.** G-027 implements validated
   default/explicit profiles, per-task admission, typed host failures, CLI controls,
