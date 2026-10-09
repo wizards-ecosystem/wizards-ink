@@ -956,3 +956,23 @@ preserve shared heap identity and the existing mutation behavior.
 Format, strict Clippy, 45 VM execution tests, and all 102 unchanged VM integration tests
 pass at that checkpoint. These are tested controls for the projection boundary. Full
 stage-4, stage-5, and compiler scale qualification remain open.
+
+## 2026-10-09: source-move qualification and validator adoption
+
+Migration step 4 is qualified at `85b0db6d`: the classified corpus, portable-v1
+identities, seven-workload counter comparison, paired costs and clean nine-command
+integration gate pass. The [oracle record](semantic-oracles-2026-09-05.md#2026-10-09-qualified-source-move-migration-costs)
+owns the new base/after cost table and its instrumentation limits. Earlier failed
+gates and corrective checkpoints remain historical evidence.
+
+The independent ownership validator is adopted for migration step 5. It derives
+live owners, moved paths, index vacancies and call-delivery state from explicit
+operands before and after optimization; it does not infer transfers from the
+cleanup plans it checks. Pointwise ownership classes remain trusted typed facts,
+and cleanup order remains separately tested by ordered runtime traces. Its
+focused source controls are `tested`: format, compiler checking and all 145 validator
+tests pass, including 53 independent ownership controls and real source Move-to-Copy,
+`combine` omission and stale post-call resume refusals. The source bytes were unchanged
+during those checks. Final integrated corpus, runtime, cost, remaining negative
+controls and full-gate qualification are still pending. Compiler scale remains a separate
+qualification in [the compiler record](compiler-owned-spine-2026-10-02.md).

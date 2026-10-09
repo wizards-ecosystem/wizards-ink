@@ -987,3 +987,85 @@ the unchanged inference owner while rebinding its selected nominal type; all
 tables, diagnostics and effects equal fresh checking. These canonical facts are
 `implemented` and `tested`; the WIRM seating-class consumer needs its own coupled
 validation.
+
+## 2026-10-09: qualified source-move migration costs
+
+ADR-0145 migration step 4 is qualified at `85b0db6d`. The retained packet covers
+1,505 classified corpus entries, 868 successful compilations, 59 unchanged portable
+v1 byte identities with explicit decode/re-encode comparisons, and 28 successful
+runtime variants. The clean source passes the nine-command integration gate.
+Earlier failed migration gates remain retained. These results are `tested` stage-4
+evidence; they do not qualify the independent stage-5 validator or compiler scale.
+
+The paired cost observations use Rust's default dev build profile, distinct from
+Wizzy's compiler-operation budget profile. The observer does not change the driver's
+compiler requests. They cover 1,201 primary entry identities and 1,241 compiler
+invocations. Static totals below cover their
+714 compiled entries, rather than all 868 successful corpus compilations. Timer-only
+wall observations include observer overhead and visible editor/background activity;
+coordinated quiet excludes task builds, not all host work. These are not release
+latencies or Tier A measurements.
+
+| Source | Bodies | Instructions | Interned cleanup plans | Lowering total (s) | Ownership-pass total (s) | Validation before (s) | Validation after (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Step 2 | 6,124 | 178,886 | 11,035 | 1.6017188 | 2.5937387 | 0.3155937 | 0.3270212 |
+| Step 3 | 6,124 | 178,886 | 11,035 | 1.3473636 | 2.2808679 | 0.2567572 | 0.2515329 |
+| Stage 4 `85b0db6d` | 6,124 | 183,416 | 23,425 | 4.4311220 | 6.1292904 | 0.5483161 | 0.5548071 |
+
+The separate all-corpus static inventory covers all 1,505 classified outcomes.
+Both qualified baselines and stage 4 compile 868 programs containing 7,572 bodies.
+Instructions grow from 211,975 to 217,345, interned cleanup plans from 13,768 to
+29,194, and cleanup-drop entries from 21,976 to 48,351. These are complete static
+program totals, not runtime dispatches or the 714-entry paired timing subset.
+The inventory is `corpus-baseline/stage4-owner-final-static-inventory-20261009.json`
+(SHA-256 `ee84c57324ae977a8be521bff1c530c8b2ef11e2271a3d7263859a013a68888a`).
+
+The separate sampled-state observer records simultaneous payload estimates, not
+allocator use, resident memory or total process peaks. Its initialization snapshots
+count bitset, map and set payloads at the boundaries before and after instruction
+transfer and after successor merge. They exclude allocator and BTree-node overhead,
+unused BTree capacity, program input pools, uncounted stack frames, and
+intra-transfer/merge temporaries. Empty bodies return before dataflow allocation;
+they and global-only empty programs have no state samples, so these estimates do
+not measure their global-only storage. Before optimization, the baseline
+payload winner has 71 states, 461 containers, 428 cells and 15,358 payload bytes;
+stage 4 has the same states/containers, 430 cells and 15,366 bytes. After optimization,
+the baseline winner has 101 states, 641 containers, 607 cells and 20,668 bytes; stage
+4 has 609 cells and 20,676 bytes. The baseline reports 10,853 observations per
+validation phase and stage 4 reports 21,706: identical invocation, entry, body and
+phase keys recur through an additional summary fixed-point pass, not twice as many
+static bodies.
+
+The new producer observer has no synthetic historical zero. Its payload-winning
+snapshot has 8 states, 1,036 containers, 3,071 cells and 114,832 bytes; its distinct
+cell-winning snapshot has 4 states, 1,030 containers, 3,073 cells and 114,712 bytes.
+Independent maxima are not summed, and sample-mode timers are excluded from the
+paired timing table.
+
+The seven retained workloads record these plain-VM instruction counts:
+
+| Workload | Step 2 | Step 3 | Stage 4 |
+| --- | ---: | ---: | ---: |
+| alloc_churn | 15,557,016 | 15,557,016 | 15,761,816 |
+| cow_shared | 201,411 | 201,411 | 211,411 |
+| cow_unique | 16,032,794 | 16,032,794 | 17,032,794 |
+| deep_drop | 12,900,051 | 12,900,051 | 12,900,050 |
+| frame_reuse | 21,000,016 | 21,000,016 | 21,000,015 |
+| green_fanout | 2,500,030 | 2,500,030 | 2,500,030 |
+| list_map_churn | 4,899,016 | 4,899,016 | 4,902,016 |
+
+No retained workload increases its retain, copy-on-write clone or allocation count
+against either qualified baseline, and native-enabled and plain-VM memory counters
+agree. Instruction and plan growth and higher observed compilation/validation
+costs remain migration costs, not waived equality requirements. The independent
+stage-5 ownership validator has not yet been measured in this packet.
+
+The retained external summary is
+`corpus-baseline/stage4-owner-final-metrics-summary-20261009.json`
+(SHA-256 `930ebbede4f62002c5465f98b0815df71cdbf913c7a318b863794fb43eb4805e`);
+its source-file digests, binaries, profiles, paired receipts and winning raw snapshots
+bind each observation. The runtime comparison is
+`corpus-baseline/instrumented-stage4-owner-final-20261009-runtime-comparison.json`
+(SHA-256 `b5ccf3e6ac2dc5241117cf2c5cdd9444c1254ca94166d0a6f63de99d4e915c67`).
+The owner qualification record is `stage4-owner-final-qualification-20261009.json`.
+[The WIR-M record](wirm-plans-2026-09-22.md) owns the migration mechanism and disposition.

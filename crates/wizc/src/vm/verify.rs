@@ -2,10 +2,13 @@
 
 mod borrows;
 mod initialization;
+mod ownership;
 mod places;
 
 #[cfg(test)]
 mod borrow_tests;
+#[cfg(test)]
+mod ownership_tests;
 #[cfg(test)]
 mod place_tests;
 
@@ -118,6 +121,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
         }
     }
     initialization::verify(program)?;
+    ownership::verify(program)?;
     Ok(())
 }
 

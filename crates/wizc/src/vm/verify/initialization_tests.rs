@@ -68,6 +68,18 @@ fn refuses(program: &Program, pc: u32) {
     );
 }
 
+fn initialized_storage_has_no_payload(program: &Program, pc: u32) {
+    assert_eq!(initialization::verify(program), Ok(()));
+    assert_eq!(
+        check(program),
+        Err(ExecutionError::InvalidBytecode {
+            body: Some(0),
+            pc: Some(pc),
+            invariant: "ownership reads an available place",
+        })
+    );
+}
+
 #[test]
 fn branch_join_requires_initialization_on_every_incoming_path() {
     let mut program = program(
@@ -315,7 +327,7 @@ fn root_stores_create_cells_but_register_assignments_do_not() {
         ],
     );
     initialized.bodies[0].cells = vec![1];
-    assert_eq!(check(&initialized), Ok(()));
+    initialized_storage_has_no_payload(&initialized, 3);
 
     let mut plain = program(
         2,
@@ -387,7 +399,7 @@ fn a_join_preserves_a_cell_only_when_every_incoming_path_created_it() {
         ],
     );
     program.bodies[0].cells = vec![1];
-    assert_eq!(check(&program), Ok(()));
+    initialized_storage_has_no_payload(&program, 5);
     program.bodies[0].code[3] = Op::Unit(1);
     program.bodies[0].result_ownership[3] = if program.bodies[0].code[3].assigned_reg().is_some()
         && !matches!(program.bodies[0].code[3], Op::Store(..))
@@ -625,7 +637,7 @@ fn cleanup_consumes_plain_owners_and_retains_created_cells() {
     let mut program = cleanup_program(1, vec![Op::Cleanup(1, 1), Op::Return(0)]);
     refuses(&program, 1);
     program.bodies[0].cells = vec![0];
-    assert_eq!(check(&program), Ok(()));
+    initialized_storage_has_no_payload(&program, 1);
 }
 
 #[test]
@@ -1058,7 +1070,7 @@ fn taking_a_projection_from_a_borrow_preserves_its_source_slot() {
             Op::Return(3),
         ],
     );
-    assert_eq!(check(&program), Ok(()));
+    initialized_storage_has_no_payload(&program, 2);
 }
 
 #[test]
@@ -1136,7 +1148,7 @@ fn slot_transfers_preserve_borrow_tags_and_consume_the_source() {
                 Op::Return(3),
             ],
         );
-        assert_eq!(check(&program), Ok(()));
+        initialized_storage_has_no_payload(&program, 3);
         program.bodies[0].code[3] = Op::Assign(
             3,
             Operand {
@@ -1292,7 +1304,7 @@ fn a_join_preserves_a_borrow_only_when_every_incoming_path_has_one() {
             Op::Return(2),
         ],
     );
-    assert_eq!(check(&program), Ok(()));
+    initialized_storage_has_no_payload(&program, 5);
     program.bodies[0].code[3] = Op::Unit(1);
     program.bodies[0].result_ownership[3] = if program.bodies[0].code[3].assigned_reg().is_some()
         && !matches!(program.bodies[0].code[3], Op::Store(..))
@@ -1358,7 +1370,7 @@ fn a_possible_cell_materializes_a_borrow_before_a_slot_transfer() {
         ],
     );
     program.bodies[0].cells = vec![1];
-    assert_eq!(check(&program), Ok(()));
+    initialized_storage_has_no_payload(&program, 7);
     program.bodies[0].code[1] = Op::Store(
         Place {
             root: Root::Local(1),
@@ -1492,7 +1504,7 @@ fn possible_cleanup_calls_clear_a_borrowed_scratch_tag() {
         ],
     );
     program.cleanups.push(CleanupPlan::EMPTY_SCOPE);
-    assert_eq!(check(&program), Ok(()));
+    initialized_storage_has_no_payload(&program, 3);
     program.cleanups[1].entries.push(CleanupDrop {
         slot: 0,
         moved: Vec::new(),
