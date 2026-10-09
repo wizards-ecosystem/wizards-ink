@@ -926,3 +926,33 @@ a new source-bound integrated run can close it. Full corpus, portable roundtrip,
 seven-workload counters, cost and merge gates remain required before stage 4
 acceptance. Independent stage 5 and the [compiler scale qualification](compiler-owned-spine-2026-10-02.md#2026-10-09-dependency-discovery-selects-only-consumed-children)
 remain open.
+
+## 2026-10-09: native projection fallback uses the owning slot
+
+VM projection fallback moves the native representation at the actual owning slot into
+its guest representation before applying the existing projection resolver. Borrowed
+slots retain their owner indices; the helper follows both whole-value and selected-place
+borrow links. Whole-value empty validation remains lazy, and a stored selected-place
+prefix is composed before the empty-path check.
+
+The unchanged nested-aggregate fixture previously recorded two native retains and seven
+releases against one VM retain and six releases. The extra pair came from cloning the
+whole aggregate before copying its selected List. The selected List Copy still retains
+its backing once. A paired staged witness reached that operation before and after the
+correction. At `b59a645b`, the unchanged Tree and
+integer-map counter tests pass without fixture or expected-counter changes. Earlier
+failed runs remain retained.
+
+The controls preserve borrow chains and composed selected-place prefixes, keep their
+owner opaque during actual native import, and read the same selection after export.
+They cover present and missing map keys, source preservation after a failed composed
+projection, and balanced retirement of temporary payloads. A compact integer map
+exported by actual native execution is tested both uniquely owned and with a real
+alias: projection adds no retain; unique conversion adds no copy-on-write allocation;
+shared conversion makes the required copy while preserving the alias's contents.
+Both paths return live allocation counts to their captured initial baseline. Separate Guest Map controls
+preserve shared heap identity and the existing mutation behavior.
+
+Format, strict Clippy, 45 VM execution tests, and all 102 unchanged VM integration tests
+pass at that checkpoint. These are tested controls for the projection boundary. Full
+stage-4, stage-5, and compiler scale qualification remain open.
