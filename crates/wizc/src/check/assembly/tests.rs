@@ -9,7 +9,8 @@ fn retained_assembly_inputs_have_exact_and_abnormal_boundaries() {
         project::analyze_source(
             "main",
             "main.wzi",
-            "fn helper(n: Int) -> Int { n }\nfn main() {}\n".into(),
+            include_str!("../../../tests/fixtures/embedded/programs/incremental/module-01.wzi")
+                .into(),
         )
         .unwrap(),
     ])
@@ -85,6 +86,126 @@ fn retained_assembly_inputs_have_exact_and_abnormal_boundaries() {
     let fresh = project::check_modules(&modules, 0).unwrap();
     assert!(stored.reuse(&initial, &fresh.world).unwrap().is_none());
     assert!(stored.reuse(&initial, &checked.world).unwrap().is_some());
+}
+
+#[test]
+fn conformance_body_edit_retains_fresh_coordinate_and_binding_identities() {
+    fn record(
+        modules: &[project::ModuleData],
+        previous: Option<(
+            &crate::check::Checked,
+            &[project::ModuleData],
+            &crate::check::InferenceArchive,
+        )>,
+    ) -> (crate::check::Checked, crate::check::InferenceArchive) {
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let counters = crate::check::InferenceCounters::default();
+        let (archive, world) = previous.map_or((None, None), |(checked, modules, archive)| {
+            (Some(archive), Some((checked, modules)))
+        });
+        let mut next = None;
+        let checked = project::check_modules_recording_with_world_inner(
+            &budget,
+            modules,
+            0,
+            None,
+            (archive, world),
+            &counters,
+            &mut next,
+        )
+        .unwrap()
+        .prepare_publish(&budget, Ok(()))
+        .unwrap()
+        .publish();
+        (checked, next.unwrap())
+    }
+    let first = include_str!(
+        "../../../tests/fixtures/embedded/programs/incremental/unchanged_module_assembly-01.wzi"
+    );
+    let second = include_str!(
+        "../../../tests/fixtures/embedded/programs/incremental/unchanged_module_assembly-02.wzi"
+    );
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", first.into()).unwrap(),
+    ])
+    .unwrap();
+    let (old, old_archive) = record(&modules, None);
+    assert!(
+        old.module_tables()
+            .iter()
+            .all(|table| table.diagnostics.is_empty()),
+        "{:?}",
+        old.module_tables()
+    );
+    let mut next = modules.clone();
+    next[0] = project::analyze_source("main", "main.wzi", second.into()).unwrap();
+    let (reused, reused_archive) = record(&next, Some((&old, &modules, &old_archive)));
+    let (fresh, fresh_archive) = record(&next, None);
+    assert!(Arc::ptr_eq(&old.world, &reused.world));
+    assert_eq!(reused.module_tables(), fresh.module_tables());
+    let old = old_archive.assembly.as_ref().unwrap();
+    let reused = reused_archive.assembly.as_ref().unwrap();
+    let fresh = fresh_archive.assembly.as_ref().unwrap();
+    assert!(Arc::ptr_eq(&old.coordinates, &reused.coordinates));
+    assert!(Arc::ptr_eq(&old.bindings, &reused.bindings));
+    let budget = CompilerControl::new(CompilerProfile::default());
+    assert_eq!(
+        reused.coordinates.modules.len(),
+        fresh.coordinates.modules.len()
+    );
+    for (reused, fresh) in reused
+        .coordinates
+        .modules
+        .iter()
+        .zip(&fresh.coordinates.modules)
+    {
+        assert_eq!(reused.owners.len(), fresh.owners.len());
+        for (reused, fresh) in reused.owners.iter().zip(&fresh.owners) {
+            assert_eq!(reused.span, fresh.span);
+            assert!(reused.key.same(&budget, &fresh.key).unwrap());
+        }
+        for (reused, fresh) in [
+            (&reused.expressions, &fresh.expressions),
+            (&reused.patterns, &fresh.patterns),
+        ] {
+            assert_eq!(reused.len(), fresh.len());
+            for (reused, fresh) in reused.iter().zip(fresh) {
+                assert_eq!(
+                    (reused.owner, reused.span, reused.ordinal),
+                    (fresh.owner, fresh.span, fresh.ordinal)
+                );
+            }
+        }
+    }
+    assert_eq!(
+        reused.bindings.functions.len(),
+        fresh.bindings.functions.len()
+    );
+    for (id, reused) in &reused.bindings.functions {
+        let fresh = &fresh.bindings.functions[id];
+        assert_eq!(
+            (reused.id, reused.source_module),
+            (fresh.id, fresh.source_module)
+        );
+    }
+    assert_eq!(reused.bindings.constants, fresh.bindings.constants);
+    assert_eq!(reused.bindings.structs, fresh.bindings.structs);
+    assert_eq!(reused.bindings.enums, fresh.bindings.enums);
+    assert_eq!(reused.bindings.interfaces, fresh.bindings.interfaces);
+    assert_eq!(reused.bindings.conformances, fresh.bindings.conformances);
+    assert_eq!(reused.bindings.effects, fresh.bindings.effects);
+    assert_eq!(reused.bindings.modules.len(), fresh.bindings.modules.len());
+    for (id, reused) in &reused.bindings.modules {
+        let fresh = &fresh.bindings.modules[id];
+        assert_eq!(reused.target, fresh.target);
+        assert_eq!(reused.identity, fresh.identity);
+        assert_eq!(reused.exprs, fresh.exprs);
+        assert_eq!(reused.pats, fresh.pats);
+        assert_eq!(reused.spans.len(), fresh.spans.len());
+        for (reused, fresh) in reused.spans.iter().zip(&fresh.spans) {
+            assert_eq!((reused.source, reused.target), (fresh.source, fresh.target));
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -1508,3 +1508,22 @@ record and retained handle admits its storage and abnormal retirement before
 ownership. Normal retirement still measures the complete reachable payload.
 This changes ownership and construction work, not source acceptance or the
 public lifetime of checked results.
+
+The narrower instrumented diagnostic at committed stage `a4a04629` records
+181.7248ms for inference source and dependency validation, 118.4301ms for
+projection construction across the five body phases, 110.9714ms for inference
+table copying and 58.7173ms for catalog construction on its first regular 100K
+edit. Coordinate construction is absent on that edit. First edit latency is
+0.8869708s, completion 1.3478559s and rename 3.0971342s. The stage-1 probe receipt
+retains the raw captures and exact restoration under
+`build/compiler-spine-reports/assembly-probe-stage-1`. Instrumentation and host
+contention prevent these observations from qualifying published thresholds.
+
+Conformance identity uses the registered header span, from its target through
+its interface type, rather than the complete block. A same-width implementation
+edit inside that block keeps coordinate and identity inputs valid. Private
+assembly controls compare actual retained handles, every owner identity and node
+coordinate, and all binding maps with fresh construction. The public incremental
+control compares complete tables, diagnostics, summaries, phase counts and
+unrelated body identities. New owner controls pin exact and one-under work and
+storage and inject failure, cancellation and panic at every admission and poll.
