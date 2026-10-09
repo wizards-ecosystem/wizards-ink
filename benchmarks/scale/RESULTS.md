@@ -251,3 +251,32 @@ The complete wall times are cold open 5.4327234s, implementation edit 0.7048981s
 completion 1.3740967s and rename 3.1056912s. The edit's real request bill is
 86,568,005 work and 818,601,479 storage. Public table materialization, retirement and
 the coordinated production Tier A/B matrix remain acceptance work.
+
+## Instrumented retirement diagnostics at `2dc0fac7`
+
+Two ordinary diagnostics bind clean `2dc0fac79cdde3f107005ec4c692f7e3755f48b0` with
+regular 100K input, two repeats and two clients. Other stream work remains permitted.
+Both retain original/instrumented source hashes, release binary and command hashes and
+unchanged raw output, then verify every restored byte against its committed blob and a
+clean checkout. These contended, instrumented runs do not qualify quiet Tier A or Tier B
+or establish a production wall-time improvement.
+
+The first receipt is `build/compiler-spine-reports/retirement-probe/receipt.json`.
+A cached discarded candidate executes no compiler queries and takes 162.3299ms;
+archive retirement accounts for 135.9655ms and index retirement for 14.4860ms.
+The index total includes range retirement at 7.0775ms and source-index retirement at
+1.9985ms; those subsets are not additive to their parent. Module copying is 0.4323ms,
+index construction 1.0114ms and validation 0.4155ms. Repeated real edit preparation takes
+536.9458ms and 542.5167ms, including archive retirement at 134.6209ms and 136.9965ms.
+Successful paths produced no checked-result retirement timer, so this diagnostic makes
+no timing claim about that boundary.
+
+The narrower receipt is
+`build/compiler-spine-reports/retirement-archive-probe/receipt.json`. It times exclusive
+archive fields: bodies 110 to 119ms, lookup buckets about 1.0 to 1.1ms, shapes about
+2.1 to 2.2ms and assembly inputs 21 to 26ms. Nested assembly coordinate and catalog
+retirement cost about 10 to 12ms each, and bindings about 0.7 to 1.4ms; these overlap the
+assembly total. The retained field timings appear in its derived `analysis.json`.
+The owning scalar retirement producer removes unnecessary inspection workspaces while
+retaining the complete payload bill. Public table copying and actual quiet Tier A/B
+measurements remain acceptance work; these diagnostics do not refresh earlier results.

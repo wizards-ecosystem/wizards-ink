@@ -143,6 +143,21 @@ pub(super) fn retirement_work_for<M: Producer>(
     ty: &Ty,
     materializer: &M,
 ) -> Result<usize, M::Error> {
+    if matches!(
+        ty,
+        Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Never
+            | Ty::Error
+            | Ty::Param(_)
+            | Ty::Var(_)
+    ) {
+        materializer.work(1)?;
+        materializer.poll()?;
+        return Ok(1);
+    }
     let mut pending = PrepaidWorkspace::new_for(materializer)?;
     let result = (|| {
         pending.frame(materializer, || ty)?;

@@ -606,3 +606,22 @@ value and transfers the pair to the existing map; its occupied case preserves du
 refusal. The controlled key lookup, capacity and value bills remain. Direct callback
 failure, cancellation and panic controls keep the target unchanged, alongside the
 existing all-admission/all-poll rebinding controls and normal payload retirement.
+
+### 2026-10-09 scalar type retirement inspection
+
+Standalone scalar type retirement visits the existing type directly, without creating a
+scratch workspace. `Int`, `Float`, `Bool`, `Str`, `Never`, `Error`, `Param` and `Var`
+each charge one inspection work unit, poll cancellation and return the complete payload
+retirement bill of one. The owning consumer still charges that bill: inspection plus
+normal retirement costs two work units and zero inspection storage. Previously the same
+payload bill required four inspection work units, 160 storage bytes and two temporary
+workspace owners. Construction of the type itself keeps its original admission.
+
+Containers retain the iterative workspace producer, including empty tuples, structs and
+enums. The existing exact composite and workspace controls remain; workspace abnormal
+controls now use a unit tuple that actually constructs that workspace. Scalar controls
+pin all eight variants, one-under inspection and final-retirement refusal, pre-cancel,
+charge and poll failure/cancellation/panic, unchanged sources and equality of the scalar
+payload weight with the complete composite walk. The source is `implemented` and these
+controls are `tested`; the retained ordinary owner graph remains the thirty-three
+dimensions observed at the initial-catalog stage, without refreshed unattended evidence.

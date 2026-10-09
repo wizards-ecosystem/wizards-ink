@@ -1656,3 +1656,21 @@ target preservation and success at exact and one-under work/storage. The existin
 rebinding admission/poll controls and fresh incremental comparisons cover the production
 callers. The [scale results](../../benchmarks/scale/RESULTS.md) record the narrowed
 diagnostic that motivates this change. Quiet Tier A/B qualification remains pending.
+
+## 2026-10-09 scalar retirement producer
+
+The next measured editor-preparation cost is retirement of body owners. The diagnostic
+at `2dc0fac79cdde3f107005ec4c692f7e3755f48b0` separates 110 to 119ms of body retirement
+from 21 to 26ms of retained assembly retirement on regular 100K input. Inspecting a
+standalone scalar type had constructed and retired a temporary vector despite having no
+children. The scalar producer now visits that type directly, charges the visit, polls
+and returns its unchanged full payload retirement bill. Each owning consumer continues
+to charge that bill. Complete container traversal and source/dependency validation keep
+their existing paths.
+
+The [budget record](compiler-budgets-2026-09-06.md#2026-10-09-scalar-type-retirement-inspection)
+owns the exact scalar costs and failure controls. This change adds no retained graph
+owner or public API. Existing assembly, definitions, transaction and fresh incremental
+controls pass with the producer; public table materialization and the coordinated quiet
+Tier A/B acceptance remain outstanding. The [scale record](../../benchmarks/scale/RESULTS.md)
+owns the diagnostic conditions and raw attribution.
