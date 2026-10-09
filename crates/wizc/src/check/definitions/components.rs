@@ -64,6 +64,18 @@ impl std::ops::Deref for Coordinates {
     }
 }
 
+impl CoordinateData {
+    pub(in crate::check) fn same_allocation(
+        budget: &dyn Budget,
+        current: &Arc<Self>,
+        captured: &Weak<Self>,
+    ) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        Ok(captured.strong_count() != 0 && std::ptr::eq(captured.as_ptr(), Arc::as_ptr(current)))
+    }
+}
+
 impl ModuleCoordinates {
     fn new(budget: &dyn Budget, key: &Arc<Identity>, length: usize) -> Result<Self, CompilerError> {
         budget.nodes(6)?;
@@ -253,7 +265,10 @@ impl ModuleCoordinates {
 }
 
 impl Coordinates {
-    fn weak_data(&self, budget: &dyn Budget) -> Result<Weak<CoordinateData>, CompilerError> {
+    pub(in crate::check) fn weak_data(
+        &self,
+        budget: &dyn Budget,
+    ) -> Result<Weak<CoordinateData>, CompilerError> {
         budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
         let owner = RetirementPermit::new(budget, 1)?;
         budget.poll()?;
@@ -265,12 +280,7 @@ impl Coordinates {
         budget: &dyn Budget,
         captured: &Weak<CoordinateData>,
     ) -> Result<bool, CompilerError> {
-        budget.work(1)?;
-        budget.poll()?;
-        Ok(
-            captured.strong_count() != 0
-                && std::ptr::eq(captured.as_ptr(), Arc::as_ptr(&self.data)),
-        )
+        CoordinateData::same_allocation(budget, &self.data, captured)
     }
 
     pub(in crate::check) fn create(

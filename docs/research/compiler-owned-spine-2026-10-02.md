@@ -1601,3 +1601,41 @@ owned-occurrence dimensions and consumes them in the ordinary bounds, floors and
 This is compiler assembly engineering. Quiet release Tier A and Tier B qualification,
 remaining public table materialization and retirement costs, applicable retained nightly
 evidence and the owner's weekly declaration remain outstanding.
+
+## 2026-10-09 immutable initial catalog facts
+
+A catalog separates immutable initial facts from evaluated request state. The facts own
+definition keys, initial definition versions, lookup buckets, the complete initial
+constant-type vector and the World weak anchor. A request owns its evaluated version
+replacements, evaluation epoch and mapping cache. Updating a constant replaces only its
+request's version and resets that request's evaluation state; it leaves initial facts
+unchanged. Lookup checks the request replacement before the initial version at the same
+slot, with both lookups metered.
+
+Retained assembly inputs capture initial facts only from a catalog constructed for
+their actual live World. Reuse requires that World, the exact live coordinate allocation
+and equality of every initial constant type, including nested types. Length changes,
+type changes, a different or expired allocation, or an unbound catalog take the complete
+constructor path. The existing declaration proof still establishes source acceptance
+before attempting this reuse. Body source validation and every captured dependency
+version remain checked. An identical immutable outline allocation can establish outline
+equality directly; other allocations retain the complete atom comparison.
+
+Fresh request construction admits its own replacements, evaluations and mappings and a
+shared facts handle. Capturing, sharing, replacement and normal retirement retain full
+accounting for the immutable payload and each request-owned replacement. No public table
+or query result borrows the request. A conformance implementation edit compares actual
+retained key and version allocations with fresh construction, alongside the existing
+coordinate, binding and complete public table comparisons.
+
+The ordinary retention query adds five owned-occurrence dimensions: initial catalogs,
+catalog facts, initial version-vector handles, catalog World weak anchors and catalog
+coordinate weak anchors. The walk counts actual reachable entries and weak handles even
+after payload expiration, outside state locks, with checked increments and charged polls.
+All thirty-three ordinary owner dimensions feed bounds, zero-allowance floors and raw
+JSON. This source observation remains separate from applicable unattended qualification
+and the owner's weekly declaration.
+
+The [scale results](../../benchmarks/scale/RESULTS.md) retain the instrumented cost
+diagnostics that motivated this split. Public table materialization, retirement and the
+coordinated quiet Tier A/B matrix remain outstanding.

@@ -234,6 +234,11 @@ pub struct RetainedSemanticOwners {
     pub namespace_anchors: u64,
     pub projection_world_anchors: u64,
     pub projection_coordinate_anchors: u64,
+    pub initial_catalogs: u64,
+    pub catalog_facts: u64,
+    pub initial_catalog_versions: u64,
+    pub catalog_world_anchors: u64,
+    pub catalog_coordinate_anchors: u64,
 }
 
 pub(super) fn count_owner(budget: &dyn Budget, count: &mut u64) -> Result<(), CompilerError> {
@@ -281,11 +286,12 @@ impl InferenceArchive {
         }
         budget.work(1)?;
         budget.poll()?;
-        if self.assembly.is_some() {
+        if let Some(assembly) = &self.assembly {
             count_owner(budget, &mut counts.assembly_inputs)?;
             count_owner(budget, &mut counts.coordinate_data)?;
             count_owner(budget, &mut counts.identity_bindings)?;
             count_owner(budget, &mut counts.assembly_world_anchors)?;
+            assembly.retained_catalog_owners(budget, counts)?;
         }
         Ok(())
     }

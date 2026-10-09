@@ -30,7 +30,8 @@ fn retained_assembly_inputs_have_exact_and_abnormal_boundaries() {
     let bindings = Projection::identity_bindings(&initial, checked.world(), &coordinates).unwrap();
     let bindings = AssemblyInputs::freeze_bindings(&initial, bindings).unwrap();
     let exercise = |budget: &dyn Budget| {
-        let stored = AssemblyInputs::create(budget, &checked.world, &coordinates, &bindings)?;
+        let stored =
+            AssemblyInputs::create(budget, &checked.world, &coordinates, &bindings, &catalog)?;
         let (reused_coordinates, reused_bindings) = stored.reuse(budget, &checked.world)?.unwrap();
         assert!(Arc::ptr_eq(&reused_bindings, &bindings));
         assert_eq!(reused_coordinates.modules.len(), coordinates.modules.len());
@@ -82,7 +83,9 @@ fn retained_assembly_inputs_have_exact_and_abnormal_boundaries() {
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
         }
     }
-    let stored = AssemblyInputs::create(&initial, &checked.world, &coordinates, &bindings).unwrap();
+    let stored =
+        AssemblyInputs::create(&initial, &checked.world, &coordinates, &bindings, &catalog)
+            .unwrap();
     let fresh = project::check_modules(&modules, 0).unwrap();
     assert!(stored.reuse(&initial, &fresh.world).unwrap().is_none());
     assert!(stored.reuse(&initial, &checked.world).unwrap().is_some());
@@ -143,12 +146,50 @@ fn conformance_body_edit_retains_fresh_coordinate_and_binding_identities() {
     let (fresh, fresh_archive) = record(&next, None);
     assert!(Arc::ptr_eq(&old.world, &reused.world));
     assert_eq!(reused.module_tables(), fresh.module_tables());
+    let world = &reused.world;
+    let initial_types = &reused.const_tys;
+    let fresh_world = &fresh.world;
+    let fresh_initial_types = &fresh.const_tys;
     let old = old_archive.assembly.as_ref().unwrap();
     let reused = reused_archive.assembly.as_ref().unwrap();
     let fresh = fresh_archive.assembly.as_ref().unwrap();
     assert!(Arc::ptr_eq(&old.coordinates, &reused.coordinates));
     assert!(Arc::ptr_eq(&old.bindings, &reused.bindings));
     let budget = CompilerControl::new(CompilerProfile::default());
+    let previous_catalog = old
+        .initial_catalog(&budget, world, initial_types)
+        .unwrap()
+        .unwrap();
+    let current_catalog = reused
+        .initial_catalog(&budget, world, initial_types)
+        .unwrap()
+        .unwrap();
+    let fresh_catalog = fresh
+        .initial_catalog(&budget, fresh_world, fresh_initial_types)
+        .unwrap()
+        .unwrap();
+    assert!(std::ptr::eq(&previous_catalog.keys, &current_catalog.keys));
+    for keys in [
+        &current_catalog.keys.functions,
+        &current_catalog.keys.constants,
+        &current_catalog.keys.structs,
+        &current_catalog.keys.enums,
+        &current_catalog.keys.interfaces,
+        &current_catalog.keys.conformances,
+        &current_catalog.keys.effects,
+    ] {
+        for key in keys {
+            let retained = current_catalog.find_shared(&budget, key).unwrap().unwrap();
+            let original = previous_catalog.find_shared(&budget, key).unwrap().unwrap();
+            let fresh = fresh_catalog.find_shared(&budget, key).unwrap().unwrap();
+            assert!(Arc::ptr_eq(original, retained));
+            assert!(retained.key.same(&budget, &fresh.key).unwrap());
+            assert!(retained.outline.same(&budget, &fresh.outline).unwrap());
+        }
+    }
+    for catalog in [previous_catalog, current_catalog, fresh_catalog] {
+        retire::finish(&budget, catalog, Ok(())).unwrap();
+    }
     assert_eq!(
         reused.coordinates.modules.len(),
         fresh.coordinates.modules.len()
