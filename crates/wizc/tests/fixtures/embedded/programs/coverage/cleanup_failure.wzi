@@ -1,0 +1,51 @@
+resource Fragile {
+    name: String
+}
+
+fn close(value: Fragile) uses io {
+    match value {
+        Fragile(name: name) => {
+            print("closed {name}")
+            panic("cleanup failed")
+        }
+    }
+}
+
+test "bounded loop cleanup fails" {
+    let value = Fragile(name: "loop")
+    loop {}
+}
+
+resource Endless {}
+
+fn close(value: Endless) uses io {
+    match value {
+        Endless() => {
+            print("cleanup entered")
+            loop {}
+        }
+    }
+}
+
+test "bounded cleanup cannot finish" {
+    let value = Endless()
+    loop {}
+}
+
+fn parked_cleanup(ready: Channel<Int>, blocked: Channel<Int>) uses io {
+    let value = Endless()
+    ready.send(1)
+    let _ = blocked.receive()
+}
+
+test "bounded task cleanup cannot finish" {
+    let ready: Channel<Int> = channel(0)
+    let blocked: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn parked_cleanup(ready, blocked)
+        let _ = spawn parked_cleanup(ready, blocked)
+        let _ = ready.receive()
+        let _ = ready.receive()
+        loop {}
+    }
+}

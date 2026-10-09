@@ -435,6 +435,8 @@ impl Scope {
 pub struct Vm<'a> {
     program: &'a Program,
     ownership: Vec<super::memory::OwnershipFlow>,
+    coverage: Option<super::coverage::Collector>,
+    matrix_control: Option<super::fault_matrix::Control>,
     checked: &'a Checked,
     driver: &'a mut dyn crate::runtime::RuntimeDriver,
     consts: Vec<Option<Value>>,
@@ -538,6 +540,8 @@ impl<'a> Vm<'a> {
             program,
             checked,
             driver,
+            coverage: None,
+            matrix_control: None,
             consts: vec![None; checked.world.consts.len()],
             literals: vec![None; program.strings.len()],
             stack: Rc::new(Vec::new()),
@@ -620,6 +624,56 @@ impl<'a> Vm<'a> {
         let mut vm = Self::new_with_profile(program, checked, driver, profile)?;
         vm.native = Some(native);
         Ok(vm)
+    }
+
+    pub fn bound_matrix(
+        &mut self,
+        options: super::fault_matrix::MatrixOptions,
+    ) -> Result<(), String> {
+        #[cfg(not(target_family = "wasm"))]
+        if self.native.is_some() {
+            return Err("native execution does not provide matrix step accounting".to_string());
+        }
+        if self.matrix_control.is_some() {
+            return Err("matrix quota is already configured".to_string());
+        }
+        self.matrix_control = Some(super::fault_matrix::Control::new(options)?);
+        Ok(())
+    }
+
+    pub fn matrix_usage(&self) -> Option<super::fault_matrix::MatrixUsage> {
+        self.matrix_control
+            .as_ref()
+            .map(super::fault_matrix::Control::usage)
+    }
+
+    pub fn matrix_refusal(&self) -> Option<&super::fault_matrix::MatrixLimit> {
+        self.matrix_control
+            .as_ref()
+            .and_then(super::fault_matrix::Control::refusal)
+    }
+
+    pub fn enable_coverage(&mut self) -> Result<(), String> {
+        #[cfg(not(target_family = "wasm"))]
+        if self.native.is_some() {
+            return Err("native execution does not provide bytecode coverage".to_string());
+        }
+        self.coverage = Some(super::coverage::Collector::new(self.program));
+        Ok(())
+    }
+
+    pub fn take_coverage(
+        &mut self,
+        units: &[crate::interp::ModuleUnit<'_>],
+    ) -> Result<Option<super::coverage::Report>, crate::interp::ExecutionError> {
+        if self.coverage.is_none() {
+            return Ok(None);
+        }
+        crate::interp::validate_execution(self.checked, units)?;
+        Ok(self
+            .coverage
+            .take()
+            .map(|collector| collector.report(self.program, units)))
     }
 
     pub fn call_named_fn(&mut self, id: FnId) -> Trap<Value> {
@@ -1316,7 +1370,36 @@ impl<'a> Vm<'a> {
             if let Some(panic) = self.root_failure.take() {
                 return Err(panic);
             }
-            match self.step() {
+            let step = self.step();
+            if self
+                .matrix_refusal()
+                .is_some_and(|refusal| refusal.cleanup_incomplete)
+            {
+                let mut bodies: Vec<_> = self.frames.iter().map(|frame| frame.body.0).collect();
+                for task in self.tasks.iter().flatten() {
+                    match &task.state {
+                        TaskState::Ready(saved)
+                        | TaskState::Blocked(saved, _)
+                        | TaskState::Waiting(saved, _) => {
+                            bodies.extend(saved.frames.iter().map(|frame| frame.body.0));
+                        }
+                        TaskState::ReadyStart(pending) => bodies.push(pending.body.0),
+                        #[cfg(not(target_family = "wasm"))]
+                        TaskState::ReadyNative(pending) => bodies.push(pending.body.0),
+                        TaskState::Running | TaskState::Exiting(_) => {}
+                    }
+                }
+                self.matrix_control
+                    .as_mut()
+                    .expect("matrix control")
+                    .unfinished(bodies);
+                return Err(self.raise_boxed(
+                    root_site.module,
+                    root_site.span,
+                    "matrix cleanup step limit reached".to_string(),
+                ));
+            }
+            match step {
                 Ok(Some(value)) if self.frames.is_empty() => {
                     if self.current == 0 {
                         return Ok(value);
@@ -1551,6 +1634,12 @@ impl<'a> Vm<'a> {
                 return match self.step_instruction() {
                     Ok(_) => Ok(None),
                     Err(failure) => {
+                        if self
+                            .matrix_refusal()
+                            .is_some_and(|refusal| refusal.cleanup_incomplete)
+                        {
+                            return Err(failure);
+                        }
                         self.suppress_unwind(*failure, owner_depth);
                         Ok(None)
                     }
@@ -1830,6 +1919,12 @@ impl<'a> Vm<'a> {
         match self.step_instruction() {
             Ok(value) => Ok(value),
             Err(panic) => {
+                if self
+                    .matrix_refusal()
+                    .is_some_and(|refusal| refusal.cleanup_incomplete)
+                {
+                    return Err(panic);
+                }
                 self.begin_unwind(panic);
                 self.drive_unwind()
             }
@@ -1856,6 +1951,18 @@ impl<'a> Vm<'a> {
         if !delivering && !continuing_cleanup {
             self.frames[index].plan = info.unwind[pc];
             self.frames[index].taken.clear();
+        }
+        let shielded = self.cleanup_shielded();
+        if self
+            .matrix_control
+            .as_mut()
+            .is_some_and(|control| !control.admit(shielded))
+        {
+            return Err(self.raise_boxed(
+                module,
+                span,
+                "matrix execution step limit reached".to_string(),
+            ));
         }
         if self.fuel == 0 {
             self.fuel = FUEL;
@@ -1897,6 +2004,9 @@ impl<'a> Vm<'a> {
         }
         self.frames[index].entry_params = None;
         let op = info.code[pc];
+        if let Some(collector) = &mut self.coverage {
+            collector.instruction(body, pc);
+        }
         self.frames[index].pc += 1;
 
         match op {
@@ -2288,17 +2398,29 @@ impl<'a> Vm<'a> {
                 self.frames[index].pc = target as usize;
             }
             Op::JumpIfFalse(cond, target) => {
-                if !self.read_bool(base, cond) {
+                let taken = !self.read_bool(base, cond);
+                if let Some(collector) = &mut self.coverage {
+                    collector.branch(body, pc, taken);
+                }
+                if taken {
                     self.frames[index].pc = target as usize;
                 }
             }
             Op::JumpIfTrue(cond, target) => {
-                if self.read_bool(base, cond) {
+                let taken = self.read_bool(base, cond);
+                if let Some(collector) = &mut self.coverage {
+                    collector.branch(body, pc, taken);
+                }
+                if taken {
                     self.frames[index].pc = target as usize;
                 }
             }
             Op::JumpIfIntGe(value, limit, target) => {
-                if self.read_int(base, value) >= self.read_int(base, limit) {
+                let taken = self.read_int(base, value) >= self.read_int(base, limit);
+                if let Some(collector) = &mut self.coverage {
+                    collector.branch(body, pc, taken);
+                }
+                if taken {
                     self.frames[index].pc = target as usize;
                 }
             }

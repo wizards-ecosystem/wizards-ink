@@ -4,13 +4,14 @@ use std::io::{self, Write};
 
 use crate::execution::{ConfigurationError, ExecutionProfile};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct EffectEvent {
     pub index: u64,
     pub operation: EffectOperation,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(transparent)]
 pub struct EffectOperation(Cow<'static, str>);
 
 impl EffectOperation {
@@ -51,6 +52,41 @@ impl Recording {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostOccurrence {
+    pub index: u64,
+    pub operation: String,
+    pub request: HostRequest,
+    pub occurrence: u64,
+    pub injected: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum HostRequest {
+    Stdout { text: String },
+    Stderr { text: String },
+    ReadLine,
+    ReadText { path: String },
+    WriteText { path: String, text: String },
+    ListDirectory { path: String },
+}
+
+impl HostRequest {
+    fn operation(&self) -> String {
+        match self {
+            Self::Stdout { text } => format!("stdout:{text:?}"),
+            Self::Stderr { text } => format!("stderr:{text:?}"),
+            Self::ReadLine => "stdin.read_line".to_string(),
+            Self::ReadText { path } => format!("fs.read:{path:?}"),
+            Self::WriteText { path, text } => format!("fs.write:{path:?}:{text:?}"),
+            Self::ListDirectory { path } => format!("fs.list_dir:{path:?}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ScriptedFault {
     pub operation: String,
@@ -58,6 +94,7 @@ pub struct ScriptedFault {
     pub kind: io::ErrorKind,
     pub message: String,
     fired: bool,
+    exact: Option<(u64, HostRequest)>,
 }
 
 impl ScriptedFault {
@@ -74,7 +111,22 @@ impl ScriptedFault {
             kind,
             message: message.into(),
             fired: false,
+            exact: None,
         }
+    }
+
+    pub fn at_host_occurrence(
+        target: &HostOccurrence,
+        kind: io::ErrorKind,
+        message: impl Into<String>,
+    ) -> Result<Self, String> {
+        if target.occurrence == 0 || target.operation != target.request.operation() {
+            return Err("exact fault target does not match its typed host occurrence".to_string());
+        }
+        Ok(Self {
+            exact: Some((target.index, target.request.clone())),
+            ..Self::new(&target.operation, target.occurrence, kind, message)
+        })
     }
 }
 
@@ -299,6 +351,9 @@ pub struct SimulationDriver {
     divergence: Option<String>,
     faults: Vec<ScriptedFault>,
     fault_counts: BTreeMap<String, u64>,
+    host_occurrences: Vec<HostOccurrence>,
+    host_counts: BTreeMap<String, u64>,
+    fault_files: Option<BTreeMap<String, String>>,
     task_priorities: BTreeMap<usize, u64>,
     pct_changes: BTreeSet<u64>,
     last_task: Option<usize>,
@@ -334,6 +389,9 @@ impl SimulationDriver {
             divergence: None,
             faults: Vec::new(),
             fault_counts: BTreeMap::new(),
+            host_occurrences: Vec::new(),
+            host_counts: BTreeMap::new(),
+            fault_files: None,
             task_priorities: BTreeMap::new(),
             pct_changes: BTreeSet::new(),
             last_task: None,
@@ -363,6 +421,27 @@ impl SimulationDriver {
 
     pub fn script_fault(&mut self, fault: ScriptedFault) {
         self.faults.push(fault);
+    }
+
+    pub fn host_occurrences(&self) -> &[HostOccurrence] {
+        &self.host_occurrences
+    }
+
+    pub fn fault_files(&self) -> Option<&BTreeMap<String, String>> {
+        self.fault_files.as_ref()
+    }
+
+    pub fn applied_faults(&self) -> usize {
+        self.faults.iter().filter(|fault| fault.fired).count()
+    }
+
+    fn host_result<T>(&mut self, result: &io::Result<T>) {
+        if let Some(occurrence) = self.host_occurrences.last_mut() {
+            occurrence.error = result
+                .as_ref()
+                .err()
+                .map(|error| format!("{:?}", error.kind()));
+        }
     }
 
     pub fn decisions(&self) -> &[usize] {
@@ -425,17 +504,38 @@ impl SimulationDriver {
         z ^ (z >> 31)
     }
 
-    fn fault(&mut self, operation: &str) -> Option<io::Error> {
+    fn fault(&mut self, operation: &str, request: HostRequest) -> Option<io::Error> {
+        let count = self.host_counts.entry(operation.to_string()).or_default();
+        *count += 1;
+        self.host_occurrences.push(HostOccurrence {
+            index: self.host_occurrences.len() as u64,
+            operation: operation.to_string(),
+            request,
+            occurrence: *count,
+            injected: false,
+            error: None,
+        });
         let matching: Vec<usize> = self
             .faults
             .iter()
             .enumerate()
             .filter(|(_, fault)| {
                 !fault.fired
-                    && (operation == fault.operation
-                        || operation
-                            .strip_prefix(&fault.operation)
-                            .is_some_and(|rest| rest.starts_with(':')))
+                    && match &fault.exact {
+                        Some((index, request)) => {
+                            let actual = self.host_occurrences.last().expect("a host occurrence");
+                            actual.index == *index
+                                && actual.request == *request
+                                && actual.operation == fault.operation
+                                && actual.occurrence == fault.occurrence
+                        }
+                        None => {
+                            operation == fault.operation
+                                || operation
+                                    .strip_prefix(&fault.operation)
+                                    .is_some_and(|rest| rest.starts_with(':'))
+                        }
+                    }
             })
             .map(|(index, _)| index)
             .collect();
@@ -444,6 +544,7 @@ impl SimulationDriver {
         }
         let keys: BTreeSet<String> = matching
             .iter()
+            .filter(|index| self.faults[**index].exact.is_none())
             .map(|index| self.faults[*index].operation.clone())
             .collect();
         for key in keys {
@@ -451,9 +552,15 @@ impl SimulationDriver {
             *count += 1;
         }
         for index in matching {
-            let count = self.fault_counts[&self.faults[index].operation];
-            if count == self.faults[index].occurrence {
+            if self.faults[index].exact.is_some()
+                || self.fault_counts[&self.faults[index].operation] == self.faults[index].occurrence
+            {
                 self.faults[index].fired = true;
+                self.fault_files = Some(self.files.clone());
+                self.host_occurrences
+                    .last_mut()
+                    .expect("a host occurrence")
+                    .injected = true;
                 return Some(io::Error::new(
                     self.faults[index].kind,
                     self.faults[index].message.clone(),
@@ -496,36 +603,47 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn stdout(&mut self, text: &str) -> io::Result<()> {
-        let request = format!("stdout:{text:?}");
-        let result = match self.fault(&request) {
+        let host = HostRequest::Stdout {
+            text: text.to_string(),
+        };
+        let request = host.operation();
+        let result = match self.fault(&request, host) {
             Some(error) => Err(error),
             None => {
                 self.stdout.push_str(text);
                 Ok(())
             }
         };
+        self.host_result(&result);
         self.event(format!("{request}=>{}", io_result(&result)));
         result
     }
 
     fn stderr(&mut self, text: &str) -> io::Result<()> {
-        let request = format!("stderr:{text:?}");
-        let result = match self.fault(&request) {
+        let host = HostRequest::Stderr {
+            text: text.to_string(),
+        };
+        let request = host.operation();
+        let result = match self.fault(&request, host) {
             Some(error) => Err(error),
             None => {
                 self.stderr.push_str(text);
                 Ok(())
             }
         };
+        self.host_result(&result);
         self.event(format!("{request}=>{}", io_result(&result)));
         result
     }
 
     fn read_line(&mut self) -> io::Result<Option<String>> {
-        let result = match self.fault("stdin.read_line") {
+        let host = HostRequest::ReadLine;
+        let request = host.operation();
+        let result = match self.fault(&request, host) {
             Some(error) => Err(error),
             None => Ok(self.stdin.pop_front().map(trim_line_end)),
         };
+        self.host_result(&result);
         self.event(format!("stdin.read_line=>{}", io_result(&result)));
         result
     }
@@ -543,44 +661,59 @@ impl RuntimeDriver for SimulationDriver {
 
     fn fs_read_text(&mut self, path: &str) -> io::Result<String> {
         let path = Self::path(path);
-        let request = format!("fs.read:{path:?}");
-        let result = match self.fault(&request) {
+        let host = HostRequest::ReadText { path: path.clone() };
+        let request = host.operation();
+        let result = match self.fault(&request, host) {
             Some(error) => Err(error),
+            None if path == "/" || self.directories.contains(&path) => {
+                Err(io::Error::new(io::ErrorKind::IsADirectory, path))
+            }
             None => self
                 .files
                 .get(&path)
                 .cloned()
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path)),
         };
+        self.host_result(&result);
         self.event(format!("{request}=>{}", io_result(&result)));
         result
     }
 
     fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()> {
         let path = Self::path(path);
-        let request = format!("fs.write:{path:?}:{text:?}");
-        let result = match self.fault(&request) {
+        let host = HostRequest::WriteText {
+            path: path.clone(),
+            text: text.to_string(),
+        };
+        let request = host.operation();
+        let result = match self.fault(&request, host) {
             Some(error) => Err(error),
+            None if path == "/" || self.directories.contains(&path) => {
+                Err(io::Error::new(io::ErrorKind::IsADirectory, path))
+            }
             None => {
                 self.files.insert(path, text.to_string());
                 Ok(())
             }
         };
+        self.host_result(&result);
         self.event(format!("{request}=>{}", io_result(&result)));
         result
     }
 
     fn fs_exists(&mut self, path: &str) -> bool {
         let path = Self::path(path);
-        let exists = self.files.contains_key(&path) || self.directories.contains(&path);
+        let exists =
+            path == "/" || self.files.contains_key(&path) || self.directories.contains(&path);
         self.event(format!("fs.exists:{path:?}=>{exists}"));
         exists
     }
 
     fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
         let path = Self::path(path);
-        let request = format!("fs.list_dir:{path:?}");
-        let result = match self.fault(&request) {
+        let host = HostRequest::ListDirectory { path: path.clone() };
+        let request = host.operation();
+        let result = match self.fault(&request, host) {
             Some(error) => Err(error),
             None => (|| {
                 if path != "/" && !self.directories.contains(&path) {
@@ -603,6 +736,7 @@ impl RuntimeDriver for SimulationDriver {
                 Ok(names.into_iter().collect())
             })(),
         };
+        self.host_result(&result);
         self.event(format!("{request}=>{}", io_result(&result)));
         result
     }

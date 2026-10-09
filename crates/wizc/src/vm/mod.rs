@@ -9,7 +9,9 @@
 
 pub mod code;
 mod compile;
+pub mod coverage;
 pub mod exec;
+pub mod fault_matrix;
 pub(crate) mod memory;
 mod testing;
 mod verify;
@@ -22,7 +24,9 @@ use crate::interp::ModuleUnit;
 pub use code::Program;
 pub use compile::compile;
 pub use exec::Vm;
-pub use testing::{run_tests, run_tests_with_profile};
+pub use testing::{
+    ObservedTestOutcome, TestMatrix, run_tests, run_tests_observed, run_tests_with_profile,
+};
 
 /// Runs `fn main()` on the VM, writing guest stdout to `out`.
 ///

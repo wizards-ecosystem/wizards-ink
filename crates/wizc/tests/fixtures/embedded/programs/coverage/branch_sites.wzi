@@ -1,0 +1,8 @@
+fn choose(value: Int) -> Int {
+    if value > 0 { 1 } else { 2 }
+}
+
+test "both branches" {
+    assert choose(1) == 1
+    assert choose(0) == 2
+}
