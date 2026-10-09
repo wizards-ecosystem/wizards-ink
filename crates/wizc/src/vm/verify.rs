@@ -253,7 +253,9 @@ impl BodyVerifier<'_> {
         for site in &metadata.sites {
             self.site.require(
                 match site.origin {
-                    FailureOrigin::HostEntry => site.kind == Kind::ResourceLimit,
+                    FailureOrigin::HostEntry => {
+                        matches!(site.kind, Kind::ResourceLimit | Kind::Cleanup)
+                    }
                     FailureOrigin::Source { module, span } => {
                         module == self.body.module && span.start <= span.end
                     }
@@ -261,26 +263,39 @@ impl BodyVerifier<'_> {
                 "failure origins name their body or host entry",
             )?;
         }
-        for probe in &metadata.entry_probes {
+        let entry_cleanup = self
+            .body
+            .params
+            .iter()
+            .any(|param| param.ownership == super::code::OwnershipClass::Linear);
+        for (index, probe) in metadata.entry_probes.iter().enumerate() {
             let site = self.site.get(
                 &metadata.sites,
                 probe.site.0,
                 "entry failure probes name declared sites",
             )?;
             self.site.require(
-                site.kind == Kind::ResourceLimit
+                (site.kind == Kind::ResourceLimit || (site.kind == Kind::Cleanup && entry_cleanup))
                     && site.origin == FailureOrigin::HostEntry
                     && probe.phase == Phase::Boundary,
-                "entry probes declare host call admission",
+                "entry probes declare host call admission or owned arguments",
+            )?;
+            self.site.require(
+                !metadata.entry_probes[..index]
+                    .iter()
+                    .any(|previous| metadata.sites[previous.site.0 as usize].kind == site.kind),
+                "entry failure kinds have one binding",
             )?;
         }
         self.site.require(
-            metadata.entry_probes.len() == 1,
-            "source bodies declare one entry admission",
+            metadata.entry_probes.len() == 1 + usize::from(entry_cleanup),
+            "source bodies declare entry admission and any owned arguments",
         )?;
         let cleanup = super::code::cleanup_boundaries(self.program, self.body);
         let mut uses = vec![Vec::new(); metadata.sites.len()];
-        uses[metadata.entry_probes[0].site.0 as usize].push(Phase::Boundary);
+        for probe in &metadata.entry_probes {
+            uses[probe.site.0 as usize].push(Phase::Boundary);
+        }
         for (pc, probes) in metadata.instructions.iter().enumerate() {
             let at = Site {
                 pc: Some(pc as u32),

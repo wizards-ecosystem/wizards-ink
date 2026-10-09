@@ -5409,6 +5409,17 @@ fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
             | Op::Gt(..)
             | Op::Ge(..) => true,
             Op::Load(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Borrow,
+                },
+            ) => local(src) && body.scalar[src as usize] && body.scalar[dst as usize],
+            Op::Load(
                 _,
                 Operand {
                     place:
@@ -6551,67 +6562,97 @@ fn function_callees(program: &Program, body: BodyId) -> Vec<BodyId> {
 
 fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
     fn transfer(body: &Body, program: &Program, op: Op, input: &[bool]) -> Vec<bool> {
+        let result = op.assigned_reg().map(|dst| {
+            let owned = match op {
+                Op::Int(..)
+                | Op::Float(..)
+                | Op::Bool(..)
+                | Op::Unit(..)
+                | Op::AddInt(..)
+                | Op::SubInt(..)
+                | Op::MulInt(..)
+                | Op::DivInt(..)
+                | Op::RemInt(..)
+                | Op::AddIntImm(..)
+                | Op::SubIntImm(..)
+                | Op::MulIntImm(..)
+                | Op::DivIntImm(..)
+                | Op::RemIntImm(..)
+                | Op::NegInt(..)
+                | Op::AddFloat(..)
+                | Op::SubFloat(..)
+                | Op::MulFloat(..)
+                | Op::DivFloat(..)
+                | Op::RemFloat(..)
+                | Op::NegFloat(..)
+                | Op::Not(..)
+                | Op::Eq(..)
+                | Op::Ne(..)
+                | Op::Lt(..)
+                | Op::Le(..)
+                | Op::Gt(..)
+                | Op::Ge(..)
+                | Op::IncrementInt(..)
+                | Op::IterLen(..) => false,
+                Op::Assign(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Move,
+                    },
+                )
+                | Op::Load(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Move,
+                    },
+                )
+                | Op::Store(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Move,
+                    },
+                ) => input[src as usize],
+                Op::Load(
+                    _,
+                    Operand {
+                        place: Place { path: 0, .. },
+                        mode: OperandMode::Borrow,
+                    },
+                ) => false,
+                _ => !body.scalar[dst as usize],
+            };
+            (dst, owned)
+        });
         let mut state = input.to_vec();
-        if let Some(dst) = op.assigned_reg() {
-            state[dst as usize] = !body.scalar[dst as usize];
-        }
         match op {
-            Op::Int(dst, _)
-            | Op::Float(dst, _)
-            | Op::Bool(dst, _)
-            | Op::Unit(dst)
-            | Op::AddInt(dst, _, _)
-            | Op::SubInt(dst, _, _)
-            | Op::MulInt(dst, _, _)
-            | Op::DivInt(dst, _, _)
-            | Op::RemInt(dst, _, _)
-            | Op::AddIntImm(dst, _, _)
-            | Op::SubIntImm(dst, _, _)
-            | Op::MulIntImm(dst, _, _)
-            | Op::DivIntImm(dst, _, _)
-            | Op::RemIntImm(dst, _, _)
-            | Op::NegInt(dst, _)
-            | Op::AddFloat(dst, _, _)
-            | Op::SubFloat(dst, _, _)
-            | Op::MulFloat(dst, _, _)
-            | Op::DivFloat(dst, _, _)
-            | Op::RemFloat(dst, _, _)
-            | Op::NegFloat(dst, _)
-            | Op::Not(dst, _)
-            | Op::Eq(dst, _, _)
-            | Op::Ne(dst, _, _)
-            | Op::Lt(dst, _, _)
-            | Op::Le(dst, _, _)
-            | Op::Gt(dst, _, _)
-            | Op::Ge(dst, _, _)
-            | Op::IncrementInt(dst, _)
-            | Op::IterLen(dst, _) => state[dst as usize] = false,
             Op::Assign(
-                dst,
+                _,
                 Operand {
                     place:
                         Place {
                             root: Root::Local(src),
                             path: 0,
                         },
-                    mode: OperandMode::Copy,
+                    mode: OperandMode::Move,
                 },
             )
             | Op::Load(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy,
-                },
-            ) => {
-                state[dst as usize] = input[src as usize];
-            }
-            Op::Assign(
-                dst,
+                _,
                 Operand {
                     place:
                         Place {
@@ -6620,19 +6661,9 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
                         },
                     mode: OperandMode::Move,
                 },
-            ) => {
-                state[dst as usize] = input[src as usize];
-                state[src as usize] = false;
-            }
-            Op::Load(
-                dst,
-                Operand {
-                    place: Place { root: _, path: 0 },
-                    mode: OperandMode::Borrow,
-                },
-            ) => state[dst as usize] = false,
-            Op::Load(
-                dst,
+            )
+            | Op::Store(
+                _,
                 Operand {
                     place:
                         Place {
@@ -6641,41 +6672,7 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
                         },
                     mode: OperandMode::Move,
                 },
-            ) => {
-                state[dst as usize] = input[src as usize];
-                state[src as usize] = false;
-            }
-            Op::Store(
-                Place {
-                    root: Root::Local(dst),
-                    path: 0,
-                },
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy,
-                },
-            ) => state[dst as usize] = input[src as usize],
-            Op::Store(
-                Place {
-                    root: Root::Local(dst),
-                    path: 0,
-                },
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-            ) => {
-                state[dst as usize] = input[src as usize];
-                state[src as usize] = false;
-            }
+            ) => state[src as usize] = false,
             Op::Release(reg) => state[reg as usize] = false,
             Op::List(_, start, count) | Op::Tuple(_, start, count) => {
                 for reg in start..start + count {
@@ -6744,6 +6741,9 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
                 }
             }
             _ => {}
+        }
+        if let Some((dst, owned)) = result {
+            state[dst as usize] = owned;
         }
         state
     }
@@ -12737,6 +12737,126 @@ mod tests {
     }
 
     #[test]
+    fn flat_moving_seating_preserves_self_owners_and_clears_distinct_sources() {
+        use crate::vm::code::{OwnershipClass, ParamDecl, ParamMode};
+        for (class, scalar) in [
+            (OwnershipClass::None, true),
+            (OwnershipClass::Counted, false),
+            (OwnershipClass::Linear, false),
+        ] {
+            for dst in [0, 1] {
+                let source = Operand::local(0, OperandMode::Move);
+                for op in [
+                    Op::Assign(dst, source),
+                    Op::Load(dst, source),
+                    Op::Store(
+                        Place {
+                            root: Root::Local(dst),
+                            path: 0,
+                        },
+                        source,
+                    ),
+                ] {
+                    let mut program = program(vec![op, Op::Return(dst)], 2);
+                    let body = &mut program.bodies[0];
+                    body.params = vec![ParamDecl {
+                        mode: ParamMode::ByValue,
+                        ownership: class,
+                    }];
+                    body.scalar.fill(scalar);
+                    let body = &program.bodies[0];
+                    let states = preserved_registers(body, &program);
+                    let expected = if scalar {
+                        [false, false]
+                    } else if dst == 0 {
+                        [true, false]
+                    } else {
+                        [false, true]
+                    };
+                    assert_eq!(states[1], expected, "{class:?}, {op:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn producer_results_are_seated_after_their_overlapping_inputs() {
+        use crate::vm::code::{OwnershipClass, ParamDecl, ParamMode};
+        for (op, other_kept) in [
+            (Op::List(0, 0, 2), false),
+            (Op::Tuple(0, 0, 2), false),
+            (Op::MapLit(0, 0, 1, true), false),
+            (Op::Some(0, Operand::local(0, OperandMode::Move)), true),
+            (Op::Closure(0, BodyId(0), 0), true),
+            (Op::Spawn(0, 0), true),
+            (Op::Call(0, Callee::Fn(FnId(0)), 0, 2, 0), false),
+        ] {
+            let mut program = program(vec![op, Op::Return(0)], 2);
+            program
+                .captures
+                .push(vec![CaptureSrc::Snapshot(Operand::local(
+                    0,
+                    OperandMode::Move,
+                ))]);
+            program.bodies[0].scalar.fill(false);
+            program.bodies[0].params = vec![
+                ParamDecl {
+                    mode: ParamMode::ByValue,
+                    ownership: OwnershipClass::Counted
+                };
+                2
+            ];
+            let states = preserved_registers(&program.bodies[0], &program);
+            assert_eq!(states[1], [true, other_kept], "{op:?}");
+        }
+    }
+
+    #[test]
+    fn copied_owners_and_borrowed_values_have_distinct_preservation() {
+        use crate::vm::code::{OwnershipClass, ParamDecl, ParamMode};
+        for (mode, expected) in [
+            (OperandMode::Copy, [true, true]),
+            (OperandMode::Move, [false, true]),
+            (OperandMode::Borrow, [true, false]),
+        ] {
+            let mut program = program(vec![Op::Load(1, Operand::local(0, mode)), Op::Return(1)], 2);
+            program.bodies[0].scalar.fill(false);
+            program.bodies[0].params = vec![ParamDecl {
+                mode: ParamMode::ByValue,
+                ownership: OwnershipClass::Counted,
+            }];
+            let states = preserved_registers(&program.bodies[0], &program);
+            assert_eq!(states[1], expected, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn direct_scalar_borrows_refuse_opaque_and_cell_candidates() {
+        use crate::vm::code::{OwnershipClass, ParamDecl, ParamMode};
+        let mut candidate = program(
+            vec![
+                Op::Load(1, Operand::local(0, OperandMode::Borrow)),
+                Op::NegInt(2, 1),
+                Op::Return(2),
+            ],
+            3,
+        );
+        candidate.bodies[0].params = vec![ParamDecl {
+            mode: ParamMode::ByValue,
+            ownership: OwnershipClass::None,
+        }];
+        assert_eq!(direct_body_candidates(&candidate, &[false]), [true]);
+        candidate.bodies[0].scalar[0] = false;
+        candidate.bodies[0].scalar[1] = false;
+        candidate.bodies[0].params[0].ownership = OwnershipClass::Counted;
+        assert_eq!(direct_body_candidates(&candidate, &[false]), [false]);
+        candidate.bodies[0].scalar.fill(true);
+        candidate.bodies[0].params[0].ownership = OwnershipClass::None;
+        candidate.bodies[0].cells.push(0);
+        assert_eq!(direct_body_candidates(&candidate, &[false]), [false]);
+    }
+
+    #[test]
     #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn atomic_list_push_uses_the_writeback_root_and_preserves_fallback_inputs() {
         let mut program = program(
@@ -14209,6 +14329,79 @@ mod tests {
         "tests/fixtures/embedded/programs/vm/native_regions_preserve_scheduler_turns_across_vm_exits-01.wzi",
         "tests/fixtures/embedded/programs/vm/native_scalar_regions_cross_generic_vm_boundaries-01.wzi",
     ];
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn a_direct_scalar_relay_retains_call_fuel_and_trap_continuations() {
+        let program =
+            compile_file(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+                "tests/fixtures/embedded/programs/guest_depth_vm/native-trap-handback-02.wzi",
+            ));
+        let named = |name| {
+            BodyId(
+                program
+                    .bodies
+                    .iter()
+                    .position(|body| body.name == name)
+                    .unwrap() as u32,
+            )
+        };
+        let relay = named("relay");
+        let divide = named("divide");
+        let native = NativeProgram::compile(&program).unwrap();
+        assert!(native.direct_bodies[relay.0 as usize]);
+        assert!(native.direct_bodies[divide.0 as usize]);
+        assert!(native.supports(relay) && native.supports(divide));
+        let call_pc = program.body(relay).code.iter().position(|op| {
+            matches!(*op, Op::Call(_, Callee::Fn(id), _, _, 0) if program.fns[id.0 as usize] == divide)
+        }).unwrap();
+        for fuel in [1, 4000] {
+            let mut depth = CallDepth::new(ExecutionProfile::default());
+            let root = depth.admit().unwrap();
+            let mut state = native
+                .start(relay, &[NativeValue::Int(7), NativeValue::Int(0)])
+                .unwrap();
+            let (mut chunk, left) = native
+                .run_chunk(&mut state, &mut depth, TaskKey::ROOT, fuel)
+                .unwrap();
+            assert_eq!(left, fuel - 1);
+            assert_eq!(depth.active(), 2);
+            if fuel == 1 {
+                assert!(matches!(chunk, NativeChunk::Yielded));
+                assert_eq!(state.current(), (divide, 0));
+                let (resumed, left) = native
+                    .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 4000)
+                    .unwrap();
+                assert_eq!(left, 4000);
+                chunk = resumed;
+            }
+            let NativeChunk::Trapped(trap) = chunk else {
+                panic!("the admitted relay traps")
+            };
+            assert_eq!(trap.kind, NativeTrapKind::DivByZero);
+            assert_eq!(trap.body, divide);
+            assert!(matches!(
+                program.body(divide).code[trap.pc as usize],
+                Op::DivInt(..)
+            ));
+            let mut frames = state.into_continuation().frames;
+            assert_eq!(
+                frames.iter().map(|frame| frame.body).collect::<Vec<_>>(),
+                [relay, divide]
+            );
+            assert_eq!(frames[0].pc as usize, call_pc + 1);
+            assert!(frames[0].caller.is_none() && frames[0].ownership.is_none());
+            let child = frames.pop().unwrap();
+            assert_eq!(child.pc, trap.pc);
+            let caller = child.caller.unwrap();
+            assert_eq!(caller.body, relay);
+            assert_eq!(caller.call_pc as usize, call_pc);
+            assert_eq!(caller.pc as usize, call_pc + 1);
+            child.ownership.unwrap().retire(&mut depth);
+            depth.retire(root);
+            assert_eq!(depth.active(), 0);
+        }
+    }
 
     fn compile_file(path: &std::path::Path) -> Program {
         let source = std::fs::read_to_string(path).expect("program source");

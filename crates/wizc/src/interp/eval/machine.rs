@@ -639,6 +639,7 @@ impl Machine<'_, '_> {
                 cleanup_displaced: self.interp.tables(module).linear_exprs.contains_key(&expr),
                 span,
             }),
+            ast::ExprKind::Tuple(elems) if elems.is_empty() => Action::Value(Value::unit()),
             ast::ExprKind::Tuple(elems) => self.start_aggregate(elems, AggregateKind::Tuple),
         }
     }
