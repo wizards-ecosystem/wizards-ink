@@ -847,3 +847,32 @@ backing and actual detachment for shared aliases. Direct controls reject cells,
 captures, dynamic projections, Linear VM roots and the close-owner exception.
 These are developmental controls; final stage-four corpus, portable, cost and
 merge qualification remain separate requirements.
+
+## 2026-10-08: cleanup transfer evidence
+
+Cleanup transfer is tested where the VM hands the owner to its close function.
+The unchanged abandoned-Ledger memory fixture now supplies normal instruction
+and injected-unwind controls: before guest close executes, the caller is vacant,
+the close parameter has the original aggregate identity, and the transfer has
+added no retain. The same controls exercise deliberately staged Cell storage;
+this is a private runtime representation test, not admission of Linear captures.
+Paired direct and Cell helper controls show that an ordinary read instead adds
+one retain and leaves the source occupied.
+
+The original whole-program retain total came from the 2026-08-29 cleanup fix.
+Later explicit Linear source moves changed unrelated transfers: a successful
+`try` now moves its resource payload and cleans the wrapper residue. Clean
+`ac44534b` already reproduces six retains and one COW in the original fixture.
+Removing only its List push gives five retains and no COW. The nominal Linear
+Ledger must retain its complete Copy field during a possibly failing inout call,
+so that mutation can require COW. These observations identify why the historical
+ten-retain/no-COW proxy no longer isolates cleanup; they do not establish a new
+whole-program counter target. The fixture and its balanced reclamation, zero-live
+and unbudgeted-drain assertions remain unchanged. The seven-workload performance
+gate and final migration qualification remain required.
+
+An isolated read-for-take mutant of the actual VM helper fails all three new
+controls: ordinary dispatch observes an extra retain, injected unwind observes
+two, and the helper control observes one. The original helper bytes were restored
+before ordinary qualification. This mutation evidence isolates the historical
+regression without asserting an incidental whole-program retain count.

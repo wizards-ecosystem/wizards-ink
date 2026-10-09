@@ -173,18 +173,11 @@ fn a_program_that_decides_nothing_says_so() {
     assert!(text.starts_with("nothing here owns anything"), "{text}");
 }
 
-/// A cleanup moves its owner out of the slot rather than copying beside it.
-/// The checker plans one set of drops for both backends, so a VM that read the
-/// slot would hand `close` a second reference the interpreter never makes: the
-/// same tables would then mean two different ownership disciplines. The extra
-/// reference shows up here as an eleventh retain.
 #[test]
 fn an_abandoned_owner_moves_into_its_cleanup() {
     let counters = run_vm(include_str!(
         "fixtures/embedded/programs/memory/an_abandoned_owner_moves_into_its_cleanup-01.wzi"
     ));
-    assert_eq!(counters.retains, 10, "{counters:?}");
-    assert_eq!(counters.cow_clones, 0, "{counters:?}");
     assert_eq!(
         counters.releases,
         counters.retains + counters.allocations,
