@@ -1025,6 +1025,27 @@ fn a_cancellation_reaches_a_queued_request_or_the_one_in_flight() {
 }
 
 #[test]
+fn cancellation_handoff_is_atomic_and_early_rejection_retires_correlation() {
+    let cancellations = Cancellations::default();
+    let request =
+        |id: i32| json!({ "jsonrpc": "2.0", "id": id, "method": "shutdown", "params": {} });
+
+    cancellations.observe(&request(7));
+    let queued = cancellations.queued(&json!(7));
+    cancellations.observe(&cancel_with(json!(7)));
+    let compiler = CompilerRequest::new(CompilerProfile::default());
+    assert!(queued.begin(compiler.cancel_handle()).is_err());
+    assert_eq!(compiler.poll(), Ok(()));
+
+    cancellations.observe(&request(8));
+    drop(cancellations.queued(&json!(8)));
+    cancellations.observe(&cancel_with(json!(8)));
+    let compiler = CompilerRequest::new(CompilerProfile::default());
+    let _in_flight = cancellations.begin(&json!(8), compiler.cancel_handle());
+    assert_eq!(compiler.poll(), Ok(()));
+}
+
+#[test]
 fn a_cancellation_racing_retirement_never_reaches_the_next_request() {
     let cancellations = std::sync::Arc::new(Cancellations::default());
     for round in 0..256 {
@@ -3717,7 +3738,7 @@ fn equal_duplicate_lengths_are_invalid_but_have_one_boundary() {
     ));
     assert!(matches!(
         super::transport::read_message_with_limits(&mut input, 8, 64, 128),
-        super::transport::Frame::Message(message) if message == json!({})
+        super::transport::Frame::Message(message, _) if message == json!({})
     ));
 }
 
@@ -3743,7 +3764,7 @@ fn lsp_headers_and_explicit_content_types_are_validated_before_json() {
         ));
         assert!(matches!(
             super::transport::read_message_with_limits(&mut input, 8, 256, 512),
-            super::transport::Frame::Message(message) if message == json!({})
+            super::transport::Frame::Message(message, _) if message == json!({})
         ));
     }
 
@@ -3756,7 +3777,7 @@ fn lsp_headers_and_explicit_content_types_are_validated_before_json() {
         let mut input = Cursor::new(bytes.into_bytes());
         assert!(matches!(
             super::transport::read_message_with_limits(&mut input, 8, 256, 512),
-            super::transport::Frame::Message(message) if message == json!({})
+            super::transport::Frame::Message(message, _) if message == json!({})
         ));
     }
 }
@@ -3770,7 +3791,7 @@ fn lsp_header_lines_require_crlf_without_losing_the_next_frame() {
     ));
     assert!(matches!(
         super::transport::read_message_with_limits(&mut input, 8, 256, 512),
-        super::transport::Frame::Message(message) if message == json!({})
+        super::transport::Frame::Message(message, _) if message == json!({})
     ));
 }
 
@@ -3828,7 +3849,7 @@ fn an_oversized_body_is_discarded_before_the_next_frame() {
     ));
     assert!(matches!(
         super::transport::read_message_with_limits(&mut input, 4, 32, 64),
-        super::transport::Frame::Message(message) if message == json!({})
+        super::transport::Frame::Message(message, _) if message == json!({})
     ));
 }
 
@@ -3843,7 +3864,7 @@ fn oversized_headers_are_drained_using_their_declared_body_length() {
     ));
     assert!(matches!(
         super::transport::read_message_with_limits(&mut input, 8, 32, 21),
-        super::transport::Frame::Message(message) if message == json!({})
+        super::transport::Frame::Message(message, _) if message == json!({})
     ));
 }
 
@@ -3909,14 +3930,7 @@ fn file_uris_convert_to_paths_strictly() {
             super::identity::to_uri("C:/a b/c.wzi"),
             "file:///C:/a%20b/c.wzi"
         );
-        assert_eq!(
-            super::identity::from_uri("file://server/share/a%20b.wzi").unwrap(),
-            "//server/share/a b.wzi"
-        );
-        assert_eq!(
-            super::identity::to_uri(r"\\server\share\a b.wzi"),
-            "file://server/share/a%20b.wzi"
-        );
+        assert!(super::identity::from_uri("file:////server/share/a%20b.wzi").is_err());
         assert!(super::identity::from_uri("file:///C:/a%5Cb.wzi").is_err());
     } else {
         assert_eq!(
@@ -3939,8 +3953,32 @@ fn file_uris_convert_to_paths_strictly() {
         "file:///tmp/main.wzi#fragment",
         "file:///tmp\\main.wzi",
         "file:relative.wzi",
+        "file://server/share.wzi",
+        "file://ser%76er/share.wzi",
+        "file://[::1]/share.wzi",
+        "file://localhost:445/share.wzi",
     ] {
         assert!(super::identity::from_uri(uri).is_err(), "accepted {uri}");
+    }
+
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let remote = super::identity::from_uri_with_request(&request, "file://server/share/a.wzi");
+    let error = crate::queries::publish_prepared_query(&request, remote).unwrap_err();
+    assert!(error.to_string().contains("empty or localhost"));
+
+    if cfg!(windows) {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let remote = super::identity::to_uri_with_request(&request, r"\\server\share\a.wzi");
+        let error = crate::queries::publish_prepared_query(&request, remote).unwrap_err();
+        assert!(error.to_string().contains("network or device path"));
+
+        assert!(super::identity::root_path(&json!({ "rootPath": r"\\server\share" })).is_err());
+        assert!(super::identity::root_path(&json!({ "rootPath": "//server/share" })).is_err());
+        assert!(super::identity::root_path(&json!({ "rootPath": r"/\server\share" })).is_err());
+        assert!(super::identity::root_path(&json!({ "rootPath": r"\/server/share" })).is_err());
+        assert!(
+            super::identity::root_path(&json!({ "rootPath": r"/\?\UNC\server\share" })).is_err()
+        );
     }
 }
 

@@ -90,6 +90,21 @@ impl Versions {
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         Ok(output.create(&published))
     }
+
+    pub(crate) fn spare(
+        &self,
+        budget: &dyn Budget,
+    ) -> Result<Option<Arc<CheckedProgram>>, CompilerError> {
+        let Some(spare) = &self.spare else {
+            return Ok(None);
+        };
+        let output = ResultHandleProducer::prepare(budget)?;
+        let published = spare
+            .store()
+            .published_root_check(budget, spare.root())?
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        Ok(Some(output.create(&published)))
+    }
     pub(crate) fn new(
         budget: &dyn Budget,
         db: &dyn Db,
@@ -129,6 +144,10 @@ impl Versions {
             .as_mut()
             .expect("only a staged version is published");
         std::mem::swap(&mut self.active, spare);
+    }
+
+    pub(crate) fn discard_spare(&mut self) {
+        self.spare = None;
     }
 
     pub(crate) fn has_spare(&self) -> bool {

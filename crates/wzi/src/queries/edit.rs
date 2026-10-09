@@ -5,10 +5,11 @@ use super::{
     WorkspacePrograms, WorkspaceView, add_retirement_work,
     open_program_after_target_retirement_work, open_program_retirement_work,
     path_text_with_request, program_target_retirement_work, request_error,
+    resident_target_text_bytes,
 };
 use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
 use std::path::PathBuf;
-use wizc::api::{PreparedSessionEdit, ProgramView};
+use wizc::api::{PreparedSessionEdit, ProgramView, RetainedInputUsage, Session};
 
 pub(super) enum BufferChange<'input> {
     Open {
@@ -62,8 +63,8 @@ struct BufferEdit<'a> {
 }
 
 enum PreparedProgram<'a> {
-    Unchanged(ProgramView<'a>),
-    Edited(PreparedSessionEdit<'a>),
+    Unchanged(&'a Session),
+    Edited(Option<PreparedSessionEdit<'a>>),
 }
 
 fn charge_edit_collection_retirement_walk(
@@ -80,14 +81,37 @@ fn charge_edit_collection_retirement_walk(
 impl PreparedProgram<'_> {
     fn view(&self) -> ProgramView<'_> {
         match self {
-            Self::Unchanged(view) => *view,
-            Self::Edited(edit) => edit.view(),
+            Self::Unchanged(session) => session.view(),
+            Self::Edited(edit) => edit.as_ref().expect("prepared edit").view(),
         }
     }
 
-    fn commit(self) {
-        if let Self::Edited(edit) = self {
-            edit.commit();
+    fn retained_input_usage_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<RetainedInputUsage, CompilerError> {
+        match self {
+            Self::Unchanged(session) => session.retained_input_usage_with_request(request),
+            Self::Edited(edit) => edit
+                .as_ref()
+                .expect("prepared edit")
+                .retained_input_usage_with_request(request),
+        }
+    }
+
+    fn commit(mut self) {
+        if let Self::Edited(edit) = &mut self {
+            edit.take().expect("prepared edit").commit();
+        }
+    }
+}
+
+impl Drop for PreparedProgram<'_> {
+    fn drop(&mut self) {
+        if let Self::Edited(edit) = self
+            && let Some(edit) = edit.take()
+        {
+            edit.discard();
         }
     }
 }
@@ -339,6 +363,7 @@ impl Service {
             buffers,
             current,
             root,
+            limits,
         } = self;
         let buffer = BufferEdit::new(request, buffers, file, source)?;
         let mut source = None;
@@ -362,6 +387,14 @@ impl Service {
         } else {
             None
         };
+        let target_text_bytes = resident_target_text_bytes(
+            request,
+            programs
+                .iter()
+                .zip(&retained)
+                .filter_map(|(program, keep)| keep.then_some(&program.target))
+                .chain(anchor.iter().map(|anchor| &anchor.target)),
+        )?;
         let mut committed_retirement = 0;
         for (program, keep) in programs.iter().zip(&retained) {
             request.work(1)?;
@@ -454,14 +487,14 @@ impl Service {
                 request.push_vec(
                     &mut prepared,
                     &mut prepared_capacity,
-                    PreparedProgram::Edited(edit),
+                    PreparedProgram::Edited(Some(edit)),
                 )?;
             } else if retained[index] {
                 admit_scalar_owner(request)?;
                 request.push_vec(
                     &mut prepared,
                     &mut prepared_capacity,
-                    PreparedProgram::Unchanged(program.session.view()),
+                    PreparedProgram::Unchanged(&program.session),
                 )?;
             }
         }
@@ -497,6 +530,19 @@ impl Service {
         } else {
             None
         };
+        limits.admit(
+            request,
+            prepared
+                .iter()
+                .map(|program| program.retained_input_usage_with_request(request))
+                .chain(
+                    anchor
+                        .iter()
+                        .map(|anchor| anchor.session.retained_input_usage_with_request(request)),
+                ),
+            target_text_bytes,
+            buffer.values(),
+        )?;
         let response = {
             let mut views = Vec::new();
             let mut capacity = 0;
@@ -511,10 +557,11 @@ impl Service {
             if let Some(anchor) = &anchor {
                 request.push_vec(&mut views, &mut capacity, anchor.session.view())?;
             }
-            prepare(WorkspaceView {
+            let view = WorkspaceView {
                 programs: WorkspacePrograms::Prepared(&views),
                 current: next_current,
-            })?
+            };
+            prepare(view)?
         };
         request.try_publish()?;
         for edit in prepared {

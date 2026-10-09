@@ -481,3 +481,26 @@ failure, cancellation and panic injection for environment merge, the traversal's
 `Stack<Frame>`, return-frame push and discard, and both typed persistent lists. This is
 evidence for those determinism-pass owners. It does not close the Salsa lifecycle gap
 above and makes no G-024 or G-025 milestone claim.
+
+## Persistent frontend admission, 2026-10-09
+
+A security review of the completed request-budget work found two lifetime owners outside
+one `CompilerRequest`: the LSP reader queue and each shared query `Service`. Individual
+64 MiB frames could accumulate as parsed JSON values and queued request IDs while the
+serial consumer worked. Successful opens and buffer publications could likewise
+accumulate across fresh request budgets.
+
+[ADR-0154](../decisions/0154-persistent-frontends-bound-state-before-publication.md)
+closes those gaps at their owners. LSP simultaneously caps its queue at 64 frames and
+64 MiB of aggregate message bodies, admits request IDs with their frames, and continues
+to recognize valid cancellation notifications after overload. The service recomputes
+prospective program, active-and-spare module, input-text and buffer totals before callbacks
+or publication. A refused, cancelled, or panicking service edit discards its staged spare,
+so an unapproved compiler version cannot survive outside the ledger. Exact and one-over
+tests cover both ledgers; successive shrinking edits prove that replacement releases
+resident capacity, and close releases the whole document's capacity.
+
+These fixed connection-lifetime ceilings do not alter this record's per-operation
+accounting units or the meaning of `--compiler-limits`. A server still creates a fresh
+compiler budget for each request. It now has a separate, explicit admission rule for the
+state that survives that request.

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
+use wizc::api::RetireWithRequest;
 #[cfg(test)]
 use wizc::compiler_control::CompilerProfile;
 use wizc::compiler_control::CompilerRequest;
@@ -117,6 +118,12 @@ pub(super) fn root_path_with_request(
             let path = value.as_str().ok_or_else(|| {
                 request_error(request, format_args!("rootPath must be a path or null"))
             })?;
+            if windows_network_path(path) {
+                return Err(request_error(
+                    request,
+                    format_args!("rootPath must not name a Windows network or device path"),
+                ));
+            }
             Ok(Some(request.copy_temporary_text(path)?))
         }
         _ => Ok(None),
@@ -147,21 +154,10 @@ pub(super) fn from_uri(uri: &str) -> Result<String, String> {
         let authority = percent_decode(&authority_and_path[..slash])?;
         let path = &authority_and_path[slash..];
         let path = percent_decode_path(path)?;
-        if authority.is_empty() || authority.eq_ignore_ascii_case("localhost") {
-            path
-        } else {
-            if authority.chars().any(|character| {
-                character.is_control()
-                    || character.is_whitespace()
-                    || matches!(character, '/' | '\\' | '@' | '?' | '#')
-            }) {
-                return Err("file URI has an invalid authority".to_string());
-            }
-            if !cfg!(windows) {
-                return Err("non-local file URI cannot be mapped on this platform".to_string());
-            }
-            format!("//{authority}{path}")
+        if !authority.is_empty() && !authority.eq_ignore_ascii_case("localhost") {
+            return Err("file URI authority must be empty or localhost".to_string());
         }
+        path
     } else if hierarchy.starts_with('/') {
         percent_decode_path(hierarchy)?
     } else {
@@ -169,6 +165,9 @@ pub(super) fn from_uri(uri: &str) -> Result<String, String> {
     };
     if decoded.contains('\0') {
         return Err("file URI path contains a null byte".to_string());
+    }
+    if cfg!(windows) && decoded.starts_with("//") {
+        return Err("file URI path must not name a Windows network share".to_string());
     }
     // A drive letter means the leading slash is part of the URI, not the path.
     Ok(match decoded.strip_prefix('/') {
@@ -233,32 +232,13 @@ pub(super) fn from_uri_with_request(
             charge_owned_text_retirement_walk(request, &authority)?;
             let path = percent_decode_path_with_request(request, &authority_and_path[slash..])?;
             charge_owned_text_retirement_walk(request, &path)?;
-            if authority.is_empty() || authority.eq_ignore_ascii_case("localhost") {
-                (path, true)
-            } else {
-                for character in authority.chars() {
-                    request.work(1)?;
-                    if character.is_control()
-                        || character.is_whitespace()
-                        || matches!(character, '/' | '\\' | '@' | '?' | '#')
-                    {
-                        return Err(request_error(
-                            request,
-                            format_args!("file URI has an invalid authority"),
-                        ));
-                    }
-                }
-                if !cfg!(windows) {
-                    return Err(request_error(
-                        request,
-                        format_args!("non-local file URI cannot be mapped on this platform"),
-                    ));
-                }
-                (
-                    request.format_temporary_text(format_args!("//{authority}{path}"))?,
-                    false,
-                )
+            if !authority.is_empty() && !authority.eq_ignore_ascii_case("localhost") {
+                return Err(request_error(
+                    request,
+                    format_args!("file URI authority must be empty or localhost"),
+                ));
             }
+            (path, true)
         } else if hierarchy.starts_with('/') {
             (percent_decode_path_with_request(request, hierarchy)?, false)
         } else {
@@ -279,6 +259,12 @@ pub(super) fn from_uri_with_request(
             ));
         }
     }
+    if cfg!(windows) && decoded.starts_with("//") {
+        return Err(request_error(
+            request,
+            format_args!("file URI path must not name a Windows network share"),
+        ));
+    }
     if let Some(rest) = decoded.strip_prefix('/')
         && cfg!(windows)
         && rest.len() > 1
@@ -296,8 +282,11 @@ pub(super) fn to_uri(path: &str) -> String {
     if path
         .get(..7)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
-        || wizc::project::is_virtual_uri(path)
     {
+        from_uri(path).expect("a file URI path must be local");
+        return path.to_string();
+    }
+    if wizc::project::is_virtual_uri(path) {
         return path.to_string();
     }
     let path = if cfg!(windows) {
@@ -306,11 +295,10 @@ pub(super) fn to_uri(path: &str) -> String {
         path.to_string()
     };
     let slashed = percent_encode(&path);
-    if cfg!(windows)
-        && let Some(unc) = slashed.strip_prefix("//")
-    {
-        return format!("file://{unc}");
-    }
+    assert!(
+        !cfg!(windows) || !slashed.starts_with("//"),
+        "a document path must not name a Windows network or device path"
+    );
     if slashed.starts_with('/') {
         format!("file://{slashed}")
     } else {
@@ -326,8 +314,12 @@ pub(super) fn to_uri_with_request(
     if path
         .get(..7)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
-        || wizc::project::is_virtual_uri_with_request(request, path)?
     {
+        let decoded = from_uri_with_request(request, path)?;
+        decoded.retire_with_request(request)?;
+        return request.copy_temporary_text(path).map_err(QueryError::from);
+    }
+    if wizc::project::is_virtual_uri_with_request(request, path)? {
         return request.copy_temporary_text(path).map_err(QueryError::from);
     }
     let normalized = if cfg!(windows) {
@@ -354,15 +346,14 @@ pub(super) fn to_uri_with_request(
         request.copy_temporary_text(path)?
     };
     charge_owned_text_retirement_walk(request, &normalized)?;
+    if cfg!(windows) && normalized.starts_with("//") {
+        return Err(request_error(
+            request,
+            format_args!("document path must not name a Windows network or device path"),
+        ));
+    }
     let slashed = percent_encode_with_request(request, &normalized)?;
     charge_owned_text_retirement_walk(request, &slashed)?;
-    if cfg!(windows)
-        && let Some(unc) = slashed.strip_prefix("//")
-    {
-        return request
-            .format_temporary_text(format_args!("file://{unc}"))
-            .map_err(QueryError::from);
-    }
     if slashed.starts_with('/') {
         request
             .format_temporary_text(format_args!("file://{slashed}"))
@@ -372,6 +363,14 @@ pub(super) fn to_uri_with_request(
             .format_temporary_text(format_args!("file:///{slashed}"))
             .map_err(QueryError::from)
     }
+}
+
+fn windows_network_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    cfg!(windows)
+        && bytes.len() >= 2
+        && matches!(bytes[0], b'/' | b'\\')
+        && matches!(bytes[1], b'/' | b'\\')
 }
 
 #[cfg(test)]

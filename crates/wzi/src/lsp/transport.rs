@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Write};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -12,6 +12,8 @@ use crate::wire::{DetailedLine, LineEnding, MAX_MESSAGE_BYTES};
 
 const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
 const MAX_HEADER_BYTES: usize = 64 * 1024;
+const MAX_QUEUED_FRAMES: usize = 64;
+const MAX_QUEUED_MESSAGE_BYTES: usize = MAX_MESSAGE_BYTES;
 
 pub(super) struct MessageParts {
     pub(super) id: Option<Value>,
@@ -31,23 +33,153 @@ pub(super) struct MessageError {
 pub(super) fn read_frames(
     mut input: impl BufRead + Send + 'static,
     cancellations: Arc<Cancellations>,
-) -> std::io::Result<mpsc::Receiver<Frame>> {
-    let (sender, receiver) = mpsc::channel();
+) -> std::io::Result<Frames> {
+    let (frames, writer) = frame_queue(MAX_QUEUED_FRAMES, MAX_QUEUED_MESSAGE_BYTES);
     std::thread::Builder::new()
         .name("wzi-lsp-reader".into())
         .spawn(move || {
             loop {
                 let frame = read_message(&mut input);
-                let last = !matches!(frame, Frame::Message(_) | Frame::Malformed(_));
-                if let Frame::Message(message) = &frame {
-                    cancellations.observe(message);
-                }
-                if sender.send(frame).is_err() || last {
+                if !writer.deliver(frame, &cancellations) {
                     return;
                 }
             }
         })?;
-    Ok(receiver)
+    Ok(frames)
+}
+
+pub(super) struct Frames {
+    queue: Arc<FrameQueue>,
+}
+
+struct FrameWriter {
+    queue: Arc<FrameQueue>,
+}
+
+struct FrameQueue {
+    state: Mutex<FrameQueueState>,
+    ready: Condvar,
+    frame_limit: usize,
+    byte_limit: usize,
+}
+
+#[derive(Default)]
+struct FrameQueueState {
+    frames: VecDeque<Frame>,
+    message_bytes: usize,
+    terminal: Option<Frame>,
+    overloaded: bool,
+    overload_delivered: bool,
+    closed: bool,
+    receiver_open: bool,
+}
+
+fn frame_queue(frame_limit: usize, byte_limit: usize) -> (Frames, FrameWriter) {
+    let queue = Arc::new(FrameQueue {
+        state: Mutex::new(FrameQueueState {
+            receiver_open: true,
+            ..FrameQueueState::default()
+        }),
+        ready: Condvar::new(),
+        frame_limit,
+        byte_limit,
+    });
+    (
+        Frames {
+            queue: Arc::clone(&queue),
+        },
+        FrameWriter { queue },
+    )
+}
+
+impl Frames {
+    pub(super) fn recv(&self) -> Frame {
+        let mut state = self.queue.state.lock().expect("LSP frame queue");
+        loop {
+            if let Some(frame) = state.frames.pop_front() {
+                state.message_bytes -= frame.message_bytes();
+                return frame;
+            }
+            if state.overloaded && !state.overload_delivered {
+                state.overload_delivered = true;
+                state.closed = true;
+                return Frame::Overloaded;
+            }
+            if let Some(frame) = state.terminal.take() {
+                return frame;
+            }
+            if state.closed {
+                return Frame::Eof;
+            }
+            state = self.queue.ready.wait(state).expect("LSP frame queue");
+        }
+    }
+}
+
+impl Drop for Frames {
+    fn drop(&mut self) {
+        let mut state = self.queue.state.lock().expect("LSP frame queue");
+        state.receiver_open = false;
+        self.queue.ready.notify_all();
+    }
+}
+
+impl FrameWriter {
+    fn deliver(&self, frame: Frame, cancellations: &Cancellations) -> bool {
+        let cancel = match &frame {
+            Frame::Message(message, _) => Cancellations::cancel_key(message),
+            _ => None,
+        };
+        let request = match (&frame, &cancel) {
+            (Frame::Message(message, _), None) => Cancellations::request_key(message),
+            _ => None,
+        };
+        let terminal = !matches!(frame, Frame::Message(_, _) | Frame::Malformed(_));
+        let mut state = self.queue.state.lock().expect("LSP frame queue");
+        if !state.receiver_open {
+            return false;
+        }
+        if let Some(cancel) = cancel {
+            drop(state);
+            cancellations.cancel(cancel);
+            return true;
+        }
+        if terminal {
+            if !state.overloaded {
+                state.terminal = Some(frame);
+            }
+            state.closed = true;
+            self.queue.ready.notify_all();
+            return false;
+        }
+        if state.overloaded {
+            return true;
+        }
+        let bytes = frame.message_bytes();
+        let admitted_bytes = state.message_bytes.checked_add(bytes);
+        if state.frames.len() >= self.queue.frame_limit
+            || admitted_bytes.is_none_or(|bytes| bytes > self.queue.byte_limit)
+        {
+            state.overloaded = true;
+            self.queue.ready.notify_all();
+            return true;
+        }
+        if let Some(request) = request {
+            cancellations.admit(request);
+        }
+        state.message_bytes = admitted_bytes.expect("checked frame bytes");
+        state.frames.push_back(frame);
+        self.queue.ready.notify_one();
+        true
+    }
+}
+
+impl Drop for FrameWriter {
+    fn drop(&mut self) {
+        let mut state = self.queue.state.lock().expect("LSP frame queue");
+        state.closed = true;
+        self.queue.ready.notify_all();
+    }
 }
 
 /// Cancellations, applied by the reader thread to the request the main loop is
@@ -67,30 +199,58 @@ struct CancellationState {
 }
 
 impl Cancellations {
+    #[cfg(test)]
     pub(super) fn observe(&self, message: &Value) {
-        let Ok(parts) = message_parts(message.clone()) else {
-            return;
-        };
+        if let Some(key) = Self::cancel_key(message) {
+            self.cancel(key);
+        } else if let Some(key) = Self::request_key(message) {
+            self.admit(key);
+        }
+    }
+
+    fn request_key(message: &Value) -> Option<String> {
+        let object = message.as_object()?;
+        if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+            || !object.get("method").is_some_and(Value::is_string)
+        {
+            return None;
+        }
+        let id = object.get("id")?;
+        valid_request_id(id).then(|| id.to_string())
+    }
+
+    fn admit(&self, key: String) {
+        self.state
+            .lock()
+            .expect("cancellation state")
+            .queued
+            .insert(key, false);
+    }
+
+    fn cancel_key(message: &Value) -> Option<String> {
+        let object = message.as_object()?;
+        if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+            || object.get("method").and_then(Value::as_str) != Some("$/cancelRequest")
+            || object.contains_key("id")
+        {
+            return None;
+        }
+        let params = object.get("params")?.as_object()?;
+        let id = params.get("id")?;
+        valid_request_id(id).then(|| id.to_string())
+    }
+
+    fn cancel(&self, key: String) {
         let cancel = {
             let mut state = self.state.lock().expect("cancellation state");
-            if parts.method == "$/cancelRequest" {
-                let Some(key) = parts.params.get("id").map(Value::to_string) else {
-                    return;
-                };
-                match &state.in_flight {
-                    Some((current, handle)) if *current == key => Some(handle.clone()),
-                    _ => {
-                        if let Some(cancelled) = state.queued.get_mut(&key) {
-                            *cancelled = true;
-                        }
-                        None
+            match &state.in_flight {
+                Some((current, handle)) if *current == key => Some(handle.clone()),
+                _ => {
+                    if let Some(cancelled) = state.queued.get_mut(&key) {
+                        *cancelled = true;
                     }
+                    None
                 }
-            } else {
-                if let Some(id) = parts.id {
-                    state.queued.insert(id.to_string(), false);
-                }
-                None
             }
         };
         // A handle names one compiler operation, so a cancellation that loses
@@ -100,18 +260,66 @@ impl Cancellations {
         }
     }
 
-    /// Takes a request out of the queue as the main loop reaches it and says
-    /// whether a cancellation already arrived for it.
+    pub(super) fn queued(&self, id: &Value) -> QueuedRequest<'_> {
+        QueuedRequest {
+            cancellations: self,
+            key: id.to_string(),
+            active: true,
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn dequeue(&self, id: &Value) -> bool {
         let mut state = self.state.lock().expect("cancellation state");
         state.queued.remove(&id.to_string()) == Some(true)
     }
 
+    #[cfg(test)]
     pub(super) fn begin(&self, id: &Value, handle: CancellationHandle) -> InFlight<'_> {
-        let mut state = self.state.lock().expect("cancellation state");
-        state.in_flight = Some((id.to_string(), handle));
-        InFlight {
-            cancellations: self,
+        self.queued(id)
+            .begin(handle)
+            .expect("an unadmitted test request cannot already be cancelled")
+    }
+}
+
+fn valid_request_id(id: &Value) -> bool {
+    id.is_string()
+        || id
+            .as_i64()
+            .and_then(|number| i32::try_from(number).ok())
+            .is_some()
+}
+
+pub(super) struct QueuedRequest<'a> {
+    cancellations: &'a Cancellations,
+    key: String,
+    active: bool,
+}
+
+impl<'a> QueuedRequest<'a> {
+    pub(super) fn begin(mut self, handle: CancellationHandle) -> Result<InFlight<'a>, ()> {
+        let mut state = self.cancellations.state.lock().expect("cancellation state");
+        let cancelled = state.queued.remove(&self.key) == Some(true);
+        self.active = false;
+        if cancelled {
+            return Err(());
+        }
+        state.in_flight = Some((self.key.clone(), handle));
+        Ok(InFlight {
+            cancellations: self.cancellations,
+        })
+    }
+}
+
+impl Drop for QueuedRequest<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            self.cancellations
+                .state
+                .lock()
+                .expect("cancellation state")
+                .queued
+                .remove(&self.key);
         }
     }
 }
@@ -168,13 +376,7 @@ pub(super) fn message_parts(message: Value) -> Result<MessageParts, MessageError
         });
     };
     let id = object.remove("id");
-    if id.as_ref().is_some_and(|id| {
-        !id.is_string()
-            && !id
-                .as_i64()
-                .and_then(|number| i32::try_from(number).ok())
-                .is_some()
-    }) {
+    if id.as_ref().is_some_and(|id| !valid_request_id(id)) {
         return Err(MessageError {
             id: Value::Null,
             code: -32600,
@@ -207,11 +409,21 @@ pub(super) fn message_parts(message: Value) -> Result<MessageParts, MessageError
 }
 
 pub(super) enum Frame {
-    Message(Value),
+    Message(Value, usize),
     Eof,
     Malformed(String),
     Unrecoverable(String),
+    Overloaded,
     Io(std::io::Error),
+}
+
+impl Frame {
+    fn message_bytes(&self) -> usize {
+        match self {
+            Self::Message(_, bytes) => *bytes,
+            _ => 0,
+        }
+    }
 }
 
 fn read_message(input: &mut dyn BufRead) -> Frame {
@@ -367,7 +579,7 @@ pub(super) fn read_message_with_limits(
         };
     }
     match serde_json::from_slice(&body) {
-        Ok(value) => Frame::Message(value),
+        Ok(value) => Frame::Message(value, length),
         Err(_) => Frame::Malformed("the message body is not JSON".to_string()),
     }
 }
@@ -849,4 +1061,93 @@ fn notify<T: Serialize + ?Sized>(
             params,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(id: i32) -> Value {
+        json!({"jsonrpc": "2.0", "id": id, "method": "test", "params": {}})
+    }
+
+    fn cancel(id: i32) -> Value {
+        json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": id}})
+    }
+
+    #[test]
+    fn queue_overload_keeps_admitted_cancellation_responsive() {
+        let cancellations = Cancellations::default();
+        let (frames, writer) = frame_queue(1, 128);
+
+        assert!(writer.deliver(Frame::Message(request(1), 32), &cancellations));
+        assert!(writer.deliver(Frame::Message(request(2), 32), &cancellations));
+        assert!(writer.deliver(Frame::Message(cancel(1), 32), &cancellations));
+
+        assert!(matches!(frames.recv(), Frame::Message(message, 32) if message == request(1)));
+        assert!(cancellations.dequeue(&json!(1)));
+        assert!(!cancellations.dequeue(&json!(2)));
+        assert!(matches!(frames.recv(), Frame::Overloaded));
+        assert!(matches!(frames.recv(), Frame::Eof));
+    }
+
+    #[test]
+    fn overload_terminal_permanently_closes_admission() {
+        let cancellations = Cancellations::default();
+        let (frames, writer) = frame_queue(1, 128);
+
+        assert!(writer.deliver(Frame::Message(request(1), 32), &cancellations));
+        assert!(writer.deliver(Frame::Message(request(2), 32), &cancellations));
+        assert!(matches!(frames.recv(), Frame::Message(_, 32)));
+        assert!(matches!(frames.recv(), Frame::Overloaded));
+
+        assert!(writer.deliver(Frame::Message(request(3), 32), &cancellations));
+        assert!(!cancellations.dequeue(&json!(2)));
+        assert!(!cancellations.dequeue(&json!(3)));
+        assert!(!writer.deliver(Frame::Eof, &cancellations));
+        assert!(matches!(frames.recv(), Frame::Eof));
+
+        let (abandoned, writer) = frame_queue(1, 128);
+        drop(abandoned);
+        assert!(!writer.deliver(Frame::Message(request(4), 32), &cancellations));
+        assert!(!cancellations.dequeue(&json!(4)));
+        cancellations.observe(&request(5));
+        assert!(!writer.deliver(Frame::Message(cancel(5), 32), &cancellations));
+        assert!(!cancellations.dequeue(&json!(5)));
+    }
+
+    #[test]
+    fn queue_enforces_aggregate_message_bytes_at_the_exact_boundary() {
+        let cancellations = Cancellations::default();
+        let (frames, writer) = frame_queue(3, 4);
+
+        assert!(writer.deliver(Frame::Message(request(1), 2), &cancellations));
+        assert!(writer.deliver(Frame::Message(request(2), 2), &cancellations));
+        assert!(writer.deliver(Frame::Message(request(3), 1), &cancellations));
+
+        assert!(matches!(frames.recv(), Frame::Message(_, 2)));
+        assert!(matches!(frames.recv(), Frame::Message(_, 2)));
+        assert!(matches!(frames.recv(), Frame::Overloaded));
+        assert!(!cancellations.dequeue(&json!(3)));
+    }
+
+    #[test]
+    fn only_valid_cancel_notifications_bypass_queue_admission() {
+        let cancellations = Cancellations::default();
+        let (frames, writer) = frame_queue(1, 128);
+        let malformed = json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "$/cancelRequest",
+            "params": {"id": 1}
+        });
+
+        assert!(writer.deliver(Frame::Message(malformed.clone(), 32), &cancellations));
+        assert!(matches!(frames.recv(), Frame::Message(message, 32) if message == malformed));
+
+        assert!(writer.deliver(Frame::Message(request(1), 32), &cancellations));
+        assert!(writer.deliver(Frame::Message(cancel(1), 32), &cancellations));
+        assert!(matches!(frames.recv(), Frame::Message(_, 32)));
+        assert!(cancellations.dequeue(&json!(1)));
+    }
 }
