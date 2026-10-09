@@ -327,12 +327,12 @@ impl Budget for StorageStopBudget {
 fn workspace_shell_stops_before_construction_at_storage_and_retirement_admission() {
     let refused = control(1, 63);
     assert!(matches!(
-        Ty::Int.retirement_work_in(&refused),
+        Ty::unit().retirement_work_in(&refused),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert_eq!(refused.usage(), CompilerUsage::default());
     let stopped = refused.stop_reason().expect("storage refusal");
-    assert_eq!(Ty::Int.retirement_work_in(&refused), Err(stopped));
+    assert_eq!(Ty::unit().retirement_work_in(&refused), Err(stopped));
     assert_eq!(refused.usage(), CompilerUsage::default());
 
     for stop in [
@@ -341,7 +341,7 @@ fn workspace_shell_stops_before_construction_at_storage_and_retirement_admission
         AdmissionStop::Panic,
     ] {
         let budget = StorageStopBudget::new(64, stop);
-        let run = || Ty::Int.retirement_work_in(&budget);
+        let run = || Ty::unit().retirement_work_in(&budget);
         match stop {
             AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
             AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
@@ -369,7 +369,7 @@ fn workspace_shell_stops_before_construction_at_storage_and_retirement_admission
         AdmissionStop::Panic,
     ] {
         let budget = AdmissionBudget::new(Some((1, stop)));
-        let run = || Ty::Int.retirement_work_in(&budget);
+        let run = || Ty::unit().retirement_work_in(&budget);
         match stop {
             AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
             AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
@@ -1013,8 +1013,19 @@ fn every_owned_type_admission_is_safe_on_failure_cancellation_and_panic() {
 
 #[test]
 fn retirement_metadata_prepays_its_inspection_workspace_not_the_future_type() {
+    let scalar = control(1, 0);
+    assert_eq!(Ty::Int.retirement_work_in(&scalar), Ok(1));
+    assert_eq!(
+        scalar.usage(),
+        CompilerUsage {
+            work: 1,
+            ..CompilerUsage::default()
+        }
+    );
+    let scalar = AdmissionBudget::new(None);
+    assert_eq!(Ty::Int.retirement_work_in(&scalar), Ok(1));
+    scalar.assert_unit_admissions(0);
     for (ty, inspection, storage, retirement, workspace_owners) in [
-        (Ty::Int, 4, 160, 1, 2),
         (Ty::unit(), 4, 160, 2, 2),
         (Ty::List(Box::new(Ty::Int)), 7, 224, 3, 3),
         (Ty::Tuple(vec![Ty::Int, Ty::Bool]), 10, 288, 4, 4),
@@ -1037,6 +1048,127 @@ fn retirement_metadata_prepays_its_inspection_workspace_not_the_future_type() {
         Err(CompilerError::Cancelled)
     );
     assert_eq!(budget.usage(), CompilerUsage::default());
+}
+
+#[test]
+fn scalar_retirement_inspection_preserves_full_payload_charging_without_scratch_owners() {
+    for source in [
+        Ty::Int,
+        Ty::Float,
+        Ty::Bool,
+        Ty::Str,
+        Ty::Never,
+        Ty::Error,
+        Ty::Param(u32::MAX),
+        Ty::Var(u32::MAX),
+    ] {
+        let scalar = control(1, 0);
+        let work = source.retirement_work_in(&scalar).unwrap();
+        assert_eq!(work, 1);
+        assert_eq!(scalar.usage().work, 1);
+        let scalar = control(2, 0);
+        assert_eq!(
+            crate::check::transaction::retire::finish(&scalar, source.clone(), Ok(())),
+            Ok(())
+        );
+        assert_eq!(
+            scalar.usage(),
+            CompilerUsage {
+                work: 2,
+                ..CompilerUsage::default()
+            }
+        );
+        scalar.try_publish().unwrap();
+
+        let composite = control(7, 224);
+        let contained = Ty::List(Box::new(source.clone()));
+        assert_eq!(contained.retirement_work_in(&composite), Ok(2 + work));
+        assert_eq!(
+            composite.usage(),
+            CompilerUsage {
+                work: 7,
+                storage: 224,
+                ..CompilerUsage::default()
+            }
+        );
+
+        let inspected = AdmissionBudget::new(None);
+        assert_eq!(source.retirement_work_in(&inspected), Ok(work));
+        inspected.assert_unit_admissions(0);
+        assert_eq!(inspected.polls.get(), 1);
+
+        let refused = control(0, 0);
+        let error = source.retirement_work_in(&refused).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(refused.usage(), CompilerUsage::default());
+        assert_eq!(refused.try_publish(), Err(error));
+
+        let refused = control(1, 0);
+        let error = crate::check::transaction::retire::finish(&refused, source.clone(), Ok(()))
+            .unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(refused.usage().work, 1);
+        assert_eq!(refused.try_publish(), Err(error));
+
+        let cancelled = control(2, 0);
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            source.retirement_work_in(&cancelled),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(cancelled.usage(), CompilerUsage::default());
+        assert_eq!(contained, Ty::List(Box::new(source)));
+    }
+}
+
+#[test]
+fn scalar_retirement_preserves_source_at_charge_and_poll_abnormal_exits() {
+    for source in [
+        Ty::Int,
+        Ty::Float,
+        Ty::Bool,
+        Ty::Str,
+        Ty::Never,
+        Ty::Error,
+        Ty::Param(u32::MAX),
+        Ty::Var(u32::MAX),
+    ] {
+        let original = source.clone();
+        for stop in [
+            AdmissionStop::Error,
+            AdmissionStop::Cancel,
+            AdmissionStop::Panic,
+        ] {
+            let charged = StorageStopBudget::new(0, stop);
+            let run = || source.retirement_work_in(&charged);
+            match stop {
+                AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+                AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+                AdmissionStop::Panic => {
+                    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
+                }
+            }
+            assert_eq!(charged.admissions.get(), 0);
+            assert_eq!(charged.control.usage().work, 1);
+            assert_eq!(charged.control.usage().storage, 0);
+            assert_eq!(source, original);
+
+            let polled = PollStopBudget::new(1, stop);
+            let run = || source.retirement_work_in(&polled);
+            match stop {
+                AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+                AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+                AdmissionStop::Panic => {
+                    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
+                }
+            }
+            polled.assert_unit_admissions(0);
+            assert_eq!(polled.polls.get(), 1);
+            assert_eq!(polled.control.usage().work, 1);
+            assert_eq!(polled.control.usage().storage, 0);
+            assert_eq!(source, original);
+        }
+    }
 }
 
 #[test]
