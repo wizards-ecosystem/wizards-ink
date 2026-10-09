@@ -1193,3 +1193,23 @@ This signature change permits concrete dispatch without adding a second charge p
 or changing accounting, locking or cancellation. Release assembly and a coordinated
 source-bound sample determine its effect; no speed guarantee follows from dispatch
 removal alone.
+
+
+### 2026-10-08: usage addition and precharge inlining
+
+Two inline hints expose the existing usage addition and ledger precharge bodies to
+the optimizer. No body, charge, validation, poll or lock boundary changed. Release
+assembly for `c690d559` has no separate precharge call from PhaseMeter; total-request
+charging no longer calls checked_add, while phase charging retains one such call.
+The existing 102 compiler-control and ledger tests and the source commit tier pass.
+
+One coordinated regular 100K development sample on clean `c690d559` recorded cold
+open 5.2026143s and first edit 0.9554969s. Cold open still exceeds the unchanged 5s
+Tier A limit; first edit meets 1s. The five body phases each execute one result and
+reuse 16,806 actual immutable owners; all 5,607 nominal shape owners remain identical.
+Hover, completion, rename, no-op and cancellation meet their latency limits in this
+sample. Peak resident memory is 662,282,240 bytes. Source and binary hashes match
+before and after measurement. Other agents paused compiler work during the sample.
+This single regular workload does not establish a speedup or qualify the final
+integrated shape, repeat, client and resident-memory matrix. The raw sample remains
+external immutable evidence named `inline-20261008-tier-a-100k.json`.
