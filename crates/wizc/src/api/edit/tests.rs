@@ -1142,6 +1142,9 @@ fn semantic_owners_count_active_and_spare_occurrences_and_exclude_caller_snapsho
     doubled.projections *= 2;
     doubled.assembly_world_anchors *= 2;
     doubled.namespace_anchors *= 2;
+    doubled.projection_world_anchors *= 2;
+    doubled.projection_coordinate_anchors *= 2;
+
     assert_eq!(two.semantic, doubled);
     session.versions.discard_spare();
     assert_eq!(session.retained().semantic, active.semantic);

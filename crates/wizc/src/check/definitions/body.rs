@@ -217,7 +217,7 @@ impl StoredBody {
     ) -> Result<(), CompilerError> {
         super::count_owner(budget, &mut counts.inference_bodies)?;
         super::count_owner(budget, &mut counts.frozen_bodies)?;
-        super::count_owner(budget, &mut counts.projections)?;
+        self.projection.retained_owners(budget, counts)?;
         budget.work(1)?;
         budget.poll()?;
         if let Some(dependencies) = &self.dependencies {
@@ -258,7 +258,7 @@ impl StoredBody {
         let type_owner = RetirementPermit::new(budget, 1)?;
         let constant_ty = constant_ty.map(|ty| rebinding.ty(ty)).transpose()?;
         let constant_ty = type_owner.create(|| constant_ty).into_inner();
-        let projection = collector.finish(budget, world, &catalog.keys, coordinates, key, span)?;
+        let projection = collector.finish(budget, world, catalog, coordinates, key, span)?;
         budget.nodes(1)?;
         let mut keys = retire::admit(budget, 1, Vec::new)?;
         let needed = projection
@@ -313,6 +313,7 @@ impl StoredBody {
         world: &crate::check::world::World,
         catalog: &super::outline::Catalog,
         coordinates: &super::components::Coordinates,
+        current_identity: &super::rebind::Bindings,
         source: &str,
         span: crate::span::Span,
         target: &mut ModuleTables,
@@ -330,7 +331,14 @@ impl StoredBody {
         {
             return Ok(None);
         }
-        let Some(bindings) = self.projection.bindings(budget, catalog, coordinates)? else {
+        let Some(bindings) = self.projection.resolve_bindings(
+            budget,
+            world,
+            catalog,
+            coordinates,
+            current_identity,
+        )?
+        else {
             return Ok(None);
         };
         let rebinding = super::rebind::Rebinding {

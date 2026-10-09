@@ -456,6 +456,8 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
     let right_coordinates =
         Coordinates::create(&budget, right.world(), &right_catalog.keys, &right_sources).unwrap();
     let identity = Projection::identity_bindings(&budget, left.world(), &left_coordinates).unwrap();
+    let right_identity =
+        Projection::identity_bindings(&budget, right.world(), &right_coordinates).unwrap();
     let left_index = left
         .world()
         .fns
@@ -525,6 +527,7 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
             right.world(),
             &right_catalog,
             &right_coordinates,
+            &right_identity,
             &right_modules[0].source,
             right.world().fns[right_index].span,
             &mut actual,
@@ -548,6 +551,7 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
     )
     .unwrap();
     assert_eq!(actual, expected);
+    retire::finish(&budget, right_identity, Ok(())).unwrap();
 }
 
 #[test]
@@ -3154,4 +3158,271 @@ fn semantic_owner_counts_keep_expired_weak_allocations_and_nested_bodies() {
     archive.retained_owners(&setup, &mut expired).unwrap();
     assert_eq!(expired, before);
     archive.prepare_retirement(&setup).unwrap();
+}
+
+#[test]
+fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
+    use components::{BindingCollector, Coordinates, Projection};
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/programs/incremental/unchanged_module_assembly-01.wzi"
+    );
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors());
+    let sources = modules
+        .iter()
+        .map(|module| identity::SourceModule {
+            ast: module.ast(),
+            text: &module.source,
+        })
+        .collect::<Vec<_>>();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let catalog =
+        outline::Catalog::create_bound(&budget, &checked.world, &sources, &checked.const_tys)
+            .unwrap();
+    let coordinates =
+        Coordinates::create(&budget, checked.world(), &catalog.keys, &sources).unwrap();
+    let identity = Projection::identity_bindings(&budget, checked.world(), &coordinates).unwrap();
+    let collector = BindingCollector::new(&budget).unwrap();
+    let observer = |value| collector.observe(&budget, value);
+    let copying = rebind::Rebinding {
+        budget: &budget,
+        bindings: &identity,
+        module: STD_MODULES,
+        observer: Some(&observer),
+    };
+    let mut copied = ModuleTables::default();
+    copying
+        .tables(
+            &checked.module_tables()[0],
+            &mut copied,
+            &infer::TableStorage::default(),
+        )
+        .unwrap();
+    let projection = collector
+        .finish(
+            &budget,
+            checked.world(),
+            &catalog,
+            &coordinates,
+            &catalog.keys.modules[STD_MODULES],
+            crate::span::Span::new(0, source.len() as u32),
+        )
+        .unwrap();
+    assert_eq!(copied, checked.module_tables()[0]);
+    let copy = |view: &rebind::Bindings| {
+        let copying = rebind::Rebinding {
+            budget: &budget,
+            bindings: view,
+            module: STD_MODULES,
+            observer: None,
+        };
+        let mut copied = ModuleTables::default();
+        copying
+            .tables(
+                &checked.module_tables()[0],
+                &mut copied,
+                &infer::TableStorage::default(),
+            )
+            .unwrap();
+        copied
+    };
+    let borrowed = projection
+        .resolve_bindings(&budget, checked.world(), &catalog, &coordinates, &identity)
+        .unwrap()
+        .unwrap();
+    assert!(std::ptr::eq(&*borrowed, &identity));
+    assert_eq!(copy(&borrowed), checked.module_tables()[0]);
+    let owned = projection
+        .bindings(&budget, &catalog, &coordinates)
+        .unwrap()
+        .unwrap();
+    assert!(!std::ptr::eq(&owned, &identity));
+    assert_eq!(copy(&owned), copy(&borrowed));
+    let new_coordinates =
+        Coordinates::create(&budget, checked.world(), &catalog.keys, &sources).unwrap();
+    let new_identity =
+        Projection::identity_bindings(&budget, checked.world(), &new_coordinates).unwrap();
+    let different_coordinates = projection
+        .resolve_bindings(
+            &budget,
+            checked.world(),
+            &catalog,
+            &new_coordinates,
+            &new_identity,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(!std::ptr::eq(&*different_coordinates, &new_identity));
+    assert_eq!(copy(&different_coordinates), checked.module_tables()[0]);
+    let unbound =
+        outline::Catalog::create(&budget, checked.world(), &sources, &checked.const_tys).unwrap();
+    let absent = projection
+        .resolve_bindings(&budget, checked.world(), &unbound, &coordinates, &identity)
+        .unwrap()
+        .unwrap();
+    assert!(!std::ptr::eq(&*absent, &identity));
+    assert_eq!(copy(&absent), checked.module_tables()[0]);
+    let fresh = project::check_modules(&modules, 0).unwrap();
+    let fresh_catalog =
+        outline::Catalog::create_bound(&budget, &fresh.world, &sources, &fresh.const_tys).unwrap();
+    let fresh_coordinates =
+        Coordinates::create(&budget, fresh.world(), &fresh_catalog.keys, &sources).unwrap();
+    let fresh_identity =
+        Projection::identity_bindings(&budget, fresh.world(), &fresh_coordinates).unwrap();
+    let different_world = projection
+        .resolve_bindings(
+            &budget,
+            fresh.world(),
+            &fresh_catalog,
+            &fresh_coordinates,
+            &fresh_identity,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(!std::ptr::eq(&*different_world, &fresh_identity));
+    assert_eq!(copy(&different_world), fresh.module_tables()[0]);
+    retire::finish(&budget, borrowed, Ok(())).unwrap();
+    retire::finish(&budget, owned, Ok(())).unwrap();
+    retire::finish(&budget, different_coordinates, Ok(())).unwrap();
+    retire::finish(&budget, absent, Ok(())).unwrap();
+    retire::finish(&budget, different_world, Ok(())).unwrap();
+    retire::finish(&budget, coordinates, Ok(())).unwrap();
+    let expired_coordinates = projection
+        .resolve_bindings(
+            &budget,
+            checked.world(),
+            &catalog,
+            &new_coordinates,
+            &new_identity,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(!std::ptr::eq(&*expired_coordinates, &new_identity));
+    assert_eq!(copy(&expired_coordinates), checked.module_tables()[0]);
+    retire::finish(&budget, expired_coordinates, Ok(())).unwrap();
+    let weak = std::sync::Arc::downgrade(&checked.world);
+    drop(checked);
+    assert_eq!(weak.strong_count(), 0);
+    let expired = projection
+        .resolve_bindings(
+            &budget,
+            fresh.world(),
+            &fresh_catalog,
+            &fresh_coordinates,
+            &fresh_identity,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(!std::ptr::eq(&*expired, &fresh_identity));
+    retire::finish(&budget, expired, Ok(())).unwrap();
+    retire::finish(&budget, projection, Ok(())).unwrap();
+    retire::finish(&budget, catalog, Ok(())).unwrap();
+    retire::finish(&budget, unbound, Ok(())).unwrap();
+    retire::finish(&budget, new_coordinates, Ok(())).unwrap();
+    retire::finish(&budget, identity, Ok(())).unwrap();
+    retire::finish(&budget, new_identity, Ok(())).unwrap();
+    retire::finish(&budget, fresh_catalog, Ok(())).unwrap();
+    retire::finish(&budget, fresh_coordinates, Ok(())).unwrap();
+    retire::finish(&budget, fresh_identity, Ok(())).unwrap();
+}
+
+#[test]
+fn projection_weak_capture_and_borrowed_or_owned_carriers_have_exact_abnormal_boundaries() {
+    use components::{BindingCollector, Coordinates, Projection};
+    let (modules, checked, unbound) = evaluation_fixture();
+    let sources = modules
+        .iter()
+        .map(|module| identity::SourceModule {
+            ast: module.ast(),
+            text: &module.source,
+        })
+        .collect::<Vec<_>>();
+    let setup = CompilerControl::new(CompilerProfile::default());
+    let catalog =
+        outline::Catalog::create_bound(&setup, &checked.world, &sources, &checked.const_tys)
+            .unwrap();
+    let coordinates =
+        Coordinates::create(&setup, checked.world(), &catalog.keys, &sources).unwrap();
+    let identity = Projection::identity_bindings(&setup, checked.world(), &coordinates).unwrap();
+    for bound in [true, false] {
+        let catalog = if bound { &catalog } else { &unbound };
+        let exercise = |budget: &dyn Budget| {
+            let collector = BindingCollector::new(budget)?;
+            let projection = collector.finish(
+                budget,
+                checked.world(),
+                catalog,
+                &coordinates,
+                &catalog.keys.modules[STD_MODULES],
+                crate::span::Span::new(0, modules[0].source.len() as u32),
+            )?;
+            let view = projection
+                .resolve_bindings(budget, checked.world(), catalog, &coordinates, &identity)?
+                .expect("empty projections always bind");
+            assert_eq!(std::ptr::eq(&*view, &identity), bound);
+            retire::finish(budget, view, Ok(()))?;
+            retire::finish(budget, projection, Ok(()))
+        };
+        let measured = CompilerControl::new(CompilerProfile::default());
+        exercise(&measured).unwrap();
+        let usage = measured.usage();
+        assert_eq!(
+            usage,
+            CompilerUsage {
+                work: if bound { 29 } else { 55 },
+                storage: (if bound { 7 } else { 17 }) * crate::compiler_control::LOGICAL_NODE_BYTES
+                    + 2 * crate::compiler_control::LOGICAL_SLOT_BYTES,
+                ..CompilerUsage::default()
+            }
+        );
+        for (work, storage, success) in [
+            (usage.work, usage.storage, true),
+            (usage.work - 1, usage.storage, false),
+            (usage.work, usage.storage - 1, false),
+        ] {
+            let budget = CompilerControl::new(
+                CompilerLimits {
+                    work,
+                    storage,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            let result = exercise(&budget);
+            if success {
+                assert_eq!(result, Ok(()));
+                assert_eq!(budget.usage(), usage);
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            }
+        }
+        let trace = Stops::new(None);
+        exercise(&trace).unwrap();
+        for (admission, index) in (1..=trace.admissions.get())
+            .map(|index| (true, index))
+            .chain((1..=trace.polls.get()).map(|index| (false, index)))
+        {
+            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+                let budget = Stops::new(Some((admission, index, kind)));
+                let outcome =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
+                match (kind, outcome) {
+                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (Stop::Panic, Err(_)) => {}
+                    _ => panic!("unexpected projection owner exit {admission}/{index}"),
+                }
+                assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+            }
+        }
+    }
+    retire::finish(&setup, catalog, Ok(())).unwrap();
+    retire::finish(&setup, unbound, Ok(())).unwrap();
+    retire::finish(&setup, coordinates, Ok(())).unwrap();
+    retire::finish(&setup, identity, Ok(())).unwrap();
 }

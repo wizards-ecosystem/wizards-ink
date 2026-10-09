@@ -1562,3 +1562,42 @@ This removes repeated namespace reconstruction under an established immutable
 identity proof. It does not cache whole-program checking, change source
 admission or retire less payload. A fresh cost breakdown and the coordinated
 quiet Tier A/B matrix remain separate evidence.
+
+## 2026-10-09 request-scoped projection bindings
+
+A retained projection now records weak allocation identities for its original World and
+coordinate data. World capture uses the catalog's guard: a catalog built for another
+World, or an unbound catalog, yields no World anchor. Weak coordinate capture is metered;
+its guard requires a live original allocation and the current coordinate data's exact
+allocation. Pointer addresses alone do not establish identity after expiration.
+
+When both guards hold, the five checker reuse sites borrow the current request's identity
+bindings. Those bindings come from the fresh identity producer or the already proven
+assembly inputs. The borrowed carrier's Rust lifetime ends with those bindings; retained
+projections own weak anchors rather than per-body copies or strong bindings handles.
+Inference still compares complete body source and validates every captured version before
+resolving bindings. Effect, reach, linearity and determinism retain their existing body
+and summary dependency checks. A new World, different or expired coordinates, expired
+World, unbound catalog or absent stable definition takes the complete owned projection
+mapping path, including its current stable-key and coordinate checks.
+
+The public tables and phase outputs remain independently owned. Only the temporary
+mapping carrier is borrowed. Normal retirement charges its own bounded record; the
+request's identity bindings still retire their complete payload at their existing owner
+boundary. The owned mapping carrier admits its boxed fallback payload and retains the
+full mapping retirement walk. This avoids storing a strong global bindings payload per
+body or retiring that payload once
+for every borrowed projection.
+
+A direct full-module control compares borrowed and owned reconstruction with fresh table
+results, including a conformance implementation. New allocation, expiration and unbound
+controls pin the fallback; capture, transfer and retirement controls stop at every
+admission and poll on ordinary failure, cancellation and panic. Empty-projection capture,
+resolution and retirement cost 29 work/464 storage on the bound borrowed path and 55
+work/1,104 storage on the unbound owned path, with exact and one-under controls. The
+retention query observes projection World and coordinate weak anchors as two additional
+owned-occurrence dimensions and consumes them in the ordinary bounds, floors and raw JSON.
+
+This is compiler assembly engineering. Quiet release Tier A and Tier B qualification,
+remaining public table materialization and retirement costs, applicable retained nightly
+evidence and the owner's weekly declaration remain outstanding.

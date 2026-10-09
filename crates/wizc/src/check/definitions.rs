@@ -232,6 +232,8 @@ pub struct RetainedSemanticOwners {
     pub projections: u64,
     pub assembly_world_anchors: u64,
     pub namespace_anchors: u64,
+    pub projection_world_anchors: u64,
+    pub projection_coordinate_anchors: u64,
 }
 
 pub(super) fn count_owner(budget: &dyn Budget, count: &mut u64) -> Result<(), CompilerError> {
@@ -261,17 +263,14 @@ impl InferenceArchive {
             entry.result.retained_owners(budget, counts)?;
             budget.work(4)?;
             budget.poll()?;
-            if entry.linearity.is_some() {
-                count_owner(budget, &mut counts.linearity_results)?;
-                count_owner(budget, &mut counts.projections)?;
+            if let Some(stored) = &entry.linearity {
+                stored.retained_owners(budget, counts)?;
             }
-            if entry.effects.is_some() {
-                count_owner(budget, &mut counts.effect_results)?;
-                count_owner(budget, &mut counts.projections)?;
+            if let Some(stored) = &entry.effects {
+                stored.retained_owners(budget, counts)?;
             }
-            if entry.reach.is_some() {
-                count_owner(budget, &mut counts.reach_results)?;
-                count_owner(budget, &mut counts.projections)?;
+            if let Some(stored) = &entry.reach {
+                stored.retained_owners(budget, counts)?;
             }
             if let Some(determinism) = &entry.determinism {
                 determinism.retained_owners(budget, counts)?;
@@ -917,6 +916,7 @@ impl<'a> InferencePass<'a> {
                 self.world,
                 catalog,
                 self.coordinates,
+                self.identity,
                 source,
                 span,
                 target,
@@ -1055,6 +1055,15 @@ pub(super) mod globals {
     }
 
     impl StoredLinear {
+        pub(super) fn retained_owners(
+            &self,
+            budget: &dyn Budget,
+            counts: &mut super::RetainedSemanticOwners,
+        ) -> Result<(), CompilerError> {
+            super::count_owner(budget, &mut counts.linearity_results)?;
+            self.projection.retained_owners(budget, counts)
+        }
+
         #[allow(clippy::too_many_arguments)]
         pub(super) fn prepare(
             budget: &dyn Budget,
@@ -1076,8 +1085,7 @@ pub(super) mod globals {
                 observer: Some(&observer),
             };
             let assembly = result.rebound(&rebinding)?;
-            let projection =
-                collector.finish(budget, world, &catalog.keys, coordinates, key, span)?;
+            let projection = collector.finish(budget, world, catalog, coordinates, key, span)?;
             budget.nodes(1)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let result = RetirementPermit::new(budget, 2)?
@@ -1118,6 +1126,15 @@ pub(super) mod globals {
     }
 
     impl StoredReach {
+        pub(super) fn retained_owners(
+            &self,
+            budget: &dyn Budget,
+            counts: &mut super::RetainedSemanticOwners,
+        ) -> Result<(), CompilerError> {
+            super::count_owner(budget, &mut counts.reach_results)?;
+            self.projection.retained_owners(budget, counts)
+        }
+
         #[allow(clippy::too_many_arguments)]
         pub(super) fn prepare(
             budget: &dyn Budget,
@@ -1139,8 +1156,7 @@ pub(super) mod globals {
                 observer: Some(&observer),
             };
             let assembly = result.rebound(&rebinding)?;
-            let projection =
-                collector.finish(budget, world, &catalog.keys, coordinates, key, span)?;
+            let projection = collector.finish(budget, world, catalog, coordinates, key, span)?;
             budget.nodes(1)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let result = RetirementPermit::new(budget, 2)?
@@ -1185,6 +1201,15 @@ pub(super) mod globals {
     }
 
     impl StoredEffects {
+        pub(super) fn retained_owners(
+            &self,
+            budget: &dyn Budget,
+            counts: &mut super::RetainedSemanticOwners,
+        ) -> Result<(), CompilerError> {
+            super::count_owner(budget, &mut counts.effect_results)?;
+            self.projection.retained_owners(budget, counts)
+        }
+
         #[allow(clippy::too_many_arguments)]
         pub(super) fn prepare(
             budget: &dyn Budget,
@@ -1216,8 +1241,7 @@ pub(super) mod globals {
                 let copied = summary.rebound(&rebinding)?;
                 retire::finish(budget, copied, Ok(()))?;
             }
-            let projection =
-                collector.finish(budget, world, &catalog.keys, coordinates, key, span)?;
+            let projection = collector.finish(budget, world, catalog, coordinates, key, span)?;
             budget.nodes(1)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let result = RetirementPermit::new(budget, 2)?
@@ -1340,10 +1364,13 @@ pub(super) mod globals {
             let Some(stored) = &previous.effects else {
                 return Ok(None);
             };
-            let Some(bindings) =
-                stored
-                    .projection
-                    .bindings(budget, self.catalog, self.coordinates)?
+            let Some(bindings) = stored.projection.resolve_bindings(
+                budget,
+                self.world,
+                self.catalog,
+                self.coordinates,
+                self.bindings,
+            )?
             else {
                 return Ok(None);
             };
@@ -1501,7 +1528,7 @@ pub(super) mod globals {
             counts: &mut super::RetainedSemanticOwners,
         ) -> Result<(), CompilerError> {
             super::count_owner(budget, &mut counts.determinism_results)?;
-            super::count_owner(budget, &mut counts.projections)?;
+            self.projection.retained_owners(budget, counts)?;
             for (_, body) in &self.bodies {
                 body.retained_owners(budget, counts)?;
             }
@@ -1539,8 +1566,7 @@ pub(super) mod globals {
                 let copied = summary.rebound(&rebinding)?;
                 retire::finish(budget, copied, Ok(()))?;
             }
-            let projection =
-                collector.finish(budget, world, &catalog.keys, coordinates, key, span)?;
+            let projection = collector.finish(budget, world, catalog, coordinates, key, span)?;
             budget.nodes(1)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let result = RetirementPermit::new(budget, 2)?
@@ -1826,10 +1852,13 @@ pub(super) mod globals {
             let Some(stored) = &old.determinism else {
                 return Ok(None);
             };
-            let Some(bindings) =
-                stored
-                    .projection
-                    .bindings(budget, self.catalog, self.coordinates)?
+            let Some(bindings) = stored.projection.resolve_bindings(
+                budget,
+                self.world,
+                self.catalog,
+                self.coordinates,
+                self.bindings,
+            )?
             else {
                 return Ok(None);
             };
@@ -1974,10 +2003,13 @@ pub(super) mod globals {
                 && let Some(index) = previous.find_position(budget, key)?
                 && Arc::ptr_eq(&entry.result, &previous.bodies[index].result)
                 && let Some(stored) = &previous.bodies[index].reach
-                && let Some(bindings) =
-                    stored
-                        .projection
-                        .bindings(budget, self.catalog, self.coordinates)?
+                && let Some(bindings) = stored.projection.resolve_bindings(
+                    budget,
+                    self.world,
+                    self.catalog,
+                    self.coordinates,
+                    self.bindings,
+                )?
             {
                 let rebinding = rebind::Rebinding {
                     budget,
@@ -2053,10 +2085,13 @@ pub(super) mod globals {
                 && let Some(index) = previous.find_position(budget, key)?
                 && Arc::ptr_eq(&entry.result, &previous.bodies[index].result)
                 && let Some(stored) = &previous.bodies[index].linearity
-                && let Some(bindings) =
-                    stored
-                        .projection
-                        .bindings(budget, self.catalog, self.coordinates)?
+                && let Some(bindings) = stored.projection.resolve_bindings(
+                    budget,
+                    self.world,
+                    self.catalog,
+                    self.coordinates,
+                    self.bindings,
+                )?
             {
                 let rebinding = rebind::Rebinding {
                     budget,
