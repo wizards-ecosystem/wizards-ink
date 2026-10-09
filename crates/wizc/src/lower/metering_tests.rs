@@ -278,3 +278,188 @@ fn cancellation_between_arena_insertions_preserves_the_completed_prefix() {
         }
     );
 }
+
+#[test]
+fn draining_children_matches_copied_lowering_and_removes_only_temporary_storage() {
+    for (source, valid) in [
+        ("", true),
+        ("fn f() { 1 + (2 * 3) }", true),
+        ("fn f() {\nlet (a,b) = (1,2)\n[a,b,3,4,5]\n}", true),
+        (
+            "fn f() {\nlet g = fn(x: Int) -> Int { x + 1 }\n\"value {g(2)}\"\n}",
+            true,
+        ),
+        ("fn f() { match 1 { 1 => 2, _ => 3 } }", true),
+        ("fn f() { let x = ; f(1, @) }", false),
+    ] {
+        let lexed = crate::syntax::lex(source).unwrap();
+        let parsed = crate::syntax::parse(source).unwrap();
+        if valid {
+            assert!(
+                lexed.diagnostics.is_empty(),
+                "{source}: {:?}",
+                lexed.diagnostics
+            );
+            assert!(
+                parsed.diagnostics.is_empty(),
+                "{source}: {:?}",
+                parsed.diagnostics
+            );
+        } else {
+            assert!(!lexed.diagnostics.is_empty() || !parsed.diagnostics.is_empty());
+        }
+        let run = |copied: bool| {
+            with_test_meter(CompilerLimits::V1, source, |meter, _| {
+                let mut lowerer = Lowerer::new(source, &lexed, &parsed.tree, meter)?;
+                lowerer.copied_children_storage = copied.then_some(0);
+                lowerer.module(parsed.tree.root)?;
+                let removed = lowerer.copied_children_storage.unwrap_or(0);
+                Ok((lowerer.module, lowerer.diagnostics, removed))
+            })
+        };
+        let (new, new_usage) = run(false);
+        let (old, old_usage) = run(true);
+        let (new, new_diagnostics, _) = new.unwrap();
+        let (old, old_diagnostics, removed) = old.unwrap();
+        assert_eq!(format!("{:?}", new.items), format!("{:?}", old.items));
+        assert_eq!(format!("{:?}", new.exprs), format!("{:?}", old.exprs));
+        assert_eq!(format!("{:?}", new.pats), format!("{:?}", old.pats));
+        assert_eq!(format!("{:?}", new.types), format!("{:?}", old.types));
+        assert_eq!(new_diagnostics, old_diagnostics);
+        if source.contains("let g") {
+            assert!(
+                new.exprs
+                    .iter()
+                    .any(|expr| matches!(expr.kind, ExprKind::Closure { .. }))
+            );
+        }
+        for (index, expr) in new.exprs.iter().enumerate() {
+            let id = ExprId(index as u32);
+            assert_eq!(new.cut_short(id), old.cut_short(id));
+            if matches!(expr.kind, ExprKind::Closure { .. }) {
+                let closure = new.closure_id(id);
+                assert_eq!(closure, old.closure_id(id));
+                assert_eq!(new.closure_expr(closure), old.closure_expr(closure));
+            }
+        }
+        assert_eq!(new_usage.work, old_usage.work);
+        assert_eq!(new_usage.storage + removed, old_usage.storage);
+        let mut adjusted = old_usage;
+        adjusted.storage -= removed;
+        assert_eq!(new_usage, adjusted);
+    }
+}
+
+fn seed_finished_children(
+    lowerer: &mut Lowerer<'_, '_, '_>,
+    count: usize,
+) -> Result<(), CompilerError> {
+    lowerer.meter.nodes(1)?;
+    push(
+        lowerer.meter,
+        &mut lowerer.completed,
+        &mut lowerer.capacity.completed,
+        walk::Built::Expr(ExprId(91)),
+    )?;
+    for _ in 0..count {
+        lowerer.meter.nodes(1)?;
+        push(
+            lowerer.meter,
+            &mut lowerer.completed,
+            &mut lowerer.capacity.completed,
+            walk::Built::Stmt(None),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn detached_children_restore_prefix_and_capacity_on_success_error_and_cancellation() {
+    use walk::{Built, FinishFault, Input, Role};
+    let lexed = crate::syntax::lex("").unwrap();
+    let parsed = crate::syntax::parse("").unwrap();
+    for count in [0, 1, 3, 64] {
+        let (_, setup) = with_test_meter(CompilerLimits::V1, "", |meter, _| {
+            let mut lowerer = Lowerer::new("", &lexed, &parsed.tree, meter)?;
+            seed_finished_children(&mut lowerer, count)
+        });
+        for fault in 0..3 {
+            let limits = CompilerLimits {
+                work: if fault == 1 {
+                    setup.work + count as u64
+                } else {
+                    10000
+                },
+                ..CompilerLimits::V1
+            };
+            let (result, _) = with_test_meter(limits, "", |meter, control| {
+                let mut lowerer = Lowerer::new("", &lexed, &parsed.tree, meter)?;
+                seed_finished_children(&mut lowerer, count)?;
+                let logical_capacity = lowerer.capacity.completed;
+                let capacity = lowerer.completed.capacity();
+                let pointer = lowerer.completed.as_ptr();
+                if fault == 2 {
+                    lowerer.finish_fault = Some(FinishFault::Cancel(control.cancel_handle()));
+                }
+                let result = lowerer.finish_completed(
+                    Input {
+                        role: Role::Block,
+                        node: Some(parsed.tree.root),
+                        span: Span::new(0, 0),
+                    },
+                    1,
+                );
+                assert_eq!(lowerer.completed.len(), 1);
+                assert!(matches!(lowerer.completed[0], Built::Expr(ExprId(91))));
+                assert_eq!(lowerer.completed.capacity(), capacity);
+                assert_eq!(lowerer.completed.as_ptr(), pointer);
+                assert_eq!(lowerer.capacity.completed, logical_capacity);
+                match (fault, result) {
+                    (0, Ok(Built::Block(block))) => assert!(block.stmts.is_empty()),
+                    (1, Err(error)) => assert_eq!(error, budget(limits)),
+                    (2, Err(error)) => assert_eq!(error, CompilerError::Cancelled),
+                    _ => panic!("unexpected finish result"),
+                }
+                Ok(())
+            });
+            if fault == 0 {
+                result.unwrap();
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
+}
+
+#[test]
+fn invalid_tail_and_panic_discard_the_unpublished_lowerer() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use walk::{FinishFault, Input, Role};
+    let lexed = crate::syntax::lex("").unwrap();
+    let parsed = crate::syntax::parse("").unwrap();
+    let input = Input {
+        role: Role::Block,
+        node: Some(parsed.tree.root),
+        span: Span::new(0, 0),
+    };
+    let (result, _) = with_test_meter(CompilerLimits::V1, "", |meter, _| {
+        let mut lowerer = Lowerer::new("", &lexed, &parsed.tree, meter)?;
+        assert!(matches!(
+            lowerer.finish_completed(input, 1),
+            Err(CompilerError::Invalidated)
+        ));
+        assert!(lowerer.completed.is_empty());
+        Ok(())
+    });
+    assert!(matches!(result, Err(CompilerError::Invalidated)));
+    let panic = catch_unwind(AssertUnwindSafe(|| {
+        with_test_meter(CompilerLimits::V1, "", |meter, _| {
+            let mut lowerer = Lowerer::new("", &lexed, &parsed.tree, meter)?;
+            seed_finished_children(&mut lowerer, 64)?;
+            lowerer.finish_fault = Some(FinishFault::Panic);
+            lowerer.finish_completed(input, 1).map(|_| ())
+        })
+    }));
+    assert!(panic.is_err());
+    assert!(crate::lower::lower("fn f() { 1 }").is_ok());
+}

@@ -1294,3 +1294,24 @@ owners; all 5,607 shape owners remained. Source and binary stayed unchanged, and
 agents held builds during the sample. The raw evidence is
 `parser-span-fold-20261009-tier-a-100k.json`. This single development sample does
 not establish a causal speedup or qualify the full integrated matrix.
+
+
+### 2026-10-08: lowering consumes its existing result-stack tail
+
+Lowering now temporarily owns its existing completed-result vector locally and
+passes its tail as a concrete `Drain<Built>` to finish. The drain ends before the
+vector returns to the lowerer, before errors propagate, and before the returned
+result is pushed. Finish and its transitive helpers do not access either worklist
+or its capacity state. A panic discards the unpublished lowerer; it never resumes
+with detached capacity. Type lowering keeps its separate `TypeId` split mechanism.
+
+The removed temporary vector reserved `logical_capacity_growth(0, count) * 8`
+logical storage bytes per finish. Its growth copied zero existing elements, so
+removing it changes no work bill. The actual child-transfer work and explicit
+poll remain, as do final typed-vector admissions. No new owner or collection is
+introduced: the already admitted vector and its elements move between local and
+lowerer ownership. A test-only old split path compares complete arenas, diagnostics,
+IDs and closure/recovery metadata, with exact removed storage. Admitted fixtures
+exercise empty, small and large tails, prefix and capacity restoration, invalid
+starts, error, cancellation and panic while the drain is active. Release evidence
+and a coordinated sample remain pending; no speedup is claimed.
