@@ -1283,3 +1283,17 @@ existing frame, with no new owner or collection. Exact and one-under controls
 preserve typed refusal and unchanged storage requirements. Refusal and
 cancellation before attachment preserve the frame's children and scalar state.
 Release code and a coordinated sample remain pending; no speedup is claimed.
+
+
+The clean `7884d6d9` production release has no span-rescan loop; bounded assembly
+shows the existing attachment calls feeding scalar min/max updates. One coordinated
+regular 100K sample recorded cold 5.1324713s, first edit 0.9207431s, no-op 1.213ms,
+hover 0.7728ms, completion 1.3150835s, rename 2.9286559s and cancellation response
+0.1458ms, with peak resident memory 672,292,864 bytes. Cold still fails 5s; the
+other required latency bounds pass. Cold and edit each used 1,235,570 fewer work
+units than the canonical-phase-usage sample; storage and all other usage dimensions
+were unchanged. Five body phases each executed one owner and reused 16,806 actual
+owners; all 5,607 shape owners remained. Source and binary stayed unchanged, and
+agents held builds during the sample. The raw evidence is
+`parser-span-fold-20261009-tier-a-100k.json`. This single development sample does
+not establish a causal speedup or qualify the full integrated matrix.
