@@ -46,10 +46,22 @@ pub(in crate::check) struct ModuleCoordinates {
     pattern_ids: HashMap<Coordinate, PatId>,
 }
 
-pub(in crate::check) struct Coordinates {
+pub(in crate::check) struct CoordinateData {
     pub(in crate::check) modules: Vec<ModuleCoordinates>,
     owners: HashMap<u64, (Vec<(usize, usize)>, u64)>,
+}
+
+pub(in crate::check) struct Coordinates {
+    data: Arc<CoordinateData>,
     mappings: super::identity::Mappings<(usize, usize)>,
+}
+
+impl std::ops::Deref for Coordinates {
+    type Target = CoordinateData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
 }
 
 impl ModuleCoordinates {
@@ -375,14 +387,41 @@ impl Coordinates {
                 positions.push(retire::admit(budget, 3, || (module_index, owner_index))?);
             }
         }
-        Ok(owner
-            .create(|| Self {
-                modules,
-                owners,
-                mappings,
-            })
-            .into_inner())
+        budget.nodes(2)?;
+        budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        let data_owner = RetirementPermit::new(budget, 1)?;
+        let handle = RetirementPermit::new(budget, 2)?;
+        budget.poll()?;
+        let data = data_owner
+            .create(|| CoordinateData { modules, owners })
+            .into_inner();
+        let data = handle.create(|| Arc::new(data)).into_inner();
+        Ok(owner.create(|| Self { data, mappings }).into_inner())
     }
+    pub(in crate::check) fn share_data(
+        &self,
+        budget: &dyn Budget,
+    ) -> Result<Arc<CoordinateData>, CompilerError> {
+        budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        let owner = RetirementPermit::new(budget, 2)?;
+        budget.poll()?;
+        Ok(owner.create(|| Arc::clone(&self.data)).into_inner())
+    }
+
+    pub(in crate::check) fn from_data(
+        budget: &dyn Budget,
+        data: &Arc<CoordinateData>,
+    ) -> Result<Self, CompilerError> {
+        budget.nodes(1)?;
+        let record = RetirementPermit::new(budget, 1)?;
+        let mappings = super::identity::Mappings::new(budget)?;
+        budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        let handle = RetirementPermit::new(budget, 2)?;
+        budget.poll()?;
+        let data = handle.create(|| Arc::clone(data)).into_inner();
+        Ok(record.create(|| Self { data, mappings }).into_inner())
+    }
+
     pub(in crate::check) fn find_shared_owner(
         &self,
         budget: &dyn Budget,
@@ -439,16 +478,21 @@ impl Retirement for ModuleCoordinates {
         )
     }
 }
+impl Retirement for CoordinateData {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.modules as &dyn Retirement, &self.owners])
+    }
+}
+
+impl Retirement for Arc<CoordinateData> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+    }
+}
+
 impl Retirement for Coordinates {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(
-            budget,
-            [
-                &self.modules as &dyn Retirement,
-                &self.owners,
-                &self.mappings,
-            ],
-        )
+        retire::record(budget, [&self.data as &dyn Retirement, &self.mappings])
     }
 }
 

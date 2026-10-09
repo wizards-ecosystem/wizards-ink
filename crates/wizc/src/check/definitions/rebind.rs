@@ -769,3 +769,9 @@ impl Retirement for BindingUse {
         retire::record(budget, [])
     }
 }
+
+impl Retirement for std::sync::Arc<Bindings> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+    }
+}
