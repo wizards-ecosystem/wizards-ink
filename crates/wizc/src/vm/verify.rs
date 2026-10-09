@@ -4,6 +4,7 @@ mod borrows;
 mod initialization;
 mod ownership;
 mod places;
+mod representations;
 
 #[cfg(test)]
 mod borrow_tests;
@@ -13,6 +14,8 @@ mod failure_tests;
 mod ownership_tests;
 #[cfg(test)]
 mod place_tests;
+#[cfg(test)]
+mod representation_tests;
 
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
@@ -151,6 +154,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
         }
     }
     initialization::verify(program)?;
+    representations::verify(program)?;
     ownership::verify(program)?;
     for (index, body) in program.bodies.iter().enumerate() {
         BodyVerifier {

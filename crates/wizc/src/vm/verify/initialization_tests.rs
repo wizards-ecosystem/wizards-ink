@@ -122,7 +122,7 @@ fn backward_edge_can_remove_an_entry_initialization_fact() {
                     mode: OperandMode::Copy,
                 },
             ),
-            Op::Unit(0),
+            Op::Bool(0, true),
             Op::JumpIfTrue(1, 0),
             Op::Return(1),
         ],

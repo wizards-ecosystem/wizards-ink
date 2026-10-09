@@ -11,6 +11,9 @@ use super::code::{
 
 use super::code::OwnershipClass;
 
+#[cfg(debug_assertions)]
+mod invariants;
+
 pub(crate) struct OwnershipFlow {
     entries: Vec<(usize, Vec<OwnershipClass>)>,
 }
@@ -977,6 +980,13 @@ fn strengthen_inout_seating(program: &mut Program) {
         });
     }
     for (body, pc, entries) in replacements {
+        #[cfg(debug_assertions)]
+        if let Op::Call(_, _, _, _, before) = program.bodies[body].code[pc] {
+            assert!(
+                invariants::seating(&program.writebacks[before as usize], &entries),
+                "inout seating relation"
+            );
+        }
         let table = program.intern_writebacks(entries);
         if let Op::Call(_, _, _, _, current) = &mut program.bodies[body].code[pc] {
             *current = table;
@@ -1139,6 +1149,8 @@ pub(crate) fn optimize(program: &mut Program) {
         }
         let params = body.param_count();
         for (pc, op) in body.code.iter_mut().enumerate() {
+            #[cfg(debug_assertions)]
+            let before = *op;
             let live = &live_out[pc];
             *op = match *op {
                 Op::Assign(
@@ -1281,6 +1293,11 @@ pub(crate) fn optimize(program: &mut Program) {
                 ),
                 other => other,
             };
+            #[cfg(debug_assertions)]
+            assert!(
+                invariants::rewrite(before, *op),
+                "ownership strengthening relation"
+            );
         }
 
         // The rewrites preserve liveness: a moving load's added definition is also a use.
@@ -1429,6 +1446,20 @@ fn borrow_call_arguments(
                             mode: OperandMode::Borrow,
                         },
                     );
+                    #[cfg(debug_assertions)]
+                    assert!(
+                        invariants::rewrite(
+                            Op::Load(
+                                dst,
+                                Operand {
+                                    place: Place { root, path: 0 },
+                                    mode: OperandMode::Copy
+                                }
+                            ),
+                            body.code[load]
+                        ),
+                        "argument borrowing relation"
+                    );
                 }
                 break;
             }
@@ -1554,6 +1585,8 @@ fn borrow_projection_bases(
                         if src == value
                 )
             {
+                #[cfg(debug_assertions)]
+                let before = body.code[load];
                 body.code[load] = Op::Load(
                     value,
                     Operand {
@@ -1563,6 +1596,11 @@ fn borrow_projection_bases(
                         },
                         mode: OperandMode::Borrow,
                     },
+                );
+                #[cfg(debug_assertions)]
+                assert!(
+                    invariants::rewrite(before, body.code[load]),
+                    "projection borrowing relation"
                 );
             }
             break;
@@ -1788,6 +1826,22 @@ fn insert_releases(
     debug_assert_eq!(body.code.len(), body.scalar_results.len());
     debug_assert_eq!(body.code.len(), body.unwind.len());
     debug_assert_eq!(body.code.len(), end as usize);
+    #[cfg(debug_assertions)]
+    assert!(
+        invariants::insertion(
+            body,
+            invariants::BeforeInsertion {
+                code: &old_code,
+                spans: &old_spans,
+                scalars: &old_scalar_results,
+                ownership: &old_result_ownership,
+                unwind: &old_unwind,
+                probes: old_failures.as_deref()
+            },
+            &mapping
+        ),
+        "release insertion relation"
+    );
 }
 
 fn edge_releases(

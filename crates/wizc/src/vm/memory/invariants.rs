@@ -1,0 +1,175 @@
+use super::*;
+use crate::span::Span;
+use crate::vm::code::{FailureProbe, FailureProbePhase, ScalarType};
+
+#[cfg(test)]
+mod tests;
+
+fn mode(before: Operand, after: Operand, borrow: bool) -> bool {
+    before.place == after.place
+        && (before.mode == after.mode
+            || before.mode == OperandMode::Copy
+                && (after.mode == OperandMode::Move || borrow && after.mode == OperandMode::Borrow))
+}
+
+pub(super) fn rewrite(before: Op, after: Op) -> bool {
+    if same(before, after) {
+        return true;
+    }
+    match (before, after) {
+        (Op::Assign(a, old), Op::Assign(b, new))
+        | (Op::ReadPath(a, old), Op::ReadPath(b, new))
+        | (Op::Some(a, old), Op::Some(b, new)) => a == b && mode(old, new, false),
+        (Op::Load(a, old), Op::Load(b, new)) => a == b && mode(old, new, true),
+        (Op::Store(a, old), Op::Store(b, new)) | (Op::WritePath(a, old), Op::WritePath(b, new)) => {
+            a == b && mode(old, new, false)
+        }
+        _ => false,
+    }
+}
+
+fn same(before: Op, after: Op) -> bool {
+    match (before, after) {
+        (Op::Float(a, old), Op::Float(b, new)) => a == b && old.to_bits() == new.to_bits(),
+        _ => before == after,
+    }
+}
+
+pub(super) fn seating(before: &[Writeback], after: &[Writeback]) -> bool {
+    before.len() == after.len()
+        && before.iter().zip(after).all(|(old, new)| {
+            old.param == new.param
+                && old.ownership == new.ownership
+                && old.span == new.span
+                && old.return_plan == new.return_plan
+                && mode(old.source, new.source, false)
+        })
+}
+
+pub(super) struct BeforeInsertion<'a> {
+    pub code: &'a [Op],
+    pub spans: &'a [Span],
+    pub scalars: &'a [Option<ScalarType>],
+    pub ownership: &'a [OwnershipClass],
+    pub unwind: &'a [u32],
+    pub probes: Option<&'a [Vec<FailureProbe>]>,
+}
+
+fn continuations(body: &Body, mapping: &[u32]) -> Option<Vec<usize>> {
+    let mut original = vec![usize::MAX; body.code.len() + 1];
+    original[body.code.len()] = mapping.len();
+    for (pc, &at) in mapping.iter().enumerate() {
+        if at as usize >= body.code.len() {
+            return None;
+        }
+        original[at as usize] = pc;
+    }
+    for at in (0..body.code.len()).rev() {
+        if original[at] != usize::MAX {
+            continue;
+        }
+        original[at] = match body.code[at] {
+            Op::Release(_) => original[at + 1],
+            Op::Jump(target) if target as usize == body.code.len() => mapping.len(),
+            Op::Jump(target) => mapping.binary_search(&target).ok()?,
+            _ => return None,
+        };
+    }
+    Some(original)
+}
+
+fn control(original: &[usize], op: Op) -> Option<Op> {
+    Some(match op {
+        Op::Jump(target) => Op::Jump(*original.get(target as usize)? as u32),
+        Op::IncrementInt(reg, target) => {
+            Op::IncrementInt(reg, *original.get(target as usize)? as u32)
+        }
+        Op::JumpIfFalse(reg, target) => {
+            Op::JumpIfFalse(reg, *original.get(target as usize)? as u32)
+        }
+        Op::JumpIfTrue(reg, target) => Op::JumpIfTrue(reg, *original.get(target as usize)? as u32),
+        Op::JumpIfIntGe(a, b, target) => {
+            Op::JumpIfIntGe(a, b, *original.get(target as usize)? as u32)
+        }
+        other => other,
+    })
+}
+
+pub(super) fn insertion(body: &Body, before: BeforeInsertion<'_>, mapping: &[u32]) -> bool {
+    let length = before.code.len();
+    if length != mapping.len()
+        || before.spans.len() != length
+        || before.scalars.len() != length
+        || before.ownership.len() != length
+        || before.unwind.len() != length
+        || mapping.windows(2).any(|pair| pair[0] >= pair[1])
+        || mapping.first() != Some(&0)
+        || body.code.len() != body.spans.len()
+        || body.code.len() != body.scalar_results.len()
+        || body.code.len() != body.result_ownership.len()
+        || body.code.len() != body.unwind.len()
+    {
+        return false;
+    }
+    if let Some(probes) = before.probes
+        && (probes.len() != length
+            || body
+                .failure_metadata
+                .as_ref()
+                .is_none_or(|metadata| metadata.instructions.len() != body.code.len()))
+    {
+        return false;
+    }
+    let Some(original) = continuations(body, mapping) else {
+        return false;
+    };
+    for (pc, &at) in mapping.iter().enumerate() {
+        let at = at as usize;
+        let Some(&op) = body.code.get(at) else {
+            return false;
+        };
+        if control(&original, op).is_none_or(|after| !same(before.code[pc], after))
+            || body.spans[at] != before.spans[pc]
+            || body.scalar_results[at] != before.scalars[pc]
+            || body.result_ownership[at] != before.ownership[pc]
+            || body.unwind[at] != before.unwind[pc]
+        {
+            return false;
+        }
+        if let Some(probes) = before.probes
+            && body.failure_metadata.as_ref().unwrap().instructions[at] != probes[pc]
+        {
+            return false;
+        }
+        if !matches!(
+            op,
+            Op::Jump(_) | Op::IncrementInt(..) | Op::Return(_) | Op::Panic(_)
+        ) && original[at + 1] != pc + 1
+        {
+            return false;
+        }
+    }
+    for (at, &continuation) in original.iter().enumerate().take(body.code.len()) {
+        if mapping.binary_search(&(at as u32)).is_ok() {
+            continue;
+        }
+        if continuation >= length {
+            return false;
+        }
+        if body.unwind[at] != before.unwind[continuation]
+            || body.scalar_results[at].is_some()
+            || body.result_ownership[at] != OwnershipClass::None
+        {
+            return false;
+        }
+        if let Some(probes) = before.probes {
+            let metadata = body.failure_metadata.as_ref().unwrap();
+            if metadata.instructions[at].iter().any(|probe| {
+                probe.phase != FailureProbePhase::Boundary || !probes[continuation].contains(probe)
+            }) {
+                return false;
+            }
+        }
+    }
+    true
+}
