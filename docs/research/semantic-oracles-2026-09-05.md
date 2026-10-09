@@ -1463,9 +1463,8 @@ changes cleanup order; the unchanged independent depth reference detects both.
 Lowering Int addition as checked subtraction returns zero for MIN plus MIN
 instead of the independently required addition-overflow trap; complete native
 admission remains mandatory and that comparison detects the wrong translation.
-The seven original ladder levels now have their isolated controls. The additional
-actual join sensitivity control and the unresolved combined tier remain pending;
-none of these results declares G-023 held.
+The seven original ladder levels now have their isolated controls. The unresolved
+combined tier remains pending; none of these results declares G-023 held.
 
 The corrected suspension stage's full Core and depth selection passes 22 tests,
 including its actual queue/completion observations; Clippy passes. The default
@@ -1473,3 +1472,16 @@ all-tests selection would replay the retained coverage-owned physical dispatch
 failure on this fixed base. The integrator must close that control and pass the
 complete combined tier. The original failed receipts and the independent review
 finding remain retained beside this subsequent correction.
+
+The immutable 76d88eb5 baseline passes the corrected suspension comparison before
+two additional isolated compiler mutations. Removing both scope instructions
+from close reaches the VM's enclosing-scope assertion before the new observation;
+that result supplies no join-observer sensitivity. Preserving ScopeEnter while
+omitting close's ScopeExit instead reaches actual execution: FIFO VM output has
+both receive markers and close completion, but lacks helper completion and join
+parking. The unchanged independent terminal-observation comparison rejects it,
+`tested`. Its recorded receive choice has cleanup actor 1 absent from the actual
+runnable queue; no join choice is observed. This demonstrates sensitivity to that
+specific lost join, not arbitrary scheduler corruption. Both exact compiler
+patches, the passing baseline and raw failed runs remain retained externally;
+production code, metadata and independent expectations were unchanged.
