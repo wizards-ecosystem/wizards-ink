@@ -544,7 +544,7 @@ continue to exercise these bills without changing production limits.
 
 ### 2026-10-09 semantic archive owner observations
 
-The retention query now observes fourteen semantic dimensions from the actual active
+The first semantic-owner stage, `93ba2770`, added fourteen semantic dimensions from the actual active
 and spare compiler roots, in addition to the existing twelve input, trait and arena
 dimensions. The [retention reference](../../benchmarks/editor-retention/README.md#the-rule)
 defines their owned-occurrence domain. Shared artifacts count per owned occurrence,
@@ -575,3 +575,11 @@ and read a module's `StepValue` record, preserving arithmetic behavior while exe
 stored shape results. A focused workload control requires nonzero stored linearity,
 effect, reach, determinism and shape owners. This changes the fixture being measured;
 its results are not attributed to the October 3 source or compared as the same workload.
+
+The request-scoped projection stage also counts each retained projection's World and
+coordinate weak anchors, bringing the ordinary owner inventory to twenty-eight
+dimensions. These handles preserve allocation identity without retaining World or
+coordinate payloads. They are admitted before capture, observed per owned projection
+occurrence, bounded by the projection count, and included in normal retirement and the
+ordinary gate's zero-allowance floors and raw JSON. The source-bound ordinary controls
+remain distinct from unattended memory and soak qualification.

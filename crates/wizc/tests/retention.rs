@@ -248,6 +248,20 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
     if now.semantic.namespace_anchors > now.semantic.inference_bodies {
         return Some("namespace anchors");
     }
+    for (owner, count) in [
+        (
+            "projection world anchors",
+            now.semantic.projection_world_anchors,
+        ),
+        (
+            "projection coordinate anchors",
+            now.semantic.projection_coordinate_anchors,
+        ),
+    ] {
+        if count > now.semantic.projections {
+            return Some(owner);
+        }
+    }
     let first_semantic = semantic_dimensions(first.semantic);
     let current_semantic = semantic_dimensions(now.semantic);
     let archives = first.semantic.archives.max(1);
@@ -300,7 +314,7 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
 
 /// Every owner count a sample reports, and the logical capacity, by the name
 /// the gate gives it.
-fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 14] {
+fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 16] {
     [
         ("semantic archives", owners.archives),
         ("inference bodies", owners.inference_bodies),
@@ -316,10 +330,15 @@ fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 
         ("projections", owners.projections),
         ("assembly world anchors", owners.assembly_world_anchors),
         ("namespace anchors", owners.namespace_anchors),
+        ("projection world anchors", owners.projection_world_anchors),
+        (
+            "projection coordinate anchors",
+            owners.projection_coordinate_anchors,
+        ),
     ]
 }
 
-fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 26] {
+fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 28] {
     let arenas = retained.arenas;
     let count = |value: usize| value as u64;
     [
@@ -352,6 +371,14 @@ fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 26] {
             retained.semantic.assembly_world_anchors,
         ),
         ("namespace anchors", retained.semantic.namespace_anchors),
+        (
+            "projection world anchors",
+            retained.semantic.projection_world_anchors,
+        ),
+        (
+            "projection coordinate anchors",
+            retained.semantic.projection_coordinate_anchors,
+        ),
     ]
 }
 
@@ -501,6 +528,8 @@ impl Measurement {
                 "projections",
                 "assemblyWorldAnchors",
                 "namespaceAnchors",
+                "projectionWorldAnchors",
+                "projectionCoordinateAnchors",
             ];
             for (owner, (_, count)) in json_names
                 .into_iter()
@@ -1011,6 +1040,8 @@ const WARMED: RetainedCounts = RetainedCounts {
         projections: 10,
         assembly_world_anchors: 2,
         namespace_anchors: 10,
+        projection_world_anchors: 10,
+        projection_coordinate_anchors: 10,
     },
     arenas: ArenaCounts {
         texts: 3 * 10 + 11,
@@ -1087,7 +1118,7 @@ type Grow = fn(&mut RetainedCounts);
 /// Every owner dimension the session reports is gated, and the failure names it.
 #[test]
 fn every_retained_owner_dimension_is_gated() {
-    let grown: [(&str, Grow); 26] = [
+    let grown: [(&str, Grow); 28] = [
         ("semantic archives", |counts| counts.semantic.archives += 1),
         ("inference bodies", |counts| {
             counts.semantic.inference_bodies += 1
@@ -1119,6 +1150,12 @@ fn every_retained_owner_dimension_is_gated() {
         }),
         ("namespace anchors", |counts| {
             counts.semantic.namespace_anchors += 1
+        }),
+        ("projection world anchors", |counts| {
+            counts.semantic.projection_world_anchors += 1
+        }),
+        ("projection coordinate anchors", |counts| {
+            counts.semantic.projection_coordinate_anchors += 1
         }),
         ("module inputs", |counts| counts.module_inputs += 1),
         ("trait tables", |counts| counts.trait_tables += 1),
@@ -1243,6 +1280,8 @@ fn semantic_owner_json_reports_every_gated_dimension() {
         "projections",
         "assemblyWorldAnchors",
         "namespaceAnchors",
+        "projectionWorldAnchors",
+        "projectionCoordinateAnchors",
     ];
     for sample in value["samples"].as_array().unwrap() {
         for (name, (_, count)) in names.into_iter().zip(semantic_dimensions(WARMED.semantic)) {
