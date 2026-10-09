@@ -287,6 +287,14 @@ Unbound, mismatched or expired anchors reconstruct them, and the full per-defini
 version comparison remains in place. These paths are `implemented` and `tested` in
 the [spine record](../research/compiler-owned-spine-2026-10-02.md).
 
+Initial declaration keys, version handles, lookup buckets and constant types share an
+immutable catalogue only when the live World, exact coordinate allocation and complete
+initial type vector match. Each request keeps its evaluated replacements and mapping
+cache private; replacements leave the retained initial versions intact. Admission and
+full payload retirement apply even when the catalogue is shared. These paths and their
+failure, cancellation and panic controls are `tested` in the
+[initial catalogue record](../research/compiler-owned-spine-2026-10-02.md#2026-10-09-immutable-initial-catalog-facts).
+
 Per-body projections record weak World and coordinate identities. When both allocations
 are live and exactly match, they borrow the current request's identity bindings for that
 request's lifetime. Full source and dependency validation still precedes reuse. Other
