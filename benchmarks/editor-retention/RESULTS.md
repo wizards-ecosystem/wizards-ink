@@ -94,6 +94,16 @@ workloads ran and one of them in 7 more, and the processor load ranged from 3 to
 percent, with a median of 50, so the wall times carry that contention. Total run 4,624 s.
 The retained record is [soak-2026-10-03.json](soak-2026-10-03.json).
 
+This record covers the twelve owner dimensions implemented at that revision. It predates
+semantic archive retention and the later persistent-frontend ceilings. The October 9
+observer adds fourteen semantic dimensions; its validity control also found that the
+older generated names, such as `step0_0`, fail the current canonical naming check and
+suppress stored global phases. The corrected fixture uses canonical names and constructs
+and reads records to exercise stored shape owners, as described in
+[the current method](README.md#the-rule). Those source changes do not extend this historical
+run's qualification or alter its raw values. Applicable retained soak evidence for the
+expanded observations remains outstanding.
+
 | Workload | Operations | Wall | Floor, first half | Floor, second half | Growth | Allowed | Detectable per operation |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `alternating-edits` | 100,000 | 13.6 s | 1,042,234 | 1,042,234 | 0 | 81,820 | 1.9 |

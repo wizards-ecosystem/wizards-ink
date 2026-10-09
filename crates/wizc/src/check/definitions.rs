@@ -215,11 +215,81 @@ impl WorldReuse<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct RetainedSemanticOwners {
+    pub archives: u64,
+    pub inference_bodies: u64,
+    pub frozen_bodies: u64,
+    pub linearity_results: u64,
+    pub effect_results: u64,
+    pub reach_results: u64,
+    pub determinism_results: u64,
+    pub shape_results: u64,
+    pub assembly_inputs: u64,
+    pub coordinate_data: u64,
+    pub identity_bindings: u64,
+    pub projections: u64,
+    pub assembly_world_anchors: u64,
+    pub namespace_anchors: u64,
+}
+
+pub(super) fn count_owner(budget: &dyn Budget, count: &mut u64) -> Result<(), CompilerError> {
+    budget.work(1)?;
+    budget.poll()?;
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    Ok(())
+}
+
 pub(crate) struct InferenceArchive {
     bodies: Vec<BodyEntry>,
     shapes: Vec<Arc<globals::StoredShape>>,
     buckets: HashMap<u64, (Vec<usize>, u64)>,
     pub(super) assembly: Option<Arc<super::assembly::AssemblyInputs>>,
+}
+
+impl InferenceArchive {
+    pub(crate) fn retained_owners(
+        &self,
+        budget: &dyn Budget,
+        counts: &mut RetainedSemanticOwners,
+    ) -> Result<(), CompilerError> {
+        count_owner(budget, &mut counts.archives)?;
+        for entry in &self.bodies {
+            entry.result.retained_owners(budget, counts)?;
+            budget.work(4)?;
+            budget.poll()?;
+            if entry.linearity.is_some() {
+                count_owner(budget, &mut counts.linearity_results)?;
+                count_owner(budget, &mut counts.projections)?;
+            }
+            if entry.effects.is_some() {
+                count_owner(budget, &mut counts.effect_results)?;
+                count_owner(budget, &mut counts.projections)?;
+            }
+            if entry.reach.is_some() {
+                count_owner(budget, &mut counts.reach_results)?;
+                count_owner(budget, &mut counts.projections)?;
+            }
+            if let Some(determinism) = &entry.determinism {
+                determinism.retained_owners(budget, counts)?;
+            }
+        }
+        for _ in &self.shapes {
+            count_owner(budget, &mut counts.shape_results)?;
+        }
+        budget.work(1)?;
+        budget.poll()?;
+        if self.assembly.is_some() {
+            count_owner(budget, &mut counts.assembly_inputs)?;
+            count_owner(budget, &mut counts.coordinate_data)?;
+            count_owner(budget, &mut counts.identity_bindings)?;
+            count_owner(budget, &mut counts.assembly_world_anchors)?;
+        }
+        Ok(())
+    }
 }
 
 struct BodyEntry {
@@ -1425,6 +1495,19 @@ pub(super) mod globals {
     }
 
     impl StoredDiagnostics {
+        pub(super) fn retained_owners(
+            &self,
+            budget: &dyn Budget,
+            counts: &mut super::RetainedSemanticOwners,
+        ) -> Result<(), CompilerError> {
+            super::count_owner(budget, &mut counts.determinism_results)?;
+            super::count_owner(budget, &mut counts.projections)?;
+            for (_, body) in &self.bodies {
+                body.retained_owners(budget, counts)?;
+            }
+            Ok(())
+        }
+
         #[allow(clippy::too_many_arguments)]
         pub(super) fn prepare(
             budget: &dyn Budget,

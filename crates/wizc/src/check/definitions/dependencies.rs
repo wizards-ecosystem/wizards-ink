@@ -1226,6 +1226,19 @@ pub(super) struct Dependencies {
 }
 
 impl Dependencies {
+    pub(super) fn retained_owners(
+        &self,
+        budget: &dyn Budget,
+        counts: &mut super::RetainedSemanticOwners,
+    ) -> Result<(), CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        if self.namespace.is_some() {
+            super::count_owner(budget, &mut counts.namespace_anchors)?;
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(super) fn lookup_owner(&self, index: usize) -> &Arc<super::outline::Outline> {
         &self.lookups[index].1

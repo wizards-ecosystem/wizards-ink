@@ -540,3 +540,38 @@ release. The consumer formulas include the lexer's EOF visit, the parser's five
 inspection work units and three records plus two four-slot vectors, and the
 lowerer's root inspection. Existing cold, warm, spare and one-under controls
 continue to exercise these bills without changing production limits.
+
+
+### 2026-10-09 semantic archive owner observations
+
+The retention query now observes fourteen semantic dimensions from the actual active
+and spare compiler roots, in addition to the existing twelve input, trait and arena
+dimensions. The [retention reference](../../benchmarks/editor-retention/README.md#the-rule)
+defines their owned-occurrence domain. Shared artifacts count per owned occurrence,
+including bodies retained inside determinism records; caller-held result snapshots are
+excluded. Assembly and namespace weak handles count as owners of their allocation
+identity, even when the corresponding payload has expired.
+
+The query snapshots admitted published and spare handles before walking the graph,
+releases state locks before traversal, charges and polls counted occurrences and uses
+checked increments. The existing bounded result-handle retirement remains unchanged;
+this observation does not add another retirement of the compiler payload. Success,
+exact and one-under work/storage, ordinary failure, cancellation and panic controls
+cover both one-root and two-root queries. Separate edit controls retain active/spare
+counts through refused, cancelled and discarded preparations, and exclude external
+snapshots. Every new dimension feeds the ordinary gate's bounds, floors and raw JSON.
+
+This closes the source-level observation gap for these semantic owners. Applicable
+retained memory and soak evidence for the integrated changes and the owner's weekly
+declaration remain outstanding; the October 3 plateau and private historical memory
+artifacts keep the revisions and limitations stated above.
+
+
+The added validity control found that the older retention generator's `step0_0` and
+similar names produce `noncanonical-name` errors on the current compiler, suppressing
+stored global phases. The generator now uses canonical module-scoped `step0`, `step1`
+and subsequent names and requires a diagnostic-free program. Its functions construct
+and read a module's `StepValue` record, preserving arithmetic behavior while exercising
+stored shape results. A focused workload control requires nonzero stored linearity,
+effect, reach, determinism and shape owners. This changes the fixture being measured;
+its results are not attributed to the October 3 source or compared as the same workload.

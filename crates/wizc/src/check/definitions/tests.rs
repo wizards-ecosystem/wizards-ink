@@ -3095,3 +3095,63 @@ fn namespace_weak_owners_have_exact_and_abnormal_boundaries() {
     retire::finish(&setup, bound, Ok(())).unwrap();
     retire::finish(&setup, unbound, Ok(())).unwrap();
 }
+
+#[test]
+fn semantic_owner_increment_rejects_overflow_without_changing_the_count() {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut count = u64::MAX;
+    assert!(matches!(
+        count_owner(&budget, &mut count),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(count, u64::MAX);
+    assert_eq!(budget.usage().work, 1);
+}
+
+#[test]
+fn semantic_owner_counts_keep_expired_weak_allocations_and_nested_bodies() {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", include_str!("../../../tests/fixtures/embedded/programs/determinism/channel_roles_flow_through_helpers_and_name_both_task_owners-01.wzi").to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let setup = CompilerControl::new(CompilerProfile::default());
+    let counters = InferenceCounters::default();
+    let mut archive = None;
+    let prepared = project::check_modules_recording_inner(
+        &setup,
+        &modules,
+        0,
+        None,
+        None,
+        &counters,
+        &mut archive,
+    )
+    .unwrap();
+    let checked = prepared.prepare_publish(&setup, Ok(())).unwrap().publish();
+    let world = std::sync::Arc::downgrade(&checked.world);
+    let archive = archive.unwrap();
+    let mut before = RetainedSemanticOwners::default();
+    archive.retained_owners(&setup, &mut before).unwrap();
+    assert_eq!(before.archives, 1);
+    assert_eq!(before.assembly_world_anchors, 1);
+    assert!(before.namespace_anchors > 0);
+    assert!(
+        before.inference_bodies > archive.bodies.len() as u64,
+        "determinism records own inference body handles too"
+    );
+    assert_eq!(before.frozen_bodies, before.inference_bodies);
+    assert_eq!(
+        before.projections,
+        before.inference_bodies
+            + before.linearity_results
+            + before.effect_results
+            + before.reach_results
+            + before.determinism_results
+    );
+    drop(checked);
+    assert_eq!(world.strong_count(), 0);
+    let mut expired = RetainedSemanticOwners::default();
+    archive.retained_owners(&setup, &mut expired).unwrap();
+    assert_eq!(expired, before);
+    archive.prepare_retirement(&setup).unwrap();
+}
