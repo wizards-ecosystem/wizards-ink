@@ -608,12 +608,25 @@ fn check_all(
     let mut catalog = inference
         .as_ref()
         .map(|request| {
-            definitions::outline::Catalog::create_bound(
-                budget,
-                &world,
-                request.sources,
-                const_tys.as_ref(),
-            )
+            let reused = if reuses_declarations {
+                request
+                    .previous
+                    .and_then(|previous| previous.assembly.as_ref())
+                    .map(|inputs| inputs.initial_catalog(budget, &world, const_tys.as_ref()))
+                    .transpose()?
+                    .flatten()
+            } else {
+                None
+            };
+            match reused {
+                Some(catalog) => Ok(catalog),
+                None => definitions::outline::Catalog::create_bound(
+                    budget,
+                    &world,
+                    request.sources,
+                    const_tys.as_ref(),
+                ),
+            }
         })
         .transpose()?;
     let reusable = if reuses_declarations {
@@ -830,10 +843,14 @@ fn check_all(
     }
 
     let mut archive = pass.map(definitions::InferencePass::finish);
-    if let (Some(archive), Some(coordinates), Some(bindings)) =
-        (archive.as_mut(), coordinates.as_ref(), bindings.as_ref())
-    {
-        let next = assembly::AssemblyInputs::create(budget, &world, coordinates, bindings)?;
+    if let (Some(archive), Some(coordinates), Some(bindings), Some(catalog)) = (
+        archive.as_mut(),
+        coordinates.as_ref(),
+        bindings.as_ref(),
+        catalog.as_ref(),
+    ) {
+        let next =
+            assembly::AssemblyInputs::create(budget, &world, coordinates, bindings, catalog)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let old = std::mem::replace(
             &mut archive.assembly,

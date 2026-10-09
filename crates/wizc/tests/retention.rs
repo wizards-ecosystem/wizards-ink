@@ -242,6 +242,18 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
             return Some(owner);
         }
     }
+    if now.semantic.initial_catalogs > now.semantic.assembly_inputs {
+        return Some("initial catalogs");
+    }
+    if now.semantic.catalog_facts > now.semantic.assembly_inputs {
+        return Some("catalog facts");
+    }
+    if now.semantic.catalog_world_anchors > now.semantic.assembly_inputs {
+        return Some("catalog world anchors");
+    }
+    if now.semantic.catalog_coordinate_anchors > now.semantic.assembly_inputs {
+        return Some("catalog coordinate anchors");
+    }
     if now.semantic.frozen_bodies > now.semantic.inference_bodies {
         return Some("frozen bodies");
     }
@@ -314,7 +326,7 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
 
 /// Every owner count a sample reports, and the logical capacity, by the name
 /// the gate gives it.
-fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 16] {
+fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 21] {
     [
         ("semantic archives", owners.archives),
         ("inference bodies", owners.inference_bodies),
@@ -335,10 +347,18 @@ fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 
             "projection coordinate anchors",
             owners.projection_coordinate_anchors,
         ),
+        ("initial catalogs", owners.initial_catalogs),
+        ("catalog facts", owners.catalog_facts),
+        ("initial catalog versions", owners.initial_catalog_versions),
+        ("catalog world anchors", owners.catalog_world_anchors),
+        (
+            "catalog coordinate anchors",
+            owners.catalog_coordinate_anchors,
+        ),
     ]
 }
 
-fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 28] {
+fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 33] {
     let arenas = retained.arenas;
     let count = |value: usize| value as u64;
     [
@@ -378,6 +398,20 @@ fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 28] {
         (
             "projection coordinate anchors",
             retained.semantic.projection_coordinate_anchors,
+        ),
+        ("initial catalogs", retained.semantic.initial_catalogs),
+        ("catalog facts", retained.semantic.catalog_facts),
+        (
+            "initial catalog versions",
+            retained.semantic.initial_catalog_versions,
+        ),
+        (
+            "catalog world anchors",
+            retained.semantic.catalog_world_anchors,
+        ),
+        (
+            "catalog coordinate anchors",
+            retained.semantic.catalog_coordinate_anchors,
         ),
     ]
 }
@@ -530,6 +564,11 @@ impl Measurement {
                 "namespaceAnchors",
                 "projectionWorldAnchors",
                 "projectionCoordinateAnchors",
+                "initialCatalogs",
+                "catalogFacts",
+                "initialCatalogVersions",
+                "catalogWorldAnchors",
+                "catalogCoordinateAnchors",
             ];
             for (owner, (_, count)) in json_names
                 .into_iter()
@@ -1042,6 +1081,11 @@ const WARMED: RetainedCounts = RetainedCounts {
         namespace_anchors: 10,
         projection_world_anchors: 10,
         projection_coordinate_anchors: 10,
+        initial_catalogs: 2,
+        catalog_facts: 2,
+        initial_catalog_versions: 10,
+        catalog_world_anchors: 2,
+        catalog_coordinate_anchors: 2,
     },
     arenas: ArenaCounts {
         texts: 3 * 10 + 11,
@@ -1118,7 +1162,7 @@ type Grow = fn(&mut RetainedCounts);
 /// Every owner dimension the session reports is gated, and the failure names it.
 #[test]
 fn every_retained_owner_dimension_is_gated() {
-    let grown: [(&str, Grow); 28] = [
+    let grown: [(&str, Grow); 33] = [
         ("semantic archives", |counts| counts.semantic.archives += 1),
         ("inference bodies", |counts| {
             counts.semantic.inference_bodies += 1
@@ -1156,6 +1200,19 @@ fn every_retained_owner_dimension_is_gated() {
         }),
         ("projection coordinate anchors", |counts| {
             counts.semantic.projection_coordinate_anchors += 1
+        }),
+        ("initial catalogs", |counts| {
+            counts.semantic.initial_catalogs += 1
+        }),
+        ("catalog facts", |counts| counts.semantic.catalog_facts += 1),
+        ("initial catalog versions", |counts| {
+            counts.semantic.initial_catalog_versions += 1
+        }),
+        ("catalog world anchors", |counts| {
+            counts.semantic.catalog_world_anchors += 1
+        }),
+        ("catalog coordinate anchors", |counts| {
+            counts.semantic.catalog_coordinate_anchors += 1
         }),
         ("module inputs", |counts| counts.module_inputs += 1),
         ("trait tables", |counts| counts.trait_tables += 1),
@@ -1282,6 +1339,11 @@ fn semantic_owner_json_reports_every_gated_dimension() {
         "namespaceAnchors",
         "projectionWorldAnchors",
         "projectionCoordinateAnchors",
+        "initialCatalogs",
+        "catalogFacts",
+        "initialCatalogVersions",
+        "catalogWorldAnchors",
+        "catalogCoordinateAnchors",
     ];
     for sample in value["samples"].as_array().unwrap() {
         for (name, (_, count)) in names.into_iter().zip(semantic_dimensions(WARMED.semantic)) {
@@ -1300,6 +1362,10 @@ fn semantic_root_bounds_reject_leaks_that_stopped_before_sampling() {
         "assembly world anchors",
         "frozen bodies",
         "namespace anchors",
+        "initial catalogs",
+        "catalog facts",
+        "catalog world anchors",
+        "catalog coordinate anchors",
     ] {
         let mut counts = WARMED;
         match owner {
@@ -1310,6 +1376,11 @@ fn semantic_root_bounds_reject_leaks_that_stopped_before_sampling() {
             "assembly world anchors" => counts.semantic.assembly_world_anchors = 3,
             "frozen bodies" => counts.semantic.frozen_bodies = 11,
             "namespace anchors" => counts.semantic.namespace_anchors = 11,
+            "initial catalogs" => counts.semantic.initial_catalogs = 3,
+            "catalog facts" => counts.semantic.catalog_facts = 3,
+            "catalog world anchors" => counts.semantic.catalog_world_anchors = 3,
+            "catalog coordinate anchors" => counts.semantic.catalog_coordinate_anchors = 3,
+
             _ => unreachable!(),
         }
         let error = synthetic(|_| 1024, |_| counts).plateaus().expect_err(owner);
@@ -1328,6 +1399,12 @@ fn retention_projects_exercise_stored_semantic_phase_owners() {
     );
     let owners = session.retained().semantic;
     assert!(owners.shape_results > 0, "{owners:?}");
+    assert!(owners.initial_catalogs > 0, "{owners:?}");
+    assert!(owners.catalog_facts > 0, "{owners:?}");
+    assert!(owners.initial_catalog_versions > 0, "{owners:?}");
+    assert!(owners.catalog_world_anchors > 0, "{owners:?}");
+    assert!(owners.catalog_coordinate_anchors > 0, "{owners:?}");
+
     assert!(owners.linearity_results > 0, "{owners:?}");
     assert!(owners.effect_results > 0, "{owners:?}");
     assert!(owners.reach_results > 0, "{owners:?}");

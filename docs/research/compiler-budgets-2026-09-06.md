@@ -583,3 +583,19 @@ coordinate payloads. They are admitted before capture, observed per owned projec
 occurrence, bounded by the projection count, and included in normal retirement and the
 ordinary gate's zero-allowance floors and raw JSON. The source-bound ordinary controls
 remain distinct from unattended memory and soak qualification.
+
+The initial-catalog stage separates admitted immutable keys, initial versions, buckets,
+initial constant types and weak World identity from each request's evaluated replacements,
+evaluation epoch and mapping cache. Reuse compares the complete initial type vector
+under exact live World and coordinate allocation guards. Every request replacement is
+admitted before insertion and fully retired; sharing facts does not omit their payload
+from normal retirement. Constructor, capture, reuse and replacement controls exercise
+exact and one-under work/storage and ordinary failure, cancellation and panic at each
+admission and poll. A refused or aborted request leaves retained initial versions intact.
+
+Five new initial-catalog owner dimensions bring the ordinary inventory to thirty-three.
+They count actual retained initial records, facts payload occurrences, initial vector
+version handles and World/coordinate weak anchors, not unique allocations or total
+process residency. The complete retained query, floor, bounds, growth and JSON controls
+consume them. Expired anchors remain owned occurrences. This extends source observation;
+historical nightly, fuzz and soak records keep their original revisions and limitations.

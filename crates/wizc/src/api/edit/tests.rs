@@ -1117,6 +1117,12 @@ fn semantic_owners_count_active_and_spare_occurrences_and_exclude_caller_snapsho
     );
     assert!(active.semantic.projections >= active.semantic.inference_bodies);
     assert!(active.semantic.namespace_anchors > 0);
+    assert!(active.semantic.initial_catalogs > 0);
+    assert!(active.semantic.catalog_facts > 0);
+    assert!(active.semantic.initial_catalog_versions > 0);
+    assert!(active.semantic.catalog_world_anchors > 0);
+    assert!(active.semantic.catalog_coordinate_anchors > 0);
+
     let snapshots = session
         .inference_results_with_request(&CompilerRequest::new(CompilerProfile::default()))
         .unwrap();
@@ -1144,6 +1150,11 @@ fn semantic_owners_count_active_and_spare_occurrences_and_exclude_caller_snapsho
     doubled.namespace_anchors *= 2;
     doubled.projection_world_anchors *= 2;
     doubled.projection_coordinate_anchors *= 2;
+    doubled.initial_catalogs *= 2;
+    doubled.catalog_facts *= 2;
+    doubled.initial_catalog_versions *= 2;
+    doubled.catalog_world_anchors *= 2;
+    doubled.catalog_coordinate_anchors *= 2;
 
     assert_eq!(two.semantic, doubled);
     session.versions.discard_spare();

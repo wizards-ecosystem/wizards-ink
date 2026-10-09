@@ -196,3 +196,31 @@ the session owner.
 
 The original 2026-10-07 gate and all earlier failed or contended development records
 remain unchanged.
+
+## Instrumented assembly diagnostics at `49c98240`
+
+These ordinary, contended diagnostics use regular 100K input, two repeated edits and two
+clients. They bind clean committed `49c98240de6f7da511b199dde10cf2ef6ae71caf` before
+instrumentation. Each receipt retains exact original and instrumented source hashes,
+the release binary, command and raw output hashes; restoration checks every original byte
+against its committed blob and requires a clean checkout. Timers change the workload.
+These runs do not qualify quiet Tier A or Tier B, and their wall times do not establish
+an isolated causal speedup.
+
+The resolver diagnostic's first edit spends 44.0144ms on body source and dependency
+validation, 8.6053ms resolving projection bindings, 108.2355ms copying tables, 57.3233ms
+constructing the catalog and 47.8313ms retiring temporary assembly. Dependency validity is
+a 26.3892ms subset of the source/dependency bucket, not another additive bucket. Coordinate
+construction is absent on this proven implementation edit. The complete edit takes
+608.243ms, completion 1,320.5984ms and rename 2,794.2389ms. The receipt and raw captures
+are in `build/compiler-spine-reports/projection-probe/receipt.json`.
+
+A separate narrower diagnostic times six exclusive table categories. On its first edit,
+table copying totals 146.1263ms: type maps 55.2767ms, call/name maps 30.1141ms, body/closure
+maps 15.3407ms, scalar maps and the float set 16.6487ms, cleanup maps 4.0908ms, and vectors
+12.4271ms. Their sum is 133.8980ms; the remaining 12.2283ms includes other table work and
+instrumentation overhead. Later table totals are 124.5948ms and 121.6596ms, with type maps
+47.0482ms and 45.9687ms. The receipt and raw captures are in
+`build/compiler-spine-reports/table-probe/receipt.json`. Public result materialization and
+retirement still require engineering; the largest category calls the existing controlled
+type-copy producer.

@@ -2,6 +2,7 @@ use std::sync::{Arc, Weak};
 
 use super::definitions::{
     components::{CoordinateData, Coordinates},
+    outline::{Catalog, InitialCatalog},
     rebind::Bindings,
 };
 use super::transaction::retire::{self, Retirement};
@@ -13,6 +14,7 @@ pub(super) struct AssemblyInputs {
     world: Weak<World>,
     coordinates: Arc<CoordinateData>,
     bindings: Arc<Bindings>,
+    catalog: Option<InitialCatalog>,
 }
 
 impl AssemblyInputs {
@@ -21,6 +23,7 @@ impl AssemblyInputs {
         world: &Arc<World>,
         coordinates: &Coordinates,
         bindings: &Arc<Bindings>,
+        catalog: &Catalog,
     ) -> Result<Arc<Self>, CompilerError> {
         budget.nodes(2)?;
         budget.storage(LOGICAL_SLOT_BYTES)?;
@@ -29,6 +32,7 @@ impl AssemblyInputs {
         budget.storage(LOGICAL_SLOT_BYTES)?;
         let weak = RetirementPermit::new(budget, 1)?;
         budget.poll()?;
+        let catalog = catalog.capture_initial(budget, world, coordinates)?;
         let world = weak.create(|| Arc::downgrade(world)).into_inner();
         let coordinates = coordinates.share_data(budget)?;
         let bindings = Self::share_bindings(budget, bindings)?;
@@ -37,6 +41,7 @@ impl AssemblyInputs {
                 world,
                 coordinates,
                 bindings,
+                catalog,
             })
             .into_inner();
         budget.poll()?;
@@ -56,6 +61,33 @@ impl AssemblyInputs {
         let bindings = Self::share_bindings(budget, &self.bindings)?;
         budget.poll()?;
         Ok(Some((coordinates, bindings)))
+    }
+
+    pub(super) fn initial_catalog(
+        &self,
+        budget: &dyn Budget,
+        world: &Arc<World>,
+        initial_types: &[super::types::Ty],
+    ) -> Result<Option<Catalog>, CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        let Some(catalog) = &self.catalog else {
+            return Ok(None);
+        };
+        catalog.reuse(budget, world, &self.coordinates, initial_types)
+    }
+
+    pub(super) fn retained_catalog_owners(
+        &self,
+        budget: &dyn Budget,
+        counts: &mut super::definitions::RetainedSemanticOwners,
+    ) -> Result<(), CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        if let Some(catalog) = &self.catalog {
+            catalog.retained_owners(budget, counts)?;
+        }
+        Ok(())
     }
 
     pub(super) fn freeze_bindings(
@@ -88,6 +120,7 @@ impl Retirement for AssemblyInputs {
                 &self.world as &dyn Retirement,
                 &self.coordinates,
                 &self.bindings,
+                &self.catalog,
             ],
         )
     }
