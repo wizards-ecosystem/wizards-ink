@@ -369,10 +369,19 @@ impl<'a> Compiler<'a> {
                     let is_err = this.temp();
                     this.emit(Op::IsVariant(is_err, value, result, 1), span);
                     let skip = this.emit(Op::JumpIfFalse(is_err, 0), span);
+                    let site = this.failure_site(FailureSiteKind::TryPropagation, span);
+                    this.failure_probe(
+                        skip,
+                        site,
+                        FailureProbePhase::OutcomeBranch {
+                            failure_when_taken: false,
+                        },
+                    );
                     this.commit_active_inout(span);
                     this.abandon(span);
                     this.exit_scopes(0, span);
-                    this.emit(Op::Return(value), span);
+                    let signal = this.emit(Op::Return(value), span);
+                    this.failure_probe(signal, site, FailureProbePhase::Signal);
                     let ok_at = this.here();
                     this.patch(skip, ok_at);
                     let moved = this.tables(module).linear_exprs.contains_key(&expr);

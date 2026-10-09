@@ -24,6 +24,7 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
     let length = code.len();
     let mut program = Program {
         bodies: vec![Body {
+            failure_metadata: None,
             name: "memory_oracle".into(),
             module: ModuleId(0),
             span: Span::new(0, length as u32),

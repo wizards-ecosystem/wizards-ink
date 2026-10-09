@@ -11,6 +11,7 @@ fn fixture(
 ) -> Program {
     Program {
         bodies: vec![Body {
+            failure_metadata: None,
             name: "ownership".into(),
             module: ModuleId(0),
             span: Span::new(0, 0),

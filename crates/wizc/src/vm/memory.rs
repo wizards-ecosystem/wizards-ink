@@ -1700,6 +1700,10 @@ fn insert_releases(
     }
     let end = next;
 
+    let old_failures = body
+        .failure_metadata
+        .as_mut()
+        .map(|metadata| std::mem::take(&mut metadata.instructions));
     let old_code = std::mem::take(&mut body.code);
     let old_spans = std::mem::take(&mut body.spans);
     let old_scalar_results = std::mem::take(&mut body.scalar_results);
@@ -1720,6 +1724,9 @@ fn insert_releases(
         .enumerate()
     {
         body.code.push(remap_op(op, &mapping, edge_at[pc], end));
+        if let (Some(metadata), Some(original)) = (&mut body.failure_metadata, &old_failures) {
+            metadata.instructions.push(original[pc].clone());
+        }
         body.spans.push(span);
         body.scalar_results.push(old_scalar_results[pc]);
         body.result_ownership.push(old_result_ownership[pc]);
@@ -1727,6 +1734,11 @@ fn insert_releases(
         for &reg in &after[pc] {
             let plan = inserted_plan(pc + 1);
             body.code.push(Op::Release(reg));
+            if let (Some(metadata), Some(original)) = (&mut body.failure_metadata, &old_failures) {
+                let probes = metadata.continuation(&original[pc + 1]);
+                metadata.instructions.push(probes);
+            }
+
             body.spans.push(span);
             body.scalar_results.push(None);
             body.result_ownership
@@ -1748,6 +1760,11 @@ fn insert_releases(
         let plan = inserted_plan(target as usize);
         for &reg in &target_edges[pc] {
             body.code.push(Op::Release(reg));
+            if let (Some(metadata), Some(original)) = (&mut body.failure_metadata, &old_failures) {
+                let probes = metadata.continuation(&original[target as usize]);
+                metadata.instructions.push(probes);
+            }
+
             body.spans.push(span);
             body.scalar_results.push(None);
             body.result_ownership
@@ -1756,6 +1773,11 @@ fn insert_releases(
         }
         body.code
             .push(Op::Jump(remap_target(target, &mapping, end)));
+        if let (Some(metadata), Some(original)) = (&mut body.failure_metadata, &old_failures) {
+            let probes = metadata.continuation(&original[target as usize]);
+            metadata.instructions.push(probes);
+        }
+
         body.spans.push(span);
         body.scalar_results.push(None);
         body.result_ownership
@@ -2337,6 +2359,7 @@ mod tests {
 
     fn body(registers: u32, code: Vec<Op>) -> Body {
         Body {
+            failure_metadata: None,
             name: "f".into(),
             module: ModuleId(0),
             span: Span::new(0, 0),

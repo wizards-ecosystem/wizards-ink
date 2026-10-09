@@ -11,6 +11,7 @@ use crate::vm::code::{CleanupDrop, Writeback};
 fn program(code: Vec<Op>) -> Program {
     Program {
         bodies: vec![Body {
+            failure_metadata: None,
             name: "main".into(),
             module: ModuleId(0),
             span: Span::new(0, 0),

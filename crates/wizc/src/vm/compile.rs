@@ -148,6 +148,7 @@ fn lower(checked: &Checked, units: &[ModuleUnit]) -> Program {
     }
     compiler.program.finish_places();
     crate::vm::memory::annotate_vacancies(&mut compiler.program, &mut compiler.plans);
+    compiler.program.complete_failure_metadata();
     compiler.program
 }
 
@@ -217,6 +218,7 @@ enum LoopLimit {
 
 /// The code being built for one body.
 struct FrameBuilder {
+    failure_metadata: FailureMetadata,
     module: ModuleId,
     param_bounds: Vec<TraitSet>,
     captures: Vec<CaptureDecl>,
@@ -276,6 +278,7 @@ impl<'a> Compiler<'a> {
 
     fn reserve(&mut self, name: String, module: ModuleId, span: Span) -> BodyId {
         self.program.bodies.push(Body {
+            failure_metadata: None,
             name,
             module,
             span,
@@ -631,6 +634,7 @@ impl<'a> Compiler<'a> {
         }
         let frame = self.frame();
         frame.code.push(op);
+        frame.failure_metadata.instructions.push(Vec::new());
         frame.spans.push(span);
         frame.unwind.push(plan);
         frame.scalar_results.push(scalar_result);
@@ -646,6 +650,15 @@ impl<'a> Compiler<'a> {
             });
         }
         frame.code.len() - 1
+    }
+
+    fn failure_site(&mut self, kind: FailureSiteKind, span: Span) -> FailureSiteId {
+        let module = self.module();
+        self.frame().failure_metadata.source(kind, module, span)
+    }
+
+    fn failure_probe(&mut self, pc: usize, site: FailureSiteId, phase: FailureProbePhase) {
+        self.frame().failure_metadata.instructions[pc].push(FailureProbe { site, phase });
     }
 
     fn here(&mut self) -> u32 {
@@ -968,6 +981,7 @@ impl<'a> Compiler<'a> {
             })
             .unwrap_or_default();
         self.frames.push(FrameBuilder {
+            failure_metadata: FailureMetadata::default(),
             captures: self.program.bodies[id.0 as usize].captures.clone(),
             slot_ownership,
             module,
@@ -1030,6 +1044,7 @@ impl<'a> Compiler<'a> {
         let frame = self.frames.pop().expect("frame");
         let closure_site = closure.map(|expr| self.ast(module).closure_id(expr));
         let target = &mut self.program.bodies[id.0 as usize];
+        target.failure_metadata = Some(frame.failure_metadata);
         target.params = params;
         target.registers = frame.max_reg.max(slots);
         target.scalar = frame

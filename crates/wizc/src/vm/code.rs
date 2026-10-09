@@ -10,6 +10,13 @@
 //! the same code the tree-walker calls. The VM changes how a program is
 //! sequenced, never what it means.
 
+mod failures;
+pub use failures::{
+    FailureMetadata, FailureOrigin, FailureProbe, FailureProbePhase, FailureSite, FailureSiteId,
+    FailureSiteKind,
+};
+pub(crate) use failures::{cleanup_boundaries, host_error, panic_boundary, resource_limit};
+
 use std::sync::Arc;
 
 use crate::ast::{ClosureId, FormatSpec};
@@ -454,6 +461,7 @@ pub(crate) struct BuiltinDecl {
 /// One compiled body: a function, a test, a constant, a default, or a closure.
 #[derive(Debug)]
 pub struct Body {
+    pub failure_metadata: Option<FailureMetadata>,
     pub name: String,
     pub module: ModuleId,
     pub span: Span,

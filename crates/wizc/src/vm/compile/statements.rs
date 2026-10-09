@@ -59,8 +59,17 @@ impl<'a> Compiler<'a> {
 
     fn assert_test(&mut self, cond: Reg, sides: Option<Reg>, message: Option<ExprId>, span: Span) {
         let pass = self.emit(Op::JumpIfTrue(cond, 0), span);
+        let site = self.failure_site(FailureSiteKind::Assertion, span);
+        self.failure_probe(
+            pass,
+            site,
+            FailureProbePhase::OutcomeBranch {
+                failure_when_taken: false,
+            },
+        );
         let finish = move |this: &mut Self, message| {
-            this.emit(Op::Panic(message), span);
+            let signal = this.emit(Op::Panic(message), span);
+            this.failure_probe(signal, site, FailureProbePhase::Signal);
             let after = this.here();
             this.patch(pass, after);
         };

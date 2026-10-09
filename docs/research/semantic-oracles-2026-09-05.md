@@ -1174,3 +1174,31 @@ Corpus review, explicit codec identities and host observation are retained as
 [The WIR-M record](wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence)
 owns the mechanism and source-law disposition. Wider Core and native semantic
 preservation work remains within the open G-023 roadmap scope.
+
+## 2026-10-09 compiler failure origins
+
+Source compilation now supplies an optional failure catalogue on each bytecode body,
+before ownership optimization. Dense body-local site identifiers bind explicit source
+origins or a host-entry anchor to entry and instruction probes. The eight kinds cover
+try propagation, assertion, panic, host error, cleanup, cancellation, guest-depth
+refusal and child-task failure. Try and assertion decisions share their identifiers
+with the instruction that completes propagation or raises the assertion failure.
+
+Ownership insertion preserves original probes and gives inserted Releases and edge
+Jumps only their continuation's cleanup and scheduler boundary probes. It neither
+copies outcome decisions nor allocates duplicate declarations. Validation checks
+alignment, references, legal phases and boundaries, required capabilities, declaration
+use and paired semantic decisions and signals. Existing bytecode, initialization,
+ownership and borrow checks still run before these checks.
+
+Host error names an actual fallible driver operation: stdout, stderr, line input,
+text read, text write or directory listing. The guest's Result, Option or panic
+mapping does not change that meaning. Synthetic default evaluation has no guest-depth
+probe. Constructed and portable programs can lack origins; their ordinary execution
+remains available, while coverage must explicitly refuse that absence.
+
+`cargo test -p wizc --lib --locked vm::verify::failure_tests` passed four controls using
+the unchanged `examples/v0.2/resources.wzi`: all eight catalogue kinds, shared semantic
+identities through insertion, entry anchors and seven metadata corruptions. These are
+producer validation controls. They do not establish runtime coverage, the remaining
+G-023 ladder, new sanitizer evidence or a held roadmap row.
