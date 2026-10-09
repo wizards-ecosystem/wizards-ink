@@ -608,7 +608,7 @@ fn check_all(
     let mut catalog = inference
         .as_ref()
         .map(|request| {
-            definitions::outline::Catalog::create(
+            definitions::outline::Catalog::create_bound(
                 budget,
                 &world,
                 request.sources,

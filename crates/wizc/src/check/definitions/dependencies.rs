@@ -1222,12 +1222,18 @@ impl Retirement for Evaluations {
 pub(super) struct Dependencies {
     lookups: Vec<(StableLookup, Arc<super::outline::Outline>)>,
     versions: Vec<Arc<super::outline::Version>>,
+    namespace: Option<std::sync::Weak<crate::check::world::World>>,
 }
 
 impl Dependencies {
     #[cfg(test)]
     pub(super) fn lookup_owner(&self, index: usize) -> &Arc<super::outline::Outline> {
         &self.lookups[index].1
+    }
+
+    #[cfg(test)]
+    pub(super) fn namespace_owner(&self) -> Option<&std::sync::Weak<crate::check::world::World>> {
+        self.namespace.as_ref()
     }
 
     pub(super) fn capture(
@@ -1267,9 +1273,16 @@ impl Dependencies {
         let accepted = match versions {
             Ok(Some(versions)) => {
                 retire::finish(budget, outlines, Ok(()))?;
+                let namespace = catalog.share_namespace(budget, world)?;
                 budget.poll()?;
                 return Ok(Some(
-                    owner.create(|| Self { lookups, versions }).into_inner(),
+                    owner
+                        .create(|| Self {
+                            lookups,
+                            versions,
+                            namespace,
+                        })
+                        .into_inner(),
                 ));
             }
             Ok(None) => Ok(()),
@@ -1288,13 +1301,16 @@ impl Dependencies {
         world: &crate::check::world::World,
         catalog: &super::outline::Catalog,
     ) -> Result<bool, CompilerError> {
+        let same_namespace = catalog.same_namespace(budget, world, &self.namespace)?;
         catalog.with_evaluations(budget, |evaluations| {
-            for (lookup, previous) in &self.lookups {
-                budget.work(1)?;
-                budget.poll()?;
-                let current = evaluations.snapshot(budget, world, catalog, lookup)?;
-                if !previous.same(budget, current)? {
-                    return Ok(false);
+            if !same_namespace {
+                for (lookup, previous) in &self.lookups {
+                    budget.work(1)?;
+                    budget.poll()?;
+                    let current = evaluations.snapshot(budget, world, catalog, lookup)?;
+                    if !previous.same(budget, current)? {
+                        return Ok(false);
+                    }
                 }
             }
             for previous in &self.versions {
@@ -1311,6 +1327,13 @@ impl Dependencies {
 
 impl Retirement for Dependencies {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.lookups, &self.versions])
+        retire::record(
+            budget,
+            [
+                &self.lookups as &dyn Retirement,
+                &self.versions,
+                &self.namespace,
+            ],
+        )
     }
 }

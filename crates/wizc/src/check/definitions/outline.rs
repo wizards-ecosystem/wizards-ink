@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::Ty;
@@ -550,6 +550,26 @@ pub(in crate::check) struct Catalog {
     buckets: HashMap<u64, (Vec<usize>, u64)>,
     evaluations: RefCell<Option<super::dependencies::Evaluations>>,
     mappings: super::identity::Mappings<usize>,
+    namespace: Option<Weak<crate::check::world::World>>,
+}
+
+pub(super) fn bind_namespace(
+    budget: &dyn Budget,
+    world: Option<&Arc<crate::check::world::World>>,
+) -> Result<Option<Weak<crate::check::world::World>>, CompilerError> {
+    budget.nodes(1)?;
+    let owner = RetirementPermit::new(budget, 1)?;
+    let namespace = match world {
+        Some(world) => {
+            budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+            let weak = RetirementPermit::new(budget, 1)?;
+            budget.poll()?;
+            Some(weak.create(|| Arc::downgrade(world)).into_inner())
+        }
+        None => None,
+    };
+    budget.poll()?;
+    Ok(owner.create(|| namespace).into_inner())
 }
 
 impl Catalog {
@@ -620,14 +640,35 @@ impl Catalog {
         retire::finish(budget, old, Ok(()))
     }
 
+    #[cfg(test)]
     pub(in crate::check) fn create(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         sources: &[SourceModule<'_>],
         const_tys: &[Ty],
     ) -> Result<Self, CompilerError> {
+        Self::create_in(budget, world, sources, const_tys, None)
+    }
+
+    pub(in crate::check) fn create_bound(
+        budget: &dyn Budget,
+        world: &Arc<crate::check::world::World>,
+        sources: &[SourceModule<'_>],
+        const_tys: &[Ty],
+    ) -> Result<Self, CompilerError> {
+        Self::create_in(budget, world, sources, const_tys, Some(world))
+    }
+
+    fn create_in(
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        sources: &[SourceModule<'_>],
+        const_tys: &[Ty],
+        namespace: Option<&Arc<crate::check::world::World>>,
+    ) -> Result<Self, CompilerError> {
         budget.nodes(4)?;
         let owner = RetirementPermit::new(budget, 1)?;
+        let namespace = bind_namespace(budget, namespace)?;
         let evaluations = super::dependencies::Evaluations::new(budget)?;
         let mappings = super::identity::Mappings::new(budget)?;
         let keys = DefinitionKeys::create(budget, world, sources)?;
@@ -754,8 +795,47 @@ impl Catalog {
                 buckets,
                 evaluations: RefCell::new(Some(evaluations)),
                 mappings,
+                namespace,
             })
             .into_inner())
+    }
+
+    pub(super) fn share_namespace(
+        &self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+    ) -> Result<Option<Weak<crate::check::world::World>>, CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        budget.nodes(1)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let namespace = match &self.namespace {
+            Some(anchor) if anchor.strong_count() != 0 && std::ptr::eq(anchor.as_ptr(), world) => {
+                budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+                let weak = RetirementPermit::new(budget, 1)?;
+                budget.poll()?;
+                Some(weak.create(|| Weak::clone(anchor)).into_inner())
+            }
+            _ => None,
+        };
+        budget.poll()?;
+        Ok(owner.create(|| namespace).into_inner())
+    }
+
+    pub(super) fn same_namespace(
+        &self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        captured: &Option<Weak<crate::check::world::World>>,
+    ) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        Ok(
+            matches!((&self.namespace, captured), (Some(current), Some(previous))
+            if current.strong_count() != 0
+                && Weak::ptr_eq(current, previous)
+                && std::ptr::eq(current.as_ptr(), world)),
+        )
     }
 
     pub(in crate::check) fn dependency_closure<'a>(
@@ -908,6 +988,7 @@ impl Retirement for Catalog {
                 &self.buckets,
                 &evaluations,
                 &self.mappings,
+                &self.namespace,
             ],
         );
         *self.evaluations.borrow_mut() = evaluations;
