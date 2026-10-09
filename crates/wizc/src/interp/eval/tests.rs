@@ -1105,3 +1105,150 @@ fn main() uses io {
         "index 1\ncounts [10, 23], original 4\nclosed changed second\nclosed changed first\n"
     );
 }
+
+#[test]
+fn copy_inout_transfer_requires_unobserved_direct_constant_storage() {
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/programs/wirm_ownership/ordinary_inout_seating_reuses_unique_list_backing-01.wzi"
+    );
+    let (modules, checked) = load(source);
+    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+    let info = checked.world.fn_info(named(&checked, "main"));
+    let call = *checked.module_tables()[0]
+        .call_res
+        .iter()
+        .find(|(_, call)| !call.inout_sources.is_empty())
+        .unwrap()
+        .0;
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut driver =
+        crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+    let interp = Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
+    let mut frame = interp.new_frame(info.module, info.body);
+    assert!(!frame.closing);
+    frame.slots[0] = Slot::Direct(Value::unit());
+    let mut place = Place {
+        root: NameRes::Local(0),
+        projs: Vec::new(),
+        span: Span::new(0, 0),
+    };
+    assert!(interp.can_move_copy_inout(&frame, call, &place));
+    place.projs.push(Proj::Field(0));
+    assert!(interp.can_move_copy_inout(&frame, call, &place));
+    place.projs.push(Proj::ListIdx(0));
+    assert!(!interp.can_move_copy_inout(&frame, call, &place));
+    place.projs.clear();
+    frame.closing = true;
+    assert!(!interp.can_move_copy_inout(&frame, call, &place));
+    frame.closing = false;
+    frame.slots[0] = Slot::Cell(Heap::new(RefCell::new(Value::unit())));
+    assert!(!interp.can_move_copy_inout(&frame, call, &place));
+    place.root = NameRes::Capture(0);
+    assert!(!interp.can_move_copy_inout(&frame, call, &place));
+}
+
+#[test]
+fn ordinary_copy_inout_seating_avoids_cow_and_shared_aliases_still_detach() {
+    for (source, shared) in [
+        (
+            include_str!(
+                "../../../tests/fixtures/embedded/programs/wirm_ownership/ordinary_inout_seating_reuses_unique_list_backing-01.wzi"
+            ),
+            false,
+        ),
+        (
+            include_str!(
+                "../../../tests/fixtures/embedded/programs/wirm_ownership/inout_seating_preserves_shared_list_aliases-01.wzi"
+            ),
+            true,
+        ),
+    ] {
+        let (modules, checked) = load(source);
+        let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+        let mut output = Vec::new();
+        crate::interp::heap::reset_counters();
+        let result = crate::interp::run_main(
+            &checked,
+            &units,
+            vec!["main.wzi".into()],
+            TEST_SEED,
+            &mut output,
+        );
+        let counters = crate::interp::heap::counters();
+        crate::interp::heap::stop_counters();
+        assert!(result.is_ok(), "{result:?}");
+        if shared {
+            assert!(counters.cow_clones > 0, "{counters:?}");
+        } else {
+            assert_eq!(counters.cow_clones, 0, "{counters:?}");
+        }
+    }
+}
+
+#[test]
+fn nominal_cleanup_owners_and_canonical_close_frames_prevent_copy_transfer() {
+    let source = format!(
+        include_str!(
+            "../../../tests/fixtures/embedded/templates/wirm_ownership/nominal_copy_inout_seating_retains_original-01.wzi"
+        ),
+        body = "()",
+        close_body = "()"
+    );
+    let (modules, checked) = load(&source);
+    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+    let main = checked.world.fn_info(named(&checked, "main"));
+    let close = checked.world.fn_info(named(&checked, "close"));
+    let call = *checked.module_tables()[0]
+        .call_res
+        .iter()
+        .find(|(expr, call)| {
+            !call.inout_sources.is_empty()
+                && !checked.module_tables()[0].pre_call_drops[expr].is_empty()
+        })
+        .unwrap()
+        .0;
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut driver =
+        crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+    let interp = Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
+    assert!(interp.new_frame(close.module, close.body).closing);
+    assert!(!interp.const_frame(main.module).closing);
+    let mut frame = interp.new_frame(main.module, main.body);
+    let slot = checked.module_tables()[0].pre_call_drops[&call][0].slot;
+    frame.slots[slot as usize] = Slot::Direct(Value::unit());
+    let place = Place {
+        root: NameRes::Local(slot),
+        projs: vec![Proj::Field(0)],
+        span: Span::new(0, 0),
+    };
+    assert!(!interp.can_move_copy_inout(&frame, call, &place));
+}
+
+#[test]
+fn retained_nominal_copy_inout_preserves_primary_and_suppressed_failure() {
+    let source = format!(
+        include_str!(
+            "../../../tests/fixtures/embedded/templates/wirm_ownership/nominal_copy_inout_seating_retains_original-01.wzi"
+        ),
+        body = "panic(\"callee\")",
+        close_body = "panic(\"close\")"
+    );
+    let (output, result) = run(&source, 32, "main");
+    let panic = failure(result);
+    assert_eq!(output, "closed [1]\n");
+    assert_eq!(panic.message, "callee");
+    assert_eq!(panic.suppressed.len(), 1);
+    assert_eq!(panic.suppressed[0].message, "close");
+}
+
+#[test]
+fn copy_inout_cell_stays_observable_during_callback_reentry() {
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/programs/wirm_ownership/inout_seating_preserves_shared_list_aliases-01.wzi"
+    );
+    let (output, result) = run(source, 32, "main");
+    assert!(result.is_ok());
+    assert_eq!(output, "[1]\n[1, 2]\n[3]\n[3, 4]\n7\n[7, 8]\n");
+}

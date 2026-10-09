@@ -387,3 +387,67 @@ fn nested_or_patterns_bind_the_selected_alternative() {
         assert!(output.is_empty());
     }
 }
+
+#[test]
+fn copy_inout_seating_preserves_values_and_nominal_failure_observers() {
+    let ordinary = include_str!(
+        "fixtures/embedded/programs/wirm_ownership/ordinary_inout_seating_reuses_unique_list_backing-01.wzi"
+    );
+    let aliases = include_str!(
+        "fixtures/embedded/programs/wirm_ownership/inout_seating_preserves_shared_list_aliases-01.wzi"
+    );
+    let mut cases = vec![
+        (ordinary.to_owned(), "[1, 2, 3]\n[4, 5, 6]\n", false),
+        (
+            aliases.to_owned(),
+            "[1]\n[1, 2]\n[3]\n[3, 4]\n7\n[7, 8]\n",
+            false,
+        ),
+    ];
+    for (body, close_body, expected, fails) in [
+        ("()", "()", "closed [1, 2]\n", false),
+        ("let _ = 1 / 0", "()", "closed [1]\n", true),
+        ("let _ = 1 / 0", "let _ = 1 / 0", "closed [1]\n", true),
+    ] {
+        cases.push((format!(include_str!("fixtures/embedded/templates/wirm_ownership/nominal_copy_inout_seating_retains_original-01.wzi"), body = body, close_body = close_body), expected, fails));
+    }
+    for (source, expected, fails) in cases {
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        assert!(
+            !checked.has_errors(),
+            "{:?}",
+            checked.module_tables()[0].diagnostics
+        );
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        for compiled in [false, true] {
+            let mut output = Vec::new();
+            let result = if compiled {
+                vm::run_main(
+                    &checked,
+                    &units,
+                    vec!["main.wzi".into()],
+                    interp::eval::TEST_SEED,
+                    &mut output,
+                )
+            } else {
+                interp::run_main(
+                    &checked,
+                    &units,
+                    vec!["main.wzi".into()],
+                    interp::eval::TEST_SEED,
+                    &mut output,
+                )
+            };
+            assert_eq!(result.is_err(), fails, "compiled={compiled}: {result:?}");
+            assert_eq!(
+                String::from_utf8(output).unwrap(),
+                expected,
+                "compiled={compiled}: {result:?}"
+            );
+        }
+    }
+}

@@ -821,3 +821,29 @@ resource once. The unchanged Tree schema and seven native memory workload
 assertions pass with this correction. These targeted controls are `tested`
 developmental evidence; the combined corpus, portable and migration gates remain
 required before this stage is complete.
+
+
+## 2026-10-08: Copy inout backing reuse correction
+
+Canonical Copy inout seating retained a second caller reference during every
+list mutation, including named forwarding, and restored quadratic COW in the
+unchanged 50,000-push acceptance tests. This is a runtime regression, rather
+than a change to the checked Copy fact.
+
+The walker strengthens physical seating to a transfer only for direct local
+storage with constant field projections whose root is absent from the canonical
+pre-call cleanup owners. Cells, captures and dynamic projections retain Copy
+seating. A frame records whether its exact module/body is the registered close
+function of its first parameter's nominal resource; close parameter zero is
+excluded because the checker deliberately omits that already-closing owner from
+pre-call cleanup. The VM's existing strengthening uses the same constant-field
+domain while preserving its class, cell, borrow and cleanup guards. Checked
+source modes, call ordering and the final all-destination preflight are unchanged.
+
+Targeted paired VM/walker controls cover ordinary whole and field forwarding,
+shared aliases, and nominal Copy fields on success, guest panic and secondary
+close failure. A runtime counter control observes zero COW for unique ordinary
+backing and actual detachment for shared aliases. Direct controls reject cells,
+captures, dynamic projections, Linear VM roots and the close-owner exception.
+These are developmental controls; final stage-four corpus, portable, cost and
+merge qualification remain separate requirements.

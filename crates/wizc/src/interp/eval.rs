@@ -57,6 +57,7 @@ struct ConstFailure {
 struct Frame {
     module: ModuleId,
     bounds_key: Option<ExprId>,
+    closing: bool,
     slots: Vec<Slot>,
     temps: Vec<u32>,
     cells: HashSet<u32>,
@@ -267,9 +268,19 @@ impl<'a> Interp<'a> {
             .bodies
             .get(&body)
             .expect("the checker records every body it walks");
+        let closing = info
+            .slot_tys
+            .first()
+            .and_then(|ty| self.world().resource_of(ty))
+            .and_then(|owner| self.world().struct_info(owner).close)
+            .is_some_and(|close| {
+                let close = self.world().fn_info(close);
+                close.module == module && close.body == body
+            });
         Frame {
             module,
             bounds_key: Some(body),
+            closing,
             slots: (0..info.slots as usize).map(|_| Slot::Uninit).collect(),
             temps: Vec::new(),
             cells: info.cells.clone(),
@@ -289,6 +300,7 @@ impl<'a> Interp<'a> {
         Frame {
             module,
             bounds_key: None,
+            closing: false,
             slots: Vec::new(),
             temps: Vec::new(),
             cells: HashSet::new(),
@@ -768,6 +780,28 @@ impl<'a> Interp<'a> {
                 }
             }
         }
+    }
+
+    fn can_move_copy_inout(&self, frame: &Frame, expr: ExprId, place: &Place) -> bool {
+        let NameRes::Local(slot) = place.root else {
+            return false;
+        };
+        if (frame.closing && slot == 0)
+            || !matches!(frame.slots[slot as usize], Slot::Direct(_))
+            || !place
+                .projs
+                .iter()
+                .all(|proj| matches!(proj, Proj::Field(_)))
+        {
+            return false;
+        }
+        !self
+            .tables(frame.module)
+            .pre_call_drops
+            .get(&expr)
+            .expect("checked call has pre-transfer ownership facts")
+            .iter()
+            .any(|drop| drop.slot == slot)
     }
 
     fn place_read(&self, frame: &Frame, place: &Place) -> Flow<Value> {

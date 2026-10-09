@@ -2080,8 +2080,16 @@ impl Machine<'_, '_> {
                     state.res.inout_sources.iter().zip(&state.writebacks)
                 {
                     let value = match source.mode {
-                        InoutMode::Copy => self.read_place(place),
-                        InoutMode::Move => self.take_place(place),
+                        InoutMode::Copy
+                            if !self.interp.can_move_copy_inout(
+                                self.frame(),
+                                state.expr,
+                                place,
+                            ) =>
+                        {
+                            self.read_place(place)
+                        }
+                        InoutMode::Copy | InoutMode::Move => self.take_place(place),
                     };
                     match value {
                         Ok(value) => state.params[*param] = value,

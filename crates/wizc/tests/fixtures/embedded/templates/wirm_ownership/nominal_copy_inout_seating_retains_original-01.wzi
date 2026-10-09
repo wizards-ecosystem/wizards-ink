@@ -1,0 +1,22 @@
+resource Row {{
+    xs: List<Int>
+}}
+
+fn close(row: Row) uses io {{
+    match row {{
+        Row(xs: xs) => {{
+            print("closed {{xs}}")
+            {close_body}
+        }}
+    }}
+}}
+
+fn mutate(xs: inout List<Int>) {{
+    xs.push(2)
+    {body}
+}}
+
+fn main() uses io {{
+    var row = Row(xs: [1])
+    mutate(&row.xs)
+}}
