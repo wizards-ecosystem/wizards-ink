@@ -210,6 +210,22 @@ pub(super) struct StoredBody {
 }
 
 impl StoredBody {
+    pub(super) fn retained_owners(
+        &self,
+        budget: &dyn Budget,
+        counts: &mut super::RetainedSemanticOwners,
+    ) -> Result<(), CompilerError> {
+        super::count_owner(budget, &mut counts.inference_bodies)?;
+        super::count_owner(budget, &mut counts.frozen_bodies)?;
+        super::count_owner(budget, &mut counts.projections)?;
+        budget.work(1)?;
+        budget.poll()?;
+        if let Some(dependencies) = &self.dependencies {
+            dependencies.retained_owners(budget, counts)?;
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare(
         budget: &dyn Budget,

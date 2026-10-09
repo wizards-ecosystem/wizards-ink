@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use wizc::api::{ArenaCounts, RetainedCounts, Session};
+use wizc::api::{ArenaCounts, RetainedCounts, RetainedSemanticOwners, Session};
 use wizc::compiler_control::{
     CancellationHandle, CompilerLimits, CompilerProfile, CompilerRequest,
 };
@@ -77,9 +77,14 @@ fn live_bytes() -> usize {
 /// whole program today, so every function here is one the gate pays for.
 fn library(index: usize, functions: usize) -> String {
     let mut source = String::new();
+    let _ = writeln!(source, "struct StepValue{index} {{ value: Int }}");
+    let _ = writeln!(source);
     for step in 0..functions {
-        let _ = writeln!(source, "pub fn step{index}_{step}(x: Int) -> Int {{");
-        let _ = writeln!(source, "    let y = x + {step}");
+        let _ = writeln!(source, "pub fn step{step}(x: Int) -> Int {{");
+        let _ = writeln!(
+            source,
+            "    let y = StepValue{index}(value: x).value + {step}"
+        );
         let _ = writeln!(source, "    if y > 0 {{ y * 2 }} else {{ y - 1 }}");
         let _ = writeln!(source, "}}");
         let _ = writeln!(source);
@@ -97,7 +102,7 @@ fn entry(modules: usize) -> String {
     let _ = writeln!(source, "fn main() uses io {{");
     let _ = writeln!(source, "    var total = 0");
     for module in 0..modules {
-        let _ = writeln!(source, "    total += lib{module}.step{module}_0({module})");
+        let _ = writeln!(source, "    total += lib{module}.step0({module})");
     }
     let _ = writeln!(source, "    print(\"{{total}}\")");
     let _ = writeln!(source, "}}");
@@ -138,7 +143,13 @@ impl Project {
     }
 
     fn session(&self) -> Session {
-        Session::open_project(&self.root).expect("the generated project checks")
+        let session = Session::open_project(&self.root).expect("the generated project checks");
+        assert!(
+            session.diagnostics().unwrap().is_empty(),
+            "{:?}",
+            session.diagnostics().unwrap()
+        );
+        session
     }
 
     fn file(&self, session: &Session, module: usize) -> String {
@@ -215,6 +226,37 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
     if now.trait_tables != first.trait_tables {
         return Some("trait tables");
     }
+    if now.semantic.archives > 2 {
+        return Some("semantic archives");
+    }
+    for (owner, count) in [
+        ("assembly inputs", now.semantic.assembly_inputs),
+        ("coordinate data", now.semantic.coordinate_data),
+        ("identity bindings", now.semantic.identity_bindings),
+        (
+            "assembly world anchors",
+            now.semantic.assembly_world_anchors,
+        ),
+    ] {
+        if count > now.semantic.archives {
+            return Some(owner);
+        }
+    }
+    if now.semantic.frozen_bodies > now.semantic.inference_bodies {
+        return Some("frozen bodies");
+    }
+    if now.semantic.namespace_anchors > now.semantic.inference_bodies {
+        return Some("namespace anchors");
+    }
+    let first_semantic = semantic_dimensions(first.semantic);
+    let current_semantic = semantic_dimensions(now.semantic);
+    let archives = first.semantic.archives.max(1);
+    for ((owner, first), (_, now)) in first_semantic.into_iter().zip(current_semantic) {
+        let bound = first.div_ceil(archives).saturating_mul(2);
+        if now > bound {
+            return Some(owner);
+        }
+    }
     let arenas = now.arenas;
     let versions = first.module_inputs + 1;
     if arenas.roots > 2 {
@@ -258,7 +300,26 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
 
 /// Every owner count a sample reports, and the logical capacity, by the name
 /// the gate gives it.
-fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 12] {
+fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 14] {
+    [
+        ("semantic archives", owners.archives),
+        ("inference bodies", owners.inference_bodies),
+        ("frozen bodies", owners.frozen_bodies),
+        ("linearity results", owners.linearity_results),
+        ("effect results", owners.effect_results),
+        ("reach results", owners.reach_results),
+        ("determinism results", owners.determinism_results),
+        ("shape results", owners.shape_results),
+        ("assembly inputs", owners.assembly_inputs),
+        ("coordinate data", owners.coordinate_data),
+        ("identity bindings", owners.identity_bindings),
+        ("projections", owners.projections),
+        ("assembly world anchors", owners.assembly_world_anchors),
+        ("namespace anchors", owners.namespace_anchors),
+    ]
+}
+
+fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 26] {
     let arenas = retained.arenas;
     let count = |value: usize| value as u64;
     [
@@ -274,6 +335,23 @@ fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 12] {
         ("arena buckets", count(arenas.buckets)),
         ("arena free slots", count(arenas.free_slots)),
         ("arena logical capacity", arenas.logical_capacity),
+        ("semantic archives", retained.semantic.archives),
+        ("inference bodies", retained.semantic.inference_bodies),
+        ("frozen bodies", retained.semantic.frozen_bodies),
+        ("linearity results", retained.semantic.linearity_results),
+        ("effect results", retained.semantic.effect_results),
+        ("reach results", retained.semantic.reach_results),
+        ("determinism results", retained.semantic.determinism_results),
+        ("shape results", retained.semantic.shape_results),
+        ("assembly inputs", retained.semantic.assembly_inputs),
+        ("coordinate data", retained.semantic.coordinate_data),
+        ("identity bindings", retained.semantic.identity_bindings),
+        ("projections", retained.semantic.projections),
+        (
+            "assembly world anchors",
+            retained.semantic.assembly_world_anchors,
+        ),
+        ("namespace anchors", retained.semantic.namespace_anchors),
     ]
 }
 
@@ -392,7 +470,7 @@ impl Measurement {
                 "{separator}{{\"operations\":{},\"liveBytes\":{},\"moduleInputs\":{},\
                  \"traitTables\":{},\"arenaTexts\":{},\"arenaSources\":{},\"arenaModules\":{},\
                  \"arenaPrograms\":{},\"arenaRoles\":{},\"arenaRoots\":{},\"arenaCacheCells\":{},\
-                 \"arenaBuckets\":{},\"arenaFreeSlots\":{},\"arenaLogicalCapacity\":{}}}",
+                 \"arenaBuckets\":{},\"arenaFreeSlots\":{},\"arenaLogicalCapacity\":{}",
                 sample.operations,
                 sample.live_bytes,
                 sample.retained.module_inputs,
@@ -408,6 +486,29 @@ impl Measurement {
                 arenas.free_slots,
                 arenas.logical_capacity,
             );
+            let json_names = [
+                "semanticArchives",
+                "inferenceBodies",
+                "frozenBodies",
+                "linearityResults",
+                "effectResults",
+                "reachResults",
+                "determinismResults",
+                "shapeResults",
+                "assemblyInputs",
+                "coordinateData",
+                "identityBindings",
+                "projections",
+                "assemblyWorldAnchors",
+                "namespaceAnchors",
+            ];
+            for (owner, (_, count)) in json_names
+                .into_iter()
+                .zip(semantic_dimensions(sample.retained.semantic))
+            {
+                let _ = write!(out, ",\"{owner}\":{count}");
+            }
+            out.push('}');
         }
         out.push_str("]}");
         out
@@ -895,6 +996,22 @@ fn withdrawal_is_classified_by_the_phase_it_reaches() {
 const WARMED: RetainedCounts = RetainedCounts {
     module_inputs: 10,
     trait_tables: 5,
+    semantic: RetainedSemanticOwners {
+        archives: 2,
+        inference_bodies: 10,
+        frozen_bodies: 10,
+        linearity_results: 10,
+        effect_results: 10,
+        reach_results: 10,
+        determinism_results: 10,
+        shape_results: 10,
+        assembly_inputs: 2,
+        coordinate_data: 2,
+        identity_bindings: 2,
+        projections: 10,
+        assembly_world_anchors: 2,
+        namespace_anchors: 10,
+    },
     arenas: ArenaCounts {
         texts: 3 * 10 + 11,
         sources: 11,
@@ -970,7 +1087,39 @@ type Grow = fn(&mut RetainedCounts);
 /// Every owner dimension the session reports is gated, and the failure names it.
 #[test]
 fn every_retained_owner_dimension_is_gated() {
-    let grown: [(&str, Grow); 12] = [
+    let grown: [(&str, Grow); 26] = [
+        ("semantic archives", |counts| counts.semantic.archives += 1),
+        ("inference bodies", |counts| {
+            counts.semantic.inference_bodies += 1
+        }),
+        ("frozen bodies", |counts| counts.semantic.frozen_bodies += 1),
+        ("linearity results", |counts| {
+            counts.semantic.linearity_results += 1
+        }),
+        ("effect results", |counts| {
+            counts.semantic.effect_results += 1
+        }),
+        ("reach results", |counts| counts.semantic.reach_results += 1),
+        ("determinism results", |counts| {
+            counts.semantic.determinism_results += 1
+        }),
+        ("shape results", |counts| counts.semantic.shape_results += 1),
+        ("assembly inputs", |counts| {
+            counts.semantic.assembly_inputs += 1
+        }),
+        ("coordinate data", |counts| {
+            counts.semantic.coordinate_data += 1
+        }),
+        ("identity bindings", |counts| {
+            counts.semantic.identity_bindings += 1
+        }),
+        ("projections", |counts| counts.semantic.projections += 1),
+        ("assembly world anchors", |counts| {
+            counts.semantic.assembly_world_anchors += 1
+        }),
+        ("namespace anchors", |counts| {
+            counts.semantic.namespace_anchors += 1
+        }),
         ("module inputs", |counts| counts.module_inputs += 1),
         ("trait tables", |counts| counts.trait_tables += 1),
         ("arena texts", |counts| counts.arenas.texts += 1),
@@ -1058,6 +1207,7 @@ fn a_large_but_bounded_retained_state_passes() {
     let wide = RetainedCounts {
         module_inputs: 102,
         trait_tables: 5,
+        semantic: WARMED.semantic,
         arenas: ArenaCounts {
             texts: 3 * 102 + 103,
             sources: 103,
@@ -1072,4 +1222,75 @@ fn a_large_but_bounded_retained_state_passes() {
         },
     };
     assert!(synthetic(|_| 512 * 1_048_576, |_| wide).plateaus().is_ok());
+}
+
+#[test]
+fn semantic_owner_json_reports_every_gated_dimension() {
+    let value: serde_json::Value =
+        serde_json::from_str(&synthetic(|_| 1024, |_| WARMED).json()).unwrap();
+    let names = [
+        "semanticArchives",
+        "inferenceBodies",
+        "frozenBodies",
+        "linearityResults",
+        "effectResults",
+        "reachResults",
+        "determinismResults",
+        "shapeResults",
+        "assemblyInputs",
+        "coordinateData",
+        "identityBindings",
+        "projections",
+        "assemblyWorldAnchors",
+        "namespaceAnchors",
+    ];
+    for sample in value["samples"].as_array().unwrap() {
+        for (name, (_, count)) in names.into_iter().zip(semantic_dimensions(WARMED.semantic)) {
+            assert_eq!(sample[name].as_u64(), Some(count), "{name}");
+        }
+    }
+}
+
+#[test]
+fn semantic_root_bounds_reject_leaks_that_stopped_before_sampling() {
+    for owner in [
+        "semantic archives",
+        "assembly inputs",
+        "coordinate data",
+        "identity bindings",
+        "assembly world anchors",
+        "frozen bodies",
+        "namespace anchors",
+    ] {
+        let mut counts = WARMED;
+        match owner {
+            "semantic archives" => counts.semantic.archives = 3,
+            "assembly inputs" => counts.semantic.assembly_inputs = 3,
+            "coordinate data" => counts.semantic.coordinate_data = 3,
+            "identity bindings" => counts.semantic.identity_bindings = 3,
+            "assembly world anchors" => counts.semantic.assembly_world_anchors = 3,
+            "frozen bodies" => counts.semantic.frozen_bodies = 11,
+            "namespace anchors" => counts.semantic.namespace_anchors = 11,
+            _ => unreachable!(),
+        }
+        let error = synthetic(|_| 1024, |_| counts).plateaus().expect_err(owner);
+        assert!(error.contains(owner), "{error}");
+    }
+}
+
+#[test]
+fn retention_projects_exercise_stored_semantic_phase_owners() {
+    let project = Project::write("semantic-owners", 2, 2);
+    let session = project.session();
+    assert!(
+        session.diagnostics().unwrap().is_empty(),
+        "{:?}",
+        session.diagnostics().unwrap()
+    );
+    let owners = session.retained().semantic;
+    assert!(owners.shape_results > 0, "{owners:?}");
+    assert!(owners.linearity_results > 0, "{owners:?}");
+    assert!(owners.effect_results > 0, "{owners:?}");
+    assert!(owners.reach_results > 0, "{owners:?}");
+    assert!(owners.determinism_results > 0, "{owners:?}");
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::CompilerUsage;
 fn analyze_source(name: &str, path: &str, source: String) -> ModuleData {
     crate::project::analyze_source(name, path, source).unwrap()
 }
@@ -1097,5 +1098,215 @@ fn publicly_mutated_source_cannot_be_reused_by_noop_or_unrelated_edit() {
         assert!(matches!(result, Err(CompilerError::Invalidated)));
         drop(result);
         assert!(Arc::ptr_eq(&session.checked, &original));
+    }
+}
+
+#[test]
+fn semantic_owners_count_active_and_spare_occurrences_and_exclude_caller_snapshots() {
+    let mut session = session();
+    let active = session.retained();
+    assert_eq!(active.semantic.archives, 1);
+    assert_eq!(active.semantic.assembly_inputs, 1);
+    assert_eq!(active.semantic.assembly_world_anchors, 1);
+    assert_eq!(active.semantic.coordinate_data, 1);
+    assert_eq!(active.semantic.identity_bindings, 1);
+    assert!(active.semantic.inference_bodies > 0);
+    assert_eq!(
+        active.semantic.inference_bodies,
+        active.semantic.frozen_bodies
+    );
+    assert!(active.semantic.projections >= active.semantic.inference_bodies);
+    assert!(active.semantic.namespace_anchors > 0);
+    let snapshots = session
+        .inference_results_with_request(&CompilerRequest::new(CompilerProfile::default()))
+        .unwrap();
+    assert_eq!(session.retained(), active);
+    session.edit("values.wzi", edited(42)).unwrap();
+    let two = session.retained();
+    assert_eq!(two.semantic.archives, 2);
+    assert_eq!(two.semantic.assembly_inputs, 2);
+    assert_eq!(two.semantic.coordinate_data, 2);
+    assert_eq!(two.semantic.identity_bindings, 2);
+    let mut doubled = active.semantic;
+    doubled.archives *= 2;
+    doubled.inference_bodies *= 2;
+    doubled.frozen_bodies *= 2;
+    doubled.linearity_results *= 2;
+    doubled.effect_results *= 2;
+    doubled.reach_results *= 2;
+    doubled.determinism_results *= 2;
+    doubled.shape_results *= 2;
+    doubled.assembly_inputs *= 2;
+    doubled.coordinate_data *= 2;
+    doubled.identity_bindings *= 2;
+    doubled.projections *= 2;
+    doubled.assembly_world_anchors *= 2;
+    doubled.namespace_anchors *= 2;
+    assert_eq!(two.semantic, doubled);
+    session.versions.discard_spare();
+    assert_eq!(session.retained().semantic, active.semantic);
+    drop(snapshots);
+    assert_eq!(session.retained().semantic, active.semantic);
+    drop(session.prepare_edit("values.wzi", edited(43)).unwrap());
+    let prepared = session.retained();
+    assert_eq!(prepared.semantic.archives, 2);
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    cancelled.cancel_handle().cancel();
+    assert!(matches!(
+        session.prepare_edit_with_request(&cancelled, "values.wzi", CHANGED),
+        Err(CompilerError::Cancelled)
+    ));
+    assert_eq!(session.retained(), prepared);
+    let refused = CompilerRequest::new(
+        crate::compiler_control::CompilerLimits {
+            work: 1,
+            ..crate::compiler_control::CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    assert!(matches!(
+        session.prepare_edit_with_request(&refused, "values.wzi", CHANGED),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(session.retained(), prepared);
+}
+
+#[derive(Clone, Copy)]
+enum OwnerObservationStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct OwnerObservationBudget {
+    control: crate::compiler_control::CompilerControl,
+    polls: std::cell::Cell<usize>,
+    admissions: std::cell::Cell<usize>,
+    target: Option<(bool, usize, OwnerObservationStop)>,
+    stopped: std::cell::Cell<Option<CompilerUsage>>,
+}
+
+impl OwnerObservationBudget {
+    fn new(target: Option<(bool, usize, OwnerObservationStop)>) -> Self {
+        Self {
+            control: crate::compiler_control::CompilerControl::new(CompilerProfile::default()),
+            polls: std::cell::Cell::new(0),
+            admissions: std::cell::Cell::new(0),
+            target,
+            stopped: std::cell::Cell::new(None),
+        }
+    }
+    fn stop(&self, admission: bool, index: usize) -> Result<(), CompilerError> {
+        let Some((wanted_admission, wanted_index, kind)) = self.target else {
+            return Ok(());
+        };
+        if admission != wanted_admission || index != wanted_index {
+            return Ok(());
+        }
+        self.stopped.set(Some(self.control.usage()));
+        match kind {
+            OwnerObservationStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            OwnerObservationStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            OwnerObservationStop::Panic => panic!("owner observation stop"),
+        }
+    }
+}
+
+impl Budget for OwnerObservationBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        let index = self.polls.get() + 1;
+        self.polls.set(index);
+        self.stop(false, index)?;
+        self.control.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        let index = self.admissions.get() + 1;
+        self.admissions.set(index);
+        self.stop(true, index)
+    }
+}
+
+#[test]
+fn semantic_owner_observation_has_exact_and_abnormal_boundaries() {
+    for spare in [false, true] {
+        let mut session = session();
+        if spare {
+            drop(session.prepare_edit("values.wzi", edited(42)).unwrap());
+        }
+        let before = session.retained();
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        assert_eq!(
+            session.retained_counts_with_request(&measured).unwrap(),
+            before
+        );
+        let usage = measured.usage();
+        assert!(usage.work > before.semantic.inference_bodies);
+        assert_eq!(
+            usage.storage,
+            2 * crate::compiler_control::LOGICAL_NODE_BYTES
+                + (1 + u64::from(spare)) * crate::compiler_control::LOGICAL_SLOT_BYTES
+        );
+        for (work, storage, success) in [
+            (usage.work, usage.storage, true),
+            (usage.work - 1, usage.storage, false),
+            (usage.work, usage.storage - 1, false),
+        ] {
+            let request = CompilerRequest::new(
+                crate::compiler_control::CompilerLimits {
+                    work,
+                    storage,
+                    ..crate::compiler_control::CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            let result = session.retained_counts_with_request(&request);
+            if success {
+                assert_eq!(result, Ok(before));
+                assert_eq!(request.usage(), usage);
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            }
+            assert_eq!(session.retained(), before);
+        }
+        let trace = OwnerObservationBudget::new(None);
+        assert_eq!(session.retained_counts_in(&trace), Ok(before));
+        for (admission, index) in (1..=trace.admissions.get())
+            .map(|index| (true, index))
+            .chain((1..=trace.polls.get()).map(|index| (false, index)))
+        {
+            for kind in [
+                OwnerObservationStop::Error,
+                OwnerObservationStop::Cancel,
+                OwnerObservationStop::Panic,
+            ] {
+                let budget = OwnerObservationBudget::new(Some((admission, index, kind)));
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    session.retained_counts_in(&budget)
+                }));
+                match (kind, outcome) {
+                    (OwnerObservationStop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (OwnerObservationStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (OwnerObservationStop::Panic, Err(_)) => {}
+                    _ => panic!("unexpected owner observation exit {admission}/{index}"),
+                }
+                assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+                assert_eq!(session.retained(), before);
+            }
+        }
     }
 }
