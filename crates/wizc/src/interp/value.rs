@@ -1232,6 +1232,7 @@ pub(crate) fn take_iter_element(value: &mut Value, at: usize) -> Value {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn take_field(value: Value, at: usize) -> Value {
     fn from_values(values: Heap<Vec<Value>>, at: usize) -> Value {
         match values.try_unwrap() {
