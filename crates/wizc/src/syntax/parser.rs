@@ -64,6 +64,11 @@ pub(crate) fn parse_with_meter(
     };
     parser.module()?;
     let tree = build_tree(lexed, &mut parser.events, meter)?;
+    #[cfg(debug_assertions)]
+    assert!(
+        super::invariants::tree(source, lexed, &tree, meter)?,
+        "lossless syntax-tree invariant"
+    );
     meter.nodes(1)?;
     meter.poll()?;
     Ok(Parsed {

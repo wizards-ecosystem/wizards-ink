@@ -50,12 +50,25 @@ fn cursor_fixture<'s, 'meter, 'db>(
 #[test]
 fn empty_parse_has_a_fixed_exclusive_bill_and_never_returns_a_partial_tree() {
     let lexed = crate::syntax::lex("").unwrap();
+    let inspection_work = if cfg!(debug_assertions) {
+        1 + 1 + 2 + 1
+    } else {
+        0
+    };
+    let inspection_storage = if cfg!(debug_assertions) {
+        3 * 64 + 2 * 4 * 8
+    } else {
+        0
+    };
     let expected = CompilerUsage {
-        work: 12,
-        storage: 10 * 64 + 5 * 4 * 8,
+        work: 12 + inspection_work,
+        storage: 10 * 64 + 5 * 4 * 8 + inspection_storage,
         ..CompilerUsage::default()
     };
-    for limits in [limits(12, 800), limits(13, 801)] {
+    for limits in [
+        limits(expected.work, expected.storage),
+        limits(expected.work + 1, expected.storage + 1),
+    ] {
         let (result, usage) =
             with_test_meter(limits, "", |meter, _| parse_with_meter("", &lexed, meter));
         let parsed = result.unwrap();
@@ -68,7 +81,10 @@ fn empty_parse_has_a_fixed_exclusive_bill_and_never_returns_a_partial_tree() {
         assert_eq!(parsed.tree.nodes[0].span, Span::new(0, 0));
         assert_eq!(parsed.tree.nodes[0].children, [Child::Token(0)]);
     }
-    for limits in [limits(11, 800), limits(12, 799)] {
+    for limits in [
+        limits(expected.work - 1, expected.storage),
+        limits(expected.work, expected.storage - 1),
+    ] {
         let (result, _) =
             with_test_meter(limits, "", |meter, _| parse_with_meter("", &lexed, meter));
         assert_eq!(result.unwrap_err(), budget(limits));

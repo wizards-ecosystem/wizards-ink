@@ -100,6 +100,38 @@ impl Stmt {
 }
 
 impl Module {
+    #[cfg(debug_assertions)]
+    pub(crate) fn expression_children_valid_in(
+        &self,
+        budget: &dyn Budget,
+        expr: ExprId,
+    ) -> Result<bool, CompilerError> {
+        struct Checked<'a> {
+            budget: &'a dyn Budget,
+            parent: ExprId,
+            valid: bool,
+        }
+        impl Sink for Checked<'_> {
+            type Error = CompilerError;
+            fn inspect(&mut self) -> Result<(), CompilerError> {
+                self.budget.work(1)
+            }
+            fn push(&mut self, expr: ExprId) -> Result<(), CompilerError> {
+                self.budget.work(1)?;
+                self.valid &= expr.0 < self.parent.0;
+                Ok(())
+            }
+        }
+        let mut sink = Checked {
+            budget,
+            parent: expr,
+            valid: true,
+        };
+        self.children(expr, &mut sink)?;
+        budget.poll()?;
+        Ok(sink.valid)
+    }
+
     pub(crate) fn expression_children(&self, expr: ExprId) -> Vec<ExprId> {
         let mut values = Vec::new();
         ordinary(self.children(expr, &mut values));
