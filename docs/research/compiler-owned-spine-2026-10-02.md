@@ -1250,3 +1250,17 @@ foreign-account publication controls exercise the canonical record directly. Ear
 three-unit bills and failed latency samples above remain historical evidence. Release
 code generation and a separately named coordinated sample will measure this change;
 no latency improvement is claimed before that evidence.
+
+Production release assembly on clean `1945f7b9` retains only the canonical ledger
+usage store on successful charge; the full-usage return and mirror stores are gone.
+One coordinated regular 100K sample recorded cold 5.2914628s, first edit 0.9717887s,
+no-op 1.1852ms, hover 0.7919ms, completion 1.2787294s, rename 3.0034991s and
+cancellation response 0.1705ms, with peak resident memory 662,441,984 bytes. Cold
+still fails 5s; the other required latency bounds pass. Five body phases each
+execute one owner and reuse 16,806 actual owners; all 5,607 shape owners remain.
+Cold and edit each add exactly 328 logical work units: 82 admitted module DAGs
+times four phase accounts times the new snapshot unit, including replayed phases.
+Storage and all other usage dimensions match the retained normal-hint sample.
+Source and binary stayed unchanged, and agents paused builds during measurement.
+The raw evidence is `canonical-phase-usage-20261009-tier-a-100k.json`. This single
+sample establishes neither a speedup nor final integrated matrix qualification.
