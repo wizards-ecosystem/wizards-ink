@@ -279,6 +279,23 @@ returns identities of the real retained results. Those observations and comparis
 of complete diagnostics and summaries establish the reuse boundary; they do not
 substitute for the row's latency and memory measurements.
 
+Assembly retains immutable coordinate and identity-binding inputs. Reuse requires the
+existing source/declaration-coordinate proof and the same retained World allocation;
+request-local coordinate mappings stay private. Namespace dependencies similarly use
+the actual live immutable World allocation to avoid reconstructing unchanged lookups.
+Unbound, mismatched or expired anchors reconstruct them, and the full per-definition
+version comparison remains in place. These paths are `implemented` and `tested` in
+the [spine record](../research/compiler-owned-spine-2026-10-02.md).
+
+The controlled retention query snapshots active and spare handles, releases state locks,
+then counts semantic owners reachable from those immutable archives. It counts owned
+occurrences rather than unique allocations, including nested determinism bodies and weak
+allocation identities. Each increment charges work, polls cancellation and checks
+arithmetic; refused or panicking observations preserve the published roots. The
+[owner observation controls](../research/compiler-budgets-2026-09-06.md#2026-10-09-semantic-archive-owner-observations)
+are `tested`; their ordinary plateau does not qualify the earlier soak for these new
+owners or replace process resident-memory measurements.
+
 Editor queries retain source-coordinate and expression/pattern interval indices.
 Each semantic projection validates the complete public source snapshot, metadata and
 phase identities before using an immutable borrowed view. Completion and rename prepare
