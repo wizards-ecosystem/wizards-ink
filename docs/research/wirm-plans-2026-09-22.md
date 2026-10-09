@@ -876,3 +876,29 @@ controls: ordinary dispatch observes an extra retain, injected unwind observes
 two, and the helper control observes one. The original helper bytes were restored
 before ordinary qualification. This mutation evidence isolates the historical
 regression without asserting an incidental whole-program retain count.
+
+## 2026-10-09: fresh projection results
+
+The corrected stage-4 pin `22f4fd77` passed the 1,505-input corpus comparison
+and all 59 portable byte comparisons, but its retained runtime comparison
+found 2,000 VM retains in `list_map_churn`, against 1,000 at both qualified
+earlier checkpoints. Native execution still recorded 1,000. This is a failed
+memory gate; concurrent compiler work makes its elapsed runtime unsuitable as
+latency evidence.
+
+The unchanged workload's map lookup moves its base into register 21, reads the
+key with a Copy `ReadPath`, then explicitly releases the base. The borrowed
+projection helper constructs an owned Option and previously cloned that fresh
+wrapper when the remaining path was empty. The earlier last-use
+`TakeReadPath` used the owning projection helper, which returned the wrapper
+directly. The new explicit base/residue boundary exposed one unnecessary
+wrapper retain per lookup, rather than a lost optimizer borrowing proof.
+
+The VM now returns a freshly constructed Option or slice directly at a
+terminal projection. It still copies a found map value and retains slice
+backing storage where value semantics require sharing. Nonempty projection
+tails, source aliases, and explicit base disposal are unchanged. Colocated
+controls check present and missing keys, terminal slices, composed projections,
+and failing composed projections with balanced temporary reclamation. Final
+workload counters, corpus, cost, and migration qualification must bind the
+subsequent integrated pin; this local correction does not qualify stage 4.
