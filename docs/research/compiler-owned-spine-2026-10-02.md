@@ -1315,3 +1315,40 @@ IDs and closure/recovery metadata, with exact removed storage. Admitted fixtures
 exercise empty, small and large tails, prefix and capacity restoration, invalid
 starts, error, cancellation and panic while the drain is active. Release evidence
 and a coordinated sample remain pending; no speedup is claimed.
+
+
+### 2026-10-09: lowering tail accounting and development measurement
+
+The public lowering comparison on all 82 modules of the retained regular 100K
+input set preserves complete ASTs, diagnostics, closure identities and recovery
+metadata. Consuming the existing result-stack tail removes 5,751,112 logical
+storage bytes; work and every other usage dimension are unchanged. The comparison
+uses separately identified old and new libraries and retains their raw outputs.
+
+The sole development sample on clean `5e9d1e4c` records cold open 5.9698143s and
+first edit 0.9983641s. Cold still misses the unchanged 5s Tier A limit; edit meets
+1s, and the other latency bounds pass. Peak resident memory is 662,048,768 bytes.
+All five body phases execute one result and reuse 16,806 owners; all 5,607 shape
+owners remain identical. Source and binary hashes match before and after. No
+competing build was observed at admission, but a separate build appeared during
+the sample and host load increased. This is a contended observation, not evidence
+of a causal speedup or regression. Raw evidence is retained externally as
+`lower-owned-drain-20261009-tier-a-100k.json`; final integrated qualification
+remains required.
+
+### 2026-10-09: LSP budget controls distinguish allocation history
+
+The fitting and projected-completion boundary controls previously compared a
+first query with a second query on the same Service. Fitting an unwritten hole
+creates and retires a bounded speculative candidate. Its source and module
+slots reuse backing capacity after the first query, following the same actual
+allocation rule as semantic rename above. On `22f4fd77`, the second query uses
+16 fewer work units and 192 fewer storage units; other usage dimensions match.
+
+Cold controls now use equivalent fresh Services for the measured, exact-budget
+and one-under-budget calls. Warm controls use one Service after a completed
+warmup, with earlier Requests still alive. Complete answers, exact usage, sticky
+refusal, cancellation and temporary-owner publication outcomes remain checked.
+No compiler charge, limit or retirement rule changes. The cold and warm fitting
+controls and projected hover, definition and completion controls pass. This is
+`tested` boundary evidence; the compiler scale matrix remains a separate gate.
