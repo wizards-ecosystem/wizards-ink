@@ -154,6 +154,7 @@ fn two_program_buffer_service() -> Service {
         buffers: vec![(FILE.to_string(), SAVED.to_string())],
         current: Some(1),
         root: None,
+        ..Service::new()
     }
 }
 

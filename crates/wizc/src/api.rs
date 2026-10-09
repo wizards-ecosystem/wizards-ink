@@ -83,6 +83,14 @@ pub struct RetainedCounts {
     pub arenas: ArenaCounts,
 }
 
+/// Source-shaped input retained by a session's active and spare versions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct RetainedInputUsage {
+    pub module_occurrences: u64,
+    pub text_bytes: u64,
+}
+
 /// A point in a file, as an editor thinks of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct At {

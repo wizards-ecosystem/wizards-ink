@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -85,19 +85,28 @@ pub fn run_with_profile(
     let frames = read_frames(input, Arc::clone(&cancellations))?;
     loop {
         let message = match frames.recv() {
-            Ok(Frame::Message(message)) => message,
-            Ok(Frame::Eof) | Err(mpsc::RecvError) => return Ok(()),
+            Frame::Message(message, _) => message,
+            Frame::Eof => return Ok(()),
             // A bad frame is not a reason to vanish: an editor cannot tell a
             // crashed server from a quiet one.
-            Ok(Frame::Malformed(why)) => {
+            Frame::Malformed(why) => {
                 error(out, Value::Null, -32700, &why)?;
                 continue;
             }
-            Ok(Frame::Unrecoverable(why)) => {
+            Frame::Unrecoverable(why) => {
                 error(out, Value::Null, -32700, &why)?;
                 return Ok(());
             }
-            Ok(Frame::Io(error)) => return Err(error),
+            Frame::Overloaded => {
+                error(
+                    out,
+                    Value::Null,
+                    -32000,
+                    "the LSP request backlog limit was exceeded",
+                )?;
+                return Ok(());
+            }
+            Frame::Io(error) => return Err(error),
         };
         let MessageParts { id, method, params } = match message_parts(message) {
             Ok(parts) => parts,
@@ -106,12 +115,7 @@ pub fn run_with_profile(
                 continue;
             }
         };
-        if let Some(id) = &id
-            && cancellations.dequeue(id)
-        {
-            error(out, id.clone(), -32800, "the request was cancelled")?;
-            continue;
-        }
+        let queued = id.as_ref().map(|id| cancellations.queued(id));
 
         let known_notification = notification_method(&method);
         let known_request = request_method(&method);
@@ -178,9 +182,21 @@ pub fn run_with_profile(
         }
 
         let request = CompilerRequest::new(profile);
-        let _in_flight = id
-            .as_ref()
-            .map(|id| cancellations.begin(id, request.cancel_handle()));
+        let _in_flight = match queued {
+            Some(queued) => match queued.begin(request.cancel_handle()) {
+                Ok(in_flight) => Some(in_flight),
+                Err(()) => {
+                    error(
+                        out,
+                        id.clone().unwrap_or(Value::Null),
+                        -32800,
+                        "the request was cancelled",
+                    )?;
+                    continue;
+                }
+            },
+            None => None,
+        };
         match method.as_str() {
             "$/cancelRequest" => {}
             "initialize" => {

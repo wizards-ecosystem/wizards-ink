@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::{ProgramView, Session};
+use super::{ProgramView, RetainedInputUsage, Session};
 use crate::check::Checked;
 use crate::compiler_control::materialize::{Budget, text_eq};
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
@@ -64,9 +64,52 @@ impl PreparedSessionEdit<'_> {
             Change::Refreshed(next) => *self.session = *next,
         }
     }
+
+    #[doc(hidden)]
+    pub fn retained_input_usage_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<RetainedInputUsage, CompilerError> {
+        match &self.change {
+            Change::Unchanged | Change::Edited(_) => {
+                self.session.retained_input_usage_with_request(request)
+            }
+            Change::Refreshed(next) => {
+                let current = self.session.retained_input_usage_with_request(request)?;
+                let next = next.retained_input_usage_with_request(request)?;
+                Ok(RetainedInputUsage {
+                    module_occurrences: current.module_occurrences.max(next.module_occurrences),
+                    text_bytes: current.text_bytes.max(next.text_bytes),
+                })
+            }
+        }
+    }
+
+    /// Abandons a service-owned candidate without retaining it as a cache.
+    #[doc(hidden)]
+    pub fn discard(self) {
+        let Self { session, change } = self;
+        if matches!(change, Change::Edited(_)) {
+            session.versions.discard_spare();
+        }
+    }
 }
 
 impl Session {
+    #[doc(hidden)]
+    pub fn retained_input_usage_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<RetainedInputUsage, CompilerError> {
+        request.poll()?;
+        let mut usage = retained_input_usage(request, &self.modules)?;
+        if let Some(spare) = self.versions.spare(request.control())? {
+            add_retained_input_usage(request, &mut usage, &spare.modules)?;
+        }
+        request.poll()?;
+        Ok(usage)
+    }
+
     /// Measures this session's structural retirement. The walk is charged as
     /// it runs; a caller that will drop the session also charges the result.
     #[doc(hidden)]
@@ -180,7 +223,6 @@ impl Session {
         let previous = self.versions.published(control)?;
         let (pair, version) =
             request.checked_program_reusing_in(db, program, &self.role, Some(&previous))?;
-        self.versions.stage(control, db, version)?;
         request.work(1)?;
         let modules = project::copy_modules(request, &pair.modules)?;
         control.charge_work(1)?;
@@ -206,6 +248,7 @@ impl Session {
         indices.prepare_retirement(control)?;
         let publication = edited_publication_work(request, self, &modules)?;
         request.work(publication)?;
+        self.versions.stage(control, db, version)?;
         Ok(Some(PreparedSessionEdit {
             session: self,
             change: Change::Edited(Box::new(Edited {
@@ -279,6 +322,39 @@ impl Session {
             change: Change::Refreshed(Box::new(next)),
         })
     }
+}
+
+fn retained_input_usage(
+    request: &CompilerRequest,
+    modules: &[ModuleData],
+) -> Result<RetainedInputUsage, CompilerError> {
+    let mut usage = RetainedInputUsage::default();
+    add_retained_input_usage(request, &mut usage, modules)?;
+    Ok(usage)
+}
+
+fn add_retained_input_usage(
+    request: &CompilerRequest,
+    usage: &mut RetainedInputUsage,
+    modules: &[ModuleData],
+) -> Result<(), CompilerError> {
+    for module in modules {
+        request.work(1)?;
+        usage.module_occurrences = usage
+            .module_occurrences
+            .checked_add(1)
+            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+        for text in [&module.name, &module.path, &module.source] {
+            request.work(1)?;
+            let bytes = u64::try_from(text.len())
+                .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+            usage.text_bytes = usage
+                .text_bytes
+                .checked_add(bytes)
+                .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+        }
+    }
+    Ok(())
 }
 
 fn add_work(request: &CompilerRequest, left: u64, right: u64) -> Result<u64, CompilerError> {

@@ -164,6 +164,7 @@ decision instead.
 | [0151](0151-failed-writeback-cleanup-follows-delivery-ownership.md) | A failed writeback selects cleanup for the caller ownership left by that delivery; transfers and writebacks follow resolved parameter order while argument expressions retain written order |
 | [0152](0152-inserted-instructions-use-continuation-ownership.md) | An inserted Release or Jump uses its continuation target's ownership plan, including restored destinations and published results after a successful call |
 | [0153](0153-dictionary-calls-declare-their-erased-ownership-abi.md) | A dictionary call declares its erased parameter ownership ABI beside one concrete target; independent transfers remain checked and ordinary function-call compatibility stays strict |
+| [0154](0154-persistent-frontends-bound-state-before-publication.md) | Persistent frontends bound queued and resident state before publication; LSP file identities remain local unless a future explicit capability says otherwise |
 
 ## Researched and not taken
 

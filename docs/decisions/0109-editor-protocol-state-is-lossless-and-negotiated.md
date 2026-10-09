@@ -1,6 +1,6 @@
 # ADR-0109: Editor Protocol State Is Lossless and Negotiated
 
-- Status: accepted
+- Status: accepted; non-local file-authority clause superseded by [ADR-0154](0154-persistent-frontends-bound-state-before-publication.md)
 - Date: 2026-08-30
 - Extends: [ADR-0099](0099-compiler-protocol-input-is-bounded.md),
   [ADR-0102](0102-editor-buffers-are-program-inputs.md)

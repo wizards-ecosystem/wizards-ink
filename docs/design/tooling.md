@@ -80,6 +80,16 @@ profile to both supported protocol eras; LSP cancellation still stops the affect
 request under that same profile. Compiler limits do not replace wire framing limits,
 execution limits, or filesystem authority.
 
+Fresh request budgets are not lifetime storage budgets. Every shared query service also
+admits its complete prospective resident state before publication: at most 128 program
+targets, 4,096 module occurrences across active and spare versions, 256 MiB of aggregate
+program target and active/spare module text, 4,096 buffers, and 256 MiB of aggregate
+buffer identity/source text. These fixed protocol limits do not vary with
+`--compiler-limits`. Refusal discards the staged service spare and preserves the published
+workspace; closing a document or replacing both retained versions with smaller snapshots
+releases capacity
+([ADR-0154](../decisions/0154-persistent-frontends-bound-state-before-publication.md)).
+
 ## Declared execution profile
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) specifies one
@@ -210,12 +220,21 @@ fuzzing.
    A refused frame is drained before the next one is read, so malformed input cannot either
    allocate without bound or desynchronize the session
    ([ADR-0099](../decisions/0099-compiler-protocol-input-is-bounded.md)).
+   LSP admits at most 64 queued frames and 64 MiB of aggregate queued message bodies.
+   Valid cancellation notifications bypass that capacity so they can still stop admitted
+   work; overload drains the admitted queue, emits one `-32000` error, and closes. The
+   queue lock protects only queue state, never parsing, input, cancellation, or compiler
+   work
+   ([ADR-0154](../decisions/0154-persistent-frontends-bound-state-before-publication.md)).
    The LSP boundary also validates JSON-RPC lifecycle and positions before dispatch,
    retains each client's exact document URI spelling separately from compiler path
    identity, publishes document versions, and chooses `changes`, `documentChanges`, and
    file operations only from advertised client capabilities. Extensible capability enums
    accept well-formed vendor values while selecting only representations the server emits
    ([ADR-0109](../decisions/0109-editor-protocol-state-is-lossless-and-negotiated.md)).
+   File URI authorities are local: empty and `localhost` are accepted, while remote
+   authorities and Windows network/device path aliases are refused before source loading
+   ([ADR-0154](../decisions/0154-persistent-frontends-bound-state-before-publication.md)).
    The MCP boundary serves both eras: legacy clients negotiate initialization state, while
    modern requests carry version and capabilities each time and pass an explicit bounded
    workspace handle to program-dependent tools. Its JSON Schema, the plain service banner,

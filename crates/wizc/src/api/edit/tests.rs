@@ -422,6 +422,40 @@ fn later_candidates_use_only_current_modules_and_hold_two_versions() {
 }
 
 #[test]
+fn a_service_can_measure_and_discard_its_staged_version() {
+    let mut session = session();
+    let baseline_request = CompilerRequest::new(CompilerProfile::default());
+    let baseline = session
+        .retained_input_usage_with_request(&baseline_request)
+        .unwrap();
+    baseline_request.try_publish().unwrap();
+    drop(baseline_request);
+
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let prepared = session
+        .prepare_edit_with_request(&request, "values.wzi", CHANGED)
+        .unwrap()
+        .expect("known module");
+    let staged = prepared
+        .retained_input_usage_with_request(&request)
+        .unwrap();
+    assert_eq!(staged.module_occurrences, baseline.module_occurrences * 2);
+    assert!(staged.text_bytes > baseline.text_bytes);
+    request.try_publish().unwrap();
+    drop(request);
+    prepared.discard();
+
+    assert_eq!(versions(&session), (1, 1));
+    let request = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(
+        session.retained_input_usage_with_request(&request).unwrap(),
+        baseline
+    );
+    request.try_publish().unwrap();
+    drop(request);
+}
+
+#[test]
 fn a_prepared_graph_refresh_publishes_revision_mapping_only_on_commit() {
     let mut session = session();
     assert!(session.edit("values.wzi", CHANGED.to_string()).unwrap());
@@ -787,7 +821,7 @@ fn edit_publication_retirement_refuses_one_under_without_publishing() {
                 .err()
                 .expect("the final publication reserve is indivisible");
             assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-            assert!(request.usage().work < work);
+            assert_eq!(request.usage().work, work);
             assert_eq!(request.poll(), Err(error.clone()));
             assert_eq!(request.try_publish(), Err(error));
             assert_eq!(answers(&session), before);
@@ -987,8 +1021,8 @@ fn a_session_owns_one_active_and_at_most_one_spare_version_whatever_its_edits_co
     assert_eq!(versions(&editor), (2, 2));
     assert_fresh(&editor);
 
-    // Refused at its first units, partway through, and at its last unit, which
-    // follows the staging of the checked candidate.
+    // Refused at its first units, partway through, and at its last unit. The
+    // candidate becomes the spare only after every fallible preparation.
     let measured = CompilerRequest::new(CompilerProfile::default());
     drop(
         session()
@@ -996,7 +1030,7 @@ fn a_session_owns_one_active_and_at_most_one_spare_version_whatever_its_edits_co
             .unwrap(),
     );
     let bill = measured.usage().work;
-    for (work, staged) in [(16, false), (bill / 2, false), (bill - 1, true)] {
+    for work in [16, bill / 2, bill - 1] {
         let mut fresh = session();
         let refused = CompilerRequest::new(
             CompilerLimits {
@@ -1014,8 +1048,7 @@ fn a_session_owns_one_active_and_at_most_one_spare_version_whatever_its_edits_co
         );
         drop(result);
         drop(refused);
-        let expected = if staged { (2, 2) } else { (1, 1) };
-        assert_eq!(versions(&fresh), expected, "{work} of {bill}");
+        assert_eq!(versions(&fresh), (1, 1), "{work} of {bill}");
         assert!(fresh.edit("values.wzi", CHANGED.to_string()).unwrap());
         assert_eq!(versions(&fresh), (2, 2));
     }

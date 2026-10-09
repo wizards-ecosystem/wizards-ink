@@ -21,7 +21,7 @@ use serde_json::Value;
 use serde_json::json;
 use wizc::api::{
     FileDiagnostic, FnEffects, HoleAt, HoleContext, Hover, Location, OwnedSarifReport, ProgramView,
-    RetireWithRequest, Session, SourcePositions, Symbol, WorkspaceChange,
+    RetainedInputUsage, RetireWithRequest, Session, SourcePositions, Symbol, WorkspaceChange,
 };
 #[cfg(test)]
 use wizc::compiler_control::CompilerProfile;
@@ -314,6 +314,146 @@ pub struct Service {
     /// The directory every opened file must be under, when the client is not
     /// the one who chose the files. `None` answers about any path it is given.
     root: Option<Arc<wizc::project::ConfinedSourceRoot>>,
+    limits: ServiceLimits,
+}
+
+#[derive(Clone, Copy)]
+struct ServiceLimits {
+    programs: u64,
+    program_modules: u64,
+    program_text_bytes: u64,
+    buffers: u64,
+    buffer_text_bytes: u64,
+}
+
+impl ServiceLimits {
+    const V1: Self = Self {
+        programs: 128,
+        program_modules: 4_096,
+        program_text_bytes: 256 * 1_048_576,
+        buffers: 4_096,
+        buffer_text_bytes: 256 * 1_048_576,
+    };
+
+    fn admit(
+        self,
+        request: &CompilerRequest,
+        programs: impl IntoIterator<Item = Result<RetainedInputUsage, CompilerError>>,
+        target_text_bytes: u64,
+        buffers: &[(String, String)],
+    ) -> Result<(), QueryError> {
+        let usage = ResidentUsage::measure(request, programs, target_text_bytes, buffers)?;
+        for (name, used, limit) in [
+            ("program targets", usage.programs, self.programs),
+            (
+                "program modules",
+                usage.program_modules,
+                self.program_modules,
+            ),
+            (
+                "program text bytes",
+                usage.program_text_bytes,
+                self.program_text_bytes,
+            ),
+            ("buffers", usage.buffers, self.buffers),
+            (
+                "buffer text bytes",
+                usage.buffer_text_bytes,
+                self.buffer_text_bytes,
+            ),
+        ] {
+            request.work(1)?;
+            if used > limit {
+                return Err(request_error(
+                    request,
+                    format_args!(
+                        "resident service state exceeds the {limit} {name} limit; close a document or restart the service"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ResidentUsage {
+    programs: u64,
+    program_modules: u64,
+    program_text_bytes: u64,
+    buffers: u64,
+    buffer_text_bytes: u64,
+}
+
+impl ResidentUsage {
+    fn measure(
+        request: &CompilerRequest,
+        programs: impl IntoIterator<Item = Result<RetainedInputUsage, CompilerError>>,
+        target_text_bytes: u64,
+        buffers: &[(String, String)],
+    ) -> Result<Self, CompilerError> {
+        let mut usage = Self::default();
+        for program in programs {
+            request.work(1)?;
+            let program = program?;
+            usage.programs = checked_resident_add(request, usage.programs, 1)?;
+            usage.program_modules =
+                checked_resident_add(request, usage.program_modules, program.module_occurrences)?;
+            usage.program_text_bytes =
+                checked_resident_add(request, usage.program_text_bytes, program.text_bytes)?;
+        }
+        usage.program_text_bytes =
+            checked_resident_add(request, usage.program_text_bytes, target_text_bytes)?;
+        for (file, source) in buffers {
+            request.work(1)?;
+            usage.buffers = checked_resident_add(request, usage.buffers, 1)?;
+            for text in [file, source] {
+                request.work(1)?;
+                usage.buffer_text_bytes = checked_resident_add(
+                    request,
+                    usage.buffer_text_bytes,
+                    resident_text_bytes(request, text)?,
+                )?;
+            }
+        }
+        request.poll()?;
+        Ok(usage)
+    }
+}
+
+fn resident_text_bytes(request: &CompilerRequest, text: &str) -> Result<u64, CompilerError> {
+    u64::try_from(text.len()).map_err(|_| request.fail(CompilerError::AllocationFailed))
+}
+
+fn checked_resident_add(
+    request: &CompilerRequest,
+    left: u64,
+    right: u64,
+) -> Result<u64, CompilerError> {
+    left.checked_add(right)
+        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
+}
+
+fn resident_target_text_bytes<'a>(
+    request: &CompilerRequest,
+    targets: impl IntoIterator<Item = &'a ProgramTarget>,
+) -> Result<u64, CompilerError> {
+    let mut bytes = 0;
+    for target in targets {
+        request.work(1)?;
+        let length = match target {
+            ProgramTarget::File(path) | ProgramTarget::Project(path) => {
+                path.as_os_str().as_encoded_bytes().len()
+            }
+            ProgramTarget::Virtual(file) => file.len(),
+        };
+        bytes = checked_resident_add(
+            request,
+            bytes,
+            u64::try_from(length).map_err(|_| request.fail(CompilerError::AllocationFailed))?,
+        )?;
+    }
+    Ok(bytes)
 }
 
 struct OpenProgram {
@@ -848,6 +988,15 @@ impl Service {
             buffers: Vec::new(),
             current: None,
             root: None,
+            limits: ServiceLimits::V1,
+        }
+    }
+
+    #[cfg(test)]
+    fn with_limits(limits: ServiceLimits) -> Service {
+        Service {
+            limits,
+            ..Service::new()
         }
     }
 
@@ -1170,6 +1319,27 @@ impl Service {
         let mut next_programs = Vec::new();
         let mut next_capacity = 0;
         request.reserve_vec(&mut next_programs, &mut next_capacity, required)?;
+        let target_text_bytes = resident_target_text_bytes(
+            request,
+            self.programs
+                .iter()
+                .zip(&retained)
+                .filter_map(|(program, keep)| keep.then_some(&program.target))
+                .chain(std::iter::once(&target)),
+        )?;
+        self.limits.admit(
+            request,
+            self.programs
+                .iter()
+                .zip(&retained)
+                .filter(|(_, keep)| **keep)
+                .map(|(program, _)| program.session.retained_input_usage_with_request(request))
+                .chain(std::iter::once(
+                    session.retained_input_usage_with_request(request),
+                )),
+            target_text_bytes,
+            &self.buffers,
+        )?;
         let response = prepare_query_answer(
             request,
             QueryAnswer::Files {
@@ -2640,6 +2810,277 @@ mod tests {
             positions.retire_with_request(&request).unwrap();
         }
         request.try_publish().unwrap();
+    }
+
+    fn resident_usage(service: &Service) -> ResidentUsage {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let usage = ResidentUsage::measure(
+            &request,
+            service
+                .sessions()
+                .map(|session| session.retained_input_usage_with_request(&request)),
+            resident_target_text_bytes(
+                &request,
+                service.programs.iter().map(|program| &program.target),
+            )
+            .unwrap(),
+            &service.buffers,
+        )
+        .unwrap();
+        request.try_publish().unwrap();
+        usage
+    }
+
+    fn one_buffer_usage(file: &str, source: &str) -> ResidentUsage {
+        let mut service = Service::new();
+        service.open_buffer(file, source.to_string()).unwrap();
+        resident_usage(&service)
+    }
+
+    #[test]
+    fn resident_service_limits_admit_exactly_each_dimension() {
+        let file = "untitled:resident-exact";
+        let source = "fn main() {}\n";
+        let mut service = Service::new();
+        service.open_buffer(file, source.to_string()).unwrap();
+        let usage = one_buffer_usage(file, source);
+        let exact = ServiceLimits {
+            programs: usage.programs,
+            program_modules: usage.program_modules,
+            program_text_bytes: usage.program_text_bytes,
+            buffers: usage.buffers,
+            buffer_text_bytes: usage.buffer_text_bytes,
+        };
+
+        let request = CompilerRequest::new(CompilerProfile::default());
+        exact
+            .admit(
+                &request,
+                service
+                    .sessions()
+                    .map(|session| session.retained_input_usage_with_request(&request)),
+                resident_target_text_bytes(
+                    &request,
+                    service.programs.iter().map(|program| &program.target),
+                )
+                .unwrap(),
+                &service.buffers,
+            )
+            .unwrap();
+        request.try_publish().unwrap();
+
+        for (name, limits) in [
+            (
+                "program targets",
+                ServiceLimits {
+                    programs: exact.programs - 1,
+                    ..exact
+                },
+            ),
+            (
+                "program modules",
+                ServiceLimits {
+                    program_modules: exact.program_modules - 1,
+                    ..exact
+                },
+            ),
+            (
+                "program text bytes",
+                ServiceLimits {
+                    program_text_bytes: exact.program_text_bytes - 1,
+                    ..exact
+                },
+            ),
+            (
+                "buffers",
+                ServiceLimits {
+                    buffers: exact.buffers - 1,
+                    ..exact
+                },
+            ),
+            (
+                "buffer text bytes",
+                ServiceLimits {
+                    buffer_text_bytes: exact.buffer_text_bytes - 1,
+                    ..exact
+                },
+            ),
+        ] {
+            let request = CompilerRequest::new(CompilerProfile::default());
+            let error = limits
+                .admit(
+                    &request,
+                    service
+                        .sessions()
+                        .map(|session| session.retained_input_usage_with_request(&request)),
+                    resident_target_text_bytes(
+                        &request,
+                        service.programs.iter().map(|program| &program.target),
+                    )
+                    .unwrap(),
+                    &service.buffers,
+                )
+                .unwrap_err();
+            assert!(error.to_string().contains(name));
+        }
+    }
+
+    #[test]
+    fn resident_refusal_and_panic_preserve_state_and_close_releases_capacity() {
+        let first = "untitled:resident-first";
+        let second = "untitled:resident-other";
+        let source = "fn main() {}\n";
+        let usage = one_buffer_usage(first, source);
+        let limits = ServiceLimits {
+            programs: usage.programs,
+            program_modules: usage.program_modules,
+            program_text_bytes: usage.program_text_bytes,
+            buffers: usage.buffers,
+            buffer_text_bytes: usage.buffer_text_bytes,
+        };
+        let mut service = Service::with_limits(limits);
+        service.open_buffer(first, source.to_string()).unwrap();
+
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let refused = service.open_buffer_prepared_with_request(
+            &request,
+            second,
+            source.to_string(),
+            || -> Result<(), QueryError> { panic!("resident refusal reached the callback") },
+        );
+        let refused = publish_prepared_query(&request, refused).unwrap_err();
+        assert!(refused.to_string().contains("resident service state"));
+        assert!(service.session_of(first).is_some());
+        assert!(service.session_of(second).is_none());
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            service.open_buffer_with_request(&cancelled, second, source.to_string()),
+            Err(QueryError::Compiler(CompilerError::Cancelled))
+        );
+        assert!(service.session_of(first).is_some());
+        assert!(service.session_of(second).is_none());
+
+        service.close(first).unwrap();
+        service.open_buffer(second, source.to_string()).unwrap();
+        assert!(service.session_of(first).is_none());
+        assert!(service.session_of(second).is_some());
+
+        let roomy = ServiceLimits {
+            programs: limits.programs * 2,
+            program_modules: limits.program_modules * 2,
+            program_text_bytes: limits.program_text_bytes * 2,
+            buffers: limits.buffers * 2,
+            buffer_text_bytes: limits.buffer_text_bytes * 2,
+        };
+        let mut panicking = Service::with_limits(roomy);
+        panicking.open_buffer(first, source.to_string()).unwrap();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = panicking.open_buffer_prepared_with_request(
+                &request,
+                second,
+                source.to_string(),
+                || -> Result<(), QueryError> { panic!("renderer panic") },
+            );
+        }));
+        assert!(panic.is_err());
+        assert!(panicking.session_of(first).is_some());
+        assert!(panicking.session_of(second).is_none());
+    }
+
+    #[test]
+    fn resident_limits_count_and_rollback_spare_versions_across_edits() {
+        let file = "untitled:resident-spare";
+        let tiny = "fn main() {}\n";
+        let small = "// small\nfn main() {}\n";
+        let large = format!("// {}\nfn main() {{}}\n", "x".repeat(256));
+        let tiny_usage = one_buffer_usage(file, tiny);
+        let small_usage = one_buffer_usage(file, small);
+        let large_usage = one_buffer_usage(file, &large);
+
+        let mut service = Service::with_limits(ServiceLimits {
+            programs: tiny_usage.programs,
+            program_modules: tiny_usage.program_modules,
+            program_text_bytes: tiny_usage.program_text_bytes,
+            buffers: tiny_usage.buffers,
+            buffer_text_bytes: u64::MAX,
+        });
+        service.open_buffer(file, tiny.to_string()).unwrap();
+        let roots = service.programs[0].session.retained().arenas.roots;
+        let refused = service.open_buffer(file, large.clone()).unwrap_err();
+        assert!(refused.to_string().contains("program modules"));
+        assert_eq!(resident_usage(&service), tiny_usage);
+        assert_eq!(service.programs[0].session.retained().arenas.roots, roots);
+
+        service.limits = ServiceLimits {
+            programs: 1,
+            program_modules: large_usage.program_modules * 2,
+            program_text_bytes: large_usage.program_text_bytes * 2,
+            buffers: 1,
+            buffer_text_bytes: u64::MAX,
+        };
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        let cancel = cancelled.cancel_handle();
+        assert_eq!(
+            service.open_buffer_prepared_with_request(
+                &cancelled,
+                file,
+                large.clone(),
+                || -> Result<(), QueryError> {
+                    assert!(cancel.cancel());
+                    Ok(())
+                },
+            ),
+            Err(QueryError::Compiler(CompilerError::Cancelled))
+        );
+        drop(cancelled);
+        assert_eq!(resident_usage(&service), tiny_usage);
+        assert_eq!(service.programs[0].session.retained().arenas.roots, roots);
+
+        let panicking = CompilerRequest::new(CompilerProfile::default());
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = service.open_buffer_prepared_with_request(
+                &panicking,
+                file,
+                large.clone(),
+                || -> Result<(), QueryError> { panic!("renderer panic") },
+            );
+        }));
+        assert!(panic.is_err());
+        drop(panicking);
+        assert_eq!(resident_usage(&service), tiny_usage);
+        assert_eq!(service.programs[0].session.retained().arenas.roots, roots);
+
+        service.open_buffer(file, large.clone()).unwrap();
+        service.open_buffer(file, small.to_string()).unwrap();
+        let first_shrink = resident_usage(&service);
+        let target_bytes = u64::try_from(file.len()).unwrap();
+        assert_eq!(
+            first_shrink.program_modules,
+            large_usage.program_modules + small_usage.program_modules
+        );
+        assert_eq!(
+            first_shrink.program_text_bytes,
+            large_usage.program_text_bytes + small_usage.program_text_bytes - target_bytes
+        );
+
+        service.limits.program_modules = small_usage.program_modules + tiny_usage.program_modules;
+        service.limits.program_text_bytes =
+            small_usage.program_text_bytes + tiny_usage.program_text_bytes - target_bytes;
+        service.open_buffer(file, tiny.to_string()).unwrap();
+        let second_shrink = resident_usage(&service);
+        assert_eq!(
+            second_shrink.program_modules,
+            service.limits.program_modules
+        );
+        assert_eq!(
+            second_shrink.program_text_bytes,
+            service.limits.program_text_bytes
+        );
+        assert!(second_shrink.program_text_bytes < first_shrink.program_text_bytes);
     }
 
     #[test]
