@@ -133,15 +133,20 @@ impl CompilerControl {
         &self,
         update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
     ) -> Result<(), CompilerError> {
+        self.precharge_admitted(|current| update(current).filter(|usage| usage.fits(self.limits())))
+    }
+
+    fn precharge_admitted(
+        &self,
+        update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
+    ) -> Result<(), CompilerError> {
         let error = {
             let mut state = self.operation.state.lock().unwrap();
             match &state.progress {
                 Progress::Stopped(error) => Arc::clone(error),
                 Progress::Publishing => return Err(CompilerError::Invalidated),
                 Progress::Running => {
-                    if let Some(next) =
-                        update(state.usage).filter(|usage| usage.fits(self.limits()))
-                    {
+                    if let Some(next) = update(state.usage) {
                         state.usage = next;
                         return Ok(());
                     }
@@ -164,16 +169,16 @@ impl CompilerControl {
     }
 
     pub(crate) fn charge_work(&self, work: u64) -> Result<(), CompilerError> {
-        self.charge(CompilerUsage {
-            work,
-            ..CompilerUsage::default()
+        self.precharge_admitted(|mut current| {
+            current.work = current.work.checked_add(work)?;
+            (current.work <= self.limits().work).then_some(current)
         })
     }
 
     pub(crate) fn charge_storage(&self, storage: u64) -> Result<(), CompilerError> {
-        self.charge(CompilerUsage {
-            storage,
-            ..CompilerUsage::default()
+        self.precharge_admitted(|mut current| {
+            current.storage = current.storage.checked_add(storage)?;
+            (current.storage <= self.limits().storage).then_some(current)
         })
     }
 
@@ -222,6 +227,14 @@ impl CompilerControl {
 impl super::materialize::Budget for CompilerControl {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         self.charge(usage)
+    }
+
+    fn work(&self, work: u64) -> Result<(), CompilerError> {
+        self.charge_work(work)
+    }
+
+    fn storage(&self, storage: u64) -> Result<(), CompilerError> {
+        self.charge_storage(storage)
     }
 
     fn poll(&self) -> Result<(), CompilerError> {
@@ -295,6 +308,8 @@ mod tests {
                 .is_err()
             );
             assert!(std::panic::catch_unwind(|| control.poll()).is_err());
+            assert!(std::panic::catch_unwind(|| control.charge_work(0)).is_err());
+            assert!(std::panic::catch_unwind(|| control.charge_storage(0)).is_err());
         }
     }
 }

@@ -1422,3 +1422,37 @@ Both histories keep their exact and one-under limits and every admission and pol
 failure, cancellation and panic assertion. These controls and all 25 incremental
 integration tests pass, including fresh-batch comparisons after edits. This is
 `tested` correctness evidence; the integrated latency and memory gates remain open.
+
+### 2026-10-09: scalar work and storage admission
+
+The clean `b07e372c` development run still fails the cold bound: regular 100K
+cold checking takes 5.298316s against 5s. The first edit takes 0.924007s, but the
+eight repeated edits range from 1.0475337s to 1.1400671s, with median 1.0560882s.
+Peak resident memory is 669,380,608 bytes. All five body phases retain 16,806 of
+16,807 owners and all 5,607 shape owners remain. Source and production binary
+stay unchanged. Host load differs from the earlier sample, so this observation
+does not establish a causal latency change. The development output is retained
+externally as `corrected-identity-mapping-development-100k-20261009.json`, SHA-256
+`a95ea7c42ee53348bdac0529ab4e12bb05e02d377e764295d683d742201cdc50`.
+
+Work and storage charges now check addition and the limit for their changed
+dimension. Every other usage field was already admitted and remains unchanged.
+General usage updates still check all eight dimensions. Both paths share the
+existing operation state transition, including sticky refusal, publication
+refusal and poisoned-state behavior. A zero charge still enters that transition.
+Phase accounting uses the same scalar updates through its existing detached
+ledger lease: poll, validate the account and lifecycle, calculate the update,
+admit it, then commit the ledger entry. No callback gains a shared-state borrow.
+This removes redundant arithmetic; it changes no logical work or storage bill,
+owner, capacity, cancellation boundary or publication rule.
+
+Differential controls compare scalar and general admission with other dimensions
+already populated, exact and one-under limits, independent work and storage
+overflow, zero charges, cancellation, allocation failure and publication. Ledger
+controls cover invalid brands and indices, unstarted and completed accounts,
+overflow, ordinary refusal, cancellation and callback panic; failed admission
+leaves the entry unchanged. Poisoned-state controls exercise both scalar methods.
+The 122 compiler-control, accounting and phase tests, 25 incremental tests and
+44 query tests pass, together with format and compiler checks. This is `tested`
+correctness evidence. The scalar correction's production measurement and the
+complete integrated scale matrix remain required.

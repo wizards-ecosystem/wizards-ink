@@ -110,11 +110,15 @@ impl<'db> PhaseMeter<'db> {
     }
 
     pub(crate) fn work(&self, work: u64) -> Result<(), CompilerError> {
-        Budget::work(self, work)
+        self.bound
+            .ledger()?
+            .precharge_work_with(&self.phase_control, &self.account, work)
     }
 
     pub(crate) fn storage(&self, storage: u64) -> Result<(), CompilerError> {
-        Budget::storage(self, storage)
+        self.bound
+            .ledger()?
+            .precharge_storage_with(&self.phase_control, &self.account, storage)
     }
 
     pub(crate) fn nodes(&self, count: u64) -> Result<(), CompilerError> {
@@ -176,6 +180,14 @@ impl<'db> PhaseMeter<'db> {
 impl crate::compiler_control::materialize::Budget for PhaseMeter<'_> {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         self.charge(usage)
+    }
+
+    fn work(&self, work: u64) -> Result<(), CompilerError> {
+        self.work(work)
+    }
+
+    fn storage(&self, storage: u64) -> Result<(), CompilerError> {
+        self.storage(storage)
     }
 
     fn poll(&self) -> Result<(), CompilerError> {

@@ -455,3 +455,96 @@ fn typed_control_errors_render_distinctly_without_source_diagnostics() {
     assert_eq!(CompilerError::Invalidated.code(), "compiler-invalidated");
     assert_ne!(CompilerError::AllocationFailed, CompilerError::Invalidated);
 }
+
+#[test]
+fn scalar_admissions_match_full_usage_for_limits_stops_and_publication() {
+    for work_limit in [0, 1, 5, CompilerLimits::V1.work] {
+        for storage_limit in [0, 1, 5, CompilerLimits::V1.storage] {
+            for state in 0..4 {
+                let limits = CompilerLimits {
+                    work: work_limit,
+                    storage: storage_limit,
+                    ..CompilerLimits::V1
+                };
+                let scalar = control(limits);
+                let full = control(limits);
+                let initial = CompilerUsage {
+                    operation_source_bytes: 1,
+                    modules: 1,
+                    import_edges: 1,
+                    program_targets: 1,
+                    diagnostics: 1,
+                    answer_bytes: 1,
+                    ..CompilerUsage::default()
+                };
+                assert_eq!(scalar.charge(initial), full.charge(initial));
+                for value in [&scalar, &full] {
+                    match state {
+                        0 => {}
+                        1 => {
+                            value.cancel_handle().cancel();
+                        }
+                        2 => {
+                            value.stop(CompilerError::AllocationFailed);
+                        }
+                        3 => {
+                            value.try_publish().unwrap();
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                for (work, storage) in
+                    [(0, 0), (1, 0), (0, 1), (3, 4), (u64::MAX, u64::MAX), (0, 0)]
+                {
+                    assert_eq!(
+                        scalar.charge_work(work),
+                        full.charge(CompilerUsage {
+                            work,
+                            ..CompilerUsage::default()
+                        })
+                    );
+                    assert_eq!(scalar.usage(), full.usage());
+                    assert_eq!(
+                        scalar.charge_storage(storage),
+                        full.charge(CompilerUsage {
+                            storage,
+                            ..CompilerUsage::default()
+                        })
+                    );
+                    assert_eq!(scalar.usage(), full.usage());
+                    assert_eq!(scalar.poll(), full.poll());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn scalar_work_and_storage_overflow_independently_match_full_admission() {
+    for storage in [false, true] {
+        let scalar = control(CompilerLimits::V1);
+        let full = control(CompilerLimits::V1);
+        for amount in [1, u64::MAX, 0] {
+            let left = if storage {
+                scalar.charge_storage(amount)
+            } else {
+                scalar.charge_work(amount)
+            };
+            let right = full.charge(if storage {
+                CompilerUsage {
+                    storage: amount,
+                    ..CompilerUsage::default()
+                }
+            } else {
+                CompilerUsage {
+                    work: amount,
+                    ..CompilerUsage::default()
+                }
+            });
+            assert_eq!(left, right);
+            assert_eq!(left.is_ok(), amount == 1);
+            assert_eq!(scalar.usage(), full.usage());
+            assert_eq!(scalar.poll(), full.poll());
+        }
+    }
+}

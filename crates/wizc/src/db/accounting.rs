@@ -2130,6 +2130,55 @@ impl Ledger {
         account: &PhaseAccount,
         usage: CompilerUsage,
     ) -> Result<(), CompilerError> {
+        self.precharge_update_with(
+            budget,
+            account,
+            |current| current.checked_add(usage),
+            || budget.charge(usage),
+        )
+    }
+
+    pub(super) fn precharge_work_with(
+        &mut self,
+        budget: &impl Budget,
+        account: &PhaseAccount,
+        work: u64,
+    ) -> Result<(), CompilerError> {
+        self.precharge_update_with(
+            budget,
+            account,
+            |mut current| {
+                current.work = current.work.checked_add(work)?;
+                Some(current)
+            },
+            || budget.work(work),
+        )
+    }
+
+    pub(super) fn precharge_storage_with(
+        &mut self,
+        budget: &impl Budget,
+        account: &PhaseAccount,
+        storage: u64,
+    ) -> Result<(), CompilerError> {
+        self.precharge_update_with(
+            budget,
+            account,
+            |mut current| {
+                current.storage = current.storage.checked_add(storage)?;
+                Some(current)
+            },
+            || budget.storage(storage),
+        )
+    }
+
+    fn precharge_update_with(
+        &mut self,
+        budget: &impl Budget,
+        account: &PhaseAccount,
+        update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
+        admit: impl FnOnce() -> Result<(), CompilerError>,
+    ) -> Result<(), CompilerError> {
         budget.poll()?;
         if !Arc::ptr_eq(&self.brand, &account.brand) {
             return invalid(budget);
@@ -2140,10 +2189,10 @@ impl Ledger {
         if !entry.begun || entry.completed.is_some() {
             return invalid(budget);
         }
-        let Some(next) = entry.charged.checked_add(usage) else {
+        let Some(next) = update(entry.charged) else {
             return Err(budget.overflow_error());
         };
-        budget.charge(usage)?;
+        admit()?;
         entry.charged = next;
         Ok(())
     }
