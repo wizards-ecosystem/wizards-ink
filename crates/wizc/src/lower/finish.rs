@@ -5,8 +5,17 @@ impl Lowerer<'_, '_, '_> {
     pub(super) fn finish(
         &mut self,
         input: Input,
-        children: Vec<Built>,
+        mut children: std::vec::Drain<'_, Built>,
     ) -> Result<Built, CompilerError> {
+        #[cfg(test)]
+        if let Some(fault) = self.finish_fault.take() {
+            match fault {
+                FinishFault::Cancel(cancel) => {
+                    assert!(cancel.cancel());
+                }
+                FinishFault::Panic => panic!("finish boundary"),
+            }
+        }
         let node = input.node.expect("a present node has a finish step");
         let span = self.span(node)?;
         self.meter.nodes(1)?;
@@ -21,7 +30,7 @@ impl Lowerer<'_, '_, '_> {
                         .expect("the literal string");
                     let mut text = String::new();
                     let mut capacity = 0;
-                    for part in children.into_iter().next().expect("string parts").parts() {
+                    for part in children.next().expect("string parts").parts() {
                         self.meter.work(1)?;
                         match part {
                             StrPart::Text(part) => {
@@ -36,7 +45,7 @@ impl Lowerer<'_, '_, '_> {
                     }
                     PatKind::LitStr(text)
                 } else {
-                    let children = collect(self.meter, children.into_iter().map(Built::pat))?;
+                    let children = collect(self.meter, children.map(Built::pat))?;
                     self.finish_pat(node, children)?
                 };
                 Built::Pat(self.alloc_pat(kind, span)?)
@@ -78,7 +87,7 @@ impl Lowerer<'_, '_, '_> {
             }
             Role::Args => Built::Args(collect(
                 self.meter,
-                children.into_iter().map(|child| {
+                children.map(|child| {
                     let Built::Arg(arg) = child else {
                         unreachable!("a call argument")
                     };
@@ -86,11 +95,7 @@ impl Lowerer<'_, '_, '_> {
                 }),
             )?),
             Role::Arg => {
-                let value = children
-                    .into_iter()
-                    .next()
-                    .expect("the argument value")
-                    .expr();
+                let value = children.next().expect("the argument value").expr();
                 let label = if self.has(node, T::Colon)? {
                     self.first_ident(node)?
                 } else {
@@ -106,7 +111,7 @@ impl Lowerer<'_, '_, '_> {
             }
             Role::ClosureParams => Built::Params(collect(
                 self.meter,
-                children.into_iter().map(|child| {
+                children.map(|child| {
                     let Built::Param(param) = child else {
                         unreachable!("a closure parameter")
                     };
@@ -114,7 +119,6 @@ impl Lowerer<'_, '_, '_> {
                 }),
             )?),
             Role::ClosureParam => {
-                let mut children = children.into_iter();
                 let pattern = children.next().expect("the parameter pattern").pat();
                 let ty = children.next().map(Built::ty);
                 self.meter.nodes(1)?;
@@ -127,11 +131,7 @@ impl Lowerer<'_, '_, '_> {
                     Some(node) => self.meter.copy_text(self.span(node)?.text(self.source))?,
                     None => String::new(),
                 };
-                let expr = children
-                    .into_iter()
-                    .next()
-                    .expect("the hole expression")
-                    .expr();
+                let expr = children.next().expect("the hole expression").expr();
                 let format = if let Some(token) = self.token_of(node, T::FormatSpec)? {
                     let text = token.span.text(self.source);
                     match text::parse_format_spec(self.meter, &text[1..])? {
@@ -152,7 +152,6 @@ impl Lowerer<'_, '_, '_> {
                 })
             }
             Role::MatchArm => {
-                let mut children = children.into_iter();
                 let pat = children.next().expect("the arm pattern").pat();
                 let guard =
                     (children.len() == 2).then(|| children.next().expect("the arm guard").expr());
@@ -164,9 +163,12 @@ impl Lowerer<'_, '_, '_> {
         })
     }
 
-    fn finish_expr(&mut self, node: NodeId, children: Vec<Built>) -> Result<ExprId, CompilerError> {
+    fn finish_expr(
+        &mut self,
+        node: NodeId,
+        mut children: std::vec::Drain<'_, Built>,
+    ) -> Result<ExprId, CompilerError> {
         let span = self.span(node)?;
-        let mut children = children.into_iter();
         let kind = match self.kind(node)? {
             N::NameExpr => self
                 .first_ident(node)?
@@ -374,10 +376,9 @@ impl Lowerer<'_, '_, '_> {
     fn finish_stmt(
         &mut self,
         node: NodeId,
-        children: Vec<Built>,
+        mut children: std::vec::Drain<'_, Built>,
         cut_short: bool,
     ) -> Result<Option<StmtKind>, CompilerError> {
-        let mut children = children.into_iter();
         Ok(match self.kind(node)? {
             N::LetStmt => {
                 let target = children.next().expect("a binding pattern").pat();
@@ -456,9 +457,8 @@ impl Lowerer<'_, '_, '_> {
     fn finish_string_parts(
         &self,
         node: NodeId,
-        holes: Vec<Built>,
+        mut holes: std::vec::Drain<'_, Built>,
     ) -> Result<Vec<StrPart>, CompilerError> {
-        let mut holes = holes.into_iter();
         let mut parts = Vec::new();
         let mut capacity = 0;
         let open = self

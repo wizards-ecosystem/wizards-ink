@@ -58,6 +58,10 @@ struct Lowerer<'s, 'm, 'db> {
     next_closure: u32,
     pending: Vec<walk::Step>,
     completed: Vec<walk::Built>,
+    #[cfg(test)]
+    copied_children_storage: Option<u64>,
+    #[cfg(test)]
+    finish_fault: Option<walk::FinishFault>,
     capacity: build::Capacities,
 }
 
@@ -80,6 +84,10 @@ impl<'s, 'm, 'db> Lowerer<'s, 'm, 'db> {
             next_closure: 0,
             pending: Vec::new(),
             completed: Vec::new(),
+            #[cfg(test)]
+            copied_children_storage: None,
+            #[cfg(test)]
+            finish_fault: None,
             capacity: build::Capacities::default(),
         })
     }

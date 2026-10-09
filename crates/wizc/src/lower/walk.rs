@@ -82,6 +82,12 @@ impl Built {
     }
 }
 
+#[cfg(test)]
+pub(super) enum FinishFault {
+    Cancel(crate::compiler_control::CancellationHandle),
+    Panic,
+}
+
 impl Lowerer<'_, '_, '_> {
     pub(super) fn walk(&mut self, input: Input) -> Result<Built, CompilerError> {
         #[cfg(feature = "stack-profile")]
@@ -100,8 +106,7 @@ impl Lowerer<'_, '_, '_> {
             match self.pending.pop().expect("a lowering continuation") {
                 Step::Enter(input) => self.enter(input)?,
                 Step::Finish(input, start) => {
-                    let children = build::split(self.meter, &mut self.completed, start)?;
-                    let value = self.finish(input, children)?;
+                    let value = self.finish_completed(input, start)?;
                     push(
                         self.meter,
                         &mut self.completed,
@@ -113,6 +118,34 @@ impl Lowerer<'_, '_, '_> {
         }
         debug_assert_eq!(self.completed.len(), results + 1);
         Ok(self.completed.pop().expect("the lowered root"))
+    }
+
+    pub(super) fn finish_completed(
+        &mut self,
+        input: Input,
+        start: usize,
+    ) -> Result<Built, CompilerError> {
+        let count = self
+            .completed
+            .len()
+            .checked_sub(start)
+            .ok_or_else(|| self.meter.stop_error(CompilerError::Invalidated))?;
+        #[cfg(test)]
+        if let Some(storage) = self.copied_children_storage {
+            let mut children = build::split(self.meter, &mut self.completed, start)?;
+            self.copied_children_storage = Some(
+                storage
+                    + crate::compiler_control::logical_capacity_growth(0, count as u64).unwrap()
+                        * 8,
+            );
+            return self.finish(input, children.drain(..));
+        }
+        self.meter.poll()?;
+        self.meter.work(count as u64)?;
+        let mut completed = std::mem::take(&mut self.completed);
+        let result = self.finish(input, completed.drain(start..));
+        self.completed = completed;
+        result
     }
 
     fn enter(&mut self, input: Input) -> Result<(), CompilerError> {
