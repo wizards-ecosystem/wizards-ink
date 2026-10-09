@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+pub(crate) mod invariants;
 mod walk;
 
 use crate::span::Span;

@@ -39,6 +39,11 @@ pub(crate) fn lower_with_meter(
 ) -> Result<Lowered, CompilerError> {
     let mut lowerer = Lowerer::new(source, lexed, tree, meter)?;
     lowerer.module(tree.root)?;
+    #[cfg(debug_assertions)]
+    assert!(
+        crate::ast::invariants::check(source, &lowerer.module, meter)?,
+        "arena AST invariant"
+    );
     meter.nodes(1)?;
     meter.poll()?;
     Ok(Lowered {

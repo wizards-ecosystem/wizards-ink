@@ -23,6 +23,12 @@ fn eof_and_scalar_token_have_exact_work_and_record_costs() {
             ],
         ),
     ] {
+        let work = work
+            + if cfg!(debug_assertions) {
+                tokens.len() as u64
+            } else {
+                0
+            };
         let expected = CompilerUsage {
             work,
             storage,

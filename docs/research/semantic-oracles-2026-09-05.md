@@ -1202,3 +1202,38 @@ the unchanged `examples/v0.2/resources.wzi`: all eight catalogue kinds, shared s
 identities through insertion, entry anchors and seven metadata corruptions. These are
 producer validation controls. They do not establish runtime coverage, the remaining
 G-023 ladder, new sanitizer evidence or a held roadmap row.
+
+## 2026-10-09 source and arena boundaries
+
+Debug builds inspect lexer output, the parser's completed lossless tree and the
+lowerer's completed arena before returning them, `implemented`. Token inspection
+requires contiguous UTF-8 source ranges and a final empty EOF token. An iterative
+tree walk requires every token exactly once, every node reachable through one
+parent, valid source ranges and the significant-token hull at each node. Arena
+inspection uses the existing exhaustive child traversal without allocating child
+lists. It checks older-child expression, pattern and type references, item roots,
+auxiliary references, source ranges and the closure indexes' bijection. Recovery
+nodes remain admitted. These structural checks do not establish literal meaning or
+semantic preservation; the independent references remain separate evidence.
+
+The checks consume the existing compiler work, storage and cancellation controls.
+Release builds omit these inspections and keep their prior bills. Debug empty-source
+exclusive bills are lexer work 3/storage 160, parser work 17/storage 1056 and lowering
+work 3/storage 128. The lexer adds one visit per token. The empty tree adds five
+visits (entry, node, token, pop, reachability) and 256 storage bytes (three 64-byte
+records and two four-slot vectors). Empty arena inspection adds one visit and no
+storage. Exact and one-under owner tests preserve refusal assertions, `tested`.
+
+The owning modules pass 78 syntax tests, 34 lowering tests and five arena controls,
+including all 17 v0.1/v0.2 example sources and the prelude. Corrupt source ranges,
+indices, cycles, duplicate tokens, item roots and closure mappings are refused.
+Cancellation returns a typed stop; deliberately asserted corrupt unpublished results
+panic without returning a value, after which valid source still lowers. These bounded
+controls do not inject a fault into a published database memo.
+
+Database consumer bills still need their separately owned update at the shared
+integration base. The empty parse DAG changes from work 26/storage 1088 to work
+32/storage 1344; the empty lower DAG changes from work 34/storage 1280 to work
+41/storage 1536. The three exact database assertions exposed those changes and remain
+pending, with their original release formulas preserved. This source stage does not
+complete G-023 or declare a held row.

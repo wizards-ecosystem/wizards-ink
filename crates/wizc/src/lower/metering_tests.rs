@@ -11,6 +11,7 @@ fn budget(limits: CompilerLimits) -> CompilerError {
 
 #[test]
 fn empty_lowering_charges_its_root_visit_eof_child_and_result_owners() {
+    let work = 2 + u64::from(cfg!(debug_assertions));
     let lexed = crate::syntax::lex("").unwrap();
     let parsed = crate::syntax::parse("").unwrap();
     assert_eq!(
@@ -19,7 +20,7 @@ fn empty_lowering_charges_its_root_visit_eof_child_and_result_owners() {
     );
     for extra in [0, 1] {
         let limits = CompilerLimits {
-            work: 2 + extra,
+            work: work + extra,
             storage: 128 + extra,
             ..CompilerLimits::V1
         };
@@ -35,7 +36,7 @@ fn empty_lowering_charges_its_root_visit_eof_child_and_result_owners() {
         assert_eq!(
             usage,
             CompilerUsage {
-                work: 2,
+                work,
                 storage: 128,
                 ..CompilerUsage::default()
             }
@@ -43,12 +44,12 @@ fn empty_lowering_charges_its_root_visit_eof_child_and_result_owners() {
     }
     for limits in [
         CompilerLimits {
-            work: 1,
+            work: work - 1,
             storage: 128,
             ..CompilerLimits::V1
         },
         CompilerLimits {
-            work: 2,
+            work,
             storage: 127,
             ..CompilerLimits::V1
         },
