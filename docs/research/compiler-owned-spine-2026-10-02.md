@@ -1527,3 +1527,38 @@ coordinate, and all binding maps with fresh construction. The public incremental
 control compares complete tables, diagnostics, summaries, phase counts and
 unrelated body identities. New owner controls pin exact and one-under work and
 storage and inject failure, cancellation and panic at every admission and poll.
+
+### 2026-10-09: namespace proofs name their actual immutable World
+
+The diagnostic above attributes 181.7248ms of the first 100K edit to source and
+dependency validation. A catalog now records the immutable World allocation
+from which it was constructed. Captured dependencies retain a weak anchor only
+when that catalog names the actual World used for their capture. Validation
+reuses the namespace facts when both catalog and capture name the same live
+allocation; a changed World, absent binding or mismatched capture takes the
+complete lookup reconstruction path. Weak handles retain allocation identity
+without retaining the World payload, so a dead allocation cannot become an
+address-equality proof for a later World.
+
+The complete catalog-version loop remains after this proof. Inferred constant
+types can change through `Catalog::update_constant` while the World remains
+identical, and their recorded versions still invalidate consumers. Ordinary
+source initializer edits rebuild the World; the public incremental control now
+pins that actual identity separately from direct constant-version mutation and
+compares complete tables and summaries with fresh checking. Body source bytes
+still compare in full before reuse.
+
+The catalog and each dependency record admit their optional weak owner before
+construction. An unbound option admits one record and one retirement work unit;
+a bound option also admits its logical handle slot and weak retirement unit.
+Normal retirement walks both fields when present. The focused bound/unbound
+construction, sharing, three proof queries and retirement control pins 23 work
+and 272 storage, exact and one-under work/storage, and ordinary failure,
+cancellation and panic at every admission and poll. Additional controls pin
+constant-version invalidation, new-World negative lookups, mismatched capture,
+unbound fallback and a dead old anchor. All 26 public incremental controls pass.
+
+This removes repeated namespace reconstruction under an established immutable
+identity proof. It does not cache whole-program checking, change source
+admission or retire less payload. A fresh cost breakdown and the coordinated
+quiet Tier A/B matrix remain separate evidence.

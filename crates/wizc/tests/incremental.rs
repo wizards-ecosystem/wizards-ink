@@ -828,25 +828,33 @@ fn constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change
         "fixtures/embedded/layout-inputs/incremental/constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change-03.wzi"
     );
     let mut session = open(first);
+    let previous = std::sync::Arc::clone(&session.checked);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.to_owned()).unwrap();
+    assert!(!std::ptr::eq(previous.world(), session.checked.world()));
     assert_eq!(
         session.semantic_query_counts().inference_executions - before.inference_executions,
         1
     );
+    let fresh = open(second);
+    assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
         session.checked.module_tables(),
-        open(second).checked.module_tables()
+        fresh.checked.module_tables()
     );
+    let previous = std::sync::Arc::clone(&session.checked);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", third.to_owned()).unwrap();
+    assert!(!std::ptr::eq(previous.world(), session.checked.world()));
     assert_eq!(
         session.semantic_query_counts().inference_executions - before.inference_executions,
         3
     );
+    let fresh = open(third);
+    assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
         session.checked.module_tables(),
-        open(third).checked.module_tables()
+        fresh.checked.module_tables()
     );
 }
 

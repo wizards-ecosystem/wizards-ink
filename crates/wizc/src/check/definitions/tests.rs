@@ -2865,3 +2865,233 @@ fn request_mapping_cold_warm_and_growth_have_exact_limits() {
         ));
     }
 }
+
+#[test]
+fn namespace_proofs_preserve_constant_versions_and_unbound_fallback() {
+    let (modules, checked, unbound) = evaluation_fixture();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let sources = modules
+        .iter()
+        .map(|module| identity::SourceModule {
+            ast: module.ast(),
+            text: &module.source,
+        })
+        .collect::<Vec<_>>();
+    let mut bound =
+        outline::Catalog::create_bound(&budget, &checked.world, &sources, &checked.const_tys)
+            .unwrap();
+    let capture = |catalog: &outline::Catalog| {
+        let recorder = LookupRecorder::new(&budget).unwrap();
+        recorder.value(&budget, checked.entry, "value").unwrap();
+        recorder.value(&budget, checked.entry, "missing").unwrap();
+        dependencies::Dependencies::capture(
+            &budget,
+            checked.world(),
+            catalog,
+            recorder.finish(&budget).unwrap(),
+            &[&catalog.keys.constants[0]],
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let previous = capture(&bound);
+    assert!(std::ptr::eq(
+        previous.namespace_owner().unwrap().as_ptr(),
+        checked.world()
+    ));
+    let anchor = bound.share_namespace(&budget, checked.world()).unwrap();
+    assert!(
+        bound
+            .same_namespace(&budget, checked.world(), &anchor)
+            .unwrap()
+    );
+    assert!(
+        !unbound
+            .same_namespace(&budget, checked.world(), &anchor)
+            .unwrap()
+    );
+    let reuse = CompilerControl::new(CompilerProfile::default());
+    assert!(previous.valid(&reuse, checked.world(), &bound).unwrap());
+    let fallback = CompilerControl::new(CompilerProfile::default());
+    assert!(
+        previous
+            .valid(&fallback, checked.world(), &unbound)
+            .unwrap()
+    );
+    assert!(fallback.usage().work > reuse.usage().work);
+    bound
+        .update_constant(&budget, checked.world(), 0, &crate::check::types::Ty::Int)
+        .unwrap();
+    assert!(
+        bound
+            .same_namespace(&budget, checked.world(), &anchor)
+            .unwrap()
+    );
+    assert!(!previous.valid(&budget, checked.world(), &bound).unwrap());
+    let current = capture(&bound);
+    assert!(current.valid(&budget, checked.world(), &bound).unwrap());
+    let fresh = project::check_modules(&modules, 0).unwrap();
+    assert!(
+        bound
+            .share_namespace(&budget, fresh.world())
+            .unwrap()
+            .is_none()
+    );
+    let recorder = LookupRecorder::new(&budget).unwrap();
+    recorder.value(&budget, fresh.entry, "value").unwrap();
+    let mismatched = dependencies::Dependencies::capture(
+        &budget,
+        fresh.world(),
+        &bound,
+        recorder.finish(&budget).unwrap(),
+        &[],
+    )
+    .unwrap()
+    .unwrap();
+    assert!(mismatched.namespace_owner().is_none());
+    assert!(mismatched.valid(&budget, fresh.world(), &bound).unwrap());
+    retire::finish(&budget, mismatched, Ok(())).unwrap();
+    retire::finish(&budget, anchor, Ok(())).unwrap();
+    retire::finish(&budget, previous, Ok(())).unwrap();
+    retire::finish(&budget, current, Ok(())).unwrap();
+    retire::finish(&budget, bound, Ok(())).unwrap();
+    retire::finish(&budget, unbound, Ok(())).unwrap();
+}
+
+#[test]
+fn namespace_proofs_revalidate_negative_lookups_on_a_new_world() {
+    let build = |source: &str| {
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        (modules, checked)
+    };
+    let (old_modules, old) = build(include_str!(
+        "../../../tests/fixtures/embedded/layout-inputs/incremental/missing_lookup_and_exported_layout_edits_match_fresh_batch-01.wzi"
+    ));
+    let (new_modules, new) = build(include_str!(
+        "../../../tests/fixtures/embedded/layout-inputs/incremental/missing_lookup_and_exported_layout_edits_match_fresh_batch-02.wzi"
+    ));
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let catalog = |modules: &[project::ModuleData], checked: &crate::check::Checked| {
+        let sources = modules
+            .iter()
+            .map(|module| identity::SourceModule {
+                ast: module.ast(),
+                text: &module.source,
+            })
+            .collect::<Vec<_>>();
+        outline::Catalog::create_bound(&budget, &checked.world, &sources, &checked.const_tys)
+            .unwrap()
+    };
+    let before = catalog(&old_modules, &old);
+    let after = catalog(&new_modules, &new);
+    let recorder = LookupRecorder::new(&budget).unwrap();
+    recorder.value(&budget, old.entry, "missing").unwrap();
+    let previous = dependencies::Dependencies::capture(
+        &budget,
+        old.world(),
+        &before,
+        recorder.finish(&budget).unwrap(),
+        &[],
+    )
+    .unwrap()
+    .unwrap();
+    let anchor = before.share_namespace(&budget, old.world()).unwrap();
+    assert!(!after.same_namespace(&budget, new.world(), &anchor).unwrap());
+    assert!(previous.valid(&budget, old.world(), &before).unwrap());
+    assert!(!previous.valid(&budget, new.world(), &after).unwrap());
+    drop(old);
+    assert_eq!(anchor.as_ref().unwrap().strong_count(), 0);
+    assert!(!after.same_namespace(&budget, new.world(), &anchor).unwrap());
+    retire::finish(&budget, anchor, Ok(())).unwrap();
+    retire::finish(&budget, previous, Ok(())).unwrap();
+    retire::finish(&budget, before, Ok(())).unwrap();
+    retire::finish(&budget, after, Ok(())).unwrap();
+}
+
+#[test]
+fn namespace_weak_owners_have_exact_and_abnormal_boundaries() {
+    let (modules, checked, unbound) = evaluation_fixture();
+    let setup = CompilerControl::new(CompilerProfile::default());
+    let sources = modules
+        .iter()
+        .map(|module| identity::SourceModule {
+            ast: module.ast(),
+            text: &module.source,
+        })
+        .collect::<Vec<_>>();
+    let bound =
+        outline::Catalog::create_bound(&setup, &checked.world, &sources, &checked.const_tys)
+            .unwrap();
+    let exercise = |budget: &dyn Budget| {
+        let original = outline::bind_namespace(budget, Some(&checked.world))?;
+        let empty = outline::bind_namespace(budget, None)?;
+        assert!(empty.is_none());
+        assert!(bound.same_namespace(budget, checked.world(), &original)?);
+        let shared = bound.share_namespace(budget, checked.world())?;
+        assert!(bound.same_namespace(budget, checked.world(), &shared)?);
+        let absent = unbound.share_namespace(budget, checked.world())?;
+        assert!(!bound.same_namespace(budget, checked.world(), &absent)?);
+        retire::finish(budget, original, Ok(()))?;
+        retire::finish(budget, shared, Ok(()))?;
+        retire::finish(budget, absent, Ok(())).and_then(|()| retire::finish(budget, empty, Ok(())))
+    };
+    let measured = CompilerControl::new(CompilerProfile::default());
+    exercise(&measured).unwrap();
+    let usage = measured.usage();
+    assert_eq!(
+        usage,
+        CompilerUsage {
+            work: (2 + 1 + 3 + 2) + 3 + (4 + 4 + 2 + 2),
+            storage: 4 * crate::compiler_control::LOGICAL_NODE_BYTES
+                + 2 * crate::compiler_control::LOGICAL_SLOT_BYTES,
+            ..CompilerUsage::default()
+        }
+    );
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let result = exercise(&budget);
+        if success {
+            assert_eq!(result, Ok(()));
+            assert_eq!(budget.usage(), usage);
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+        }
+    }
+    let trace = Stops::new(None);
+    exercise(&trace).unwrap();
+    for (admission, index) in (1..=trace.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+    {
+        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = Stops::new(Some((admission, index, kind)));
+            let outcome =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
+            match (kind, outcome) {
+                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (Stop::Panic, Err(_)) => {}
+                _ => panic!("unexpected namespace owner boundary {admission}/{index}"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+    }
+    retire::finish(&setup, bound, Ok(())).unwrap();
+    retire::finish(&setup, unbound, Ok(())).unwrap();
+}
