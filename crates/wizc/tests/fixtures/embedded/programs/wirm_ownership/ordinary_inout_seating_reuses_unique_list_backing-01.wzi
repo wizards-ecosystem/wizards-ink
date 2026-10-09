@@ -1,0 +1,18 @@
+struct Bag {
+    items: List<Int>
+}
+
+fn add(xs: inout List<Int>, value: Int) {
+    xs.push(value)
+}
+
+fn main() uses io {
+    var xs = [1]
+    xs.push(2)
+    add(&xs, 3)
+    var bag = Bag(items: [4])
+    bag.items.push(5)
+    add(&bag.items, 6)
+    print("{xs}")
+    print("{bag.items}")
+}

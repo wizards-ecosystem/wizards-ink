@@ -952,14 +952,17 @@ fn strengthen_inout_seating(program: &mut Program) {
                     place:
                         Place {
                             root: Root::Local(root),
-                            path: 0,
+                            path,
                         },
                     mode: OperandMode::Copy,
                 } = entry.source
                 else {
                     continue;
                 };
-                if classes[root as usize] != OwnershipClass::Linear
+                if program.paths[path as usize]
+                    .iter()
+                    .all(|proj| matches!(proj, Proj::Field(_)))
+                    && classes[root as usize] != OwnershipClass::Linear
                     && !body.cells.contains(&root)
                     && !borrowed.contains(&root)
                     && !cleanup.contains(&root)
@@ -2346,6 +2349,53 @@ mod tests {
             cells: Vec::new(),
             spans: vec![Span::new(0, 0); code.len()],
             code,
+        }
+    }
+
+    #[test]
+    fn copy_inout_strengthening_uses_constant_unobserved_non_linear_roots() {
+        use crate::vm::code::{ParamDecl, ParamMode};
+        for (path, class, cell, expected) in [
+            (0, OwnershipClass::Counted, false, OperandMode::Move),
+            (1, OwnershipClass::Counted, false, OperandMode::Move),
+            (2, OwnershipClass::Counted, false, OperandMode::Copy),
+            (1, OwnershipClass::Linear, false, OperandMode::Copy),
+            (1, OwnershipClass::Counted, true, OperandMode::Copy),
+        ] {
+            let mut b = body(
+                3,
+                vec![Op::Call(2, Callee::Value(1), 2, 0, 0), Op::Return(2)],
+            );
+            b.params.push(ParamDecl {
+                mode: ParamMode::ByValue,
+                ownership: class,
+            });
+            if cell {
+                b.cells.push(0);
+            }
+            let mut program = Program {
+                bodies: vec![b],
+                paths: vec![vec![], vec![Proj::Field(0)], vec![Proj::Index(1)]],
+                ..Program::default()
+            };
+            program.writebacks[0] = vec![Writeback {
+                param: 0,
+                source: Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path,
+                    },
+                    mode: OperandMode::Copy,
+                },
+                ownership: OwnershipClass::Counted,
+                span: Span::new(0, 0),
+                return_plan: 0,
+            }];
+            strengthen_inout_seating(&mut program);
+            let Op::Call(_, _, _, _, table) = program.bodies[0].code[0] else {
+                unreachable!()
+            };
+            assert_eq!(program.writebacks[table as usize][0].source.mode, expected);
         }
     }
 

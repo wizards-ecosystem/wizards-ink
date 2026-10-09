@@ -1,0 +1,29 @@
+struct Bag {
+    items: List<Int>
+}
+
+fn add(xs: inout List<Int>, value: Int) {
+    xs.push(value)
+}
+
+fn observe_while_mutating(xs: inout List<Int>, observer: fn() -> Int) uses io {
+    print("{observer()}")
+    xs.push(8)
+}
+
+fn main() uses io {
+    var xs = [1]
+    let saved = xs
+    add(&xs, 2)
+    var bag = Bag(items: [3])
+    let old = bag
+    add(&bag.items, 4)
+    print("{saved}")
+    print("{xs}")
+    print("{old.items}")
+    print("{bag.items}")
+    var observed = [7]
+    let observer = fn() -> Int { observed[0] }
+    observe_while_mutating(&observed, observer)
+    print("{observed}")
+}
