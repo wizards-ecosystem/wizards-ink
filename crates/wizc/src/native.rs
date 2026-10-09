@@ -9,7 +9,7 @@ use std::sync::Arc;
 use cranelift::codegen::ir::{FuncRef, MemFlagsData, UserFuncName};
 use cranelift::frontend::{Switch, Variable};
 use cranelift::jit::{JITBuilder, JITModule};
-use cranelift::module::{Linkage, Module, default_libcall_names};
+use cranelift::module::{DataDescription, Linkage, Module, default_libcall_names};
 use cranelift::prelude::*;
 
 use crate::ast::ClosureId;
@@ -1751,20 +1751,26 @@ impl NativeObject {
         self.into_value_with_view(NativeView::default())
     }
 
-    fn select_field(&mut self, field: usize, transfer: bool) -> Option<NativeOwned> {
+    fn select_fields(&mut self, path: &[u32], transfer: bool) -> Option<NativeOwned> {
         if let Self::Guest(value) = self {
-            let path = [field as u32];
             let value = if transfer {
-                value.take_fields(&path)?
+                value.take_fields(path)?
             } else {
-                value.copy_fields(&path)?
+                value.copy_fields(path)?
             };
             return Some(match scalar_ref(&value) {
                 Some(value) => NativeOwned::Scalar(value),
                 None => NativeOwned::Object(Self::from_value(value)),
             });
         }
-        self.clone().take_project(field)
+        let mut selected = NativeOwned::Object(self.clone());
+        for field in path {
+            let NativeOwned::Object(value) = selected else {
+                return None;
+            };
+            selected = value.take_project(*field as usize)?;
+        }
+        Some(selected)
     }
 
     pub(crate) fn take_project(self, field: usize) -> Option<NativeOwned> {
@@ -3237,7 +3243,8 @@ unsafe extern "C" fn select_field_object(
     state: *mut NativeState,
     dst: u32,
     src: u32,
-    field: u32,
+    fields: *const u32,
+    count: u32,
     transfer: u32,
 ) -> i32 {
     // SAFETY: the JIT passes an aligned live state with exclusive access.
@@ -3250,31 +3257,52 @@ unsafe extern "C" fn select_field_object(
     {
         return HELPER_FALLBACK;
     }
-    let field = field as usize;
+    if count == 0 || fields.is_null() {
+        return HELPER_FALLBACK;
+    }
+    // SAFETY: the caller owns an aligned path of count indices through the call.
+    let path = unsafe { std::slice::from_raw_parts(fields, count as usize) };
+    let source_handle = state.object_handle(src);
+    if state.borrowed(src) && state.owned(dst) {
+        let same_object = source_handle.is_some() && source_handle == state.object_handle(dst);
+        let same_tree = state.registers[src as usize * 2 + 1] == SLOT_TREE_BORROWED
+            && state.registers[dst as usize * 2 + 1] == SLOT_TREE_OBJECT
+            && state.registers[src as usize * 2] == state.registers[dst as usize * 2];
+        if same_object || same_tree {
+            return HELPER_FALLBACK;
+        }
+    }
     let selected = if matches!(
         state.registers[src as usize * 2 + 1],
         SLOT_TREE_OBJECT | SLOT_TREE_BORROWED
     ) {
         state.sync_tree_storage();
-        TreeAggregate {
+        NativeObject::Tree(TreeAggregate {
             storage: state.tree_storage.clone(),
             schemas: state.tree_schemas.clone(),
             schema_tags: state.tree_schema_tags.clone(),
             handle: state.registers[src as usize * 2],
-        }
-        .take_field(field)
+        })
+        .select_fields(path, transfer != 0)
     } else {
-        let Some(handle) = state.object_handle(src) else {
+        let Some(handle) = source_handle else {
             return HELPER_FALLBACK;
         };
+        if !state.sync_object(handle) {
+            return HELPER_FALLBACK;
+        }
         state.objects[handle]
             .as_mut()
-            .and_then(|object| object.select_field(field, transfer != 0))
+            .and_then(|object| object.select_fields(path, transfer != 0))
     };
     match selected {
         Some(NativeOwned::Scalar(value)) => state.write(dst, value),
         Some(NativeOwned::Object(value)) => state.write_native_object(dst, value),
         None => return HELPER_FALLBACK,
+    }
+    if let Some(handle) = source_handle {
+        state.refresh_view(handle);
+        state.retag_packed(handle);
     }
     HELPER_SUCCESS
 }
@@ -3995,6 +4023,7 @@ struct EmitContext<'a> {
     sign: &'a SignFacts,
     guards: &'a RangeGuards,
     program: &'a Program,
+    field_paths: &'a HashMap<u32, (cranelift::codegen::ir::GlobalValue, u32)>,
     tree_schemas: &'a [TreeSchema],
     tree_schema_tags: &'a [Vec<u8>],
     direct_parameter_kinds: &'a [Vec<DirectParameterKind>],
@@ -5550,6 +5579,12 @@ fn projection_is_tree(
         })
 }
 
+fn field_path(program: &Program, path: u32) -> Option<&[Proj]> {
+    let fields = program.paths.get(path as usize)?;
+    (!fields.is_empty() && fields.iter().all(|field| matches!(field, Proj::Field(_))))
+        .then_some(fields)
+}
+
 fn selected_field(program: &Program, path: u32) -> Option<u32> {
     match program.paths.get(path as usize)?.as_slice() {
         [Proj::Field(field)] => Some(*field),
@@ -5997,12 +6032,7 @@ fn op_is_native(
                     },
                 mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
             },
-        ) => {
-            local(dst)
-                && local(src)
-                && matches!(program.paths[path as usize].as_slice(), [Proj::Field(_)])
-                && dst != src
-        }
+        ) => local(dst) && local(src) && field_path(program, path).is_some() && dst != src,
         Op::Store(
             Place {
                 root: Root::Local(dst),
@@ -7737,6 +7767,15 @@ fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
     }
     construct.returns.push(AbiParam::new(types::I32));
 
+    let mut field = module.make_signature();
+    field.params.push(AbiParam::new(pointer));
+    field.params.push(AbiParam::new(types::I32));
+    field.params.push(AbiParam::new(types::I32));
+    field.params.push(AbiParam::new(pointer));
+    field.params.push(AbiParam::new(types::I32));
+    field.params.push(AbiParam::new(types::I32));
+    field.returns.push(AbiParam::new(types::I32));
+
     let mut construct_project = module.make_signature();
     construct_project.params.push(AbiParam::new(pointer));
     for _ in 0..7 {
@@ -7809,7 +7848,7 @@ fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
             .declare_function(AGGREGATE_PAIR_HELPER, Linkage::Import, &construct_pair)
             .map_err(|error| error.to_string())?,
         field: module
-            .declare_function(FIELD_HELPER, Linkage::Import, &construct)
+            .declare_function(FIELD_HELPER, Linkage::Import, &field)
             .map_err(|error| error.to_string())?,
         list_push: module
             .declare_function(LIST_PUSH_HELPER, Linkage::Import, &construct)
@@ -8089,6 +8128,48 @@ fn compile_body(
     let mut context = module.make_context();
     context.func.signature = signature;
     context.func.name = UserFuncName::user(0, id.as_u32());
+    let mut field_paths = HashMap::new();
+    for (pc, op) in body.code.iter().enumerate() {
+        let Op::Load(
+            _,
+            Operand {
+                place: Place { path, .. },
+                ..
+            },
+        ) = op
+        else {
+            continue;
+        };
+        if !native[pc] || field_paths.contains_key(path) {
+            continue;
+        }
+        let Some(fields) = field_path(program, *path) else {
+            continue;
+        };
+        let count = u32::try_from(fields.len()).map_err(|_| "field path count exceeds u32")?;
+        let bytes = fields
+            .len()
+            .checked_mul(size_of::<u32>())
+            .ok_or("field path byte count overflow")?;
+        let mut contents = Vec::with_capacity(bytes);
+        for field in fields {
+            let Proj::Field(field) = field else {
+                unreachable!()
+            };
+            contents.extend_from_slice(&field.to_ne_bytes());
+        }
+        let data = module
+            .declare_anonymous_data(false, false)
+            .map_err(|error| error.to_string())?;
+        let mut description = DataDescription::new();
+        description.define(contents.into_boxed_slice());
+        description.set_align(align_of::<u32>() as u64);
+        module
+            .define_data(data, &description)
+            .map_err(|error| error.to_string())?;
+        let global = module.declare_data_in_func(data, &mut context.func);
+        field_paths.insert(*path, (global, count));
+    }
     let mut function_context = cranelift::frontend::FunctionBuilderContext::new();
     {
         let mut builder = FunctionBuilder::new(&mut context.func, &mut function_context);
@@ -8273,6 +8354,7 @@ fn compile_body(
             sign: &sign,
             guards: &guards,
             program,
+            field_paths: &field_paths,
             tree_schemas,
             tree_schema_tags,
             direct_parameter_kinds,
@@ -9291,8 +9373,12 @@ fn emit_op(
                 mode,
             },
         ) if path != 0 => {
-            let [Proj::Field(field)] = program.paths[path as usize].as_slice() else {
-                return Err(format!("instruction {pc} lost field eligibility"));
+            let fields = field_path(program, path)
+                .ok_or_else(|| format!("instruction {pc} lost field eligibility"))?;
+            let [Proj::Field(field)] = fields else {
+                emit_field_path_helper(builder, context, pc, dst, src, path, mode);
+                next(builder)?;
+                return Ok(());
             };
             let source_tag = load_tag(builder, regs, src);
             let tree = builder
@@ -9327,16 +9413,7 @@ fn emit_op(
             emit_tree_project(builder, context, pc, dst, src, *field);
             builder.ins().jump(joined, &[]);
             builder.switch_to_block(slow);
-            let args = [
-                state,
-                builder.ins().iconst(types::I32, dst as i64),
-                builder.ins().iconst(types::I32, src as i64),
-                builder.ins().iconst(types::I32, *field as i64),
-                builder
-                    .ins()
-                    .iconst(types::I32, i64::from(mode == OperandMode::Move)),
-            ];
-            emit_helper_call(builder, regs, &[dst, src], helpers.field, &args, exit, pc);
+            emit_field_path_helper(builder, context, pc, dst, src, path, mode);
             builder.ins().jump(joined, &[]);
             builder.switch_to_block(joined);
             next(builder)?;
@@ -9910,6 +9987,39 @@ fn emit_tree_is_variant(
     let matches = emit_tree_variant_match(builder, context, handle, id, variant);
     let matches = builder.ins().uextend(types::I64, matches);
     store_reg(builder, context.regs, dst, matches, ScalarKind::Bool);
+}
+
+fn emit_field_path_helper(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    src: Reg,
+    path: u32,
+    mode: OperandMode,
+) {
+    let (data, count) = context.field_paths[&path];
+    let pointer = builder.func.dfg.value_type(context.state);
+    let fields = builder.ins().symbol_value(pointer, data);
+    let args = [
+        context.state,
+        builder.ins().iconst(types::I32, dst as i64),
+        builder.ins().iconst(types::I32, src as i64),
+        fields,
+        builder.ins().iconst(types::I32, count as i64),
+        builder
+            .ins()
+            .iconst(types::I32, i64::from(mode == OperandMode::Move)),
+    ];
+    emit_helper_call(
+        builder,
+        context.regs,
+        &[dst, src],
+        context.helpers.field,
+        &args,
+        context.exit,
+        pc,
+    );
 }
 
 fn emit_tree_construct(
