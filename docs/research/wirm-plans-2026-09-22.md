@@ -902,3 +902,27 @@ controls check present and missing keys, terminal slices, composed projections,
 and failing composed projections with balanced temporary reclamation. Final
 workload counters, corpus, cost, and migration qualification must bind the
 subsequent integrated pin; this local correction does not qualify stage 4.
+
+
+## 2026-10-09: complete native field paths
+
+Native field selection now accepts complete constant-field paths in Copy, Borrow
+and Move modes. JIT-module-owned read-only indices keep path storage alive without
+path-sized regional stack slots. Value-owned iterative traversal validates the
+whole path before transfer and preserves shared suffix copies. Packed source
+metadata is synchronized before selection and sharing tags are refreshed after
+publication. A borrowed source cannot overwrite its own backing owner; the
+reverse destination case remains supported.
+
+The committed native correction `d99be97c` retains distinct V1 and V2 source evidence.
+Eleven focused controls cover modes, residues, deep paths, repeated fallback,
+dirty packed metadata and directional aliases. The V1 native agreement family
+passed all 17 tests, including the formerly failing nested constructor; the scoped
+library gate covers 259 tests. Two unchanged VM counter tests still fail and
+require separate correction. These results do not qualify the integrated stage.
+
+The failed `22f4fd77` runtime comparison above remains historical evidence; only
+a new source-bound integrated run can close it. Full corpus, portable roundtrip,
+seven-workload counters, cost and merge gates remain required before stage 4
+acceptance. Independent stage 5 and the [compiler scale qualification](compiler-owned-spine-2026-10-02.md#2026-10-09-dependency-discovery-selects-only-consumed-children)
+remain open.
