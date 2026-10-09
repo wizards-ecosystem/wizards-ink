@@ -287,6 +287,15 @@ Unbound, mismatched or expired anchors reconstruct them, and the full per-defini
 version comparison remains in place. These paths are `implemented` and `tested` in
 the [spine record](../research/compiler-owned-spine-2026-10-02.md).
 
+Per-body projections record weak World and coordinate identities. When both allocations
+are live and exactly match, they borrow the current request's identity bindings for that
+request's lifetime. Full source and dependency validation still precedes reuse. Other
+requests reconstruct the complete owned mapping, and public tables remain independently
+owned. Borrowed carriers retire their bounded record; the request still retires its
+bindings payload at the existing owner boundary. These paths and their budget refusal,
+cancellation and panic controls are `tested` in the
+[projection record](../research/compiler-owned-spine-2026-10-02.md#2026-10-09-request-scoped-projection-bindings).
+
 The controlled retention query snapshots active and spare handles, releases state locks,
 then counts semantic owners reachable from those immutable archives. It counts owned
 occurrences rather than unique allocations, including nested determinism bodies and weak
