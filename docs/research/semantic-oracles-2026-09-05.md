@@ -1423,3 +1423,53 @@ uses the legal `guest_depth_vm/return-delivery-01.wzi` fixture, dispatches its
 callee, then invalidates the caller's list through the host before publication.
 That runtime boundary remains separate from the reference's admitted cases;
 neither a guest alias nor a failed publication is inferred from callee cleanup.
+
+## 2026-10-09 Suspension observations and isolated controls
+
+Independent review found an evidence gap in the first suspension fixture: its
+helper only sent a value. A machine could lose that helper after the rendezvous
+and still match the old close output. This was a reference-observation gap, not
+an observed production defect. The helper now records its post-send completion
+after a finite loop, and close brackets its receive with events. The finite
+reference requires helper completion before close completion and all started
+tasks retired with no owners or waits left at its terminal states.
+
+The production adapter retains the complete runnable queue and selected task
+index at the actual driver choice, with its event number and the active cleanup
+actor's identity. In each panic/close-failure variant, both VM backends observe
+receive and join choices with that actor absent from the queue. Distinct receive
+and join events, both receive markers and the helper-before-close trace are
+checked. The unchanged typed primary and suppressed failure comparisons still
+apply. These output, queue and return facts certify the named bounded protocol;
+they do not inspect private task slots or establish a general scheduler proof.
+
+Isolated WIR and memory controls use the reviewed immutable 92e40b06 baseline.
+Their unchanged tests pass before mutation. Emitting Float addition for Int
+addition is refused by the pointwise WIR operand rule before and after
+optimization. Changing an Int literal during release insertion is refused at
+the actual insertion-relation publication boundary. Separate targets, exact
+source revisions, patches, commands and terminal logs are retained externally.
+
+The immutable 1c51c0e3 baseline separately passes the capture and mutating-depth
+comparisons. A wrong Int-literal producer is detected by the independent capture
+reference's unchanged output. Reversing native preservation's consume/seat order
+is caught by the unchanged mutated-inout depth control at native handback. Its
+earlier failed edit attempt left the isolated source unchanged and provides no
+mutation evidence; the corrected experiment changes only native preservation.
+The discovered original transfer defect remains ordinary regression evidence.
+The same immutable baseline passes the depth and finite arithmetic controls.
+Eliding the source leaf-call boundary incorrectly succeeds at limit two and
+changes cleanup order; the unchanged independent depth reference detects both.
+Lowering Int addition as checked subtraction returns zero for MIN plus MIN
+instead of the independently required addition-overflow trap; complete native
+admission remains mandatory and that comparison detects the wrong translation.
+The seven original ladder levels now have their isolated controls. The additional
+actual join sensitivity control and the unresolved combined tier remain pending;
+none of these results declares G-023 held.
+
+The corrected suspension stage's full Core and depth selection passes 22 tests,
+including its actual queue/completion observations; Clippy passes. The default
+all-tests selection would replay the retained coverage-owned physical dispatch
+failure on this fixed base. The integrator must close that control and pass the
+complete combined tier. The original failed receipts and the independent review
+finding remain retained beside this subsequent correction.

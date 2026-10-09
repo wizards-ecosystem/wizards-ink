@@ -19,11 +19,73 @@ pub(super) struct Run {
     pub backend: Backend,
     pub observation: Observation,
     pub decisions: Vec<usize>,
+    pub parking: Parking,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Parking {
+    pub receive_marker: bool,
+    pub received_marker: bool,
+    pub receive_parked: bool,
+    pub join_parked: bool,
+    pub choices: Vec<ParkChoice>,
+}
+
+#[derive(Debug)]
+pub(super) struct ParkChoice {
+    pub phase: u8,
+    pub event: u64,
+    pub actor: usize,
+    pub runnable: Vec<usize>,
+    pub selected: usize,
+}
+
+impl Parking {
+    pub fn witness(&self, phase: u8) -> Option<&ParkChoice> {
+        assert!(
+            self.choices
+                .windows(2)
+                .all(|pair| pair[0].event < pair[1].event)
+        );
+        self.choices.iter().find(|choice| {
+            choice.phase == phase
+                && !choice.runnable.contains(&choice.actor)
+                && choice.selected != choice.actor
+                && choice.runnable.contains(&choice.selected)
+        })
+    }
 }
 
 struct ObservedDriver<'a> {
     inner: &'a mut SimulationDriver,
     decisions: Vec<usize>,
+    current: Option<usize>,
+    cleanup: Option<usize>,
+    phase: u8,
+    parking: Parking,
+}
+
+impl ObservedDriver<'_> {
+    fn selected(&mut self, runnable: impl Iterator<Item = usize>, index: usize, event: u64) {
+        let runnable: Vec<_> = runnable.collect();
+        if let Some(actor) = self.cleanup
+            && matches!(self.phase, 1 | 2)
+        {
+            self.parking.choices.push(ParkChoice {
+                phase: self.phase,
+                event,
+                actor,
+                selected: runnable[index],
+                runnable: runnable.clone(),
+            });
+        }
+        if self.cleanup.is_some_and(|task| !runnable.contains(&task)) {
+            self.parking.receive_parked |= self.phase == 1;
+            self.parking.join_parked |= self.phase == 2;
+        }
+        self.current = Some(runnable[index]);
+        self.decisions.push(index);
+    }
 }
 
 impl RuntimeDriver for ObservedDriver<'_> {
@@ -34,6 +96,22 @@ impl RuntimeDriver for ObservedDriver<'_> {
         self.inner.begin_execution(profile)
     }
     fn stdout(&mut self, text: &str) -> std::io::Result<()> {
+        match text.trim_end_matches('\n') {
+            "cleanup receive" => {
+                self.cleanup = self.current;
+                assert!(self.cleanup.is_some());
+                self.phase = 1;
+                self.parking.receive_marker = true;
+            }
+            "cleanup received" => {
+                assert_eq!(self.current, self.cleanup);
+                self.phase = 2;
+                self.parking.received_marker = true;
+            }
+            "cleanup helper done" => self.phase = 3,
+            "closed sibling" => self.phase = 4,
+            _ => {}
+        }
         self.inner.stdout(text)
     }
     fn stderr(&mut self, text: &str) -> std::io::Result<()> {
@@ -74,7 +152,7 @@ impl RuntimeDriver for ObservedDriver<'_> {
     }
     fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize {
         let index = self.inner.choose_task(runnable, event);
-        self.decisions.push(index);
+        self.selected(runnable.iter().copied(), index, event);
         index
     }
     fn choose_queued_task(
@@ -83,7 +161,7 @@ impl RuntimeDriver for ObservedDriver<'_> {
         event: u64,
     ) -> usize {
         let index = self.inner.choose_queued_task(runnable, event);
-        self.decisions.push(index);
+        self.selected(runnable.iter().copied(), index, event);
         index
     }
     fn effect_trace(&self) -> &[EffectEvent] {
@@ -185,6 +263,10 @@ fn run(source: &str, maximum: u32, seed: u64, strategy: ScheduleStrategy, tree: 
         let mut observed = ObservedDriver {
             inner: &mut driver,
             decisions: Vec::new(),
+            current: None,
+            cleanup: None,
+            phase: 0,
+            parking: Parking::default(),
         };
         let outcome = match backend {
             Backend::Tree => {
@@ -207,6 +289,7 @@ fn run(source: &str, maximum: u32, seed: u64, strategy: ScheduleStrategy, tree: 
             ),
         };
         let decisions = observed.decisions;
+        let parking = observed.parking;
         assert!(outcome.entry_error.is_none() && outcome.configuration_error.is_none());
         assert!(driver.stderr.is_empty());
         assert_eq!(
@@ -222,6 +305,7 @@ fn run(source: &str, maximum: u32, seed: u64, strategy: ScheduleStrategy, tree: 
         runs.push(Run {
             backend,
             decisions,
+            parking,
             observation: Observation {
                 stdout: driver.stdout,
                 failure: outcome.failure_detail.as_ref().map(failure),

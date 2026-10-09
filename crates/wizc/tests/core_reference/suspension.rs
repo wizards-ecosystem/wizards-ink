@@ -9,6 +9,7 @@ pub enum Scenario {
 
 #[derive(Clone, Copy, Debug)]
 enum Step {
+    Print(&'static str),
     Own(&'static str),
     Spawn(usize),
     Send(usize),
@@ -101,7 +102,9 @@ impl Machine {
                     Step::Receive(1),
                     Step::Shield,
                     Step::Spawn(3),
+                    Step::Print("cleanup receive"),
                     Step::Receive(3),
+                    Step::Print("cleanup received"),
                     Step::JoinSender,
                     Step::Close,
                     Step::Unshield,
@@ -138,7 +141,17 @@ impl Machine {
                     failures: Vec::new(),
                 })
                 .collect(),
-            scripts: vec![root, waiting, failing, vec![Step::Send(3), Step::Finish]],
+            scripts: vec![
+                root,
+                waiting,
+                failing,
+                vec![
+                    Step::Print("cleanup helper sending"),
+                    Step::Send(3),
+                    Step::Print("cleanup helper done"),
+                    Step::Finish,
+                ],
+            ],
             blocked: vec![None; 4],
             observation: Observation::default(),
             scenario,
@@ -210,6 +223,10 @@ impl Machine {
         let action = self.scripts[task][self.tasks[task].pc];
         self.tasks[task].pc += 1;
         match action {
+            Step::Print(text) => {
+                self.observation.stdout.push_str(text);
+                self.observation.stdout.push('\n');
+            }
             Step::Own(name) => {
                 assert!(self.tasks[task].owner.is_none());
                 self.tasks[task].owner = Some(name);
@@ -335,11 +352,18 @@ fn shields_suspend_wake_and_join_before_the_scope_retires() {
             let outcomes = outcomes(Scenario::Shield { panic, close_fails });
             assert!(outcomes.iter().all(|outcome| outcome.quiescent));
             assert!(outcomes.iter().any(|outcome| outcome.cleanup_parked));
-            assert!(
-                outcomes
-                    .iter()
-                    .all(|outcome| outcome.observation.stdout == "closed sibling\n")
-            );
+            assert!(outcomes.iter().all(|outcome| {
+                let trace = &outcome.observation.stdout;
+                trace.lines().count() == 5
+                    && trace.find("cleanup receive\n").unwrap()
+                        < trace.find("cleanup received\n").unwrap()
+                    && trace.find("cleanup received\n").unwrap()
+                        < trace.find("closed sibling\n").unwrap()
+                    && trace.find("cleanup helper sending\n").unwrap()
+                        < trace.find("cleanup helper done\n").unwrap()
+                    && trace.find("cleanup helper done\n").unwrap()
+                        < trace.find("closed sibling\n").unwrap()
+            }));
             let expected = match (panic, close_fails) {
                 (false, false) => None,
                 (false, true) => Some(Failure {
