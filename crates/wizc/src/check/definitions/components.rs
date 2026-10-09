@@ -49,6 +49,7 @@ pub(in crate::check) struct ModuleCoordinates {
 pub(in crate::check) struct Coordinates {
     pub(in crate::check) modules: Vec<ModuleCoordinates>,
     owners: HashMap<u64, (Vec<(usize, usize)>, u64)>,
+    mappings: super::identity::Mappings<(usize, usize)>,
 }
 
 impl ModuleCoordinates {
@@ -249,6 +250,7 @@ impl Coordinates {
         budget.nodes(3)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let mut owners = retire::admit(budget, 1, HashMap::new)?;
+        let mappings = super::identity::Mappings::new(budget)?;
         let mut owner_capacity = 0;
         let mut modules = retire::admit(budget, 1, Vec::new)?;
         let mut capacity = 0;
@@ -373,8 +375,23 @@ impl Coordinates {
                 positions.push(retire::admit(budget, 3, || (module_index, owner_index))?);
             }
         }
-        Ok(owner.create(|| Self { modules, owners }).into_inner())
+        Ok(owner
+            .create(|| Self {
+                modules,
+                owners,
+                mappings,
+            })
+            .into_inner())
     }
+    pub(in crate::check) fn find_shared_owner(
+        &self,
+        budget: &dyn Budget,
+        key: &Arc<Identity>,
+    ) -> Result<Option<(usize, usize)>, CompilerError> {
+        self.mappings
+            .resolve(budget, key, || self.find_owner(budget, key))
+    }
+
     pub(in crate::check) fn find_owner(
         &self,
         budget: &dyn Budget,
@@ -424,7 +441,14 @@ impl Retirement for ModuleCoordinates {
 }
 impl Retirement for Coordinates {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.modules, &self.owners])
+        retire::record(
+            budget,
+            [
+                &self.modules as &dyn Retirement,
+                &self.owners,
+                &self.mappings,
+            ],
+        )
     }
 }
 
@@ -873,7 +897,7 @@ mod projection {
                             source_module,
                             key,
                         } => {
-                            let Some(version) = catalog.find(budget, key)? else {
+                            let Some(version) = catalog.find_shared(budget, key)? else {
                                 return Ok(false);
                             };
                             match kind {
@@ -950,7 +974,8 @@ mod projection {
                             span,
                             ordinal,
                         } => {
-                            let Some((source, owner)) = coordinates.find_owner(budget, owner)?
+                            let Some((source, owner)) =
+                                coordinates.find_shared_owner(budget, owner)?
                             else {
                                 return Ok(false);
                             };
@@ -982,7 +1007,8 @@ mod projection {
                             span,
                             ordinal,
                         } => {
-                            let Some((source, owner)) = coordinates.find_owner(budget, owner)?
+                            let Some((source, owner)) =
+                                coordinates.find_shared_owner(budget, owner)?
                             else {
                                 return Ok(false);
                             };
@@ -1013,7 +1039,7 @@ mod projection {
                             owner,
                         } => {
                             let Some((target_module, target_owner)) =
-                                coordinates.find_owner(budget, owner)?
+                                coordinates.find_shared_owner(budget, owner)?
                             else {
                                 return Ok(false);
                             };

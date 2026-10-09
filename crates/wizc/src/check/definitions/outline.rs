@@ -549,6 +549,7 @@ pub(in crate::check) struct Catalog {
     versions: Vec<Arc<Version>>,
     buckets: HashMap<u64, (Vec<usize>, u64)>,
     evaluations: RefCell<Option<super::dependencies::Evaluations>>,
+    mappings: super::identity::Mappings<usize>,
 }
 
 impl Catalog {
@@ -628,6 +629,7 @@ impl Catalog {
         budget.nodes(4)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let evaluations = super::dependencies::Evaluations::new(budget)?;
+        let mappings = super::identity::Mappings::new(budget)?;
         let keys = DefinitionKeys::create(budget, world, sources)?;
         let mut versions = retire::admit(budget, 1, Vec::new)?;
         let mut buckets = retire::admit(budget, 1, HashMap::new)?;
@@ -751,6 +753,7 @@ impl Catalog {
                 versions,
                 buckets,
                 evaluations: RefCell::new(Some(evaluations)),
+                mappings,
             })
             .into_inner())
     }
@@ -841,6 +844,27 @@ impl Catalog {
         budget: &dyn Budget,
         key: &Identity,
     ) -> Result<Option<&Arc<Version>>, CompilerError> {
+        Ok(self
+            .find_position(budget, key)?
+            .map(|index| &self.versions[index]))
+    }
+
+    pub(in crate::check) fn find_shared(
+        &self,
+        budget: &dyn Budget,
+        key: &Arc<Identity>,
+    ) -> Result<Option<&Arc<Version>>, CompilerError> {
+        let index = self
+            .mappings
+            .resolve(budget, key, || self.find_position(budget, key))?;
+        Ok(index.map(|index| &self.versions[index]))
+    }
+
+    fn find_position(
+        &self,
+        budget: &dyn Budget,
+        key: &Identity,
+    ) -> Result<Option<usize>, CompilerError> {
         budget.lookup(8)?;
         let Some((candidates, _)) = self.buckets.get(&key.fingerprint) else {
             return Ok(None);
@@ -853,7 +877,7 @@ impl Catalog {
                 if found.is_some() {
                     return Ok(None);
                 }
-                found = Some(version);
+                found = Some(*index);
             }
         }
         Ok(found)
@@ -883,6 +907,7 @@ impl Retirement for Catalog {
                 &self.versions,
                 &self.buckets,
                 &evaluations,
+                &self.mappings,
             ],
         );
         *self.evaluations.borrow_mut() = evaluations;

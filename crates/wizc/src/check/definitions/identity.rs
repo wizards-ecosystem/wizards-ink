@@ -74,6 +74,9 @@ impl Identity {
         other: &Self,
     ) -> Result<bool, CompilerError> {
         budget.work(1)?;
+        if std::ptr::eq(self, other) {
+            return Ok(true);
+        }
         if self.kind != other.kind || self.fingerprint != other.fingerprint {
             return Ok(false);
         }
@@ -345,5 +348,102 @@ impl Retirement for DefinitionKeys {
                 &self.effects,
             ],
         )
+    }
+}
+
+pub(super) struct Mappings<T: Copy + retire::FixedRetirement + Retirement> {
+    values: std::cell::RefCell<Option<MappingValues<T>>>,
+}
+
+struct MappingValues<T: Copy + retire::FixedRetirement + Retirement> {
+    entries: std::collections::HashMap<usize, (Arc<Identity>, Option<T>)>,
+    capacity: u64,
+}
+
+struct MappingLease<'a, T: Copy + retire::FixedRetirement + Retirement> {
+    owner: &'a Mappings<T>,
+    value: Option<MappingValues<T>>,
+}
+
+impl<T: Copy + retire::FixedRetirement + Retirement> Drop for MappingLease<'_, T> {
+    fn drop(&mut self) {
+        *self.owner.values.borrow_mut() = self.value.take();
+    }
+}
+
+impl<T: Copy + retire::FixedRetirement + Retirement> Mappings<T> {
+    pub(super) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        budget.nodes(2)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let entries = retire::admit(budget, 1, std::collections::HashMap::new)?;
+        Ok(owner
+            .create(|| Self {
+                values: std::cell::RefCell::new(Some(MappingValues {
+                    entries,
+                    capacity: 0,
+                })),
+            })
+            .into_inner())
+    }
+
+    pub(super) fn resolve(
+        &self,
+        budget: &dyn Budget,
+        key: &Arc<Identity>,
+        find: impl FnOnce() -> Result<Option<T>, CompilerError>,
+    ) -> Result<Option<T>, CompilerError> {
+        let value = self.values.borrow_mut().take();
+        let Some(value) = value else {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        };
+        let mut lease = MappingLease {
+            owner: self,
+            value: Some(value),
+        };
+        let values = lease.value.as_mut().expect("detached mapping owner");
+        let address = Arc::as_ptr(key) as usize;
+        budget.lookup(8)?;
+        if let Some((_, result)) = values.entries.get(&address) {
+            budget.poll()?;
+            return Ok(*result);
+        }
+        let result = find()?;
+        let needed = values
+            .entries
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        crate::compiler_control::materialize::reserve_map(
+            budget,
+            &mut values.entries,
+            &mut values.capacity,
+            needed,
+        )?;
+        budget.nodes(3)?;
+        let pair = RetirementPermit::new(budget, 2)?;
+        let result_work = if result.is_some() {
+            T::RETIREMENT_WORK
+        } else {
+            0
+        };
+        let value_work = retire::add(budget, 2, result_work)?;
+        let value = RetirementPermit::new(budget, value_work)?;
+        let key = Identity::share(budget, key)?;
+        let value = value.create(|| (key, result)).into_inner();
+        budget.poll()?;
+        let (address, value) = pair.create(|| (address, value)).into_inner();
+        values.entries.insert(address, value);
+        Ok(result)
+    }
+}
+
+impl<T: Copy + retire::FixedRetirement + Retirement> Retirement for Mappings<T> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        let value = self.values.borrow_mut().take();
+        let lease = MappingLease { owner: self, value };
+        match lease.value.as_ref() {
+            Some(values) => retire::record(budget, [&values.entries]),
+            None => Err(budget.stop_error(CompilerError::Invalidated)),
+        }
     }
 }

@@ -1379,3 +1379,46 @@ with an existing completed prefix, and cold/warm replay cover the changed bounda
 The empty-source bills and the existing Drain error, cancellation and panic
 controls remain unchanged. Prior failed samples stay historical; the final
 integrated shape, repeat, client and resident-memory matrix remains required.
+
+### 2026-10-09: repeated definition identity comparisons
+
+Definition identity comparison now accepts the same immutable allocation after
+the existing first work charge. Distinct allocations still compare the kind,
+fingerprint and all four text fields, including when fingerprints collide. The
+same-owner path removes four field checks and two work units per text byte; it
+creates no owner and changes no storage bill.
+
+On source `417597f6`, a retained counter run of the regular 100K workload found
+392,791 same-owner comparisons during cold checking. Those comparisons traversed
+5,403,875 text bytes and charged 12,378,914 additional work units. The counter
+instrumentation was removed exactly after the run. These counts identify removed
+work; they do not establish a latency improvement. The original integrated
+sample still fails the cold and edit bounds, and final scale qualification remains
+required. The raw diagnostic receipt is retained externally as
+`current417-count-run-20261009/receipt.json`.
+
+Exact one-unit success, zero-budget sticky refusal, distinct-allocation equality
+with multibyte text, forced fingerprint collisions, and error, cancellation and
+panic at every comparison charge are `tested`. The 28 definition-module tests and
+the writing checks pass with this correction.
+
+The same counter run found 50,805 catalog lookups from 16,883 distinct retained
+identity allocations, and 252,587 coordinate-owner lookups from 16,806 allocations
+during the first edit. Projection rebinding now remembers each allocation's
+mapping within the current request. The first lookup retains full collision and
+ambiguity checks; later lookups reuse only the definition slot or coordinate-owner
+pair. Dependency validation and expression, pattern and span checks still run.
+Catalog entries retain a slot, so a constant's replacement version is read from
+the current catalog. Each mapping retains its identity owner to prevent address
+reuse. Growth, retained handles, entries and retirement are admitted before
+ownership; no mutable borrow spans a budget callback. A local guard restores the
+detached map on ordinary failure, cancellation or panic.
+
+Mapping controls cover distinct allocations, missing identities, collisions,
+constant replacement, reentrancy, growth and exact budgets. The global rebinding
+boundary control now constructs equivalent request owners for each cold replay;
+each warm replay first completes the same operation with a separate setup meter.
+Both histories keep their exact and one-under limits and every admission and poll
+failure, cancellation and panic assertion. These controls and all 25 incremental
+integration tests pass, including fresh-batch comparisons after edits. This is
+`tested` correctness evidence; the integrated latency and memory gates remain open.

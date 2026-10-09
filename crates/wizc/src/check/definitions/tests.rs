@@ -138,10 +138,6 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             text: &module.source,
         })
         .collect::<Vec<_>>();
-    let catalog = Catalog::create(&initial, checked.world(), &sources, &checked.const_tys).unwrap();
-    let coordinates =
-        Coordinates::create(&initial, checked.world(), &catalog.keys, &sources).unwrap();
-    let bindings = Projection::identity_bindings(&initial, checked.world(), &coordinates).unwrap();
     let entry = archive
         .bodies
         .iter()
@@ -154,10 +150,13 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         .position(|info| info.name == "use_it")
         .unwrap();
     let result = &entry.linearity.as_ref().unwrap().result;
-    let exercise = |budget: &dyn Budget| {
+    let exercise = |budget: &dyn Budget,
+                    catalog: &Catalog,
+                    coordinates: &Coordinates,
+                    bindings: &rebind::Bindings| {
         let rebinding = rebind::Rebinding {
             budget,
-            bindings: &bindings,
+            bindings,
             module: STD_MODULES,
             observer: None,
         };
@@ -165,9 +164,9 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         let (assembly, stored) = globals::StoredLinear::prepare(
             budget,
             checked.world(),
-            &catalog,
-            &coordinates,
-            &bindings,
+            catalog,
+            coordinates,
+            bindings,
             STD_MODULES,
             &entry.result.key,
             entry.span,
@@ -192,9 +191,9 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         let (assembly, stored) = globals::StoredEffects::prepare(
             budget,
             checked.world(),
-            &catalog,
-            &coordinates,
-            &bindings,
+            catalog,
+            coordinates,
+            bindings,
             STD_MODULES,
             &entry.result.key,
             entry.span,
@@ -207,9 +206,9 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         let (assembly, stored) = globals::StoredReach::prepare(
             budget,
             checked.world(),
-            &catalog,
-            &coordinates,
-            &bindings,
+            catalog,
+            coordinates,
+            bindings,
             STD_MODULES,
             &entry.result.key,
             entry.span,
@@ -244,9 +243,9 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         let (assembly, stored) = globals::StoredDiagnostics::prepare(
             budget,
             checked.world(),
-            &catalog,
-            &coordinates,
-            &bindings,
+            catalog,
+            coordinates,
+            bindings,
             STD_MODULES,
             &entry.result.key,
             entry.span,
@@ -292,9 +291,9 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         }
         let mut pass = globals::ReachPass {
             world: checked.world(),
-            catalog: &catalog,
-            coordinates: &coordinates,
-            bindings: &bindings,
+            catalog,
+            coordinates,
+            bindings,
             current: &mut current,
             previous: Some(&archive),
             counters: &counters,
@@ -353,48 +352,64 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         retire::finish(budget, results, Ok(()))?;
         retire::finish(budget, current, Ok(()))
     };
-    let measured = CompilerControl::new(CompilerProfile::default());
-    exercise(&measured).unwrap();
-    let usage = measured.usage();
-    for (work, storage, success) in [
-        (usage.work, usage.storage, true),
-        (usage.work - 1, usage.storage, false),
-        (usage.work, usage.storage - 1, false),
-    ] {
-        let budget = CompilerControl::new(
-            CompilerLimits {
-                work,
-                storage,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
-        );
-        let outcome = exercise(&budget);
-        if success {
-            assert_eq!(outcome, Ok(()));
-            assert_eq!(budget.usage(), usage);
-        } else {
-            assert!(matches!(outcome, Err(CompilerError::BudgetExceeded { .. })));
+    let run = |budget: &dyn Budget, warm: bool| {
+        let setup = CompilerControl::new(CompilerProfile::default());
+        let catalog = Catalog::create(&setup, checked.world(), &sources, &checked.const_tys)?;
+        let coordinates = Coordinates::create(&setup, checked.world(), &catalog.keys, &sources)?;
+        let bindings = Projection::identity_bindings(&setup, checked.world(), &coordinates)?;
+        if warm {
+            exercise(&setup, &catalog, &coordinates, &bindings)?;
         }
-    }
-    let trace = Stops::new(None);
-    exercise(&trace).unwrap();
-    for (admission, index) in (1..=trace.admissions.get())
-        .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)))
-    {
-        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
-            let budget = Stops::new(Some((admission, index, kind)));
-            let result =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
-            match (kind, result) {
-                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (Stop::Panic, Err(_)) => {}
-                _ => panic!("unexpected global rebinding outcome"),
+        let outcome = exercise(budget, &catalog, &coordinates, &bindings);
+        retire::finish(&setup, bindings, Ok(()))?;
+        retire::finish(&setup, coordinates, Ok(()))?;
+        retire::finish(&setup, catalog, Ok(()))?;
+        outcome
+    };
+    for warm in [false, true] {
+        let measured = CompilerControl::new(CompilerProfile::default());
+        run(&measured, warm).unwrap();
+        let usage = measured.usage();
+        for (work, storage, success) in [
+            (usage.work, usage.storage, true),
+            (usage.work - 1, usage.storage, false),
+            (usage.work, usage.storage - 1, false),
+        ] {
+            let budget = CompilerControl::new(
+                CompilerLimits {
+                    work,
+                    storage,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            let outcome = run(&budget, warm);
+            if success {
+                assert_eq!(outcome, Ok(()));
+                assert_eq!(budget.usage(), usage);
+            } else {
+                assert!(matches!(outcome, Err(CompilerError::BudgetExceeded { .. })));
             }
-            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+        let trace = Stops::new(None);
+        run(&trace, warm).unwrap();
+        for (admission, index) in (1..=trace.admissions.get())
+            .map(|index| (true, index))
+            .chain((1..=trace.polls.get()).map(|index| (false, index)))
+        {
+            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+                let budget = Stops::new(Some((admission, index, kind)));
+                let result =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&budget, warm)));
+                match (kind, result) {
+                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (Stop::Panic, Err(_)) => {}
+                    _ => panic!("unexpected global rebinding outcome"),
+                }
+                assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+            }
         }
     }
 }
@@ -2487,4 +2502,366 @@ fn changed_parameter_escape_property_refuses_world_reuse_at_identical_coordinate
     let new = fresh.world().fns.iter().find(|v| v.name == "keep").unwrap();
     assert!(old.params[0].nonescaping);
     assert!(!new.params[0].nonescaping);
+}
+
+#[test]
+fn stable_identity_same_owner_preserves_exact_and_distinct_owner_bills() {
+    use identity::{Identity, Kind};
+    let create = CompilerControl::new(CompilerProfile::default());
+    let fields = ["m\u{f3}dulo", "name", "owner", "Int"];
+    assert!(fields[0].len() > fields[0].chars().count());
+    let left = Identity::create(
+        &create,
+        Kind::Function,
+        fields[0],
+        fields[1],
+        fields[2],
+        fields[3],
+    )
+    .unwrap();
+    let right = Identity::create(
+        &create,
+        Kind::Function,
+        fields[0],
+        fields[1],
+        fields[2],
+        fields[3],
+    )
+    .unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&left, &right));
+    let distinct_work = 1 + 4 + 2 * fields.iter().map(|field| field.len() as u64).sum::<u64>();
+    for (other, work) in [(&left, 1), (&right, distinct_work)] {
+        for (limit, succeeds) in [(work, true), (work - 1, false)] {
+            let budget = CompilerControl::new(
+                CompilerLimits {
+                    work: limit,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            let result = left.same(&budget, other);
+            if succeeds {
+                assert_eq!(result, Ok(true));
+                assert_eq!(
+                    budget.usage(),
+                    CompilerUsage {
+                        work,
+                        ..CompilerUsage::default()
+                    }
+                );
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+                let stopped = budget.usage();
+                assert!(left.same(&budget, other).is_err());
+                assert_eq!(budget.usage(), stopped);
+            }
+        }
+    }
+}
+
+#[test]
+fn stable_identity_comparison_preserves_every_charge_failure_boundary() {
+    use identity::{Identity, Kind};
+    struct ComparisonStops {
+        control: CompilerControl,
+        calls: std::cell::Cell<usize>,
+        target: Option<(usize, Stop)>,
+        stopped: std::cell::Cell<Option<CompilerUsage>>,
+    }
+    impl Budget for ComparisonStops {
+        fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+            let index = self.calls.get() + 1;
+            self.calls.set(index);
+            if let Some((wanted, kind)) = self.target
+                && index == wanted
+            {
+                self.stopped.set(Some(self.control.usage()));
+                match kind {
+                    Stop::Error => {
+                        return Err(self.control.stop_error(CompilerError::Invalidated));
+                    }
+                    Stop::Cancel => {
+                        self.control.cancel_handle().cancel();
+                        return self.control.poll();
+                    }
+                    Stop::Panic => panic!("injected identity comparison stop"),
+                }
+            }
+            self.control.charge(usage)
+        }
+        fn poll(&self) -> Result<(), CompilerError> {
+            self.control.poll()
+        }
+        fn stop_error(&self, error: CompilerError) -> CompilerError {
+            self.control.stop_error(error)
+        }
+        fn overflow_error(&self) -> CompilerError {
+            self.control.overflow_error()
+        }
+    }
+    let create = CompilerControl::new(CompilerProfile::default());
+    let left = Identity::create(
+        &create,
+        Kind::Function,
+        "m\u{f3}dulo",
+        "name",
+        "owner",
+        "Int",
+    )
+    .unwrap();
+    let right = Identity::create(
+        &create,
+        Kind::Function,
+        "m\u{f3}dulo",
+        "name",
+        "owner",
+        "Int",
+    )
+    .unwrap();
+    for other in [&left, &right] {
+        let trace = ComparisonStops {
+            control: CompilerControl::new(CompilerProfile::default()),
+            calls: std::cell::Cell::new(0),
+            target: None,
+            stopped: std::cell::Cell::new(None),
+        };
+        assert_eq!(left.same(&trace, other), Ok(true));
+        if std::sync::Arc::ptr_eq(&left, other) {
+            assert_eq!(trace.calls.get(), 1);
+        } else {
+            assert!(trace.calls.get() > 1);
+        }
+        for index in 1..=trace.calls.get() {
+            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+                let budget = ComparisonStops {
+                    control: CompilerControl::new(CompilerProfile::default()),
+                    calls: std::cell::Cell::new(0),
+                    target: Some((index, kind)),
+                    stopped: std::cell::Cell::new(None),
+                };
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    left.same(&budget, other)
+                }));
+                match (kind, result) {
+                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (Stop::Panic, Err(_)) => {}
+                    _ => panic!("unexpected identity comparison outcome at charge {index}"),
+                }
+                assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+            }
+        }
+    }
+}
+#[test]
+fn request_mapping_reuses_only_the_same_retained_identity() {
+    use identity::{Identity, Kind, Mappings};
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let original = Identity::create(&budget, Kind::Function, "main", "f", "", "Int").unwrap();
+    let equal = Identity::create(&budget, Kind::Function, "main", "f", "", "Int").unwrap();
+    let mappings = Mappings::<usize>::new(&budget).unwrap();
+    let calls = std::cell::Cell::new(0);
+    for key in [&original, &original, &equal, &equal] {
+        assert_eq!(
+            mappings
+                .resolve(&budget, key, || {
+                    calls.set(calls.get() + 1);
+                    Ok(Some(7))
+                })
+                .unwrap(),
+            Some(7)
+        );
+    }
+    assert_eq!(calls.get(), 2);
+    let missing = Identity::create(&budget, Kind::Function, "main", "missing", "", "").unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            mappings
+                .resolve(&budget, &missing, || {
+                    calls.set(calls.get() + 1);
+                    Ok(None)
+                })
+                .unwrap(),
+            None
+        );
+    }
+    assert_eq!(calls.get(), 3);
+    retire::finish(&budget, mappings, Ok(())).unwrap();
+}
+
+#[test]
+fn request_mapping_restores_detached_storage_at_every_abnormal_boundary() {
+    use identity::{Identity, Kind, Mappings};
+    let setup = CompilerControl::new(CompilerProfile::default());
+    let key = Identity::create(&setup, Kind::Function, "main", "f", "", "Int").unwrap();
+    let trace = Stops::new(None);
+    let mappings = Mappings::<usize>::new(&trace).unwrap();
+    assert_eq!(
+        mappings.resolve(&trace, &key, || Ok(Some(7))).unwrap(),
+        Some(7)
+    );
+    assert_eq!(
+        mappings
+            .resolve(&trace, &key, || panic!("cached mapping recomputed"))
+            .unwrap(),
+        Some(7)
+    );
+    let _ = mappings.retirement_work_in(&trace).unwrap();
+    for (admission, index) in (1..=trace.admissions.get())
+        .map(|i| (true, i))
+        .chain((1..=trace.polls.get()).map(|i| (false, i)))
+    {
+        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = Stops::new(Some((admission, index, kind)));
+            let mut retained = None;
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                retained = Some(Mappings::<usize>::new(&budget)?);
+                let mappings = retained.as_ref().unwrap();
+                mappings.resolve(&budget, &key, || Ok(Some(7)))?;
+                mappings.resolve(&budget, &key, || panic!("cached mapping recomputed"))?;
+                mappings.retirement_work_in(&budget)?;
+                Ok::<_, CompilerError>(())
+            }));
+            match (kind, result) {
+                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (Stop::Panic, Err(_)) => {}
+                _ => panic!("mapping boundary admission={admission}, index={index}"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+            if let Some(mappings) = retained {
+                assert_eq!(
+                    mappings.resolve(&setup, &key, || Ok(Some(7))).unwrap(),
+                    Some(7)
+                );
+                retire::finish(&setup, mappings, Ok(())).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn request_mapping_reentry_refuses_without_borrowing_across_work() {
+    use identity::{Identity, Kind, Mappings};
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let key = Identity::create(&budget, Kind::Function, "main", "f", "", "").unwrap();
+    let mappings = Mappings::<usize>::new(&budget).unwrap();
+    assert_eq!(
+        mappings
+            .resolve(&budget, &key, || {
+                assert!(matches!(
+                    mappings.resolve(
+                        &CompilerControl::new(CompilerProfile::default()),
+                        &key,
+                        || Ok(Some(9))
+                    ),
+                    Err(CompilerError::Invalidated)
+                ));
+                Ok(Some(7))
+            })
+            .unwrap(),
+        Some(7)
+    );
+    let fresh = CompilerControl::new(CompilerProfile::default());
+    assert_eq!(
+        mappings
+            .resolve(&fresh, &key, || panic!("mapping lost after reentry"))
+            .unwrap(),
+        Some(7)
+    );
+    retire::finish(&fresh, mappings, Ok(())).unwrap();
+}
+
+#[test]
+fn request_catalog_mapping_follows_constant_replacement_and_collision_checks() {
+    let (_, checked, mut catalog) = evaluation_fixture();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let key = identity::Identity::share(&budget, &catalog.keys.constants[0]).unwrap();
+    let previous = outline::Version::share(
+        &budget,
+        catalog.find_shared(&budget, &key).unwrap().unwrap(),
+    )
+    .unwrap();
+    catalog
+        .update_constant(&budget, checked.world(), 0, &crate::check::types::Ty::Int)
+        .unwrap();
+    let current = catalog.find_shared(&budget, &key).unwrap().unwrap();
+    assert!(!Arc::ptr_eq(&previous, current));
+    assert!(Arc::ptr_eq(
+        current,
+        catalog.find(&budget, &key).unwrap().unwrap()
+    ));
+    let mut collision =
+        identity::Identity::create(&budget, key.kind, &key.module, "absent", "", "").unwrap();
+    Arc::get_mut(&mut collision).unwrap().fingerprint = key.fingerprint;
+    for _ in 0..2 {
+        assert!(catalog.find_shared(&budget, &collision).unwrap().is_none());
+    }
+    retire::finish(&budget, previous, Ok(())).unwrap();
+    retire::finish(&budget, catalog, Ok(())).unwrap();
+}
+
+#[test]
+fn request_mapping_cold_warm_and_growth_have_exact_limits() {
+    let setup = CompilerControl::new(CompilerProfile::default());
+    let keys = (0..12)
+        .map(|i| {
+            identity::Identity::create(
+                &setup,
+                identity::Kind::Function,
+                "main",
+                &i.to_string(),
+                "",
+                "",
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let run = |budget: &dyn Budget| {
+        let mappings = identity::Mappings::<(usize, usize)>::new(budget)?;
+        for (i, key) in keys.iter().enumerate() {
+            assert_eq!(
+                mappings.resolve(budget, key, || Ok(Some((0, i))))?,
+                Some((0, i))
+            );
+            assert_eq!(
+                mappings.resolve(budget, key, || panic!("warm mapping recomputed"))?,
+                Some((0, i))
+            );
+        }
+        retire::finish(budget, mappings, Ok(()))
+    };
+    let measured = CompilerControl::new(CompilerProfile::default());
+    run(&measured).unwrap();
+    let usage = measured.usage();
+    let exact = CompilerControl::new(
+        CompilerLimits {
+            work: usage.work,
+            storage: usage.storage,
+            ..CompilerLimits::default()
+        }
+        .validate()
+        .unwrap(),
+    );
+    run(&exact).unwrap();
+    assert_eq!(exact.usage(), usage);
+    for (work, storage) in [
+        (usage.work - 1, usage.storage),
+        (usage.work, usage.storage - 1),
+    ] {
+        let limited = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::default()
+            }
+            .validate()
+            .unwrap(),
+        );
+        assert!(matches!(
+            run(&limited),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+    }
 }
