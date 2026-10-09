@@ -504,3 +504,39 @@ These fixed connection-lifetime ceilings do not alter this record's per-operatio
 accounting units or the meaning of `--compiler-limits`. A server still creates a fresh
 compiler budget for each request. It now has a separate, explicit admission rule for the
 state that survives that request.
+
+## G-024 acceptance inventory, 2026-10-09
+
+The Salsa lifecycle gap is closed in the implementation. G-024's qualifications
+remain bound to the revisions that ran them; the new semantic assembly owners
+and persistent frontend admission do not acquire qualification from an earlier
+memory, fuzz or retention run. This inventory records the evidence available at
+the reviewed combined base `98b729cb` without declaring the row held.
+
+| Acceptance clause | Implementation and retained evidence | Remaining boundary |
+| --- | --- | --- |
+| Declared operation budgets, bounded diagnostics and typed refusal or cancellation | Compiler controls, producer admission, normal retirement and publication cover lexing, parsing, lowering, analysis, checking, formatting and editor queries. The preceding lifecycle sections own their exact and one-under limits and abnormal-exit controls. The [spine record](compiler-owned-spine-2026-10-02.md#2026-10-09-retained-coordinate-and-identity-assembly-inputs) records the new retained coordinate and binding owners. | Source controls establish the named boundaries, not a bound on total process residency. New owners require applicable retained qualification. |
+| One frontend profile control on CLI, LSP and MCP | The validated `--compiler-limits` profile reaches check, fmt, fix, serve, LSP and both MCP eras; `crates/wzi/tests/compiler_limits.rs` pins these actual command paths. [ADR-0154](../decisions/0154-persistent-frontends-bound-state-before-publication.md) separately bounds connection-lifetime state before publication. | Resident ceilings preserve per-operation accounting; they do not replace it or the retention plateau. |
+| Compiler-owned input, result-cell, session-version and database lifetimes | The source, module and program arenas, phase/check cells and active/spare roots replaced Salsa on 2026-10-03. Their admission and owner-by-owner retirement are in the [spine implementation record](compiler-owned-spine-2026-10-02.md). | Salsa removal is implemented. Later semantic archive owners still need their own applicable retained-state evidence. |
+| A nightly memory-ceiling job on the approved CI-equivalent runner | The checked-in `compiler-memory` job runs `scripts/compiler_memory_gate.py`, retains `target/compiler-memory-gate/`, and is selected by scheduled or requested nightly runs. The runner executes graph growth, inferred-type growth and declared refusal twice under Linux `RLIMIT_AS`. Local passes are recorded at `e912df1` and `d44141f`; the [September declaration](milestone-declarations-2026-09-22.md#the-gate) records the memory nightly among the Linux gates at `d44141f`. | The declaration names WSL2 Linux with the pinned toolchain as CI-equivalent and excludes hosted runners by the owner's decision. The nightly memory logs are in the private records mirror, not copied into this checkout. Windows checks do not reproduce `RLIMIT_AS`; no new memory run is inferred. |
+| G-025's fuzzed deterministic budget-diagnostic matrix | Source qualification ran at `b12c8fe` on 2026-09-13. The [retained nightly manifest](artifacts/fuzz-nightly-d44141f/manifest.json) binds the 2026-09-17 local run to `d44141f7efe9bac60f2845b5a167b047b224cfb5`, its sources, runner and toolchain. `compiler_budgets` passed deterministic seed replay and corpus minimization with 13,150 executions, 198 corpus entries and no saved crash or hang. | Five minutes per target is a finite nightly window. The target is delivered and G-025 is held by the September declaration; those reports do not qualify later source bytes. |
+| Retained state plateaus at fixed live project size | The [2026-10-03 retention run](../../benchmarks/editor-retention/RESULTS.md#soak-2026-10-03json) at `82d34b2077ef71f387caa7b672875f2af0bccbb7` covers alternating edits, discarded candidates, budget failures, cancellation, file cycling, buffer open/close and session cycling. All seven first/second-half live-byte floors are equal; twelve owner dimensions and logical capacity hold one value. | The run predates semantic assembly retention and ADR-0154. Byte sensitivity is about 1.9 to 7.5 bytes per operation depending on workload; owner floors have zero allowance. A finite plateau cannot see growth below that sensitivity or growth that stopped before sampling, and live bytes are not RSS. |
+| Declaration from retained evidence | The owner reviews applicability and declares rows in a weekly batch under ADR-0148. | No G-024 declaration is made here. |
+
+The named remaining gaps are retained memory and retained-state applicability for
+the integrated semantic archive and persistent frontend changes, followed by
+the owner's declaration. The historical memory raw logs also remain a private
+artifact dependency for that review. This audit identifies no remaining Salsa
+migration or missing frontend profile control. Unattended memory, fuzz and soak
+jobs supply their own source-bound evidence; ordinary checks are not relabeled
+as those qualifications.
+
+The shared base also adds debug-only source inspections. The database's empty
+parse dependency bill is therefore 32 work and 1,344 storage in debug, retaining
+26 work and 1,088 storage in release. Its lowering dependency bill is 41 work
+and 1,536 storage in debug, retaining 34 work and 1,280 storage in release;
+exclusive empty lowering is 3 work and 128 storage in debug, 2 and 128 in
+release. The consumer formulas include the lexer's EOF visit, the parser's five
+inspection work units and three records plus two four-slot vectors, and the
+lowerer's root inspection. Existing cold, warm, spare and one-under controls
+continue to exercise these bills without changing production limits.
