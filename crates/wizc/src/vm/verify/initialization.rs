@@ -730,7 +730,7 @@ impl State {
                     self.read(reg, site)?;
                 }
                 let mut result = Provenance::default();
-                if let Callee::Fn(function) = callee {
+                if let Some(function) = program.function(callee) {
                     let target = program.fns[function.0 as usize].0 as usize;
                     let mut arguments = Vec::with_capacity(count as usize);
                     for reg in start..start + count {

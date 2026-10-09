@@ -2447,3 +2447,178 @@ fn main() {{
         }
     }
 }
+
+#[test]
+fn closures_reject_linear_capture_roots_and_allow_copy_roots() {
+    let prefix =
+        "resource Token { n: Int }\nfn close(token: Token) { match token { Token(n: _) => {} } }\n";
+    for (source, refused) in [
+        (format!("{prefix}fn main() {{\nlet token = Token(n: 1)\nlet _ = [0].map(fn(x: Int) -> Int {{ token.n + x }})\n}}\n"), true),
+        (format!("{prefix}struct Pair {{ token: Token }}\nfn main() {{\nlet pair = Pair(token: Token(n: 1))\nlet _ = [0].map(fn(x: Int) -> Int {{ pair.token.n + x }})\n}}\n"), true),
+        (format!("{prefix}fn outer(token: inout Token) {{\nlet _ = [0].map(fn(x: Int) -> Int {{ token.n + x }})\n}}\nfn main() {{}}\n"), true),
+        (format!("{prefix}fn main() {{\nlet token = Token(n: 1)\nlet _ = [0].map(fn(x: Int) -> Int {{ [0].map(fn(y: Int) -> Int {{ token.n + x + y }})[0] }})\n}}\n"), true),
+        (format!("{prefix}fn main() {{\nlet token = Token(n: 1)\nlet _ = [0].map(fn(x: Int) -> Int {{ token.n + token.n + x }})\n}}\n"), true),
+        (format!("{prefix}fn main() {{\nlet token = Token(n: 1)\nlet _ = [0].map(fn(x: Int) -> Int {{ close(token)\nx }})\n}}\n"), true),
+        ("fn sample<T: Eq>(value: T) {\nlet _ = [0].map(fn(x: Int) -> Bool { value == value })\n}\nfn main() { sample(7) }\n".into(), true),
+        ("fn sample<T: Eq + Copy>(value: T) {\nlet _ = [0].map(fn(x: Int) -> Bool { value == value })\n}\nfn main() { sample(7) }\n".into(), false),
+        ("fn main() {\nvar count = 0\nlet _ = [0].map(fn(x: Int) -> Int { count += x\ncount })\n}\n".into(), false),
+    ] {
+        let module = crate::project::analyze_source("main", "main.wzi", source.clone()).unwrap();
+        assert!(module.syntax_diagnostics().is_empty(), "{source}");
+        let modules = crate::project::with_prelude(vec![module]).unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let captured = checked.module_tables()[0].diagnostics.iter()
+            .filter(|diagnostic| diagnostic.code == "resource-captured").count();
+        assert_eq!(captured, usize::from(refused), "{source}: {:?}", checked.module_tables()[0].diagnostics);
+        assert!(checked.module_tables()[0].diagnostics.iter().all(|diagnostic|
+            diagnostic.severity != Severity::Error || diagnostic.code == "resource-captured"),
+            "{source}: {:?}", checked.module_tables()[0].diagnostics);
+        if !refused {
+            assert!(!checked.has_errors(), "{:?}", checked.module_tables()[0].diagnostics);
+        }
+        let fresh_module = crate::project::analyze_source("main", "main.wzi", source).unwrap();
+        let fresh_modules = crate::project::with_prelude(vec![fresh_module]).unwrap();
+        let fresh = crate::project::check_modules(&fresh_modules, 0).unwrap();
+        assert_eq!(LinearSnapshot::of(&checked.module_tables()[0]), LinearSnapshot::of(&fresh.module_tables()[0]));
+    }
+}
+
+#[test]
+fn capture_rejection_observes_exact_limits_and_every_stop() {
+    let source = "resource Token { n: Int }\nfn close(token: Token) { match token { Token(n: _) => {} } }\nfn main() {\nlet token = Token(n: 1)\nlet _ = [0].map(fn(x: Int) -> Int { token.n + x })\n}\n";
+    let module = crate::project::analyze_source("main", "main.wzi", source.into()).unwrap();
+    assert!(module.syntax_diagnostics().is_empty());
+    let modules = crate::project::with_prelude(vec![module]).unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    let function = FnId(
+        checked
+            .world
+            .fns
+            .iter()
+            .position(|info| info.name == "main")
+            .unwrap() as u32,
+    );
+    let body = checked.world.fn_info(function).body;
+    let before = LinearSnapshot::of(&checked.module_tables[0]);
+    let exercise = |budget: &dyn Budget| {
+        let mut output = ModuleOutput::new(budget)?;
+        let mut walk = Walk::new(
+            budget,
+            &checked.world,
+            modules[0].ast(),
+            &checked.module_tables[0],
+            &mut output,
+        )?;
+        walk.enter_fn(function)?;
+        let flow = walk.expr(body)?;
+        walk.leave_block(flow, modules[0].ast().expr(body).span, Some(body))?;
+        walk.finish()?;
+        assert_eq!(
+            output
+                .diagnostics
+                .as_slice()
+                .iter()
+                .filter(|diagnostic| diagnostic.code == "resource-captured")
+                .count(),
+            1
+        );
+        retire::finish(budget, output, Ok(()))
+    };
+    let measured = CompilerControl::new(CompilerProfile::default());
+    exercise(&measured).unwrap();
+    let usage = measured.usage();
+    let exact = limited(usage.work, usage.storage, usage.diagnostics);
+    exercise(&exact).unwrap();
+    assert_eq!(exact.usage(), usage);
+    for budget in [
+        limited(usage.work - 1, usage.storage, usage.diagnostics),
+        limited(usage.work, usage.storage - 1, usage.diagnostics),
+        limited(usage.work, usage.storage, usage.diagnostics - 1),
+    ] {
+        assert!(matches!(
+            exercise(&budget),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
+    }
+    let admissions = AdmissionBudget::new(None);
+    exercise(&admissions).unwrap();
+    for at in 1..=admissions.seen.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((at, stop)));
+            assert_injected_stop(stop, || exercise(&budget));
+            assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
+        }
+    }
+    let polls = PollBudget::new();
+    exercise(&polls).unwrap();
+    for at in 1..=polls.polls.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = PollBudget::new();
+            budget.stop_at(at, stop);
+            assert_injected_stop(stop, || exercise(&budget));
+            assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
+        }
+    }
+}
+
+#[test]
+fn spawn_capture_admission_preserves_task_diagnostics() {
+    let prefix =
+        "resource Token { n: Int }\nfn close(token: Token) { match token { Token(n: _) => {} } }\n";
+    for expression in [
+        "close(token)",
+        "token.n",
+        "[0].map(fn(x: Int) -> Int { token.n + x })",
+    ] {
+        let source = format!(
+            "{prefix}fn main() {{\nscope {{\nlet token = Token(n: 1)\nlet _ = spawn {expression}\n}}\n}}\n"
+        );
+        let module = crate::project::analyze_source("main", "main.wzi", source.clone()).unwrap();
+        assert!(module.syntax_diagnostics().is_empty(), "{source}");
+        let modules = crate::project::with_prelude(vec![module]).unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let errors: Vec<_> = checked.module_tables()[0]
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        assert_eq!(errors[0].code, "resource-captured");
+        assert_eq!(
+            errors[0].message,
+            "a spawned task cannot take a linear value with it"
+        );
+    }
+}
+
+#[test]
+fn capture_admission_keeps_unrelated_diagnostics() {
+    let module = crate::project::analyze_source(
+        "main",
+        "main.wzi",
+        "fn main() {\nlet _: Bool = 1\n}\n".into(),
+    )
+    .unwrap();
+    assert!(module.syntax_diagnostics().is_empty());
+    let modules = crate::project::with_prelude(vec![module]).unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    let errors: Vec<_> = checked.module_tables()[0]
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "type-mismatch");
+    let malformed =
+        crate::project::analyze_source("main", "main.wzi", "fn main( {".into()).unwrap();
+    assert!(!malformed.syntax_diagnostics().is_empty());
+}

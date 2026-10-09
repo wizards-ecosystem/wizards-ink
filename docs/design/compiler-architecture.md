@@ -57,6 +57,15 @@ Pointwise ownership classes remain trusted typed facts. Cleanup order remains th
 checker's reverse lexical order, tested by ordered runtime traces; the validator
 compares sets and moved paths, not order.
 
+[ADR-0153](../decisions/0153-dictionary-calls-declare-their-erased-ownership-abi.md)
+specifies an explicit dictionary-call declaration for interface dispatch. It pairs one
+concrete function with the requirement's parameter modes and ownership classes in the
+generic caller's context. Those classes remain trusted typed facts; the validator checks
+actual transfers against them without downgrading caller ownership. Ordinary direct
+function calls retain their existing compatibility rule. This declaration is `implemented`
+with [focused tests](../research/wirm-plans-2026-09-22.md#2026-10-09-erased-dictionary-call-controls);
+final qualification remains pending at ADR-0145 step 5.
+
 An instruction inserted by the ownership pass must carry the cleanup plan for the
 continuation it enters. In particular, an inserted `Release` after a successful call
 must include restored `inout` destinations and any published linear result. This is

@@ -586,6 +586,23 @@ fn cleanup(flag: bool, reverse: bool) -> Case {
             .collect(),
         kind: PlanKind::Scope,
     });
+    for slots in [vec![1, 0], vec![4, acquisition[1]]] {
+        program.cleanups.push(CleanupPlan {
+            vacancies: Vec::new(),
+            entries: slots
+                .into_iter()
+                .map(|slot| CleanupDrop {
+                    slot,
+                    moved: Vec::new(),
+                })
+                .collect(),
+            kind: PlanKind::Scope,
+        });
+    }
+    let mut pending = program.cleanups[1].clone();
+    pending.kind = PlanKind::PendingCall { resume: 0 };
+    program.cleanups.push(pending);
+    program.bodies[0].unwind = vec![2, 3, 1, 1, 1, 1, 1, 4, 0, 1, 1, 4, 0];
     Case {
         name: format!("cleanup-{flag}-{reverse}"),
         family: "cleanup",

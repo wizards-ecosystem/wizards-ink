@@ -1000,6 +1000,7 @@ pub(crate) fn optimize(program: &mut Program) {
         })
         .collect();
     let fns = &program.fns;
+    let dictionary_calls = &program.dictionary_calls;
     let paths = &program.paths;
     let captures = &program.captures;
     let cleanups = &program.cleanups;
@@ -1044,7 +1045,7 @@ pub(crate) fn optimize(program: &mut Program) {
             &live_out,
             writebacks,
             load_classes,
-            fns,
+            (fns, dictionary_calls),
             &borrowable,
         );
         let cells = &body.cells;
@@ -1338,9 +1339,10 @@ fn borrow_call_arguments(
     live_out: &[Vec<bool>],
     writebacks: &[Vec<Writeback>],
     load_classes: &[OwnershipClass],
-    fns: &[super::code::BodyId],
+    named_calls: (&[super::code::BodyId], &[super::code::DictionaryCallDecl]),
     borrowable: &[Vec<bool>],
 ) {
+    let (fns, dictionary_calls) = named_calls;
     let entries = branch_entries(&body.code);
     for (load, class) in load_classes.iter().enumerate().take(body.code.len()) {
         let Op::Load(
@@ -1382,8 +1384,27 @@ fn borrow_call_arguments(
             {
                 break;
             }
-            if let Op::Call(_, Callee::Fn(callee), start, count, plan) = op {
-                if in_range(value, start, count)
+            if let Op::Call(
+                _,
+                target @ (Callee::Fn(_) | Callee::Dictionary(_)),
+                start,
+                count,
+                plan,
+            ) = op
+            {
+                let (callee, erased_borrowable) = match target {
+                    Callee::Fn(id) => (id, true),
+                    Callee::Dictionary(index) => {
+                        let declaration = &dictionary_calls[index as usize];
+                        let compatible = in_range(value, start, count)
+                            && declaration.params[(value - start) as usize].ownership
+                                != OwnershipClass::Linear;
+                        (declaration.function, compatible)
+                    }
+                    _ => unreachable!("a named call target"),
+                };
+                if erased_borrowable
+                    && in_range(value, start, count)
                     && borrowable[fns[callee.0 as usize].0 as usize][(value - start) as usize]
                     && !in_range(owner, start, count)
                     && !live_out[pc][value as usize]

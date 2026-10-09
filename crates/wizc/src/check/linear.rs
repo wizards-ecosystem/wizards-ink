@@ -1333,18 +1333,6 @@ impl<'a> Walk<'a> {
         match self.place(expr)? {
             Some((PlaceRoot::Local(slot), path)) => Ok(Some((slot, path))),
             Some((PlaceRoot::Capture, path)) => {
-                let (message, help) = if self.in_spawn {
-                    (
-                        "a spawned task cannot take a linear value with it",
-                        "a task's captures are copies: consume the value before spawning, or send data over a channel",
-                    )
-                } else {
-                    (
-                        "a closure cannot capture a linear value",
-                        "pass it in as an argument instead, so the move is written down",
-                    )
-                };
-                self.report_fixit("resource-captured", self.expr_span(expr)?, message, help)?;
                 path.finish(self.budget)?;
                 Ok(None)
             }

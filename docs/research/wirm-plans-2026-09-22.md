@@ -976,3 +976,100 @@ tests pass, including 53 independent ownership controls and real source Move-to-
 during those checks. Final integrated corpus, runtime, cost, remaining negative
 controls and full-gate qualification are still pending. Compiler scale remains a separate
 qualification in [the compiler record](compiler-owned-spine-2026-10-02.md).
+
+## 2026-10-09: corpus findings after validator adoption
+
+The complete 1,505-context corpus run at `d4d06386` failed. It compiled 845 contexts,
+against 868 at the qualified step-4 revision: 15 new ownership-class refusals, four
+cleanup-claim refusals and four disposal refusals. The 59 emitted portable artifacts
+retained their bytes, but that observation does not qualify the failed corpus run.
+The failed receipt and original sources remain retained.
+
+An 18-source regression table now inspects actual lowering and optimized programs.
+It exposed four producer or control-flow distinctions: whole capture loads must retain
+their declared classes; string and callable results must replace stale register hints;
+interpolation reads its inputs and therefore needs explicit disposal of conservative
+generic owners; and the canonical `exit` builtin has no normal continuation. A
+`CallDefault` keeps supplied arguments in its active pending plan while the default
+runs. Its caller has not reached the ordinary call's transfer/resume phase.
+
+Payload-free enum variants retain their typed ownership class. Forcing every
+`VariantRef` to counted made generic `Some` and `None` branches disagree at a join;
+the source correction preserves their common conservative linear class. At the
+subsequent dirty checkpoint, compiler checking and 151 focused verifier tests pass,
+including paired malformed controls. Fifteen compiler tests pass; the regression table
+still refuses ten interface sources and one invalid resource-capture source, each
+before and after optimization. These results are `tested` local controls, not final
+step-5 qualification.
+
+[ADR-0153](../decisions/0153-dictionary-calls-declare-their-erased-ownership-abi.md)
+specifies the explicit erased signature needed at interface dispatch. The separate
+capture finding is an admission bug under the existing
+[resource rule](../spec/12-resources.md): the delayed-place fixture captured a resource
+through `inout`, bypassing the old use-site check. Its correction must retain that exact
+source as a rejection fixture and preserve the delayed `note(&h, try maybe(b))` runtime
+control through a lawful named `inout` function. This is a changed source association,
+not evidence that the original source still compiles. Neither correction waives the
+original portable, runtime, cost or integration gates.
+
+The capture correction now checks a closure's declared captures at creation, before
+entering its body. It rejects the original resource-capturing source once, including
+captures used only through `inout`, while preserving the existing spawned-task
+diagnostic. The exact original bytes remain a negative fixture. The named-function
+counterpart passes the unchanged delayed-place output assertions. All 39 linearity
+tests pass, including budget refusal, cancellation and panic without partial publication.
+
+The regression table now includes three original composed resource contexts, for 21
+sources. One exposed the same non-returning distinction for the canonical `panic`
+builtin: its phantom normal continuation produced an ownership-class refusal before
+the program could run. Treating both `panic` and `exit` as terminating calls preserves
+their active cleanup obligations. All 152 verifier tests and the original cleanup-order
+runtime test pass; all three composed contexts validate before and after optimization.
+The table still refuses ten interface contexts in both phases. These source-bound
+results close the local capture and terminating-call findings; dictionary dispatch and
+final migration qualification remain pending.
+
+## 2026-10-09: erased dictionary call controls
+
+Dictionary calls now carry the single concrete target and canonical erased parameter
+declarations specified by [ADR-0153](../decisions/0153-dictionary-calls-declare-their-erased-ownership-abi.md).
+The producer substitutes the formal interface requirement in its lexical witness
+context, including closures and default bodies. It retains conservative caller
+ownership until transfer. The validator checks that declared boundary independently
+of the concrete body's parameter classes; ordinary direct-call compatibility stays
+strict. Native execution, VM dispatch, initialization, borrowing and bytecode views
+resolve the same target. Portable v1 refuses the explicit dictionary callee.
+
+All 21 sources in the retained regression table now validate before and after
+optimization. The real resource-conformance control also checks scalar, counted and
+nominal linear implementations through generic `inout` dispatch. Its compiler and
+runtime controls pass, including restored values, panic, a suppressed close failure,
+guest-depth refusal, and cancellation immediately before and after dictionary transfer
+on both applicable backends. Malformed declarations, linear copies and stale return
+plans remain refusals. These focused controls and strict Clippy are `tested`; the full
+1,505-context comparison, portable identities, seven-workload counters, measured
+declaration-pool costs and integration gate are still pending at the corrected source.
+
+Two existing writeback tests deliberately install an empty return plan while the caller
+still owns resources. They now require the independent validator's precise refusal
+before retaining their original private runtime fault-injection observations. A third
+case uses a distinct plan index with the same valid ownership claims, proving the
+runtime selects the declared return plan while preserving caller cleanup. The original
+normal controls and malformed-plan cleanup observations remain intact.
+
+The broader commit check exposed stale empty unwind plans in the independent
+ownership oracle's four generated cleanup cases. Their fixture metadata now names
+the raw parameters, then the acquired local owners, and an empty continuation after
+cleanup takes ownership. The oracle passes full validation before and after the
+ownership pass with its original instructions, independent expected values and
+reverse cleanup order unchanged. This is a `tested` fixture correction; the broader
+commit and final qualification gates remain pending.
+
+The subsequent integration run found that whole capture loads lost their checked
+scalar hints while acquiring the correct ownership class. This disabled native
+starts for child closures capturing an integer. Capture loads now preserve both
+facts. The compiler regression checks the scalar capture before and after ownership
+optimization, and all 35 unchanged concurrency tests pass, including native child
+starts, guest-depth refusal and bounded deferred cleanup. These are `tested` local
+controls; the corrected full commit gate and final migration qualification remain
+pending.

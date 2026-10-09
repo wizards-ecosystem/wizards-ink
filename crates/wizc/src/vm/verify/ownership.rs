@@ -505,13 +505,21 @@ impl State {
     }
 }
 
-fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
+fn successors(program: &Program, op: Op, next: usize) -> [Option<usize>; 2] {
     match op {
         Op::Jump(target) | Op::IncrementInt(_, target) => [Some(target as usize), None],
         Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
             [Some(next), Some(target as usize)]
         }
         Op::Return(_) | Op::Panic(_) => [None, None],
+        Op::Call(_, Callee::Builtin(id), _, _, _)
+            if matches!(
+                program.builtins[id.0 as usize].kind,
+                crate::check::world::Builtin::Exit | crate::check::world::Builtin::Panic
+            ) =>
+        {
+            [None, None]
+        }
         _ => [Some(next), None],
     }
 }
@@ -561,9 +569,12 @@ fn verify_body(program: &Program, body: &Body, site: Site) -> Result<(), Executi
                 | Op::JumpIfIntGe(..)
                 | Op::Return(_)
                 | Op::Panic(_)
-        ) {
+        ) || matches!(op, Op::Call(_, Callee::Builtin(id), _, _, _)
+            if matches!(program.builtins[id.0 as usize].kind,
+                crate::check::world::Builtin::Exit | crate::check::world::Builtin::Panic))
+        {
             starts.push(pc + 1);
-            starts.extend(successors(op, pc + 1).into_iter().flatten());
+            starts.extend(successors(program, op, pc + 1).into_iter().flatten());
         }
     }
     starts.sort_unstable();
@@ -601,7 +612,10 @@ fn verify_body(program: &Program, body: &Body, site: Site) -> Result<(), Executi
             step(program, body, pc, &mut state, site)?;
             state.entry = false;
         }
-        for next in successors(body.code[end - 1], end).into_iter().flatten() {
+        for next in successors(program, body.code[end - 1], end)
+            .into_iter()
+            .flatten()
+        {
             if next == body.code.len() {
                 site.require(
                     !state
@@ -840,12 +854,7 @@ fn step(
             }
         }
         Op::Call(..) => call(program, body, body.unwind[pc], state, op, class, site)?,
-        Op::CallDefault(..) => state.claims(
-            program,
-            super::super::code::resume_plan(&program.cleanups, body.unwind[pc]),
-            true,
-            site,
-        )?,
+        Op::CallDefault(..) => {}
         Op::IterElem(_, source, index) => {
             state.local(index, site)?;
             let root = state.slot_mut(source.place.root).as_mut();
@@ -1004,14 +1013,9 @@ fn call(
         if value.class == Class::Linear {
             product = Class::Linear;
         }
-        if let Callee::Fn(function) = callee {
+        if let Some(parameters) = program.call_params(callee) {
             site.require(
-                compatible(
-                    value.class,
-                    program.bodies[program.fns[function.0 as usize].0 as usize].params
-                        [parameter as usize]
-                        .ownership,
-                ),
+                compatible(value.class, parameters[parameter as usize].ownership),
                 CLASS,
             )?;
         }

@@ -100,10 +100,14 @@ fn lower(checked: &Checked, units: &[ModuleUnit]) -> Program {
         pending: Vec::new(),
         closures: HashMap::new(),
         defaults: HashMap::new(),
+        lexical_fns: HashMap::new(),
     };
 
     for index in 0..checked.world.fns.len() {
         let info = &checked.world.fns[index];
+        compiler
+            .lexical_fns
+            .insert((info.module, info.body), FnId(index as u32));
         let id = compiler.reserve(info.name.clone(), info.module, info.span);
         compiler.program.fns.push(id);
         compiler.pending.push(Pending::Fn {
@@ -121,6 +125,7 @@ fn lower(checked: &Checked, units: &[ModuleUnit]) -> Program {
             body: info.body,
             bounds_key: info.body,
             params: 0,
+            lexical_fn: None,
         });
     }
     for index in 0..checked.world.consts.len() {
@@ -133,6 +138,7 @@ fn lower(checked: &Checked, units: &[ModuleUnit]) -> Program {
             body: info.value,
             bounds_key: info.value,
             params: 0,
+            lexical_fn: None,
         });
         let _ = ConstId(index as u32);
     }
@@ -154,6 +160,7 @@ struct BodyPlan {
     bounds_key: ExprId,
     params: Vec<ParamDecl>,
     dictionaries: Option<u32>,
+    lexical_fn: Option<FnId>,
     result_scalar: Option<ScalarType>,
     span: Span,
     closure: Option<ExprId>,
@@ -172,6 +179,7 @@ enum Pending {
         body: ExprId,
         bounds_key: ExprId,
         params: u32,
+        lexical_fn: Option<FnId>,
     },
     Closure {
         id: BodyId,
@@ -179,6 +187,7 @@ enum Pending {
         expr: ExprId,
         body: ExprId,
         params: u32,
+        lexical_fn: Option<FnId>,
     },
 }
 
@@ -216,6 +225,7 @@ struct FrameBuilder {
     /// closure has none: it carries its function's dictionaries as its first
     /// captures.
     dictionaries: Option<u32>,
+    lexical_fn: Option<FnId>,
     code: Vec<Op>,
     spans: Vec<Span>,
     /// Registers `0..slots` are the checker's local slots.
@@ -258,6 +268,7 @@ struct Compiler<'a> {
     pending: Vec<Pending>,
     closures: HashMap<(u32, u32), BodyId>,
     defaults: HashMap<(u32, u32), BodyId>,
+    lexical_fns: HashMap<(ModuleId, ExprId), FnId>,
 }
 
 impl<'a> Compiler<'a> {
@@ -488,6 +499,21 @@ impl<'a> Compiler<'a> {
                 self.copy_scalar_type(dst, src);
                 self.copy_ownership(dst, src);
             }
+            Op::Load(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+                },
+            ) => {
+                let ownership = self.frame().captures[src as usize].ownership;
+                self.note_scalar_type(dst, hinted_scalar);
+                self.note_ownership(dst, ownership);
+            }
             Op::Store(
                 Place {
                     root: Root::Local(dst),
@@ -568,6 +594,16 @@ impl<'a> Compiler<'a> {
                         ),
                         Some(class),
                     ) => class,
+                    (
+                        Op::Str(..)
+                        | Op::FnRef(..)
+                        | Op::BuiltinRef(..)
+                        | Op::StructCtorRef(..)
+                        | Op::Closure(..)
+                        | Op::Concat(..)
+                        | Op::Format(..),
+                        _,
+                    ) => OwnershipClass::Counted,
                     (_, Some(OwnershipClass::Linear)) => OwnershipClass::Linear,
                     _ => OwnershipClass::Counted,
                 }
@@ -793,6 +829,7 @@ impl<'a> Compiler<'a> {
                             }))
                             .collect(),
                         dictionaries: Some(params),
+                        lexical_fn: Some(fn_id),
                         result_scalar,
                         span,
                         closure: None,
@@ -806,6 +843,7 @@ impl<'a> Compiler<'a> {
                 body,
                 bounds_key,
                 params,
+                lexical_fn,
             } => {
                 let span = self.ast(module).expr(body).span;
                 let result_scalar = self
@@ -840,6 +878,7 @@ impl<'a> Compiler<'a> {
                             })
                             .collect(),
                         dictionaries: None,
+                        lexical_fn,
                         result_scalar,
                         span,
                         closure: None,
@@ -853,6 +892,7 @@ impl<'a> Compiler<'a> {
                 expr,
                 body,
                 params,
+                lexical_fn,
             } => {
                 let span = self.ast(module).expr(expr).span;
                 let result_scalar = self
@@ -881,6 +921,7 @@ impl<'a> Compiler<'a> {
                             })
                             .collect(),
                         dictionaries: None,
+                        lexical_fn,
                         result_scalar,
                         span,
                         closure: Some(expr),
@@ -904,6 +945,7 @@ impl<'a> Compiler<'a> {
             bounds_key,
             params,
             dictionaries,
+            lexical_fn,
             result_scalar,
             span,
             closure,
@@ -971,6 +1013,7 @@ impl<'a> Compiler<'a> {
             scopes: 0,
             param_bounds,
             dictionaries,
+            lexical_fn,
         });
 
         for (index, pattern) in patterns.into_iter().enumerate() {
@@ -1037,12 +1080,14 @@ impl<'a> Compiler<'a> {
         let span = self.ast(module).expr(expr).span;
         let id = self.reserve("fn(..)".to_string(), module, span);
         self.closures.insert(key, id);
+        let lexical_fn = self.frame().lexical_fn;
         self.pending.push(Pending::Closure {
             id,
             module,
             expr,
             body,
             params,
+            lexical_fn,
         });
         id
     }
@@ -1062,6 +1107,7 @@ impl<'a> Compiler<'a> {
             body: expr,
             bounds_key,
             params: 0,
+            lexical_fn: self.lexical_fns.get(&(module, bounds_key)).copied(),
         });
         id
     }
@@ -1356,6 +1402,185 @@ fn main() uses io {
         }
     }
 
+    #[test]
+    fn retained_corpus_moves_validate_at_both_ownership_boundaries() {
+        let cases = [
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-01.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-01.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-02.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-02.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/guest_depth_calls/default-explicit-success-01.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/guest_depth_calls/default-explicit-success-01.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/guest_depth_calls/default-panic-01.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/guest_depth_calls/default-panic-01.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/guest_depth_calls/default-partial-01.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/guest_depth_calls/default-partial-01.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/guest_depth_calls/metadata-defaults-01.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/guest_depth_calls/metadata-defaults-01.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/interfaces/a_concrete_handler_is_kept_where_its_requirement_does_not_lend_it-01.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/interfaces/a_concrete_handler_is_kept_where_its_requirement_does_not_lend_it-01.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/interfaces/a_mock_conforms_beside_the_real_implementation-01.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/interfaces/a_mock_conforms_beside_the_real_implementation-01.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-01.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-01.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-01.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-01.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-01.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-01.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-01.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-01.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/termination/exit_during_a_later_operand_cleans_an_owned_temporary-01.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/termination/exit_during_a_later_operand_cleans_an_owned_temporary-01.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/traits/a_generic_needs_a_show_bound_to_interpolate-02.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/traits/a_generic_needs_a_show_bound_to_interpolate-02.wzi"
+                ),
+            ),
+            (
+                "crates/wizc/tests/fixtures/embedded/programs/vm/a_place_is_taken_only_when_nothing_else_can_run-03.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/vm/a_place_is_taken_only_when_nothing_else_can_run-03.wzi"
+                ),
+            ),
+            (
+                "examples/v0.2/traits.wzi",
+                include_str!("../../../../examples/v0.2/traits.wzi"),
+            ),
+            (
+                "ledger::a_failed_assertion_closes_what_it_leaves-0",
+                concat!(
+                    include_str!("../../tests/fixtures/embedded/programs/resources/module-01.wzi"),
+                    include_str!(
+                        "../../tests/fixtures/embedded/programs/resources/a_failed_assertion_closes_what_it_leaves-01.wzi"
+                    ),
+                ),
+            ),
+            (
+                "ledger::temporary_cleanup_uses_the_normal_suppression_and_ordering_rules-0",
+                concat!(
+                    include_str!("../../tests/fixtures/embedded/programs/resources/module-01.wzi"),
+                    include_str!(
+                        "../../tests/fixtures/embedded/programs/resources/owned_expression_temporaries_are_cleaned-03.wzi"
+                    ),
+                ),
+            ),
+            (
+                "ledger::tuple_assignment_preserves_linear_ownership-1",
+                concat!(
+                    include_str!("../../tests/fixtures/embedded/programs/resources/module-01.wzi"),
+                    include_str!(
+                        "../../tests/fixtures/embedded/programs/resources/nested_tuple_assignment_restores_moved_linear_targets-01.wzi"
+                    ),
+                ),
+            ),
+            (
+                "examples/v0.3/interfaces.wzi",
+                include_str!("../../../../examples/v0.3/interfaces.wzi"),
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (name, source) in cases {
+            let module = project::analyze_source("main", "main.wzi", source.to_owned()).unwrap();
+            assert!(module.syntax_diagnostics().is_empty(), "{name}");
+            let modules = project::with_prelude(vec![module]).unwrap();
+            let checked = project::check_modules(&modules, 0).unwrap();
+            assert!(!checked.has_errors(), "{name}");
+            let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+            let mut program = lower(&checked, &units);
+            for optimized in [false, true] {
+                if optimized {
+                    crate::vm::memory::optimize(&mut program);
+                }
+                if let Err(error) = crate::vm::verify::verify(&program) {
+                    let mut details = vec![format!(
+                        "fixture={name} optimized={optimized} error={error:?}"
+                    )];
+                    if let crate::interp::ExecutionError::InvalidBytecode {
+                        body: Some(body),
+                        pc: Some(_),
+                        ..
+                    } = &error
+                    {
+                        let body = &program.bodies[*body as usize];
+                        details.push(format!(
+                            "body={} params={:?} captures={:?}",
+                            body.name, body.params, body.captures
+                        ));
+                        for index in 0..body.code.len() {
+                            details.push(format!(
+                                "pc={index} op={:?} class={:?} plan={:?}",
+                                body.code[index],
+                                body.result_ownership[index],
+                                program.cleanups[body.unwind[index] as usize]
+                            ));
+                        }
+                    }
+                    failures.push(details.join("\n"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+
     fn compile_source(source: &str) -> Program {
         let module = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
         assert!(module.syntax_diagnostics().is_empty());
@@ -1372,6 +1597,78 @@ fn main() uses io {
             .map(|module| module.unit())
             .collect::<Vec<_>>();
         compile(&checked, &units).expect("valid program")
+    }
+
+    #[test]
+    fn dictionary_calls_keep_the_formal_lexical_contract_and_hidden_witnesses() {
+        let program = compile_source(include_str!(
+            "../../tests/fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-01.wzi"
+        ));
+        let body = program
+            .bodies
+            .iter()
+            .find(|body| body.name == "quadruple")
+            .expect("generic body");
+        let declarations: Vec<_> = body
+            .code
+            .iter()
+            .filter_map(|op| match op {
+                Op::Call(_, Callee::Dictionary(index), ..) => {
+                    Some(&program.dictionary_calls[*index as usize])
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(!declarations.is_empty());
+        assert!(
+            declarations
+                .iter()
+                .all(|declaration| declaration.params[0].ownership == OwnershipClass::Linear)
+        );
+        assert!(declarations.iter().any(|declaration| {
+            program
+                .body(program.fns[declaration.function.0 as usize])
+                .params[0]
+                .ownership
+                == OwnershipClass::None
+        }));
+        assert!(
+            program
+                .dictionary_calls
+                .iter()
+                .any(|declaration| declaration.params.len() == 2
+                    && declaration.params[1]
+                        == ParamDecl {
+                            mode: ParamMode::ByValue,
+                            ownership: OwnershipClass::Counted
+                        })
+        );
+        for declaration in &program.dictionary_calls {
+            let concrete = &program
+                .body(program.fns[declaration.function.0 as usize])
+                .params;
+            assert_eq!(declaration.params.len(), concrete.len());
+            assert!(
+                declaration
+                    .params
+                    .iter()
+                    .zip(concrete)
+                    .all(|(erased, concrete)| erased.mode == concrete.mode)
+            );
+        }
+        let nested = compile_source(include_str!(
+            "../../tests/fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-01.wzi"
+        ));
+        assert!(
+            nested
+                .bodies
+                .iter()
+                .filter(|body| body.site.is_some())
+                .any(|body| body
+                    .code
+                    .iter()
+                    .any(|op| matches!(op, Op::Call(_, Callee::Dictionary(_), ..))))
+        );
     }
 
     #[test]
@@ -1682,5 +1979,154 @@ fn main() {
 }
 "#,
         ));
+    }
+    #[test]
+    fn captured_dictionary_and_empty_generic_variant_keep_canonical_classes() {
+        let source = include_str!(
+            "../../tests/fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-01.wzi"
+        );
+        let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
+        let modules = project::with_prelude(vec![module]).unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.has_errors());
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let mut program = lower(&checked, &units);
+        for optimized in [false, true] {
+            if optimized {
+                crate::vm::memory::optimize(&mut program);
+            }
+            let mut captured = 0;
+            let mut empty_generic = 0;
+            for body in &program.bodies {
+                for (pc, op) in body.code.iter().enumerate() {
+                    if let Op::Load(
+                        _,
+                        Operand {
+                            place:
+                                Place {
+                                    root: Root::Capture(index),
+                                    path: 0,
+                                },
+                            ..
+                        },
+                    ) = op
+                    {
+                        assert_eq!(
+                            body.result_ownership[pc],
+                            body.captures[*index as usize].ownership
+                        );
+                        captured += 1;
+                    }
+                    if let Op::VariantRef(dst, enm, variant) = op
+                        && checked.world.enum_info(*enm).variants[*variant as usize]
+                            .1
+                            .is_empty()
+                        && body.name == "map"
+                        && body
+                            .params
+                            .first()
+                            .is_some_and(|param| param.ownership == OwnershipClass::Linear)
+                    {
+                        assert_eq!(body.result_ownership[pc], OwnershipClass::Linear);
+                        assert!(body.code.iter().enumerate().any(|(some_pc, other)| matches!(other, Op::Call(result, Callee::Variant(same, _), ..) if result == dst && same == enm) && body.result_ownership[some_pc] == OwnershipClass::Linear));
+                        empty_generic += 1;
+                    }
+                }
+            }
+            assert!(captured > 0, "optimized={optimized}");
+            assert!(empty_generic > 0, "optimized={optimized}");
+        }
+    }
+
+    #[test]
+    fn nominal_resource_dictionary_inout_uses_canonical_erased_requirements() {
+        let source = include_str!(
+            "../../tests/fixtures/embedded/programs/guest_depth_vm/dictionary-resource-inout-01.wzi"
+        );
+        let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
+        let modules = project::with_prelude(vec![module]).unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.has_errors());
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let mut program = lower(&checked, &units);
+        for optimized in [false, true] {
+            if optimized {
+                crate::vm::memory::optimize(&mut program);
+            }
+            assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+            let invoke = program
+                .bodies
+                .iter()
+                .find(|body| body.name == "invoke")
+                .unwrap();
+            let mut concrete = Vec::new();
+            for op in &invoke.code {
+                if let Op::Call(_, Callee::Dictionary(index), _, _, table) = *op {
+                    let declaration = &program.dictionary_calls[index as usize];
+                    assert_eq!(declaration.params[0].mode, ParamMode::Inout);
+                    assert_eq!(declaration.params[0].ownership, OwnershipClass::Linear);
+                    let target = program.body(program.fns[declaration.function.0 as usize]);
+                    concrete.push(target.params[0].ownership);
+                    let writebacks = &program.writebacks[table as usize];
+                    assert_eq!(writebacks.len(), 1);
+                    assert_eq!(writebacks[0].param, 0);
+                    assert_eq!(writebacks[0].ownership, OwnershipClass::Linear);
+                    assert_eq!(writebacks[0].source.mode, OperandMode::Move);
+                }
+            }
+            assert!(concrete.contains(&OwnershipClass::None));
+            assert!(concrete.contains(&OwnershipClass::Counted));
+            assert!(concrete.contains(&OwnershipClass::Linear));
+        }
+    }
+    #[test]
+    fn spawned_scalar_capture_keeps_its_native_preload_type() {
+        let source = include_str!(
+            "../../tests/fixtures/embedded/programs/concurrency/a_resource_limit_in_a_childs_first_chunk_matches_the_vm-01.wzi"
+        );
+        let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
+        let modules = project::with_prelude(vec![module]).unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.has_errors());
+        let main_module = checked.world.fns[checked.main_fn().unwrap().0 as usize].module;
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let mut program = lower(&checked, &units);
+        for optimized in [false, true] {
+            if optimized {
+                crate::vm::memory::optimize(&mut program);
+            }
+            assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+            let mut preloads = 0;
+            for body in &program.bodies {
+                if body.module != main_module || body.site.is_none() {
+                    continue;
+                }
+                for (pc, op) in body.code.iter().enumerate() {
+                    if let Op::Load(
+                        dst,
+                        Operand {
+                            place:
+                                Place {
+                                    root: Root::Capture(index),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy,
+                        },
+                    ) = *op
+                    {
+                        assert_eq!(
+                            body.captures[index as usize].ownership,
+                            OwnershipClass::None
+                        );
+                        assert_eq!(body.result_ownership[pc], OwnershipClass::None);
+                        assert_eq!(body.scalar_results[pc], Some(ScalarType::Int));
+                        assert_eq!(body.scalar_types[dst as usize], Some(ScalarType::Int));
+                        assert!(body.scalar[dst as usize]);
+                        preloads += 1;
+                    }
+                }
+            }
+            assert!(preloads > 0, "optimized={optimized}");
+        }
     }
 }

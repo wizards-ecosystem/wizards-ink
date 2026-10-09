@@ -108,8 +108,21 @@ impl<'a> Compiler<'a> {
         let mark = self.mark();
         let start = self.temps(parts.len() as u32);
         let count = parts.len() as u32;
+        let owners: Vec<_> = parts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, part)| match part {
+                StrPart::Hole {
+                    expr, format: None, ..
+                } if self.source_mode(*expr) == OperandMode::Move => Some(start + index as u32),
+                _ => None,
+            })
+            .collect();
         self.defer(move |this| {
             this.emit(Op::Concat(dst, start, count), span);
+            for owner in owners.into_iter().rev() {
+                this.dispose_residue(owner, Vec::new(), span);
+            }
             this.release(mark);
         });
         for (index, part) in parts.into_iter().enumerate().rev() {
@@ -120,6 +133,18 @@ impl<'a> Compiler<'a> {
                     this.emit(Op::Str(reg, pool), span);
                 }
                 StrPart::Hole { expr, format, .. } => {
+                    if let Some(spec) = format
+                        && this.source_mode(expr) == OperandMode::Move
+                    {
+                        let mark = this.mark();
+                        this.after_temp(expr, move |this, value| {
+                            let index = this.program.intern_spec(spec);
+                            this.emit(Op::Format(reg, value, index), span);
+                            this.dispose_residue(value, Vec::new(), span);
+                            this.release(mark);
+                        });
+                        return;
+                    }
                     this.after_expr(expr, reg, move |this| {
                         if let Some(spec) = format {
                             let index = this.program.intern_spec(spec);

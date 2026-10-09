@@ -150,6 +150,7 @@ pub(crate) fn resume_plan(cleanups: &[CleanupPlan], plan: u32) -> u32 {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Callee {
     Fn(FnId),
+    Dictionary(u32),
     Builtin(BuiltinId),
     Struct(StructId),
     Variant(EnumId, u32),
@@ -426,6 +427,12 @@ pub struct ParamDecl {
     pub ownership: OwnershipClass,
 }
 
+#[derive(Debug)]
+pub struct DictionaryCallDecl {
+    pub function: FnId,
+    pub params: Vec<ParamDecl>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CaptureStorage {
     Cell,
@@ -481,6 +488,7 @@ pub struct Program {
     pub(crate) bodies: Vec<Body>,
     pub(crate) builtins: Vec<BuiltinDecl>,
     pub(crate) decompositions: Vec<Decomposition>,
+    pub(crate) dictionary_calls: Vec<DictionaryCallDecl>,
     pub(crate) fns: Vec<BodyId>,
     pub(crate) tests: Vec<BodyId>,
     pub(crate) consts: Vec<BodyId>,
@@ -504,6 +512,7 @@ impl Default for Program {
             bodies: Vec::new(),
             builtins: Vec::new(),
             decompositions: Vec::new(),
+            dictionary_calls: Vec::new(),
             fns: Vec::new(),
             tests: Vec::new(),
             consts: Vec::new(),
@@ -530,6 +539,39 @@ pub enum CaptureSrc {
 }
 
 impl Program {
+    pub(crate) fn function(&self, callee: Callee) -> Option<FnId> {
+        match callee {
+            Callee::Fn(id) => Some(id),
+            Callee::Dictionary(index) => self
+                .dictionary_calls
+                .get(index as usize)
+                .map(|decl| decl.function),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn call_params(&self, callee: Callee) -> Option<&[ParamDecl]> {
+        match callee {
+            Callee::Fn(id) => self
+                .fn_body(id)
+                .map(|body| self.body(body).params.as_slice()),
+            Callee::Dictionary(index) => self
+                .dictionary_calls
+                .get(index as usize)
+                .map(|decl| decl.params.as_slice()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn resolve_callee(&self, callee: Callee) -> Callee {
+        match callee {
+            Callee::Dictionary(_) => {
+                Callee::Fn(self.function(callee).expect("a verified dictionary target"))
+            }
+            _ => callee,
+        }
+    }
+
     pub(crate) fn finish_places(&mut self) {
         if self.paths.first().is_some_and(Vec::is_empty) {
             return;

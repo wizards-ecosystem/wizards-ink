@@ -1,0 +1,77 @@
+interface Advance {
+    fn advance(value: inout Self, fail: Bool) -> Int uses io
+}
+
+resource Counter {
+    n: Int
+    fail_close: Bool
+}
+
+fn close(value: Counter) uses io {
+    match value {
+        Counter(n: n, fail_close: fail_close) => {
+            print("closed {n}")
+            if fail_close {
+                panic("close failed")
+            }
+        }
+    }
+}
+
+conform Int to Advance {
+    fn advance(value: inout Int, fail: Bool) -> Int {
+        value += 1
+        if fail {
+            panic("advance failed")
+        }
+        value
+    }
+}
+
+conform String to Advance {
+    fn advance(value: inout String, fail: Bool) -> Int {
+        value = "{value}!"
+        if fail {
+            panic("advance failed")
+        }
+        value.len()
+    }
+}
+
+conform Counter to Advance {
+    fn advance(value: inout Counter, fail: Bool) -> Int uses io {
+        value.n += 1
+        if fail {
+            panic("advance failed")
+        }
+        value.n
+    }
+}
+
+fn invoke<T: Advance>(value: inout T, fail: Bool) -> Int uses io {
+    value.advance(fail)
+}
+
+fn main() uses io {
+    var number = 1
+    let scalar = invoke(&number, false)
+    print("scalar {scalar} {number}")
+    var text = "x"
+    let counted = invoke(&text, false)
+    print("counted {counted} {text}")
+    var value = Counter(n: 1, fail_close: false)
+    let linear = invoke(&value, false)
+    print("linear {linear} {value.n}")
+}
+
+fn failing() uses io {
+    let outer = Counter(n: 9, fail_close: false)
+    var value = Counter(n: 1, fail_close: false)
+    let _ = invoke(&value, true)
+}
+
+fn failing_close() uses io {
+    let outer = Counter(n: 9, fail_close: false)
+    var value = Counter(n: 1, fail_close: true)
+    let _ = invoke(&value, true)
+}

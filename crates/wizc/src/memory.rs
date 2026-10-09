@@ -122,6 +122,12 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                 Op::Call(_, callee, _, _, writebacks) => {
                     let callee = match callee {
                         Callee::Fn(id) => Some(world.fn_info(*id).name.clone()),
+                        Callee::Dictionary(index) => Some(
+                            world
+                                .fn_info(program.dictionary_calls[*index as usize].function)
+                                .name
+                                .clone(),
+                        ),
                         Callee::Builtin(id) => Some(world.builtin(*id).name.to_string()),
                         _ => None,
                     };

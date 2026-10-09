@@ -69,6 +69,34 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
         program.paths.first().is_some_and(Vec::is_empty),
         "path entry zero is empty",
     )?;
+    site.require(
+        u32::try_from(program.dictionary_calls.len()).is_ok(),
+        "dictionary declaration indices fit the bytecode representation",
+    )?;
+    for declaration in &program.dictionary_calls {
+        let &body = site.get(
+            &program.fns,
+            declaration.function.0,
+            "a dictionary declaration names an existing function",
+        )?;
+        let target = site.get(
+            &program.bodies,
+            body.0,
+            "a dictionary target names an existing body",
+        )?;
+        site.require(
+            declaration.params.len() == target.params.len(),
+            "a dictionary declaration supplies its target's total arity",
+        )?;
+        site.require(
+            declaration
+                .params
+                .iter()
+                .zip(&target.params)
+                .all(|(erased, concrete)| erased.mode == concrete.mode),
+            "dictionary parameter modes match the target",
+        )?;
+    }
     for builtin in &program.builtins {
         site.require(
             builtin.first_inout == crate::check::world::builtin_first_inout(builtin.kind),
@@ -686,6 +714,17 @@ impl BodyVerifier<'_> {
                             "a named call supplies every parameter",
                         )?;
                     }
+                    Callee::Dictionary(index) => {
+                        let declaration = self.site.get(
+                            &self.program.dictionary_calls,
+                            index,
+                            "a dictionary call names an existing declaration",
+                        )?;
+                        self.site.require(
+                            declaration.params.len() == count as usize,
+                            "a dictionary call supplies every erased parameter",
+                        )?;
+                    }
                     Callee::Builtin(id) => {
                         self.site.get(
                             &self.program.builtins,
@@ -705,6 +744,14 @@ impl BodyVerifier<'_> {
                     Callee::Fn(id) => self
                         .program
                         .body(self.program.fns[id.0 as usize])
+                        .params
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, param)| {
+                            (param.mode == ParamMode::Inout).then_some(index as u32)
+                        })
+                        .collect(),
+                    Callee::Dictionary(index) => self.program.dictionary_calls[index as usize]
                         .params
                         .iter()
                         .enumerate()
@@ -748,6 +795,15 @@ impl BodyVerifier<'_> {
                         && expected.iter().all(|param| parameters.contains(param)),
                     "a call's writeback set equals its callee's inout declarations",
                 )?;
+                if matches!(callee, Callee::Dictionary(_)) {
+                    self.site.require(
+                        writebacks
+                            .iter()
+                            .map(|entry| entry.param)
+                            .eq(expected.iter().copied()),
+                        "dictionary writebacks follow erased parameter order",
+                    )?;
+                }
                 if matches!(
                     callee,
                     Callee::Value(_) | Callee::Struct(_) | Callee::Variant(_, _)

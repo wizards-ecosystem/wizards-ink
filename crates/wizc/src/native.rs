@@ -4620,7 +4620,12 @@ impl NativeProgram {
                 *entry = true;
             }
             for (pc, op) in body.code.iter().enumerate() {
-                if native[pc] && matches!(op, Op::Call(_, Callee::Fn(_), _, _, 0) | Op::Spawn(..)) {
+                if native[pc]
+                    && matches!(
+                        op,
+                        Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..)
+                    )
+                {
                     entries[pc] = true;
                     if let Some(resume) = entries.get_mut(pc + 1) {
                         *resume = true;
@@ -4859,7 +4864,10 @@ impl NativeProgram {
             }
             for op in program.body(body_id).code.iter().copied() {
                 match op {
-                    Op::Call(_, Callee::Fn(id), _, _, _) => {
+                    Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
+                        let id = program
+                            .function(callee)
+                            .expect("a verified function target");
                         if let Some(body) = program.fns.get(id.0 as usize) {
                             work.push(*body);
                         }
@@ -5183,9 +5191,13 @@ fn regional_kinds(body: &Body, program: &Program) -> Vec<Option<ScalarKind>> {
     for op in &body.code {
         let dst = match *op {
             Op::VariantRef(dst, _, _)
-            | Op::Call(dst, Callee::Fn(_) | Callee::Struct(_) | Callee::Variant(_, _), _, _, _) => {
-                dst
-            }
+            | Op::Call(
+                dst,
+                Callee::Fn(_) | Callee::Dictionary(_) | Callee::Struct(_) | Callee::Variant(_, _),
+                _,
+                _,
+                _,
+            ) => dst,
             _ => continue,
         };
         kinds[dst as usize] = None;
@@ -5437,7 +5449,7 @@ fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
                         .checked_add(count)
                         .is_some_and(|end| (start..end).all(local))
             }
-            Op::Call(dst, Callee::Fn(_), start, count, 0) => {
+            Op::Call(dst, Callee::Fn(_) | Callee::Dictionary(_), start, count, 0) => {
                 local(dst)
                     && start
                         .checked_add(count)
@@ -5472,9 +5484,9 @@ fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
                 continue;
             }
             let calls_supported = body.code.iter().all(|op| match *op {
-                Op::Call(_, Callee::Fn(id), _, _, 0) => program
-                    .fns
-                    .get(id.0 as usize)
+                Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) => program
+                    .function(callee)
+                    .and_then(|id| program.fns.get(id.0 as usize))
                     .is_some_and(|body| direct[body.0 as usize]),
                 _ => true,
             });
@@ -5502,10 +5514,12 @@ fn direct_tree_read_only(program: &Program, direct_bodies: &[bool]) -> Vec<bool>
                     return true;
                 }
                 match op {
-                    Op::Call(_, Callee::Fn(id), _, _, _) => program
-                        .fns
-                        .get(id.0 as usize)
-                        .is_none_or(|body| !read_only[body.0 as usize]),
+                    Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
+                        program
+                            .function(callee)
+                            .and_then(|id| program.fns.get(id.0 as usize))
+                            .is_none_or(|body| !read_only[body.0 as usize])
+                    }
                     Op::Call(..) => true,
                     Op::CallDefault(_, body) => !read_only[body.0 as usize],
                     Op::Spawn(..) => true,
@@ -5713,7 +5727,10 @@ fn direct_parameter_analysis(
                 | Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), _, _, 0) => {
                     outgoing[dst as usize] = true;
                 }
-                Op::Call(dst, Callee::Fn(id), _, _, 0) => {
+                Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) => {
+                    let id = program
+                        .function(callee)
+                        .expect("a verified function target");
                     outgoing[dst as usize] = program
                         .fns
                         .get(id.0 as usize)
@@ -5768,7 +5785,10 @@ fn direct_parameter_analysis(
                 | Op::Call(_, Callee::Struct(_) | Callee::Variant(_, _), _, _, 0) => {
                     return true;
                 }
-                Op::Call(_, Callee::Fn(id), _, _, 0) => {
+                Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) => {
+                    let id = program
+                        .function(callee)
+                        .expect("a verified function target");
                     return program
                         .fns
                         .get(id.0 as usize)
@@ -5893,9 +5913,19 @@ fn direct_parameter_analysis(
                 let mut all_tree = true;
                 for (caller, caller_body) in program.bodies.iter().enumerate() {
                     for (pc, op) in caller_body.code.iter().copied().enumerate() {
-                        let Op::Call(_, Callee::Fn(id), start, count, 0) = op else {
+                        let Op::Call(
+                            _,
+                            callee @ (Callee::Fn(_) | Callee::Dictionary(_)),
+                            start,
+                            count,
+                            0,
+                        ) = op
+                        else {
                             continue;
                         };
+                        let id = program
+                            .function(callee)
+                            .expect("a verified function target");
                         if program.fns.get(id.0 as usize) != Some(&BodyId(target as u32))
                             || param >= count as usize
                         {
@@ -6129,7 +6159,10 @@ fn op_is_native(
                     .checked_add(count)
                     .is_some_and(|end| (start..end).all(local))
         }
-        Op::Call(dst, Callee::Fn(id), start, count, 0) => {
+        Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
+            let id = program
+                .function(callee)
+                .expect("a verified function target");
             local(dst)
                 && start
                     .checked_add(count)
@@ -6506,7 +6539,9 @@ fn function_callees(program: &Program, body: BodyId) -> Vec<BodyId> {
         .code
         .iter()
         .filter_map(|op| match *op {
-            Op::Call(_, Callee::Fn(id), _, _, _) => program.fns.get(id.0 as usize).copied(),
+            Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => program
+                .function(callee)
+                .and_then(|id| program.fns.get(id.0 as usize).copied()),
             _ => None,
         })
         .collect()
@@ -7092,7 +7127,10 @@ fn native_resume_points(body: &Body, native: &[bool], entries: &[bool]) -> Vec<b
     let mut resumable = entries.to_vec();
     for (pc, op) in body.code.iter().enumerate() {
         if native[pc]
-            && matches!(op, Op::Call(_, Callee::Fn(_), _, _, 0) | Op::Spawn(..))
+            && matches!(
+                op,
+                Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..)
+            )
             && let Some(continuation) = resumable.get_mut(pc + 1)
         {
             *continuation = true;
@@ -8202,7 +8240,7 @@ fn compile_body(
                         *leader = true;
                     }
                 }
-                Op::Call(_, Callee::Fn(_), _, _, 0) | Op::Spawn(..) => {
+                Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..) => {
                     if let Some(leader) = leaders.get_mut(pc + 1) {
                         *leader = true;
                     }
@@ -9172,7 +9210,10 @@ fn emit_op(
             );
             next(builder)?;
         }
-        Op::Call(dst, Callee::Fn(id), start, count, 0) => {
+        Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
+            let id = program
+                .function(callee)
+                .expect("a verified function target");
             let body = program
                 .fns
                 .get(id.0 as usize)
@@ -9747,7 +9788,8 @@ fn direct_scalar_kind_at(
             return Some(kind.into());
         }
         match op {
-            Op::Call(_, Callee::Fn(id), _, _, _) => {
+            Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
+                let id = context.program.function(callee)?;
                 let body = context.program.fns.get(id.0 as usize)?;
                 return context
                     .program
@@ -14327,7 +14369,7 @@ mod tests {
                 if !native[pc]
                     || matches!(
                         body.code[pc],
-                        Op::Call(_, Callee::Fn(_), _, _, 0) | Op::Spawn(..)
+                        Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..)
                     )
                 {
                     continue;

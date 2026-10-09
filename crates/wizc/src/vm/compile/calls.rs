@@ -158,7 +158,38 @@ impl<'a> Compiler<'a> {
             table,
             span,
         } = call;
-        let world = &self.checked.world;
+        let checked = self.checked;
+        let world = &checked.world;
+        let lexical = self
+            .frame()
+            .lexical_fn
+            .expect("a requirement has a named lexical witness owner");
+        let witness = &world.fn_info(lexical).witnesses[bound as usize];
+        let mut substitution = witness.args.clone();
+        substitution.push(Ty::Param(witness.param));
+        let bounds = &self.frames.last().expect("a body").param_bounds;
+        let erased: Vec<ParamDecl> = world.interface_info(interface).requirements
+            [requirement as usize]
+            .params
+            .iter()
+            .map(|param| ParamDecl {
+                mode: if param.inout {
+                    ParamMode::Inout
+                } else {
+                    ParamMode::ByValue
+                },
+                ownership: self.ownership_class(
+                    self.module(),
+                    &param.ty.instantiate(&substitution),
+                    bounds,
+                ),
+            })
+            .collect();
+        let erased_return = world.interface_info(interface).requirements[requirement as usize]
+            .ret
+            .instantiate(&substitution);
+        let returns = scalar_type(&erased_return);
+        let return_ownership = self.ownership_class(self.module(), &erased_return, bounds);
         let arms: Vec<(ConformanceId, FnId, u32)> = world
             .conformances
             .iter()
@@ -226,7 +257,6 @@ impl<'a> Compiler<'a> {
                     self.emit_pending(Op::Load(window + count + nested, operand), span, pending)
                 };
             }
-            let returns = scalar_type(&self.checked.world.fn_info(implementation).ret);
             let target = if hint.flatten() == returns {
                 if let Some(hint) = hint {
                     self.set_scalar_hint(dst, hint);
@@ -237,10 +267,25 @@ impl<'a> Compiler<'a> {
                 self.set_scalar_hint(result, returns);
                 result
             };
+            self.note_ownership(target, return_ownership);
+            let declaration = self.program.dictionary_calls.len() as u32;
+            self.program
+                .dictionary_calls
+                .push(crate::vm::code::DictionaryCallDecl {
+                    function: implementation,
+                    params: erased
+                        .iter()
+                        .copied()
+                        .chain((0..size).map(|_| ParamDecl {
+                            mode: ParamMode::ByValue,
+                            ownership: OwnershipClass::Counted,
+                        }))
+                        .collect(),
+                });
             self.emit_pending(
                 Op::Call(
                     target,
-                    Callee::Fn(implementation),
+                    Callee::Dictionary(declaration),
                     window,
                     count + size,
                     table,

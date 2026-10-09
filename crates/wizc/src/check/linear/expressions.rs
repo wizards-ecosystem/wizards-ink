@@ -183,6 +183,27 @@ impl<'a> Walk<'a> {
                     work.flow = Flow::Normal;
                     return Ok(());
                 }
+                self.budget.lookup(4)?;
+                let captures = &self.tables.closures[&expr].captures;
+                for source in captures {
+                    self.budget.work(1)?;
+                    if let crate::check::CaptureSource::Local(slot) = source
+                        && self.state.contains(self.budget, *slot)?
+                    {
+                        let (message, help) = if self.in_spawn {
+                            (
+                                "a spawned task cannot take a linear value with it",
+                                "a task's captures are copies: consume the value before spawning, or send data over a channel",
+                            )
+                        } else {
+                            (
+                                "a closure cannot capture a linear value",
+                                "pass it in as an argument instead, so the move is written down",
+                            )
+                        };
+                        self.report_fixit("resource-captured", span, message, help)?;
+                    }
+                }
                 let state = State::new(self.budget)?;
                 let block_starts = owned_vec(self.budget)?;
                 let block_slots = owned_vec(self.budget)?;

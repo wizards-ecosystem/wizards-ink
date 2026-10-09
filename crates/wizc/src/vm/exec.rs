@@ -3060,7 +3060,7 @@ impl<'a> Vm<'a> {
                 let caller_info = self.program.body(caller.body);
                 assert!(
                     matches!(caller_info.code[caller.call_pc as usize],
-                    Op::Call(dst, Callee::Fn(_), start, count, 0)
+                    Op::Call(dst, Callee::Fn(_) | Callee::Dictionary(_), start, count, 0)
                     if dst == caller.dst && start == caller.arg_start && count == caller.arg_count),
                     "handoff retains the original call delivery"
                 );
@@ -4205,7 +4205,7 @@ impl<'a> Vm<'a> {
             count,
             writebacks,
         } = call;
-        match callee {
+        match self.program.resolve_callee(callee) {
             Callee::Fn(id) => {
                 let body = self.program.fns[id.0 as usize];
                 let name = self.checked.world.fn_info(id).name.clone();
@@ -4265,6 +4265,7 @@ impl<'a> Vm<'a> {
                 );
                 Ok(None)
             }
+            Callee::Dictionary(_) => unreachable!("dictionary calls resolve before dispatch"),
             Callee::Value(reg) => {
                 let value = self.read_reg(base, reg);
                 // A blocking builtin behind a value parks and re-runs this

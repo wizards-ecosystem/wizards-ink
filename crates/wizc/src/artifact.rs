@@ -481,6 +481,9 @@ fn lower_callee(
             )?;
             Ok(Callee::Body(mapped_body(body_map, called)?))
         }
+        CompilerCallee::Dictionary(_) => {
+            unsupported(body, pc, "dictionary call outside portable v1")
+        }
         CompilerCallee::Builtin(builtin) => match program
             .builtins
             .get(builtin.0 as usize)

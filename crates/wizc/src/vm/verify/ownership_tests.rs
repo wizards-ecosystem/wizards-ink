@@ -1647,13 +1647,24 @@ fn default_delivery_preserves_exact_caller_owners_before_result_publication() {
     assert_eq!(ownership::verify(&program), Ok(()));
     assert_eq!(super::verify(&program), Ok(()));
     program.cleanups[delivery as usize].kind = PlanKind::PendingCall { resume: 0 };
+    assert_eq!(ownership::verify(&program), Ok(()));
+    assert_eq!(super::verify(&program), Ok(()));
+    program.cleanups[delivery as usize].entries.clear();
     refusal(
         &program,
         0,
         "cleanup claims equal independently derived linear ownership",
     );
-    let extra = owner_plan(&mut program, &[(0, vec![]), (1, vec![])]);
-    program.cleanups[delivery as usize].kind = PlanKind::PendingCall { resume: extra };
+    program.cleanups[delivery as usize].entries = vec![
+        CleanupDrop {
+            slot: 0,
+            moved: Vec::new(),
+        },
+        CleanupDrop {
+            slot: 1,
+            moved: Vec::new(),
+        },
+    ];
     refusal(
         &program,
         0,
@@ -2242,4 +2253,396 @@ fn possible_cleanup_callback_does_not_preserve_a_scratch_payload() {
     program.bodies[0].code = vec![Op::Cleanup(1, 0), Op::Cleanup(2, owned), Op::Return(1)];
     program.bodies[0].unwind = vec![owned, pending, 0];
     assert_eq!(ownership::verify(&program), Ok(()));
+}
+
+#[test]
+fn read_only_rendering_requires_explicit_linear_disposal() {
+    for rendering in [Op::Concat(1, 0, 1), Op::Format(1, 0, 0)] {
+        let mut program = fixture(
+            vec![rendering, Op::Cleanup(2, 0), Op::Return(1)],
+            vec![Class::Counted, Class::None, Class::None],
+            linear_parameter(),
+            3,
+        );
+        let owned = owner_plan(&mut program, &[(0, vec![])]);
+        let pending = pending_plan(&mut program, owned, 0);
+        program.bodies[0].code[1] = Op::Cleanup(2, owned);
+        program.bodies[0].unwind = vec![owned, pending, 0];
+        assert_eq!(ownership::verify(&program), Ok(()));
+        program.bodies[0].code[1] = Op::Unit(2);
+        program.bodies[0].unwind[1] = owned;
+        program.bodies[0].unwind[2] = owned;
+        refusal(
+            &program,
+            2,
+            "linear ownership is explicitly disposed exactly once",
+        );
+    }
+}
+
+#[test]
+fn formatting_cannot_overwrite_its_live_linear_input() {
+    let mut program = fixture(
+        vec![Op::Format(0, 0, 0), Op::Return(0)],
+        vec![Class::Counted, Class::None],
+        linear_parameter(),
+        1,
+    );
+    let owned = owner_plan(&mut program, &[(0, vec![])]);
+    program.bodies[0].unwind = vec![owned; 2];
+    refusal(
+        &program,
+        0,
+        "linear ownership is explicitly disposed exactly once",
+    );
+}
+
+#[test]
+fn generic_interpolation_emits_explicit_disposal_after_rendering() {
+    for source in [
+        r#"fn label<T: Show>(x: T) -> String { "{x}" }
+fn main() uses io { print(label(7)) }"#,
+        r#"fn label<T: Show>(x: T) -> String { "{x:>8}" }
+fn main() uses io { print(label(7)) }"#,
+        r#"fn label<A: Show, B: Show>(a: A, b: B) -> String { "a={a}, b={b}" }
+fn main() uses io { print(label(7, "x")) }"#,
+    ] {
+        let program = source_program(source);
+        let body = program
+            .bodies
+            .iter()
+            .find(|body| body.name == "label")
+            .unwrap();
+        assert!(body.code.iter().any(|op| matches!(op, Op::Cleanup(..))));
+        assert!(body.code.iter().any(|op| matches!(op, Op::Concat(..))));
+        assert_eq!(ownership::verify(&program), Ok(()));
+    }
+}
+
+#[test]
+fn a_whole_capture_load_uses_its_declared_class() {
+    let mut program = fixture(
+        vec![
+            Op::Load(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Capture(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::Return(0),
+        ],
+        vec![Class::Counted, Class::None],
+        Vec::new(),
+        1,
+    );
+    program.bodies[0]
+        .captures
+        .push(crate::vm::code::CaptureDecl {
+            storage: crate::vm::code::CaptureStorage::Cell,
+            ownership: Class::Counted,
+        });
+    assert_eq!(ownership::verify(&program), Ok(()));
+    program.bodies[0].result_ownership[0] = Class::None;
+    refusal(
+        &program,
+        0,
+        "ownership declarations agree with transferred payloads",
+    );
+}
+
+#[test]
+fn empty_generic_variant_branches_keep_the_same_conservative_owner() {
+    let mut program = fixture(
+        vec![
+            Op::Bool(0, true),
+            Op::JumpIfFalse(0, 4),
+            Op::VariantRef(1, crate::check::types::EnumId(0), 0),
+            Op::Jump(5),
+            Op::VariantRef(1, crate::check::types::EnumId(0), 1),
+            Op::Return(1),
+        ],
+        vec![
+            Class::None,
+            Class::None,
+            Class::Linear,
+            Class::None,
+            Class::Linear,
+            Class::None,
+        ],
+        Vec::new(),
+        2,
+    );
+    let owner = owner_plan(&mut program, &[(1, Vec::new())]);
+    program.bodies[0].unwind[3] = owner;
+    program.bodies[0].unwind[5] = owner;
+    assert_eq!(ownership::verify(&program), Ok(()));
+    program.bodies[0].result_ownership[4] = Class::Counted;
+    refusal(
+        &program,
+        5,
+        "linear ownership agrees at every control-flow join",
+    );
+}
+
+#[test]
+fn a_direct_exit_has_no_normal_result_but_returning_calls_stay_strict() {
+    let mut program = fixture(
+        vec![
+            Op::Int(2, 0),
+            Op::Call(
+                1,
+                Callee::Builtin(crate::check::types::BuiltinId(0)),
+                2,
+                1,
+                0,
+            ),
+            Op::Call(0, Callee::Fn(crate::check::types::FnId(0)), 1, 1, 0),
+            Op::Return(0),
+        ],
+        vec![Class::None, Class::Counted, Class::None, Class::None],
+        Vec::new(),
+        3,
+    );
+    program.builtins.push(crate::vm::code::BuiltinDecl {
+        kind: crate::check::world::Builtin::Exit,
+        first_inout: false,
+    });
+    let pending = pending_plan(&mut program, 0, 0);
+    program.bodies[0].unwind[1] = pending;
+    program.bodies[0].unwind[2] = pending;
+    let mut called = fixture(
+        vec![Op::Return(0)],
+        vec![Class::None],
+        vec![ParamDecl {
+            mode: ParamMode::ByValue,
+            ownership: Class::None,
+        }],
+        1,
+    )
+    .bodies
+    .remove(0);
+    called.name = "scalar".into();
+    program.bodies.push(called);
+    program.fns[0] = BodyId(1);
+    assert_eq!(ownership::verify(&program), Ok(()));
+    program.builtins[0].kind = crate::check::world::Builtin::Print;
+    refusal(
+        &program,
+        2,
+        "ownership declarations agree with transferred payloads",
+    );
+}
+
+#[test]
+fn panic_and_exit_stop_normal_flow_without_losing_active_linear_owners() {
+    for kind in [
+        crate::check::world::Builtin::Exit,
+        crate::check::world::Builtin::Panic,
+    ] {
+        let (argument, argument_class) = if kind == crate::check::world::Builtin::Exit {
+            (Op::Int(2, 0), Class::None)
+        } else {
+            (Op::Str(2, 0), Class::Counted)
+        };
+        let mut program = fixture(
+            vec![
+                argument,
+                Op::Call(
+                    1,
+                    Callee::Builtin(crate::check::types::BuiltinId(0)),
+                    2,
+                    1,
+                    0,
+                ),
+                Op::Call(3, Callee::Fn(crate::check::types::FnId(0)), 1, 1, 0),
+                Op::Return(3),
+            ],
+            vec![argument_class, Class::Counted, Class::None, Class::None],
+            linear_parameter(),
+            4,
+        );
+        program.builtins.push(crate::vm::code::BuiltinDecl {
+            kind,
+            first_inout: false,
+        });
+        let owner = owner_plan(&mut program, &[(0, Vec::new())]);
+        let pending = pending_plan(&mut program, owner, owner);
+        program.bodies[0].unwind = vec![owner, pending, pending, owner];
+        let called = fixture(
+            vec![Op::Return(0)],
+            vec![Class::None],
+            vec![ParamDecl {
+                mode: ParamMode::ByValue,
+                ownership: Class::None,
+            }],
+            1,
+        )
+        .bodies
+        .remove(0);
+        program.bodies.push(called);
+        program.fns[0] = BodyId(1);
+        assert_eq!(ownership::verify(&program), Ok(()), "{kind:?}");
+        program.bodies[0].unwind[1] = pending_plan(&mut program, 0, owner);
+        refusal(
+            &program,
+            1,
+            "cleanup claims equal independently derived linear ownership",
+        );
+        program.bodies[0].unwind[1] = pending;
+        program.builtins[0].kind = crate::check::world::Builtin::Print;
+        refusal(
+            &program,
+            2,
+            "ownership declarations agree with transferred payloads",
+        );
+    }
+}
+
+fn dictionary_ownership_fixture(inout: bool) -> Program {
+    use crate::check::types::FnId;
+    use crate::vm::code::{DictionaryCallDecl, Writeback};
+    let mut code = vec![
+        Op::Call(1, Callee::Dictionary(0), 0, 1, 0),
+        Op::Unit(2),
+        Op::Return(2),
+    ];
+    if inout {
+        code.insert(1, Op::Cleanup(2, 0));
+    }
+    let classes = vec![Class::None; code.len()];
+    let mut program = fixture(code, classes, linear_parameter(), 4);
+    let owner = owner_plan(&mut program, &[(0, vec![])]);
+    let handoff = pending_plan(&mut program, owner, 0);
+    program.bodies[0].unwind[0] = handoff;
+    let mode = if inout {
+        ParamMode::Inout
+    } else {
+        ParamMode::ByValue
+    };
+    let callee = fixture(
+        vec![Op::Unit(1), Op::Return(1)],
+        vec![Class::None; 2],
+        vec![ParamDecl {
+            mode,
+            ownership: Class::None,
+        }],
+        2,
+    )
+    .bodies
+    .remove(0);
+    program.bodies.push(callee);
+    program.fns.push(BodyId(1));
+    program.dictionary_calls.push(DictionaryCallDecl {
+        function: FnId(1),
+        params: vec![ParamDecl {
+            mode,
+            ownership: Class::Linear,
+        }],
+    });
+    if inout {
+        program.writebacks.push(vec![Writeback {
+            param: 0,
+            source: Operand::local(0, OperandMode::Move),
+            ownership: Class::Linear,
+            span: Span::new(0, 0),
+            return_plan: 0,
+        }]);
+        program.bodies[0].code[0] = Op::Call(1, Callee::Dictionary(0), 3, 1, 1);
+        program.bodies[0].code[1] = Op::Cleanup(2, owner);
+        program.bodies[0].unwind[1] = handoff;
+    }
+    program
+}
+
+#[test]
+fn dictionary_erasure_preserves_the_caller_until_actual_transfer() {
+    use crate::check::types::FnId;
+    let mut program = dictionary_ownership_fixture(false);
+    assert_eq!(super::verify(&program), Ok(()));
+    program.bodies[0].code[0] = Op::Call(1, Callee::Fn(FnId(1)), 0, 1, 0);
+    refusal(
+        &program,
+        0,
+        "ownership declarations agree with transferred payloads",
+    );
+    program.bodies[0].code[0] = Op::Call(1, Callee::Dictionary(0), 0, 1, 0);
+    program.dictionary_calls[0].params[0].ownership = Class::None;
+    refusal(
+        &program,
+        0,
+        "ownership declarations agree with transferred payloads",
+    );
+    program.dictionary_calls[0].params[0].ownership = Class::Linear;
+    let active = program.bodies[0].unwind[0] as usize;
+    program.cleanups[active].entries.clear();
+    refusal(
+        &program,
+        0,
+        "cleanup claims equal independently derived linear ownership",
+    );
+}
+
+#[test]
+fn dictionary_declarations_validate_target_arity_modes_and_index() {
+    use crate::check::types::FnId;
+    let mut program = dictionary_ownership_fixture(false);
+    program.dictionary_calls[0].function = FnId(u32::MAX);
+    assert!(matches!(
+        super::verify(&program),
+        Err(ExecutionError::InvalidBytecode {
+            invariant: "a dictionary declaration names an existing function",
+            ..
+        })
+    ));
+    program.dictionary_calls[0].function = FnId(1);
+    program.dictionary_calls[0].params.push(ParamDecl {
+        mode: ParamMode::ByValue,
+        ownership: Class::Counted,
+    });
+    assert!(matches!(
+        super::verify(&program),
+        Err(ExecutionError::InvalidBytecode {
+            invariant: "a dictionary declaration supplies its target's total arity",
+            ..
+        })
+    ));
+    program.dictionary_calls[0].params.pop();
+    program.dictionary_calls[0].params[0].mode = ParamMode::Inout;
+    assert!(matches!(
+        super::verify(&program),
+        Err(ExecutionError::InvalidBytecode {
+            invariant: "dictionary parameter modes match the target",
+            ..
+        })
+    ));
+    program.dictionary_calls[0].params[0].mode = ParamMode::ByValue;
+    program.bodies[0].code[0] = Op::Call(1, Callee::Dictionary(u32::MAX), 0, 1, 0);
+    assert!(matches!(
+        super::verify(&program),
+        Err(ExecutionError::InvalidBytecode {
+            body: Some(0),
+            pc: Some(0),
+            invariant: "a dictionary call names an existing declaration"
+        })
+    ));
+}
+
+#[test]
+fn dictionary_inout_checks_the_same_copy_and_delivery_obligations() {
+    let mut program = dictionary_ownership_fixture(true);
+    assert_eq!(super::verify(&program), Ok(()));
+    program.writebacks[1][0].source.mode = OperandMode::Copy;
+    refusal(&program, 0, "a linear payload is never copied");
+    program.writebacks[1][0].source.mode = OperandMode::Move;
+    let owner = owner_plan(&mut program, &[(0, vec![])]);
+    program.writebacks[1][0].return_plan = owner;
+    refusal(
+        &program,
+        0,
+        "cleanup claims equal independently derived linear ownership",
+    );
 }
