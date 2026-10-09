@@ -747,6 +747,7 @@ mod tests {
 
     fn body(name: &str, registers: u32, code: Vec<Op>) -> CompilerBody {
         CompilerBody {
+            failure_metadata: None,
             name: name.into(),
             module: ModuleId(0),
             span: Span::new(0, 0),

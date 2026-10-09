@@ -12358,6 +12358,7 @@ mod tests {
         ];
         let program = Program {
             bodies: vec![Body {
+                failure_metadata: None,
                 name: "interior_packed_root".to_string(),
                 module: ModuleId(0),
                 span: Span::new(0, 0),
@@ -12460,6 +12461,7 @@ mod tests {
         ];
         let program = Program {
             bodies: vec![Body {
+                failure_metadata: None,
                 name: "aggregate_equality".to_string(),
                 module: ModuleId(0),
                 span: Span::new(0, 0),
@@ -12702,6 +12704,7 @@ mod tests {
     pub(super) fn program(code: Vec<Op>, registers: u32) -> Program {
         Program {
             bodies: vec![Body {
+                failure_metadata: None,
                 name: "test".to_string(),
                 module: ModuleId(0),
                 span: Span::new(0, 0),

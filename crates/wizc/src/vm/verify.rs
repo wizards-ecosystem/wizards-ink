@@ -8,6 +8,8 @@ mod places;
 #[cfg(test)]
 mod borrow_tests;
 #[cfg(test)]
+mod failure_tests;
+#[cfg(test)]
 mod ownership_tests;
 #[cfg(test)]
 mod place_tests;
@@ -150,6 +152,17 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     }
     initialization::verify(program)?;
     ownership::verify(program)?;
+    for (index, body) in program.bodies.iter().enumerate() {
+        BodyVerifier {
+            program,
+            body,
+            site: Site {
+                body: Some(index as u32),
+                pc: None,
+            },
+        }
+        .failure_metadata()?;
+    }
     Ok(())
 }
 
@@ -213,6 +226,180 @@ impl BodyVerifier<'_> {
                         == self.site.body.map(BodyId).as_ref(),
                 "a closure body is registered at its site",
             )?;
+        }
+        Ok(())
+    }
+
+    fn failure_metadata(&self) -> Result<(), ExecutionError> {
+        use super::code::{FailureOrigin, FailureProbePhase as Phase, FailureSiteKind as Kind};
+        let Some(metadata) = &self.body.failure_metadata else {
+            return self.site.require(
+                self.program.checked_identity.is_none(),
+                "source bytecode declares failure origins",
+            );
+        };
+        self.site.require(
+            metadata.instructions.len() == self.body.code.len(),
+            "failure probes align with instructions",
+        )?;
+        self.site.require(
+            u32::try_from(metadata.sites.len()).is_ok(),
+            "failure site indices fit the representation",
+        )?;
+        for site in &metadata.sites {
+            self.site.require(
+                match site.origin {
+                    FailureOrigin::HostEntry => site.kind == Kind::ResourceLimit,
+                    FailureOrigin::Source { module, span } => {
+                        module == self.body.module && span.start <= span.end
+                    }
+                },
+                "failure origins name their body or host entry",
+            )?;
+        }
+        for probe in &metadata.entry_probes {
+            let site = self.site.get(
+                &metadata.sites,
+                probe.site.0,
+                "entry failure probes name declared sites",
+            )?;
+            self.site.require(
+                site.kind == Kind::ResourceLimit
+                    && site.origin == FailureOrigin::HostEntry
+                    && probe.phase == Phase::Boundary,
+                "entry probes declare host call admission",
+            )?;
+        }
+        self.site.require(
+            metadata.entry_probes.len() == 1,
+            "source bodies declare one entry admission",
+        )?;
+        let cleanup = super::code::cleanup_boundaries(self.program, self.body);
+        let mut uses = vec![Vec::new(); metadata.sites.len()];
+        uses[metadata.entry_probes[0].site.0 as usize].push(Phase::Boundary);
+        for (pc, probes) in metadata.instructions.iter().enumerate() {
+            let at = Site {
+                pc: Some(pc as u32),
+                ..self.site
+            };
+            let op = self.body.code[pc];
+            for (index, probe) in probes.iter().enumerate() {
+                at.require(
+                    !probes[..index].contains(probe),
+                    "failure probe bindings are unique",
+                )?;
+                let site = at.get(
+                    &metadata.sites,
+                    probe.site.0,
+                    "instruction failure probes name declared sites",
+                )?;
+                at.require(
+                    !probes[..index]
+                        .iter()
+                        .any(|previous| metadata.sites[previous.site.0 as usize].kind == site.kind),
+                    "each continuation binds one probe of each failure kind",
+                )?;
+                uses[probe.site.0 as usize].push(probe.phase);
+                at.require(
+                    matches!(site.origin, FailureOrigin::Source { .. }),
+                    "instruction probes have source origins",
+                )?;
+                let valid = match (site.kind, probe.phase) {
+                    (
+                        Kind::TryPropagation,
+                        Phase::OutcomeBranch {
+                            failure_when_taken: false,
+                        },
+                    ) => matches!(op, Op::JumpIfFalse(..)),
+                    (Kind::TryPropagation, Phase::Signal) => matches!(op, Op::Return(..)),
+                    (
+                        Kind::Assertion,
+                        Phase::OutcomeBranch {
+                            failure_when_taken: false,
+                        },
+                    ) => matches!(op, Op::JumpIfTrue(..)),
+                    (Kind::Assertion | Kind::Panic, Phase::Signal) => matches!(op, Op::Panic(..)),
+                    (Kind::Panic, Phase::Boundary) => {
+                        super::code::panic_boundary(op) && !matches!(op, Op::Panic(..))
+                    }
+                    (Kind::HostError, Phase::Boundary) => super::code::host_error(self.program, op),
+                    (Kind::Cleanup, Phase::Boundary) => {
+                        let mut target = pc;
+                        let mut valid = cleanup[target];
+                        for _ in 0..self.body.code.len() {
+                            if valid {
+                                break;
+                            }
+                            target = match self.body.code[target] {
+                                Op::Release(_) => target + 1,
+                                Op::Jump(target) => target as usize,
+                                _ => break,
+                            };
+                            if target >= self.body.code.len() {
+                                break;
+                            }
+                            valid =
+                                cleanup[target] && metadata.instructions[target].contains(probe);
+                        }
+                        valid
+                    }
+                    (Kind::ResourceLimit, Phase::Boundary) => {
+                        super::code::resource_limit(self.program, op)
+                    }
+                    (Kind::Cancellation | Kind::ChildTaskFailure, Phase::Boundary) => true,
+                    _ => false,
+                };
+                at.require(
+                    valid,
+                    "failure probe kind and phase match the instruction boundary",
+                )?;
+            }
+            for kind in [Kind::Cancellation, Kind::ChildTaskFailure] {
+                at.require(
+                    probes.iter().any(|probe| {
+                        probe.phase == Phase::Boundary
+                            && metadata.sites[probe.site.0 as usize].kind == kind
+                    }),
+                    "every continuation declares scheduler failure consultation",
+                )?;
+            }
+            for (kind, expected) in [
+                (Kind::Cleanup, cleanup[pc]),
+                (
+                    Kind::ResourceLimit,
+                    super::code::resource_limit(self.program, op),
+                ),
+                (Kind::HostError, super::code::host_error(self.program, op)),
+                (
+                    Kind::Panic,
+                    super::code::panic_boundary(op)
+                        && !probes.iter().any(|probe| {
+                            metadata.sites[probe.site.0 as usize].kind == Kind::Assertion
+                        }),
+                ),
+            ] {
+                at.require(
+                    !expected
+                        || probes
+                            .iter()
+                            .any(|probe| metadata.sites[probe.site.0 as usize].kind == kind),
+                    "failure-capable instructions declare their boundary",
+                )?;
+            }
+        }
+        for (site, phases) in metadata.sites.iter().zip(uses) {
+            self.site
+                .require(!phases.is_empty(), "failure declarations have a binding")?;
+            if matches!(site.kind, Kind::TryPropagation | Kind::Assertion) {
+                self.site.require(
+                    phases.len() == 2
+                        && phases.contains(&Phase::Signal)
+                        && phases.contains(&Phase::OutcomeBranch {
+                            failure_when_taken: false,
+                        }),
+                    "semantic outcomes and signals share one declaration",
+                )?;
+            }
         }
         Ok(())
     }
