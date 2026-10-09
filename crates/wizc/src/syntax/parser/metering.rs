@@ -58,62 +58,30 @@ struct TreeFrame {
     kind: NodeKind,
     children: Vec<Child>,
     child_capacity: u64,
+    extent: Span,
+    first_start: Option<u32>,
 }
 
 impl TreeFrame {
-    fn push(&mut self, child: Child, meter: &PhaseMeter<'_>) -> Result<(), CompilerError> {
+    fn push(
+        &mut self,
+        child: Child,
+        span: Span,
+        significant: bool,
+        meter: &PhaseMeter<'_>,
+    ) -> Result<(), CompilerError> {
         meter.work(1)?;
         meter.nodes(1)?;
         let required = next_len(self.children.len(), meter)?;
         meter.reserve_vec(&mut self.children, &mut self.child_capacity, required)?;
+        meter.work(1)?;
+        self.first_start.get_or_insert(span.start);
+        if significant {
+            self.extent.start = self.extent.start.min(span.start);
+            self.extent.end = self.extent.end.max(span.end);
+        }
         self.children.push(child);
         Ok(())
-    }
-}
-
-fn attach_span(
-    lexed: &Lexed,
-    nodes: &[Node],
-    children: &[Child],
-    meter: &PhaseMeter<'_>,
-) -> Result<Span, CompilerError> {
-    let mut start = u32::MAX;
-    let mut end = 0u32;
-    for child in children {
-        meter.work(1)?;
-        let span = match child {
-            Child::Token(token) => {
-                meter.work(1)?;
-                let token = &lexed.tokens[*token as usize];
-                if is_trivia(token.kind) || token.kind == TokenKind::Eof {
-                    continue;
-                }
-                token.span
-            }
-            Child::Node(node) => {
-                meter.work(1)?;
-                let span = nodes[node.0 as usize].span;
-                if span.is_empty() {
-                    continue;
-                }
-                span
-            }
-        };
-        start = start.min(span.start);
-        end = end.max(span.end);
-    }
-    if start == u32::MAX {
-        meter.work(1)?;
-        let at = children
-            .first()
-            .map(|child| match child {
-                Child::Token(token) => lexed.tokens[*token as usize].span.start,
-                Child::Node(node) => nodes[node.0 as usize].span.start,
-            })
-            .unwrap_or(0);
-        Ok(Span::new(at, at))
-    } else {
-        Ok(Span::new(start, end))
     }
 }
 
@@ -169,6 +137,8 @@ pub(super) fn build_tree(
                         kind: *kind,
                         children: Vec::new(),
                         child_capacity: 0,
+                        extent: Span::new(u32::MAX, 0),
+                        first_start: None,
                     });
                 }
             }
@@ -177,9 +147,15 @@ pub(super) fn build_tree(
                 let frame = stack.last_mut().expect("open node for advance");
                 loop {
                     meter.work(1)?;
-                    let trivia = is_trivia(raw[raw_pos].kind);
+                    let raw_token = &raw[raw_pos];
+                    let trivia = is_trivia(raw_token.kind);
                     let token = u32::try_from(raw_pos).map_err(|_| meter.overflow_error())?;
-                    frame.push(Child::Token(token), meter)?;
+                    frame.push(
+                        Child::Token(token),
+                        raw_token.span,
+                        !trivia && raw_token.kind != TokenKind::Eof,
+                        meter,
+                    )?;
                     raw_pos += 1;
                     if !trivia {
                         break;
@@ -192,11 +168,23 @@ pub(super) fn build_tree(
                     while raw_pos < raw.len() {
                         meter.work(1)?;
                         let token = u32::try_from(raw_pos).map_err(|_| meter.overflow_error())?;
-                        frame.push(Child::Token(token), meter)?;
+                        let raw_token = &raw[raw_pos];
+                        frame.push(
+                            Child::Token(token),
+                            raw_token.span,
+                            !is_trivia(raw_token.kind) && raw_token.kind != TokenKind::Eof,
+                            meter,
+                        )?;
                         raw_pos += 1;
                     }
                 }
-                let span = attach_span(lexed, &nodes, &frame.children, meter)?;
+                let span = if frame.extent.start == u32::MAX {
+                    meter.work(1)?;
+                    let at = frame.first_start.unwrap_or(0);
+                    Span::new(at, at)
+                } else {
+                    frame.extent
+                };
                 let id = NodeId(u32::try_from(nodes.len()).map_err(|_| meter.overflow_error())?);
                 meter.nodes(1)?;
                 let required = next_len(nodes.len(), meter)?;
@@ -207,7 +195,7 @@ pub(super) fn build_tree(
                     children: frame.children,
                 });
                 if let Some(parent) = stack.last_mut() {
-                    parent.push(Child::Node(id), meter)?;
+                    parent.push(Child::Node(id), span, !span.is_empty(), meter)?;
                 }
             }
         }

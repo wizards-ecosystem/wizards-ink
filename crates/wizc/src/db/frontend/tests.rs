@@ -79,7 +79,7 @@ pub(in crate::db) const SOURCE_PHASE_OVERHEAD: CompilerUsage = CompilerUsage {
 
 /// The lexer and parser bills of an empty source, each with its overhead.
 const PARSE_DAG: CompilerUsage = CompilerUsage {
-    work: 15 + 2 * SOURCE_PHASE_OVERHEAD.work,
+    work: 14 + 2 * SOURCE_PHASE_OVERHEAD.work,
     storage: 960 + 2 * SOURCE_PHASE_OVERHEAD.storage,
     operation_source_bytes: 0,
     modules: 0,
@@ -91,7 +91,7 @@ const PARSE_DAG: CompilerUsage = CompilerUsage {
 
 /// The lexer, parser and lowering bills of an empty source, each with its overhead.
 pub(in crate::db) const LOWER_DAG: CompilerUsage = CompilerUsage {
-    work: 17 + 3 * SOURCE_PHASE_OVERHEAD.work,
+    work: 16 + 3 * SOURCE_PHASE_OVERHEAD.work,
     storage: 1088 + 3 * SOURCE_PHASE_OVERHEAD.storage,
     operation_source_bytes: 0,
     modules: 0,
