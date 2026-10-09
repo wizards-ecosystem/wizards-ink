@@ -2123,6 +2123,7 @@ impl Ledger {
         self.precharge_with(&control, account, usage)
     }
 
+    #[inline]
     pub(super) fn precharge_with(
         &mut self,
         budget: &impl Budget,
