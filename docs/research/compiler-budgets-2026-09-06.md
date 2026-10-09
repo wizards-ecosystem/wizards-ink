@@ -599,3 +599,10 @@ version handles and World/coordinate weak anchors, not unique allocations or tot
 process residency. The complete retained query, floor, bounds, growth and JSON controls
 consume them. Expired anchors remain owned occurrences. This extends source observation;
 historical nightly, fuzz and soak records keep their original revisions and limitations.
+
+A rebinding map's temporary entry carrier admits its key/pair retirement before it takes
+ownership of the rebound key. Its vacant case constructs the independently admitted
+value and transfers the pair to the existing map; its occupied case preserves duplicate
+refusal. The controlled key lookup, capacity and value bills remain. Direct callback
+failure, cancellation and panic controls keep the target unchanged, alongside the
+existing all-admission/all-poll rebinding controls and normal payload retirement.
