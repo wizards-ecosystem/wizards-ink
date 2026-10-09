@@ -5617,6 +5617,182 @@ mod tests {
     use crate::interp::ModuleUnit;
     use crate::project;
 
+    fn cleanup_transfer_boundary(abnormal: Option<bool>, cell_owner: bool) {
+        let modules = project::with_prelude(vec![project::analyze_source(
+                "main",
+                "main.wzi",
+                include_str!("../../tests/fixtures/embedded/programs/memory/an_abandoned_owner_moves_into_its_cleanup-01.wzi").to_string(),
+            ).unwrap()]).unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&checked, &units).unwrap();
+        let run = program
+            .bodies
+            .iter()
+            .position(|body| body.name == "run")
+            .unwrap();
+        let ledger = checked
+            .world
+            .structs
+            .iter()
+            .position(|info| info.name == "Ledger")
+            .unwrap() as u32;
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = crate::runtime::ProductionDriver::new(
+            Vec::new(),
+            crate::interp::eval::TEST_SEED,
+            &mut stdout,
+            &mut stderr,
+        );
+        let mut vm = Vm::new(&program, &checked, &mut driver).unwrap();
+
+        crate::memory::reset_runtime_counters();
+        if abnormal.is_none() {
+            for cell in [false, true] {
+                let value = Value::Tuple(Heap::new(vec![Value::Int(7)]));
+                let Value::Tuple(fields) = &value else {
+                    unreachable!()
+                };
+                let identity = &**fields as *const Vec<Value>;
+                let at = vm.regs.len();
+                vm.regs.push(if cell {
+                    Slot::Cell(Heap::new(RefCell::new(value)))
+                } else {
+                    Slot::Direct(value)
+                });
+                let before = crate::memory::runtime_counters().retains;
+                let copied = vm.read_reg(0, at as Reg);
+                assert_eq!(crate::memory::runtime_counters().retains - before, 1);
+                match &vm.regs[at] {
+                    Slot::Cell(cell) => assert!(
+                        matches!(&*cell.borrow(), Value::Tuple(fields) if std::ptr::eq(&**fields, identity))
+                    ),
+                    Slot::Direct(Value::Tuple(fields)) => {
+                        assert_eq!(&**fields as *const Vec<Value>, identity)
+                    }
+                    _ => panic!("read emptied its source"),
+                }
+                drop(copied);
+                let before = crate::memory::runtime_counters().retains;
+                let taken = vm.take_cleanup_reg(0, at as Reg);
+                assert_eq!(crate::memory::runtime_counters().retains - before, 0);
+                let Value::Tuple(fields) = taken else {
+                    unreachable!()
+                };
+                assert_eq!(&*fields as *const Vec<Value>, identity);
+                match &vm.regs[at] {
+                    Slot::Cell(cell) => assert!(matches!(*cell.borrow(), Value::Unit)),
+                    slot => assert!(matches!(slot, Slot::Uninit)),
+                }
+                vm.regs.pop();
+            }
+            return;
+        }
+        let abnormal = abnormal.unwrap();
+
+        let body = BodyId(run as u32);
+        let info = program.body(body);
+        let site = Site {
+            module: info.module,
+            span: info.span,
+        };
+        vm.push_frame(
+            body,
+            Vec::new(),
+            Vec::new(),
+            Ret {
+                dst: 0,
+                caller_base: usize::MAX,
+                writebacks: 0,
+                named: false,
+                cache_const: None,
+            },
+            site,
+            CallAdmission::Guest,
+        )
+        .unwrap();
+        let mut steps = 0;
+        let slot = loop {
+            steps += 1;
+            assert!(steps < 10_000, "canonical cleanup must be reached");
+            let frame = vm.frames.last().unwrap();
+            if frame.body == body
+                && let Op::Cleanup(_, plan) = info.code[frame.pc]
+                && let Some(drop) = program.cleanups[plan as usize].entries.iter().find(|drop| matches!(&vm.regs[frame.base + drop.slot as usize], Slot::Direct(Value::Struct { id, .. }) if id.0 == ledger))
+            {
+                break drop.slot;
+            }
+            vm.step_instruction().unwrap();
+        };
+        let owner = vm.frames.len() - 1;
+        let at = vm.frames[owner].base + slot as usize;
+        let Slot::Direct(Value::Struct { fields, .. }) = &vm.regs[at] else {
+            unreachable!()
+        };
+        let identity = &**fields as *const Vec<Value>;
+        if cell_owner {
+            let Slot::Direct(value) = std::mem::replace(&mut vm.regs[at], Slot::Uninit) else {
+                unreachable!()
+            };
+            vm.regs[at] = Slot::Cell(Heap::new(RefCell::new(value)));
+        }
+        let before = crate::memory::runtime_counters().retains;
+        if abnormal {
+            vm.frames[owner].plan = info.unwind[vm.frames[owner].pc];
+            let failure = vm.raise(
+                site.module,
+                site.span,
+                "cleanup boundary failure".to_string(),
+            );
+            vm.begin_unwind(failure);
+            vm.drive_unwind().unwrap();
+        } else {
+            vm.step_instruction().unwrap();
+        }
+        assert_eq!(crate::memory::runtime_counters().retains - before, 0);
+        match &vm.regs[at] {
+            Slot::Cell(cell) if cell_owner => assert!(matches!(*cell.borrow(), Value::Unit)),
+            slot => assert!(matches!(slot, Slot::Uninit)),
+        }
+        assert_eq!(vm.frames.len(), owner + 2);
+        let close = vm.frames.last().unwrap();
+        assert_eq!(program.body(close.body).name, "close");
+        assert_eq!(close.pc, 0);
+        let Slot::Direct(Value::Struct { fields, .. }) = &vm.regs[close.base] else {
+            unreachable!()
+        };
+        assert_eq!(&**fields as *const Vec<Value>, identity);
+        let result = vm.run_scheduled(site);
+        if abnormal {
+            assert_eq!(result.unwrap_err().message, "cleanup boundary failure");
+        } else {
+            result.unwrap();
+        }
+        drop(vm);
+        drop(driver);
+        assert_eq!(String::from_utf8(stderr).unwrap(), "ledger/4");
+    }
+
+    #[test]
+    fn cleanup_helper_moves_direct_and_cell_payloads_while_reads_copy() {
+        cleanup_transfer_boundary(None, false);
+    }
+
+    #[test]
+    fn normal_cleanup_takes_the_original_owner_before_close() {
+        for cell_owner in [false, true] {
+            cleanup_transfer_boundary(Some(false), cell_owner);
+        }
+    }
+
+    #[test]
+    fn abnormal_cleanup_takes_the_original_owner_before_close() {
+        for cell_owner in [false, true] {
+            cleanup_transfer_boundary(Some(true), cell_owner);
+        }
+    }
+
     #[test]
     fn entry_cleanup_tracks_ownership_in_reverse_parameter_order() {
         for owned in 0..256u32 {
