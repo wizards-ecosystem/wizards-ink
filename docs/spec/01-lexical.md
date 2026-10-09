@@ -170,8 +170,14 @@ Reserved in v0.1:
 ```
 fn let var struct enum match if else for while loop in break continue
 return try import as pub inout true false test assert uses effect
-spawn scope resource opaque
+spawn scope resource opaque interface conform
 ```
+
+`interface` and `conform` joined this list at M1 under
+[ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md): they declare an
+interface and a type's conformance to it ([chapter 10](10-traits.md)). A program that uses
+either word as a name is refused with `keyword-name`, whose message names ADR-0133. `to`
+in `conform Point to Describe` stays an ordinary name everywhere else.
 
 Claimed by recorded future designs (cannot be used as identifiers now):
 

@@ -2,6 +2,39 @@ use super::walk::Continuation;
 use super::*;
 
 impl<'a> Compiler<'a> {
+    pub(super) fn intern_path(&mut self, path: Vec<Proj>) -> u32 {
+        if let Some(index) = self.paths.get(&path) {
+            return *index;
+        }
+        let index = self.program.paths.len() as u32;
+        self.paths.insert(path.clone(), index);
+        self.program.paths.push(path);
+        index
+    }
+
+    pub(super) fn field_operand(&mut self, source: Reg, mode: OperandMode, field: u32) -> Operand {
+        let path = self.intern_path(vec![Proj::Field(field)]);
+        Operand {
+            place: Place {
+                root: Root::Local(source),
+                path,
+            },
+            mode,
+        }
+    }
+
+    pub(super) fn emit_field(
+        &mut self,
+        dst: Reg,
+        source: Reg,
+        mode: OperandMode,
+        field: u32,
+        span: Span,
+    ) -> usize {
+        let operand = self.field_operand(source, mode, field);
+        self.emit(Op::Load(dst, operand), span)
+    }
+
     fn projection_steps(&self, expr: ExprId) -> (ExprId, Vec<ExprId>) {
         let module = self.module();
         let mut steps = Vec::new();
@@ -25,15 +58,17 @@ impl<'a> Compiler<'a> {
         (cursor, steps)
     }
 
-    pub(super) fn path_of(&mut self, expr: ExprId, next: Continuation<'a, (Reg, Vec<Proj>)>) {
-        let (cursor, steps) = self.projection_steps(expr);
-        self.after_temp(cursor, move |this, base| {
-            this.projections(
-                steps.into_iter(),
-                Vec::new(),
-                Box::new(move |this, projs| next(this, (base, projs))),
-            );
-        });
+    pub(super) fn binding_place(&self, expr: ExprId) -> bool {
+        let (root, steps) = self.projection_steps(expr);
+        matches!(
+            self.tables(self.module()).name_res.get(&root),
+            Some(NameRes::Local(_) | NameRes::Capture(_))
+        ) && steps.iter().all(|step| {
+            !matches!(
+                self.ast(self.module()).expr(*step).kind,
+                ExprKind::Field { optional: true, .. }
+            )
+        })
     }
 
     pub(super) fn place_of(&mut self, expr: ExprId, next: Continuation<'a, (Root, u32)>) {
@@ -47,7 +82,7 @@ impl<'a> Compiler<'a> {
             steps.into_iter(),
             Vec::new(),
             Box::new(move |this, projs| {
-                let path = this.program.intern_path(projs);
+                let path = this.intern_path(projs);
                 next(this, (root, path));
             }),
         );
@@ -103,31 +138,5 @@ impl<'a> Compiler<'a> {
             }
         }
         out
-    }
-
-    pub(super) fn clear_tuple_target_aliases(
-        &mut self,
-        mut targets: std::vec::IntoIter<ExprId>,
-        stale: Reg,
-        span: Span,
-    ) {
-        for target in targets.by_ref() {
-            if !self
-                .tables(self.module())
-                .linear_exprs
-                .contains_key(&target)
-            {
-                continue;
-            }
-            self.place_of(
-                target,
-                Box::new(move |this, (root, path)| {
-                    this.emit(Op::TakePlace(stale, root, path), span);
-                    this.emit(Op::Release(stale), span);
-                    this.clear_tuple_target_aliases(targets, stale, span);
-                }),
-            );
-            return;
-        }
     }
 }

@@ -19,14 +19,14 @@ fn note(h: inout Handle, n: Int) uses io {
     h.log.push(n)
 }
 
+fn attempt(h: inout Handle, b: Bool) -> Result<Int, String> uses io {
+    note(&h, try maybe(b))
+    Ok(0)
+}
+
 fn main() uses io {
     var h = Handle(id: 7, log: [])
-    let r = [false].map(
-        fn(b) -> Result<Int, String> {
-            note(&h, try maybe(b))
-            Ok(0)
-        },
-    )
+    let r = [attempt(&h, false)]
     print("r = {r}")
     close(h)
 }

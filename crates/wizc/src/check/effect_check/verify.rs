@@ -227,19 +227,106 @@ fn public_canonical(
     })
 }
 
-fn public_missing(
+/// Holds each implementation's inferred authority under its requirement's
+/// ceiling, where the conformance is declared: a call through the interface
+/// is checked against the ceiling alone.
+pub(super) fn ceilings(
     budget: &dyn Budget,
     world: &World,
-    info: &world::FnInfo,
+    analysis: &EffectAnalysis,
+    tables: &mut [ModuleTables],
+    storage: &[TableStorage],
+) -> Result<(), CompilerError> {
+    budget.work(1)?;
+    for conformance in &world.conformances {
+        budget.work(1)?;
+        let Some(interface) = conformance.interface else {
+            continue;
+        };
+        let interface = world.interface_info(interface);
+        for (requirement, implementation) in interface
+            .requirements
+            .iter()
+            .zip(&conformance.implementations)
+        {
+            budget.work(1)?;
+            let Some(implementation) = *implementation else {
+                continue;
+            };
+            let info = world.fn_info(implementation);
+            if has_hole(budget, tables_of(tables, info.module), info)? {
+                continue;
+            }
+            let ground = &analysis.fns[implementation.0 as usize].ground;
+            let missing = outside_ceiling(budget, world, &requirement.declared_effects, ground)?;
+            budget.work(1)?;
+            if missing.is_empty() {
+                missing.prepare_drop(&Controlled(budget))?;
+                budget.poll()?;
+                drop(missing);
+                continue;
+            }
+            let canonical = world.effects.canonical_in(budget, &missing)?;
+            missing.prepare_drop(&Controlled(budget))?;
+            budget.poll()?;
+            drop(missing);
+            let table = info.module.0 as usize - world::STD_MODULES;
+            let prepared =
+                storage[table].prepare_diagnostic(budget, &mut tables[table].diagnostics)?;
+            let diagnostic = prepare_diagnostic(
+                budget,
+                Severity::Error,
+                "ceiling-exceeded",
+                info.name_span,
+            )?
+            .try_create(|| {
+                let names = world.effects.render_in(budget, &canonical)?;
+                let message = if requirement.declared_effects.is_empty() {
+                    format_text(
+                        budget,
+                        format_args!(
+                            "`{}` uses {names}, and `{}.{}` has no `uses` clause, so it admits none: every implementation stays under its requirement's ceiling",
+                            info.name, interface.name, requirement.name
+                        ),
+                    )?
+                } else {
+                    format_text(
+                        budget,
+                        format_args!(
+                            "`{}` uses {names}, outside the ceiling `{}.{}` declares: every implementation stays under its requirement's ceiling",
+                            info.name, interface.name, requirement.name
+                        ),
+                    )?
+                };
+                retire_text(budget, names)?;
+                Ok(message)
+            })?;
+            let diagnostic = diagnostic.try_continue(budget, |_| {
+                canonical.prepare_drop(&Controlled(budget))?;
+                budget.poll()?;
+                drop(canonical);
+                Ok(())
+            })?;
+            prepared.publish(diagnostic)?;
+        }
+    }
+    budget.poll()
+}
+
+/// The authority in `ground` that no effect of `ceiling` covers.
+pub(in crate::check) fn outside_ceiling(
+    budget: &dyn Budget,
+    world: &World,
+    ceiling: &EffectSet,
     ground: &EffectSet,
-) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
+) -> Result<EffectSet, CompilerError> {
     let mut missing = EffectSet::new_in(budget)?;
     let mut actuals = ground.iter();
     loop {
         budget.work(1)?;
         let Some(actual) = actuals.next() else { break };
         let mut covered = false;
-        let mut ceilings = info.declared_effects.iter();
+        let mut ceilings = ceiling.iter();
         loop {
             budget.work(1)?;
             let Some(ceiling) = ceilings.next() else {
@@ -254,6 +341,16 @@ fn public_missing(
             missing.insert_in(budget, actual)?;
         }
     }
+    Ok(missing)
+}
+
+fn public_missing(
+    budget: &dyn Budget,
+    world: &World,
+    info: &world::FnInfo,
+    ground: &EffectSet,
+) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
+    let missing = outside_ceiling(budget, world, &info.declared_effects, ground)?;
     budget.work(1)?;
     if missing.is_empty() {
         missing.prepare_drop(&Controlled(budget))?;

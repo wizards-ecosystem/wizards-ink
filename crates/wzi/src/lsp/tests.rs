@@ -2837,8 +2837,7 @@ fn completion_projection_has_exact_work_and_storage_boundaries() {
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
 }
 
-#[test]
-fn fitting_retires_the_hole_while_transferring_fits_at_exact_boundaries() {
+fn fitting_owner_boundary(warm: bool) {
     const HALF: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn label() -> String {\n    \"x\"\n}\n\nfn main() uses io {\n    let n = 3\n    let s = \"y\"\n    let total: Int = \n    print(\"{total}{s}{label()}\")\n}\n";
     let file = "untitled:owned-fits";
     let mut service = crate::queries::Service::new();
@@ -2848,10 +2847,22 @@ fn fitting_retires_the_hole_while_transferring_fits_at_exact_boundaries() {
         line: 11,
         character: 21,
     };
-    let run = |request: &CompilerRequest| super::features::fitting(request, &service, &position);
+    let make_service = || {
+        let mut service = crate::queries::Service::new();
+        service.open_buffer(file, HALF.to_string()).unwrap();
+        service
+    };
+    let run = |service: &crate::queries::Service, request: &CompilerRequest| {
+        super::features::fitting(request, service, &position)
+    };
+    let warmup = CompilerRequest::new(CompilerProfile::default());
+    if warm {
+        assert!(!run(&service, &warmup).unwrap().is_empty());
+        warmup.try_publish().unwrap();
+    }
 
     let measured = CompilerRequest::new(CompilerProfile::default());
-    let fits = run(&measured).unwrap();
+    let fits = run(&service, &measured).unwrap();
     let expected = serde_json::to_value(&fits).unwrap();
     assert!(!fits.is_empty());
     let usage = measured.usage();
@@ -2860,7 +2871,9 @@ fn fitting_retires_the_hole_while_transferring_fits_at_exact_boundaries() {
     measured.try_publish().unwrap();
 
     let exact = CompilerRequest::new(request_profile(usage.work, usage.storage));
-    let fits = run(&exact).unwrap();
+    let cold_exact = (!warm).then(make_service);
+    let exact_service = cold_exact.as_ref().unwrap_or(&service);
+    let fits = run(exact_service, &exact).unwrap();
     assert_eq!(serde_json::to_value(&fits).unwrap(), expected);
     assert_eq!(exact.usage(), usage);
     exact.try_publish().unwrap();
@@ -2870,7 +2883,9 @@ fn fitting_retires_the_hole_while_transferring_fits_at_exact_boundaries() {
         (CompilerLimits::V1.work, usage.storage - 1),
     ] {
         let request = CompilerRequest::new(request_profile(work, storage));
-        let failure = match run(&request) {
+        let cold_refusal = (!warm).then(make_service);
+        let refusal_service = cold_refusal.as_ref().unwrap_or(&service);
+        let failure = match run(refusal_service, &request) {
             Ok(_) => panic!("a one-under fitting query must be refused"),
             Err(failure) => failure,
         };
@@ -2878,57 +2893,95 @@ fn fitting_retires_the_hole_while_transferring_fits_at_exact_boundaries() {
             failure,
             QueryError::Compiler(CompilerError::BudgetExceeded { .. })
         ));
+        assert_eq!(run(refusal_service, &request).err(), Some(failure.clone()));
         let QueryError::Compiler(error) = failure else {
             unreachable!()
         };
         assert_eq!(request.try_publish(), Err(error));
     }
 
+    let cold_cancelled = (!warm).then(make_service);
+    let cancelled_service = cold_cancelled.as_ref().unwrap_or(&service);
     let cancelled = CompilerRequest::new(CompilerProfile::default());
     assert!(cancelled.cancel_handle().cancel());
     assert!(matches!(
-        run(&cancelled),
+        run(cancelled_service, &cancelled),
         Err(QueryError::Compiler(CompilerError::Cancelled))
     ));
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    for observed in [&service, exact_service, cancelled_service] {
+        let inspect = CompilerRequest::new(CompilerProfile::default());
+        let session = observed.for_file_with_request(&inspect, file).unwrap();
+        assert_eq!(session.source(file).unwrap(), Some(HALF));
+    }
+}
+
+#[test]
+fn fitting_retires_the_hole_while_transferring_fits_at_exact_boundaries() {
+    fitting_owner_boundary(false);
+}
+
+#[test]
+fn warm_fitting_retires_the_hole_while_transferring_fits_at_exact_boundaries() {
+    fitting_owner_boundary(true);
 }
 
 #[test]
 fn projected_query_owners_retire_before_lsp_publication() {
     const HALF: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn label() -> String {\n    \"x\"\n}\n\nfn main() uses io {\n    let n = 3\n    let s = \"y\"\n    let total: Int = \n    print(\"{total}{s}{label()}\")\n}\n";
 
-    fn assert_boundary(run: impl Fn(&CompilerRequest) -> Vec<u8>) {
-        let measured = CompilerRequest::new(CompilerProfile::default());
-        let expected = run(&measured);
-        assert!(reply(&unframe(&expected), 7)["result"].is_object());
-        let usage = measured.usage();
-        assert!(usage.work > 0);
-        assert!(usage.storage > 0);
-        assert_eq!(measured.try_publish(), Err(CompilerError::Invalidated));
+    fn assert_boundary(
+        make_service: impl Fn() -> crate::queries::Service,
+        run: impl Fn(&crate::queries::Service, &CompilerRequest) -> Vec<u8>,
+    ) {
+        for warm in [false, true] {
+            let service = make_service();
+            let warmup = CompilerRequest::new(CompilerProfile::default());
+            if warm {
+                let out = run(&service, &warmup);
+                assert!(reply(&unframe(&out), 7)["result"].is_object());
+                assert_eq!(warmup.try_publish(), Err(CompilerError::Invalidated));
+            }
+            let measured = CompilerRequest::new(CompilerProfile::default());
+            let expected = run(&service, &measured);
+            assert!(reply(&unframe(&expected), 7)["result"].is_object());
+            let usage = measured.usage();
+            assert!(usage.work > 0);
+            assert!(usage.storage > 0);
+            assert_eq!(measured.try_publish(), Err(CompilerError::Invalidated));
 
-        let exact = CompilerRequest::new(request_profile(usage.work, usage.storage));
-        assert_eq!(run(&exact), expected);
-        assert_eq!(exact.usage(), usage);
-        assert_eq!(exact.try_publish(), Err(CompilerError::Invalidated));
+            let exact = CompilerRequest::new(request_profile(usage.work, usage.storage));
+            let cold_exact = (!warm).then(&make_service);
+            let exact_service = cold_exact.as_ref().unwrap_or(&service);
+            assert_eq!(run(exact_service, &exact), expected);
+            assert_eq!(exact.usage(), usage);
+            assert_eq!(exact.try_publish(), Err(CompilerError::Invalidated));
 
-        for (work, storage) in [
-            (usage.work - 1, CompilerLimits::V1.storage),
-            (CompilerLimits::V1.work, usage.storage - 1),
-        ] {
-            let request = CompilerRequest::new(request_profile(work, storage));
-            let out = unframe(&run(&request));
-            assert!(reply(&out, 7)["error"].is_object());
-            assert!(matches!(
-                request.try_publish(),
-                Err(CompilerError::BudgetExceeded { .. })
-            ));
+            for (work, storage) in [
+                (usage.work - 1, CompilerLimits::V1.storage),
+                (CompilerLimits::V1.work, usage.storage - 1),
+            ] {
+                let request = CompilerRequest::new(request_profile(work, storage));
+                let cold_refusal = (!warm).then(&make_service);
+                let refusal_service = cold_refusal.as_ref().unwrap_or(&service);
+                let bytes = run(refusal_service, &request);
+                let out = unframe(&bytes);
+                assert_eq!(run(refusal_service, &request), bytes);
+                assert!(reply(&out, 7)["error"].is_object());
+                assert!(matches!(
+                    request.try_publish(),
+                    Err(CompilerError::BudgetExceeded { .. })
+                ));
+            }
+
+            let cold_cancelled = (!warm).then(&make_service);
+            let cancelled_service = cold_cancelled.as_ref().unwrap_or(&service);
+            let cancelled = CompilerRequest::new(CompilerProfile::default());
+            assert!(cancelled.cancel_handle().cancel());
+            let out = unframe(&run(cancelled_service, &cancelled));
+            assert_eq!(reply(&out, 7)["error"]["code"], -32800);
+            assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
         }
-
-        let cancelled = CompilerRequest::new(CompilerProfile::default());
-        assert!(cancelled.cancel_handle().cancel());
-        let out = unframe(&run(&cancelled));
-        assert_eq!(reply(&out, 7)["error"]["code"], -32800);
-        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
     }
 
     let file = "untitled:projected-query-owners";
@@ -2939,139 +2992,166 @@ fn projected_query_owners_retire_before_lsp_publication() {
         line: 5,
         character: 17,
     };
-    assert_boundary(|request| {
-        let found =
-            selected_position(request, &service, &position).and_then(|(session, offset)| {
-                session
-                    .hover_with_request(request, &position.path, offset)
-                    .map_err(QueryError::from)
-            });
-        let mut out = Vec::new();
-        match found {
-            Ok(Some(hover)) => super::transport::publish_temporary_reply(
-                &mut out,
-                request,
-                Some(json!(7)),
-                hover,
-                |hover, id| {
-                    super::transport::prepare_reply(
-                        request,
-                        id,
-                        &super::protocol::HoverReply {
-                            contents: super::protocol::MarkupContent {
-                                kind: "markdown",
-                                value: super::protocol::HoverText(hover),
+    assert_boundary(
+        || {
+            let mut service = crate::queries::Service::new();
+            service.open_buffer(file, PROGRAM.to_string()).unwrap();
+            service
+        },
+        |service, request| {
+            let found =
+                selected_position(request, service, &position).and_then(|(session, offset)| {
+                    session
+                        .hover_with_request(request, &position.path, offset)
+                        .map_err(QueryError::from)
+                });
+            let mut out = Vec::new();
+            match found {
+                Ok(Some(hover)) => super::transport::publish_temporary_reply(
+                    &mut out,
+                    request,
+                    Some(json!(7)),
+                    hover,
+                    |hover, id| {
+                        super::transport::prepare_reply(
+                            request,
+                            id,
+                            &super::protocol::HoverReply {
+                                contents: super::protocol::MarkupContent {
+                                    kind: "markdown",
+                                    value: super::protocol::HoverText(hover),
+                                },
                             },
-                        },
-                    )
-                },
-            )
-            .unwrap(),
-            Ok(None) => {
-                super::transport::publish_reply(&mut out, request, Some(json!(7)), ()).unwrap()
+                        )
+                    },
+                )
+                .unwrap(),
+                Ok(None) => {
+                    super::transport::publish_reply(&mut out, request, Some(json!(7)), ()).unwrap()
+                }
+                Err(error) => {
+                    super::transport::publish_query_failed(&mut out, request, Some(json!(7)), error)
+                        .unwrap()
+                }
             }
-            Err(error) => {
-                super::transport::publish_query_failed(&mut out, request, Some(json!(7)), error)
-                    .unwrap()
-            }
-        }
-        out
-    });
+            out
+        },
+    );
 
     let uris = HashMap::new();
-    assert_boundary(|request| {
-        let found =
-            selected_position(request, &service, &position).and_then(|(session, offset)| {
-                session
-                    .definition_with_request(request, &position.path, offset)
-                    .map_err(QueryError::from)
-            });
-        let mut out = Vec::new();
-        match found {
-            Ok(Some(location)) => super::transport::publish_temporary_reply(
-                &mut out,
-                request,
-                Some(json!(7)),
-                location,
-                |location, id| {
-                    let reply = definition_location(request, &service, &uris, location)?;
-                    super::transport::prepare_reply(request, id, &reply)
-                },
-            )
-            .unwrap(),
-            Ok(None) => {
-                super::transport::publish_reply(&mut out, request, Some(json!(7)), ()).unwrap()
+    assert_boundary(
+        || {
+            let mut service = crate::queries::Service::new();
+            service.open_buffer(file, PROGRAM.to_string()).unwrap();
+            service
+        },
+        |service, request| {
+            let found =
+                selected_position(request, service, &position).and_then(|(session, offset)| {
+                    session
+                        .definition_with_request(request, &position.path, offset)
+                        .map_err(QueryError::from)
+                });
+            let mut out = Vec::new();
+            match found {
+                Ok(Some(location)) => super::transport::publish_temporary_reply(
+                    &mut out,
+                    request,
+                    Some(json!(7)),
+                    location,
+                    |location, id| {
+                        let reply = definition_location(request, service, &uris, location)?;
+                        super::transport::prepare_reply(request, id, &reply)
+                    },
+                )
+                .unwrap(),
+                Ok(None) => {
+                    super::transport::publish_reply(&mut out, request, Some(json!(7)), ()).unwrap()
+                }
+                Err(error) => {
+                    super::transport::publish_query_failed(&mut out, request, Some(json!(7)), error)
+                        .unwrap()
+                }
             }
-            Err(error) => {
-                super::transport::publish_query_failed(&mut out, request, Some(json!(7)), error)
-                    .unwrap()
-            }
-        }
-        out
-    });
+            out
+        },
+    );
 
     let completion_file = "untitled:projected-completion-owners";
-    let mut completion_service = crate::queries::Service::new();
-    completion_service
-        .open_buffer(completion_file, HALF.to_string())
-        .unwrap();
     let completion_position = LspPosition {
         path: completion_file.to_string(),
         line: 11,
         character: 21,
     };
-    assert_boundary(|request| {
-        let owners = super::features::fitting(request, &completion_service, &completion_position)
-            .and_then(|ranked| {
-                let symbols = selected_position(request, &completion_service, &completion_position)
-                    .and_then(|(session, offset)| {
-                        session
-                            .symbols_with_request(request, &completion_position.path, offset)
-                            .map_err(QueryError::from)
+    assert_boundary(
+        || {
+            let mut service = crate::queries::Service::new();
+            service
+                .open_buffer(completion_file, HALF.to_string())
+                .unwrap();
+            service
+        },
+        |completion_service, request| {
+            let owners =
+                super::features::fitting(request, completion_service, &completion_position)
+                    .and_then(|ranked| {
+                        let symbols =
+                            selected_position(request, completion_service, &completion_position)
+                                .and_then(|(session, offset)| {
+                                    session
+                                        .symbols_with_request(
+                                            request,
+                                            &completion_position.path,
+                                            offset,
+                                        )
+                                        .map_err(QueryError::from)
+                                });
+                        match symbols {
+                            Ok(symbols) => {
+                                Ok(super::features::CompletionOwners { symbols, ranked })
+                            }
+                            Err(error) => ranked
+                                .retire_with_request(request)
+                                .map_err(QueryError::from)
+                                .and(Err(error)),
+                        }
                     });
-                match symbols {
-                    Ok(symbols) => Ok(super::features::CompletionOwners { symbols, ranked }),
-                    Err(error) => ranked
-                        .retire_with_request(request)
-                        .map_err(QueryError::from)
-                        .and(Err(error)),
-                }
-            });
-        let mut out = Vec::new();
-        match owners {
-            Ok(owners) => super::transport::publish_temporary_reply(
-                &mut out,
-                request,
-                Some(json!(7)),
-                owners,
-                |owners, id| {
-                    let items = completion_items(
-                        request,
-                        &owners.symbols,
-                        &owners.ranked,
-                        ClientCapabilities::default(),
-                    )?;
-                    super::transport::prepare_reply(
-                        request,
-                        id,
-                        &super::protocol::CompletionReply {
-                            is_incomplete: false,
-                            items: &items,
-                        },
-                    )
-                },
-            )
-            .unwrap(),
-            Err(error) => super::transport::publish_query_request_failed(
-                &mut out,
-                request,
-                Some(json!(7)),
-                error,
-            )
-            .unwrap(),
-        }
-        out
-    });
+            let mut out = Vec::new();
+            match owners {
+                Ok(owners) => super::transport::publish_temporary_reply(
+                    &mut out,
+                    request,
+                    Some(json!(7)),
+                    owners,
+                    |owners, id| {
+                        let items = completion_items(
+                            request,
+                            &owners.symbols,
+                            &owners.ranked,
+                            ClientCapabilities::default(),
+                        )?;
+                        super::transport::prepare_reply(
+                            request,
+                            id,
+                            &super::protocol::CompletionReply {
+                                is_incomplete: false,
+                                items: &items,
+                            },
+                        )
+                    },
+                )
+                .unwrap(),
+                Err(error) => super::transport::publish_query_request_failed(
+                    &mut out,
+                    request,
+                    Some(json!(7)),
+                    error,
+                )
+                .unwrap(),
+            }
+            out
+        },
+    );
 
     let request = CompilerRequest::new(CompilerProfile::default());
     let location = selected_position(&request, &service, &position)

@@ -30,14 +30,15 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 | Core language | The v0.1 and v0.2 surfaces run, format, and check | An experimental implementation, not a stability promise |
 | Tree walker | The reference interpreter | Shared non-concurrent subset only; it refuses concurrency explicitly |
 | Bytecode VM | The default runner for `run` and `test` | Where structured concurrency lives |
-| Independent semantic checks | Mathematical integer expectations, bounded Core call/control and ownership-pass references; structural, whole-register initialization and local borrowed-owner checks surround ownership optimization | [Selected conformance and sensitivity evidence](docs/research/semantic-oracles-2026-09-05.md); wider Core and semantic-preservation gates remain open |
+| Independent semantic checks | Mathematical integer expectations, bounded Core call/control and ownership-pass references; structural and initialization checks surround ownership optimization. An independently authored live-owner, moved-path, vacancy and call-delivery validator is implemented with tested source/bytecode controls, corrected corpus and codec checks, exact runtime counters and measured compiler costs. Pointwise classes remain trusted, and cleanup order is tested separately | [Selected conformance and sensitivity evidence](docs/research/semantic-oracles-2026-09-05.md); wider Core and semantic-preservation gates remain open |
+| Interfaces | Explicit `interface` and `conform` declarations, coherent conditional conformance, UFCS requirements and authority ceilings; the eight interface crucibles run on the applicable backends | [Implementation and tests](docs/research/explicit-interfaces-2026-10-02.md); G-046 remains open pending its hold dependencies and declaration. The prelude has `ConvertsTo`; implicit error conversion by `try` remains G-057 work |
 | Effects | Rank-1 inference across the call graph; `uses` checked both ways | Effect rows in stored function types are M1 work |
 | Authority | Compiler-computed report; whole-program `--allow` and `--deny-all` narrowing at launch, for `run`, `test` and `repl`; the root `Caps` it authorizes handed to `fn main(caps: Caps)` | Attenuation, scoped grants, capability-taking primitives, and package approval are M2 work |
 | Resources | Structural linearity, one unwind, derived reverse-order cleanup; every deferred-drop drain keeps the per-turn bound, teardown included, through synthetic teardown turns | No standard-library resource handles; some data positions stay forbidden |
 | Concurrency | Green tasks, scopes, channels, cancellation, deterministic simulation | One host thread; no shared mutable state; VM only |
 | Collections | Insertion-ordered maps and sets over one tombstoned representation | Maps never reach the native tier by design |
 | Tooling | Every command in the [CLI reference](site/src/content/docs/reference/cli.md); `wzi --help` at the same revision is the fact | No released editor integration |
-| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); configurable editor and query operations enter [declared compiler limits](docs/research/compiler-budgets-2026-09-06.md). Completed and partially completed checker results have tested producer-side cleanup admission. Request-scoped query answers, active request-error messages, recoverable load failures, and semantic rename rejections use controlled normal retirement at their publication or conversion boundary; the Salsa lifecycle gap is recorded below. The language server cancels a request its client withdraws. Retained session state plateaus across a [measured soak](benchmarks/editor-retention/RESULTS.md) of alternating, discarded, refused, withdrawn, file-cycling and whole-session operations |
+| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); configurable editor and query operations enter [declared compiler limits](docs/research/compiler-budgets-2026-09-06.md). Completed and partially completed checker results have tested producer-side cleanup admission. Request-scoped query answers, active request-error messages, recoverable load failures, and semantic rename rejections use controlled normal retirement at their publication or conversion boundary; the retained-state plateau G-024 requires is recorded below. The language server cancels a request its client withdraws. Retained session state plateaus in live bytes, owner counts and logical capacity across a [measured soak](benchmarks/editor-retention/RESULTS.md) of alternating, discarded, refused, withdrawn, file-cycling, buffer open-and-close and whole-session operations |
 | Portable bytecode | A verified, budgeted scalar v1 contract and detached runner; the [Wizard's OS scalar handoff](docs/research/wizards-os-scalar-handoff-2026-09-10.md) is prepared for source-bound qualification at one pinned reachable revision | The remote two-clean-build comparison, Wizard's OS adapter, target ABI result, full-language compatibility, OS gate, G-082, and Foundation Gate 1 remain open |
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
@@ -52,11 +53,31 @@ restrictions; hosted platform qualification remains open.
 - **Native tier.** Cranelift lowering executes hot regions and is covered by
   VM/native differential tests, but there is no user-facing native-output command.
 - **Query spine routing.** The CLI and the shared service both run on the persistent query
-  spine, with atomic preparation/publication, still on Salsa 0.28.2.
-  [ADR-0143](docs/decisions/0143-the-compiler-owns-its-incremental-state.md) replaces that
-  engine with a compiler-owned spine behind the same facade; the replacement is not built.
-  Finer-grained checker invalidation is funded work under G-028 in the
-  [program map](ROADMAP.md#program-map): a one-token edit re-checks the whole program.
+  spine, with atomic preparation/publication. Under
+  [ADR-0143](docs/decisions/0143-the-compiler-owns-its-incremental-state.md) the spine is
+  the compiler's own, behind the same facade: the inputs are records in generational
+  arenas under roots, the phase and whole-program check results live in those records'
+  cells, a session's versions sit under its own roots, and Salsa is no longer a
+  dependency.
+  Dependency-validated constant, function and test inference reuse is `implemented`
+  and `tested`: an edit with unchanged external outlines reuses unrelated bodies,
+  rebinding their facts into the current program
+  ([record](docs/research/compiler-owned-spine-2026-10-02.md#g-028-stage-2-consumed-inference-reuse-2026-10-07)).
+  Per-definition linearity and cleanup reuse is also `implemented` and `tested`, with
+  complete fresh-check comparisons and actual retained result identities
+  ([record](docs/research/compiler-owned-spine-2026-10-02.md#2026-10-07-consumed-per-definition-linearity-results)).
+  Editor queries retain source and position indices and prepare isolated candidates on
+  the same database after validating the complete public snapshot
+  ([implementation and development measurements](benchmarks/scale/RESULTS.md#2026-10-07-consumed-inference-evidence-and-editor-admission)).
+  Dependency-validated effects, reachability, determinism and channel-shape results
+  retain their actual immutable owners; recursive summaries solve dirty components.
+  Inference uses shared composite types while preserving the expanded-type ceiling.
+  These mechanisms are `implemented` and `tested` in the
+  [spine record](docs/research/compiler-owned-spine-2026-10-02.md).
+  The [final integrated matrix](benchmarks/scale/RESULTS.md#2026-10-09-final-integrated-compiler-matrix)
+  meets Tier A and retains all ten workloads, repeated edits, concurrent clients and
+  resident-memory observations. Tier B still misses edit, completion and rename limits;
+  it gates the Foundation Baseline separately in the [program map](ROADMAP.md#program-map).
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
   editor operations it supports. One answer differs in precision: catalogued `members`
   returns a list, so a position that is no member access and one whose receiver admits
@@ -128,16 +149,21 @@ restrictions; hosted platform qualification remains open.
   code-action, hole-fit, diagnostic-publication, and staged-document values until each is
   transferred or retired.
   Focused tests pin field-by-field exact formulas, one-under work and storage, and ordinary
-  failure, cancellation and panic. Salsa-owned inputs, memos, revisions and
-  final database destruction still lack a bounded retirement contract, which
-  [ADR-0143](docs/decisions/0143-the-compiler-owns-its-incremental-state.md) decided to
-  close by owning the spine rather than by mirroring it. The local memory
-  result measures its named workloads; it does not establish that contract or the
-  retained-state plateau required by G-024
+  failure, cancellation and panic. Inputs, phase and check results, session versions and
+  final database destruction retire owner by owner through the compiler-owned spine's
+  records now that
+  [ADR-0143](docs/decisions/0143-the-compiler-owns-its-incremental-state.md)'s migration
+  has removed Salsa ([spine record](docs/research/compiler-owned-spine-2026-10-02.md)).
+  The local memory result measures its named workloads; the retained-state plateau
+  required by G-024 is `tested`, within the scope of one release run on one machine,
+  by the [editor-retention soak of 2026-10-03](benchmarks/editor-retention/RESULTS.md)
   ([implementation record](docs/research/compiler-budgets-2026-09-06.md)). The
   ceilings were recalibrated on 2026-09-06 so the [scale measurement](benchmarks/scale/RESULTS.md)
-  admits its 1M-line target; that measurement also shows an edit, a completion or a
-  rename re-checking the whole program, which funds finer checker invalidation.
+  admits its 1M-line target. The retained pre-reuse measurements show an edit,
+  completion or rename re-checking the whole program. The
+  [final scale matrix](benchmarks/scale/RESULTS.md#2026-10-09-final-integrated-compiler-matrix)
+  qualifies the inference reuse above within every Tier A bound; Tier B edit,
+  completion and rename still miss their separate Foundation bounds.
 
 - **Guest-call budget.** G-027 implements validated
   default/explicit profiles, per-task admission, typed host failures, CLI controls,
@@ -197,9 +223,6 @@ specifies and builds it; until then the reserved spellings are landing sites, no
   ([ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md)).
 - Transfer: atomic movement of eligible resources and exclusive capabilities between tasks
   ([ADR-0132](docs/decisions/0132-a-resource-may-move-between-tasks-atomically.md)).
-- Explicit interfaces: conformance declared, coherent per package graph, with one
-  error-conversion interface for `try`
-  ([ADR-0133](docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
 - Systems numerics and bytes: fixed-width and `Uint` integers, `Byte`, `Bytes`, bit
   operators, explicit overflow modes, raw IEEE floats
   ([ADR-0134](docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)).

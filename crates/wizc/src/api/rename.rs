@@ -5,17 +5,19 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::{Session, copy_temporary_text};
+use super::Session;
+#[cfg(test)]
+use super::copy_temporary_text;
 use crate::ast::{self, ExprId, PatId, TypeId};
 use crate::check::effects::EffectId;
-use crate::check::types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
+use crate::check::types::{ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId, Ty};
 use crate::check::world::TypeDef;
 use crate::check::{ArgSource, CallTarget, NameRes, PatRes};
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
-    append_owned_text, copy_owned_text, finish_owned, format_owned_text, next_len, push_prepared,
-    reserve_map, reserve_set, reserve_vec, retire_aggregate_owner, retire_collection,
-    retire_owned_text, retire_text, text_eq, u64_len,
+    append_owned_text, copy_owned_text, finish_owned, format_owned_text, next_len, reserve_map,
+    reserve_set, reserve_vec, retire_aggregate_owner, retire_collection, retire_owned_text,
+    retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::{AnalysisPurpose, AnalysisRole};
@@ -116,6 +118,11 @@ enum Identity {
     Generic(usize, Span),
     Binding(usize, Span),
     Effect(EffectId),
+    /// An interface, by the module and name span of its declaration.
+    Interface(usize, Span),
+    /// A requirement together with every function that implements it: one
+    /// name, so they are renamed together.
+    Requirement(InterfaceId, u32),
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -138,6 +145,96 @@ struct Occurrence {
 struct Occurrences {
     values: Vec<Occurrence>,
     capacity: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum DeclarationKind {
+    Struct,
+    Enum,
+    Constant,
+}
+
+struct DeclarationIndex {
+    values: HashMap<(DeclarationKind, ModuleId, Span), u32>,
+    capacity: u64,
+}
+
+impl DeclarationIndex {
+    fn new(meter: &dyn Budget, world: &crate::check::world::World) -> Result<Self, CompilerError> {
+        admit_aggregate_owner(meter)?;
+        let mut index = Self {
+            values: HashMap::new(),
+            capacity: 0,
+        };
+        let declarations =
+            world
+                .structs
+                .iter()
+                .enumerate()
+                .map(|(id, info)| (DeclarationKind::Struct, id, info.module, info.name_span))
+                .chain(
+                    world
+                        .enums
+                        .iter()
+                        .enumerate()
+                        .map(|(id, info)| (DeclarationKind::Enum, id, info.module, info.name_span)),
+                )
+                .chain(world.consts.iter().enumerate().map(|(id, info)| {
+                    (DeclarationKind::Constant, id, info.module, info.name_span)
+                }));
+        for (kind, id, module, span) in declarations {
+            let id = u32::try_from(id).map_err(|_| meter.overflow_error())?;
+            index.insert(meter, (kind, module, span), id)?;
+        }
+        meter.poll()?;
+        Ok(index)
+    }
+
+    fn insert(
+        &mut self,
+        meter: &dyn Budget,
+        key: (DeclarationKind, ModuleId, Span),
+        id: u32,
+    ) -> Result<(), CompilerError> {
+        const KEY_BYTES: u64 = 1 + MODULE_KEY_BYTES + SPAN_KEY_BYTES;
+        meter.lookup(KEY_BYTES)?;
+        if self.values.contains_key(&key) {
+            return meter.poll();
+        }
+        let required = next_len(meter, self.values.len())?;
+        admit_collection_growth(meter, self.capacity, required)?;
+        meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+        if u64_len(meter, required)? > self.capacity {
+            meter.work(
+                u64_len(meter, self.values.len())?
+                    .checked_mul(KEY_BYTES)
+                    .ok_or_else(|| meter.overflow_error())?,
+            )?;
+        }
+        reserve_map(meter, &mut self.values, &mut self.capacity, required)?;
+        meter.nodes(1)?;
+        meter.lookup(KEY_BYTES)?;
+        self.values.insert(key, id);
+        meter.poll()
+    }
+
+    fn get(
+        &self,
+        meter: &dyn Budget,
+        kind: DeclarationKind,
+        module: ModuleId,
+        span: Span,
+    ) -> Result<Option<u32>, CompilerError> {
+        meter.lookup(1 + MODULE_KEY_BYTES + SPAN_KEY_BYTES)?;
+        let id = self.values.get(&(kind, module, span)).copied();
+        meter.poll()?;
+        Ok(id)
+    }
+
+    fn retire(&self, meter: &dyn Budget) -> Result<(), CompilerError> {
+        retire_aggregate_owner(meter)?;
+        charge_collection_retirement_walk(meter, self.capacity, self.values.len())
+    }
 }
 
 struct Bucket<T> {
@@ -750,6 +847,7 @@ impl Session {
         })
     }
 
+    #[cfg(test)]
     fn collect_virtual_modules(
         &self,
         request: &CompilerRequest,
@@ -805,7 +903,12 @@ impl Session {
                 let analyzed = finish_owned(meter, name, analyzed, |meter, name| {
                     retire_text(meter, name)
                 })?;
-                push_prepared(meter, &mut modules, &mut modules_capacity, analyzed)?;
+                crate::compiler_control::materialize::push_prepared(
+                    meter,
+                    &mut modules,
+                    &mut modules_capacity,
+                    analyzed,
+                )?;
             }
             Ok(())
         })();
@@ -827,23 +930,60 @@ impl Session {
     ) -> Result<(), RenameError> {
         let meter = request.control();
         meter.nodes(1)?;
-        let db = crate::RootDatabase::default();
-        (|| {
-            let modules = self.collect_virtual_modules(
-                request,
-                edits,
-                renames,
-                changes,
-                |module, name, path, source| {
-                    project::reanalyze_source(request, &db, role, module, name, path, source)
-                },
-            )?;
+        {
+            let mut inputs = Vec::new();
+            let mut capacity = 0;
+            let collected = (|| -> Result<(), RenameError> {
+                for (index, module) in self.modules.iter().enumerate() {
+                    meter.lookup(MODULE_KEY_BYTES)?;
+                    meter.lookup(IDENTITY_KEY_BYTES)?;
+                    let name = changes
+                        .get(&Identity::Module(index))
+                        .map_or(module.name.as_str(), String::as_str);
+                    let mut path = module.path.as_str();
+                    for rename in renames {
+                        meter.work(1)?;
+                        if same_path(request, &rename.old_file, &module.path)? {
+                            path = &rename.new_file;
+                            break;
+                        }
+                    }
+                    let source_edits = edits.get(&index);
+                    let input = if source_edits.is_none()
+                        && text_eq(meter, name, &module.name)?
+                        && text_eq(meter, path, &module.path)?
+                    {
+                        None
+                    } else {
+                        let source = match source_edits {
+                            Some(edits) => apply_edits(meter, &module.source, &edits.values)?
+                                .ok_or_else(|| {
+                                    failure(
+                                        meter,
+                                        "overlapping-renames",
+                                        "the workspace edits overlap",
+                                    )
+                                })?,
+                            None => copy_owned_text(meter, &module.source)?,
+                        };
+                        Some((
+                            copy_owned_text(meter, name)?,
+                            copy_owned_text(meter, path)?,
+                            source,
+                        ))
+                    };
+                    push_slot(meter, &mut inputs, &mut capacity, input)?;
+                }
+                Ok(())
+            })();
             let validated = (|| -> Result<(), RenameError> {
-                let entry = virtual_project_entry(meter, &modules)?.unwrap_or(self.entry);
-                let checked = project::check_modules_in(request, &db, role, &modules, entry)?;
-                let checked = checked.prepare_temporary(meter)?;
+                collected?;
+                let entry =
+                    virtual_project_entry(meter, &self.modules, &inputs)?.unwrap_or(self.entry);
+                self.with_candidate(request, role, entry, |index, _| Ok(inputs[index].take()), |view| -> Result<(), RenameError> {
+                let checked = view.checked();
                 let before = error_counts(meter, &self.checked)?;
-                let after = error_counts(meter, checked.checked())?;
+                let after = error_counts(meter, checked)?;
                 let compared = (|| -> Result<(), RenameError> {
                     let mut ordered_after = Vec::new();
                     let mut ordered_after_capacity = 0;
@@ -891,7 +1031,7 @@ impl Session {
                                         "{} at byte {} `{}`",
                                         diagnostic.message,
                                         diagnostic.span.start,
-                                        diagnostic.span.text(&modules[index].source)
+                                        diagnostic.span.text(&view.modules[index].source)
                                     ),
                                 )?
                             } else {
@@ -911,7 +1051,7 @@ impl Session {
                             return Err(failure);
                         }
                     }
-                    if !same_semantics(meter, &self.checked, &checked)? {
+                    if !same_semantics(meter, &self.checked, checked)? {
                         return Err(failure(
                             meter,
                             "rename-collision",
@@ -924,27 +1064,41 @@ impl Session {
                 let compared = finish_owned(meter, after, compared, |meter, after| {
                     charge_collection_retirement_walk(meter, after.capacity, after.values.len())
                 });
-                let compared = finish_owned(meter, before, compared, |meter, before| {
+                finish_owned(meter, before, compared, |meter, before| {
                     charge_collection_retirement_walk(meter, before.capacity, before.values.len())
-                });
-                checked.finish(compared)
+                })
+                })
             })();
-            finish_owned(meter, modules, validated, |_, modules| {
-                project::charge_module_data_collection_retirement_walk(request, modules)
+            finish_owned(meter, inputs, validated, |meter, inputs| {
+                retire_collection(meter, inputs.iter(), capacity != 0, |meter, input| {
+                    if let Some((name, path, source)) = input {
+                        retire_text(meter, name)?;
+                        retire_text(meter, path)?;
+                        retire_text(meter, source)?;
+                    }
+                    Ok(())
+                })
             })
-        })()
+        }
     }
 
     fn semantic_occurrences(&self, meter: &dyn Budget) -> Result<Occurrences, CompilerError> {
         meter.work(1)?;
         let mut out = Occurrences::default();
-        for index in 0..self.modules.len() {
-            meter.work(1)?;
-            if self.modules[index].is_prelude() {
-                continue;
+        let declarations = DeclarationIndex::new(meter, &self.checked.world)?;
+        let collected = (|| {
+            for index in 0..self.modules.len() {
+                meter.work(1)?;
+                if self.modules[index].is_prelude() {
+                    continue;
+                }
+                self.collect_module_occurrences(meter, index, &declarations, &mut out)?;
             }
-            self.collect_module_occurrences(meter, index, &mut out)?;
-        }
+            Ok::<(), CompilerError>(())
+        })();
+        finish_owned(meter, declarations, collected, |meter, declarations| {
+            declarations.retire(meter)
+        })?;
         let mut key_bytes = 0u64;
         for occurrence in &out.values {
             meter.work(1)?;
@@ -978,6 +1132,7 @@ impl Session {
         &self,
         meter: &dyn Budget,
         index: usize,
+        declarations: &DeclarationIndex,
         out: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         let module_id = module_id(meter, index)?;
@@ -998,150 +1153,312 @@ impl Session {
             )?;
         }
 
-        for item in &module.items {
-            meter.work(1)?;
-            match item {
-                ast::Item::Import(import) => {
-                    if let Some(binding) = &import.binding {
-                        let identity = Identity::ImportBinding(index, binding.span);
-                        push(meter, out, identity, index, binding.span, Role::Token, true)?;
-                        if let Some(definition) = self.imported_type(meter, index, &binding.text)?
-                            && let Some(segment) = import.path.last()
-                        {
-                            push(
-                                meter,
-                                out,
-                                type_identity(definition),
-                                index,
-                                segment.span,
-                                Role::Token,
-                                false,
-                            )?;
-                        } else if let Some(target) =
-                            map_get(meter, &world.module(module_id).imports, &binding.text)?
-                            && let Some(target) = module_index(meter, self.modules.len(), *target)?
-                            && let Some(segment) = import.path.last()
-                        {
-                            push(
-                                meter,
-                                out,
-                                Identity::Module(target),
-                                index,
-                                segment.span,
-                                Role::Token,
-                                false,
-                            )?;
+        // A bound or a conformance's interface names an interface, never a
+        // type, so the type walk below leaves these to `collect_interface`.
+        let mut interfaces = Vec::new();
+        let mut interfaces_capacity = 0;
+        let collected = (|| -> Result<(), CompilerError> {
+            for item in &module.items {
+                meter.work(1)?;
+                match item {
+                    ast::Item::Import(import) => {
+                        if let Some(binding) = &import.binding {
+                            let identity = Identity::ImportBinding(index, binding.span);
+                            push(meter, out, identity, index, binding.span, Role::Token, true)?;
+                            if let Some(definition) =
+                                self.imported_type(meter, index, &binding.text)?
+                                && let Some(segment) = import.path.last()
+                            {
+                                push(
+                                    meter,
+                                    out,
+                                    type_identity(definition),
+                                    index,
+                                    segment.span,
+                                    Role::Token,
+                                    false,
+                                )?;
+                            } else if let Some(target) =
+                                map_get(meter, &world.module(module_id).imports, &binding.text)?
+                                && let Some(target) =
+                                    module_index(meter, self.modules.len(), *target)?
+                                && let Some(segment) = import.path.last()
+                            {
+                                push(
+                                    meter,
+                                    out,
+                                    Identity::Module(target),
+                                    index,
+                                    segment.span,
+                                    Role::Token,
+                                    false,
+                                )?;
+                            } else if let Some(identity) = self.imported_interface(meter, import)?
+                                && let Some(segment) = import.path.last()
+                            {
+                                push(
+                                    meter,
+                                    out,
+                                    identity,
+                                    index,
+                                    segment.span,
+                                    Role::Token,
+                                    false,
+                                )?;
+                            }
                         }
                     }
-                }
-                ast::Item::Struct(def) => {
-                    if let Some(id) = self.struct_id(meter, module_id, def.name.span)? {
+                    ast::Item::Struct(def) => {
+                        if let Some(id) = declarations.get(
+                            meter,
+                            DeclarationKind::Struct,
+                            module_id,
+                            def.name.span,
+                        )? {
+                            let id = StructId(id);
+                            push(
+                                meter,
+                                out,
+                                Identity::Struct(id),
+                                index,
+                                def.name.span,
+                                Role::Token,
+                                true,
+                            )?;
+                            for (field, declared) in def.fields.iter().enumerate() {
+                                meter.work(1)?;
+                                let field =
+                                    u32::try_from(field).map_err(|_| meter.overflow_error())?;
+                                push(
+                                    meter,
+                                    out,
+                                    Identity::Field(id, field),
+                                    index,
+                                    declared.name.span,
+                                    Role::Token,
+                                    true,
+                                )?;
+                            }
+                        }
+                        self.collect_generic_declarations(meter, index, &def.generics, out)?;
+                        self.collect_bounds(
+                            meter,
+                            index,
+                            &def.generics,
+                            out,
+                            (&mut interfaces, &mut interfaces_capacity),
+                        )?;
+                    }
+                    ast::Item::Enum(def) => {
+                        if let Some(id) = declarations.get(
+                            meter,
+                            DeclarationKind::Enum,
+                            module_id,
+                            def.name.span,
+                        )? {
+                            let id = EnumId(id);
+                            push(
+                                meter,
+                                out,
+                                Identity::Enum(id),
+                                index,
+                                def.name.span,
+                                Role::Token,
+                                true,
+                            )?;
+                            for (variant, declared) in def.variants.iter().enumerate() {
+                                meter.work(1)?;
+                                let variant =
+                                    u32::try_from(variant).map_err(|_| meter.overflow_error())?;
+                                push(
+                                    meter,
+                                    out,
+                                    Identity::Variant(id, variant),
+                                    index,
+                                    declared.name.span,
+                                    Role::Token,
+                                    true,
+                                )?;
+                            }
+                        }
+                        self.collect_generic_declarations(meter, index, &def.generics, out)?;
+                        self.collect_bounds(
+                            meter,
+                            index,
+                            &def.generics,
+                            out,
+                            (&mut interfaces, &mut interfaces_capacity),
+                        )?;
+                    }
+                    ast::Item::Fn(def) => {
+                        meter.lookup(8)?;
+                        let id = world.fn_id(module_id, def.site);
                         push(
                             meter,
                             out,
-                            Identity::Struct(id),
+                            self.function_identity(meter, id)?,
                             index,
                             def.name.span,
                             Role::Token,
                             true,
                         )?;
-                        for (field, declared) in def.fields.iter().enumerate() {
-                            meter.work(1)?;
-                            let field = u32::try_from(field).map_err(|_| meter.overflow_error())?;
+                        self.collect_generic_declarations(meter, index, &def.generics, out)?;
+                        self.collect_bounds(
+                            meter,
+                            index,
+                            &def.generics,
+                            out,
+                            (&mut interfaces, &mut interfaces_capacity),
+                        )?;
+                        if let Some(uses) = &def.uses {
+                            self.collect_uses(meter, index, uses, out)?;
+                        }
+                    }
+                    ast::Item::Const(def) => {
+                        if let Some(id) = declarations.get(
+                            meter,
+                            DeclarationKind::Constant,
+                            module_id,
+                            def.name.span,
+                        )? {
+                            let id = ConstId(id);
                             push(
                                 meter,
                                 out,
-                                Identity::Field(id, field),
+                                Identity::Constant(id),
                                 index,
-                                declared.name.span,
+                                def.name.span,
                                 Role::Token,
                                 true,
                             )?;
                         }
                     }
-                    self.collect_generic_declarations(meter, index, &def.generics, out)?;
-                }
-                ast::Item::Enum(def) => {
-                    if let Some(id) = self.enum_id(meter, module_id, def.name.span)? {
-                        push(
-                            meter,
-                            out,
-                            Identity::Enum(id),
-                            index,
-                            def.name.span,
-                            Role::Token,
-                            true,
-                        )?;
-                        for (variant, declared) in def.variants.iter().enumerate() {
-                            meter.work(1)?;
-                            let variant =
-                                u32::try_from(variant).map_err(|_| meter.overflow_error())?;
+                    ast::Item::Effect(def) => {
+                        self.collect_effect_paths(meter, index, &def.path, true, out)?;
+                    }
+                    ast::Item::Test(_) => {}
+                    ast::Item::Interface(def) => {
+                        if !def.name.text.is_empty() {
                             push(
                                 meter,
                                 out,
-                                Identity::Variant(id, variant),
+                                Identity::Interface(index, def.name.span),
                                 index,
-                                declared.name.span,
+                                def.name.span,
                                 Role::Token,
                                 true,
                             )?;
                         }
-                    }
-                    self.collect_generic_declarations(meter, index, &def.generics, out)?;
-                }
-                ast::Item::Fn(def) => {
-                    meter.lookup(8)?;
-                    let id = world.fn_id(module_id, def.site);
-                    push(
-                        meter,
-                        out,
-                        Identity::Function(id),
-                        index,
-                        def.name.span,
-                        Role::Token,
-                        true,
-                    )?;
-                    self.collect_generic_declarations(meter, index, &def.generics, out)?;
-                    if let Some(uses) = &def.uses {
-                        self.collect_uses(meter, index, uses, out)?;
-                    }
-                }
-                ast::Item::Const(def) => {
-                    if let Some(id) = self.const_id(meter, module_id, def.name.span)? {
-                        push(
+                        self.collect_generic_declarations(meter, index, &def.generics, out)?;
+                        self.collect_bounds(
                             meter,
-                            out,
-                            Identity::Constant(id),
                             index,
-                            def.name.span,
-                            Role::Token,
-                            true,
+                            &def.generics,
+                            out,
+                            (&mut interfaces, &mut interfaces_capacity),
                         )?;
+                        let declared = self.declared_interface(meter, module_id, def)?;
+                        for requirement in &def.requirements {
+                            meter.work(1)?;
+                            if let Some(interface) = declared {
+                                let info = world.interface_info(interface);
+                                let mut found = None;
+                                for (position, registered) in info.requirements.iter().enumerate() {
+                                    meter.work(1)?;
+                                    if registered.span == requirement.span {
+                                        found = Some(position);
+                                        break;
+                                    }
+                                }
+                                if let Some(position) = found {
+                                    push(
+                                        meter,
+                                        out,
+                                        Identity::Requirement(
+                                            interface,
+                                            u32::try_from(position)
+                                                .map_err(|_| meter.overflow_error())?,
+                                        ),
+                                        index,
+                                        requirement.name.span,
+                                        Role::Token,
+                                        true,
+                                    )?;
+                                }
+                            }
+                            self.collect_generic_declarations(
+                                meter,
+                                index,
+                                &requirement.generics,
+                                out,
+                            )?;
+                            self.collect_bounds(
+                                meter,
+                                index,
+                                &requirement.generics,
+                                out,
+                                (&mut interfaces, &mut interfaces_capacity),
+                            )?;
+                            if let Some(uses) = &requirement.uses {
+                                self.collect_uses(meter, index, uses, out)?;
+                            }
+                        }
+                    }
+                    ast::Item::Conform(def) => {
+                        self.collect_type_path(meter, index, &def.target, out)?;
+                        self.collect_generic_declarations(meter, index, &def.generics, out)?;
+                        self.collect_bounds(
+                            meter,
+                            index,
+                            &def.generics,
+                            out,
+                            (&mut interfaces, &mut interfaces_capacity),
+                        )?;
+                        push_slot(
+                            meter,
+                            &mut interfaces,
+                            &mut interfaces_capacity,
+                            def.interface,
+                        )?;
+                        self.collect_interface(meter, index, def.interface, out)?;
                     }
                 }
-                ast::Item::Effect(def) => {
-                    self.collect_effect_paths(meter, index, &def.path, true, out)?;
-                }
-                ast::Item::Test(_) => {}
             }
-        }
 
-        for ty in 0..module.types.len() {
-            meter.work(1)?;
-            let ty = u32::try_from(ty).map_err(|_| meter.overflow_error())?;
-            self.collect_type(meter, index, TypeId(ty), out)?;
-        }
-        for pat in 0..module.pats.len() {
-            meter.work(1)?;
-            let pat = u32::try_from(pat).map_err(|_| meter.overflow_error())?;
-            self.collect_pattern(meter, index, PatId(pat), out)?;
-        }
-        for expr in 0..module.exprs.len() {
-            meter.work(1)?;
-            let expr = u32::try_from(expr).map_err(|_| meter.overflow_error())?;
-            self.collect_expr(meter, index, ExprId(expr), out)?;
-        }
-        meter.poll()
+            if interfaces.len() > 1 {
+                meter.sort(
+                    u64_len(meter, interfaces.len())?,
+                    u64_len(meter, interfaces.len())?
+                        .checked_mul(4)
+                        .ok_or_else(|| meter.overflow_error())?,
+                )?;
+                interfaces.sort_unstable_by_key(|id| id.0);
+            }
+            let mut next = 0;
+            for ty in 0..module.types.len() {
+                meter.work(1)?;
+                let ty = TypeId(u32::try_from(ty).map_err(|_| meter.overflow_error())?);
+                if interfaces.get(next) == Some(&ty) {
+                    next += 1;
+                    continue;
+                }
+                self.collect_type(meter, index, ty, out)?;
+            }
+            for pat in 0..module.pats.len() {
+                meter.work(1)?;
+                let pat = u32::try_from(pat).map_err(|_| meter.overflow_error())?;
+                self.collect_pattern(meter, index, PatId(pat), out)?;
+            }
+            for expr in 0..module.exprs.len() {
+                meter.work(1)?;
+                let expr = u32::try_from(expr).map_err(|_| meter.overflow_error())?;
+                self.collect_expr(meter, index, ExprId(expr), out)?;
+            }
+            meter.poll()
+        })();
+        finish_owned(meter, interfaces, collected, |meter, interfaces| {
+            charge_collection_retirement_walk(meter, interfaces_capacity, interfaces.len())
+        })
     }
 
     fn collect_generic_declarations(
@@ -1166,6 +1483,65 @@ impl Session {
         meter.poll()
     }
 
+    fn collect_bounds(
+        &self,
+        meter: &dyn Budget,
+        index: usize,
+        generics: &[ast::GenericParam],
+        out: &mut Occurrences,
+        (interfaces, capacity): (&mut Vec<TypeId>, &mut u64),
+    ) -> Result<(), CompilerError> {
+        for generic in generics {
+            for bound in &generic.bounds {
+                meter.work(1)?;
+                push_slot(meter, interfaces, capacity, *bound)?;
+                self.collect_interface(meter, index, *bound, out)?;
+            }
+        }
+        meter.poll()
+    }
+
+    /// A bound or a conformance's interface. A derived trait is not an
+    /// interface even where an interface of that name is declared, because the
+    /// checker reads it as the trait.
+    fn collect_interface(
+        &self,
+        meter: &dyn Budget,
+        index: usize,
+        id: TypeId,
+        out: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        meter.work(1)?;
+        let module = &self.modules[index].lowered.module;
+        let ast::TypeRefKind::Path { segments, .. } = &module.ty(id).kind else {
+            return meter.poll();
+        };
+        match segments.as_slice() {
+            [name] if crate::check::traits::Trait::parse(&name.text).is_none() => {
+                if let Some(identity) = self.local_interface(meter, index, &name.text)? {
+                    push(meter, out, identity, index, name.span, Role::Token, false)?;
+                } else if let Some(identity) =
+                    self.imported_interface_binding(meter, index, &name.text)?
+                {
+                    push(meter, out, identity, index, name.span, Role::Token, false)?;
+                }
+            }
+            [binding, name] => {
+                if let Some(import) = self.import_identity(meter, index, &binding.text)? {
+                    push(meter, out, import, index, binding.span, Role::Token, false)?;
+                    if let Some(target) = self.import_target(meter, index, &binding.text)?
+                        && let Some(target) = module_index(meter, self.modules.len(), target)?
+                        && let Some(identity) = self.local_interface(meter, target, &name.text)?
+                    {
+                        push(meter, out, identity, index, name.span, Role::Token, false)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+        meter.poll()
+    }
+
     fn collect_type(
         &self,
         meter: &dyn Budget,
@@ -1184,7 +1560,18 @@ impl Session {
             }
             return meter.poll();
         };
-        match segments.as_slice() {
+        self.collect_type_path(meter, index, segments, out)
+    }
+
+    /// A type path, which a conformance's target is too.
+    fn collect_type_path(
+        &self,
+        meter: &dyn Budget,
+        index: usize,
+        segments: &[ast::Name],
+        out: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        match segments {
             [name] => {
                 if let Some(generic) =
                     self.generic_identity(meter, index, &name.text, name.span.start)?
@@ -1460,7 +1847,7 @@ impl Session {
             } => {
                 meter.lookup(4)?;
                 if let Some(call) = tables.call_res.get(&id) {
-                    if let Some(identity) = target_identity(call.target) {
+                    if let Some(identity) = self.target_identity(meter, call.target)? {
                         push(meter, out, identity, index, name.span, Role::Token, false)?;
                     }
                     if let CallTarget::Variant(enm, _) = call.target
@@ -1502,7 +1889,7 @@ impl Session {
                 meter.lookup(4)?;
                 if let Some(call) = tables.call_res.get(&id) {
                     let callee = module.expr(*callee);
-                    if let Some(mut identity) = target_identity(call.target) {
+                    if let Some(mut identity) = self.target_identity(meter, call.target)? {
                         let span = terminal_name_span(callee).unwrap_or(callee.span);
                         if let (CallTarget::StructCtor(structure), ast::ExprKind::Name(name)) =
                             (call.target, &callee.kind)
@@ -1626,7 +2013,10 @@ impl Session {
                         }
                     }
                 }
-                CallTarget::Builtin(_) | CallTarget::Variant(_, _) | CallTarget::Value => {}
+                CallTarget::Builtin(_)
+                | CallTarget::Variant(_, _)
+                | CallTarget::Value
+                | CallTarget::Requirement { .. } => {}
             }
         }
         meter.poll()
@@ -1811,6 +2201,15 @@ impl Session {
             Identity::Binding(index, span) => {
                 Some((span.text(&self.modules[index].source), NameClass::Binder))
             }
+            Identity::Interface(index, span) => Some((
+                span.text(&self.modules[index].source),
+                NameClass::UpperCamel,
+            )),
+            Identity::Requirement(interface, requirement) => world
+                .interface_info(interface)
+                .requirements
+                .get(requirement as usize)
+                .map(|requirement| (requirement.name.as_str(), NameClass::Snake)),
             Identity::Effect(id) => {
                 let path = world.effects.path(id);
                 meter.work(
@@ -1845,13 +2244,73 @@ impl Session {
                 self.binding_identity(meter, index, name, offset)?
             }
             NameRes::Const(id) => Some(Identity::Constant(id)),
-            NameRes::Fn(id) => Some(Identity::Function(id)),
+            NameRes::Fn(id) => Some(self.function_identity(meter, id)?),
             NameRes::Variant(id, variant) => Some(Identity::Variant(id, variant)),
             NameRes::StructCtor(id) => Some(Identity::Struct(id)),
             NameRes::Builtin(_) => None,
         };
         meter.poll()?;
         Ok(identity)
+    }
+
+    /// What a call names: an implementation is renamed with its requirement.
+    fn target_identity(
+        &self,
+        meter: &dyn Budget,
+        target: CallTarget,
+    ) -> Result<Option<Identity>, CompilerError> {
+        Ok(match target {
+            CallTarget::Fn(id) => Some(self.function_identity(meter, id)?),
+            CallTarget::StructCtor(id) => Some(Identity::Struct(id)),
+            CallTarget::Variant(id, variant) => Some(Identity::Variant(id, variant)),
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            } => Some(Identity::Requirement(interface, requirement)),
+            CallTarget::Builtin(_) | CallTarget::Value => None,
+        })
+    }
+
+    /// A function, or the requirement it implements.
+    fn function_identity(&self, meter: &dyn Budget, id: FnId) -> Result<Identity, CompilerError> {
+        let world = &self.checked.world;
+        meter.work(1)?;
+        let Some(conformance) = world.fn_info(id).conformance else {
+            return Ok(Identity::Function(id));
+        };
+        let info = world.conformance_info(conformance);
+        let Some(interface) = info.interface else {
+            return Ok(Identity::Function(id));
+        };
+        for (position, implementation) in info.implementations.iter().enumerate() {
+            meter.work(1)?;
+            if *implementation == Some(id) {
+                let requirement = u32::try_from(position).map_err(|_| meter.overflow_error())?;
+                return Ok(Identity::Requirement(interface, requirement));
+            }
+        }
+        Ok(Identity::Function(id))
+    }
+
+    /// The registered interface an `interface` item of `module` declares.
+    fn declared_interface(
+        &self,
+        meter: &dyn Budget,
+        module: ModuleId,
+        def: &ast::InterfaceDef,
+    ) -> Result<Option<InterfaceId>, CompilerError> {
+        let world = &self.checked.world;
+        meter.lookup(u64_len(meter, def.name.text.len())?)?;
+        Ok(world
+            .module(module)
+            .interfaces
+            .get(&def.name.text)
+            .copied()
+            .filter(|id| {
+                let info = world.interface_info(*id);
+                info.module == module && info.span == def.span
+            }))
     }
 
     fn binding_identity(
@@ -1895,35 +2354,40 @@ impl Session {
         offset: u32,
     ) -> Result<Option<Identity>, CompilerError> {
         let module = &self.modules[index].lowered.module;
-        let mut best: Option<(Span, &[ast::GenericParam])> = None;
+        let contains = |span: Span| span.start <= offset && offset <= span.end;
+        // A conformance's parameters are in scope in its functions, and an
+        // interface's in its requirements: the innermost scope comes first.
+        let mut scopes: [Option<(Span, &[ast::GenericParam])>; 2] = [None, None];
         for item in &module.items {
             meter.work(1)?;
             let candidate = match item {
-                ast::Item::Struct(def) if def.span.start <= offset && offset <= def.span.end => {
-                    Some((def.span, &def.generics))
+                ast::Item::Struct(def) if contains(def.span) => Some((def.span, &def.generics[..])),
+                ast::Item::Enum(def) if contains(def.span) => Some((def.span, &def.generics[..])),
+                ast::Item::Fn(def) if contains(def.span) => Some((def.span, &def.generics[..])),
+                ast::Item::Conform(def) if contains(def.span) => {
+                    Some((def.span, &def.generics[..]))
                 }
-                ast::Item::Enum(def) if def.span.start <= offset && offset <= def.span.end => {
-                    Some((def.span, &def.generics))
-                }
-                ast::Item::Fn(def) if def.span.start <= offset && offset <= def.span.end => {
-                    Some((def.span, &def.generics))
+                ast::Item::Interface(def) if contains(def.span) => {
+                    for requirement in &def.requirements {
+                        meter.work(1)?;
+                        if contains(requirement.span) {
+                            nest(&mut scopes, (requirement.span, &requirement.generics));
+                        }
+                    }
+                    Some((def.span, &def.generics[..]))
                 }
                 _ => None,
             };
-            if let Some((span, generics)) = candidate
-                && best.is_none_or(|(best_span, _)| span.len() < best_span.len())
-            {
-                best = Some((span, generics));
+            if let Some(scope) = candidate {
+                nest(&mut scopes, scope);
             }
         }
-        let Some((_, generics)) = best else {
-            meter.poll()?;
-            return Ok(None);
-        };
-        for generic in generics {
-            meter.work(1)?;
-            if text_eq(meter, &generic.name.text, name)? {
-                return Ok(Some(Identity::Generic(index, generic.name.span)));
+        for (_, generics) in scopes.into_iter().flatten() {
+            for generic in generics {
+                meter.work(1)?;
+                if text_eq(meter, &generic.name.text, name)? {
+                    return Ok(Some(Identity::Generic(index, generic.name.span)));
+                }
             }
         }
         meter.poll()?;
@@ -1976,6 +2440,70 @@ impl Session {
             };
             if text_eq(meter, &binding.text, name)? {
                 return Ok(Some(Identity::ImportBinding(index, binding.span)));
+            }
+        }
+        meter.poll()?;
+        Ok(None)
+    }
+
+    /// Interfaces are not registered until their checker lands, so this
+    /// reads the declaration.
+    fn local_interface(
+        &self,
+        meter: &dyn Budget,
+        index: usize,
+        name: &str,
+    ) -> Result<Option<Identity>, CompilerError> {
+        for item in &self.modules[index].lowered.module.items {
+            meter.work(1)?;
+            if let ast::Item::Interface(def) = item
+                && !def.name.text.is_empty()
+                && text_eq(meter, &def.name.text, name)?
+            {
+                return Ok(Some(Identity::Interface(index, def.name.span)));
+            }
+        }
+        meter.poll()?;
+        Ok(None)
+    }
+
+    /// `import shapes.Describe as Describe`, where `shapes` declares the interface.
+    fn imported_interface(
+        &self,
+        meter: &dyn Budget,
+        import: &ast::Import,
+    ) -> Result<Option<Identity>, CompilerError> {
+        let [module, name] = import.path.as_slice() else {
+            return Ok(None);
+        };
+        for (target, data) in self.modules.iter().enumerate() {
+            meter.work(1)?;
+            if !data.is_prelude() && text_eq(meter, &data.name, &module.text)? {
+                return self.local_interface(meter, target, &name.text);
+            }
+        }
+        meter.poll()?;
+        Ok(None)
+    }
+
+    /// The import binding a bound names when that import brings an interface in.
+    fn imported_interface_binding(
+        &self,
+        meter: &dyn Budget,
+        index: usize,
+        name: &str,
+    ) -> Result<Option<Identity>, CompilerError> {
+        for item in &self.modules[index].lowered.module.items {
+            meter.work(1)?;
+            let ast::Item::Import(import) = item else {
+                continue;
+            };
+            let Some(binding) = import.bound_name() else {
+                continue;
+            };
+            if text_eq(meter, &binding.text, name)? {
+                let imported = self.imported_interface(meter, import)?;
+                return Ok(imported.map(|_| Identity::ImportBinding(index, binding.span)));
             }
         }
         meter.poll()?;
@@ -2142,57 +2670,6 @@ impl Session {
         Ok(result)
     }
 
-    fn struct_id(
-        &self,
-        meter: &dyn Budget,
-        module: ModuleId,
-        span: Span,
-    ) -> Result<Option<StructId>, CompilerError> {
-        for (id, info) in self.checked.world.structs.iter().enumerate() {
-            meter.work(1)?;
-            if info.module == module && info.name_span == span {
-                let id = u32::try_from(id).map_err(|_| meter.overflow_error())?;
-                return Ok(Some(StructId(id)));
-            }
-        }
-        meter.poll()?;
-        Ok(None)
-    }
-
-    fn enum_id(
-        &self,
-        meter: &dyn Budget,
-        module: ModuleId,
-        span: Span,
-    ) -> Result<Option<EnumId>, CompilerError> {
-        for (id, info) in self.checked.world.enums.iter().enumerate() {
-            meter.work(1)?;
-            if info.module == module && info.name_span == span {
-                let id = u32::try_from(id).map_err(|_| meter.overflow_error())?;
-                return Ok(Some(EnumId(id)));
-            }
-        }
-        meter.poll()?;
-        Ok(None)
-    }
-
-    fn const_id(
-        &self,
-        meter: &dyn Budget,
-        module: ModuleId,
-        span: Span,
-    ) -> Result<Option<ConstId>, CompilerError> {
-        for (id, info) in self.checked.world.consts.iter().enumerate() {
-            meter.work(1)?;
-            if info.module == module && info.name_span == span {
-                let id = u32::try_from(id).map_err(|_| meter.overflow_error())?;
-                return Ok(Some(ConstId(id)));
-            }
-        }
-        meter.poll()?;
-        Ok(None)
-    }
-
     fn rename_expr_at(
         &self,
         meter: &dyn Budget,
@@ -2242,19 +2719,28 @@ fn target_at(
     Ok(best.map(|(identity, _)| identity))
 }
 
-fn target_identity(target: CallTarget) -> Option<Identity> {
-    match target {
-        CallTarget::Fn(id) => Some(Identity::Function(id)),
-        CallTarget::StructCtor(id) => Some(Identity::Struct(id)),
-        CallTarget::Variant(id, variant) => Some(Identity::Variant(id, variant)),
-        CallTarget::Builtin(_) | CallTarget::Value => None,
-    }
-}
-
 fn type_identity(definition: TypeDef) -> Identity {
     match definition {
         TypeDef::Struct(id) => Identity::Struct(id),
         TypeDef::Enum(id) => Identity::Enum(id),
+    }
+}
+
+/// Keeps the narrowest enclosing scope first and the one around it second.
+fn nest<'a>(
+    scopes: &mut [Option<(Span, &'a [ast::GenericParam])>; 2],
+    scope: (Span, &'a [ast::GenericParam]),
+) {
+    match scopes[0] {
+        Some((inner, _)) if inner.len() <= scope.0.len() => {
+            if scopes[1].is_none_or(|(outer, _)| scope.0.len() < outer.len()) {
+                scopes[1] = Some(scope);
+            }
+        }
+        _ => {
+            scopes[1] = scopes[0];
+            scopes[0] = Some(scope);
+        }
     }
 }
 
@@ -2360,6 +2846,7 @@ fn error_counts(
 fn virtual_project_entry(
     meter: &dyn Budget,
     modules: &[project::ModuleData],
+    inputs: &[Option<(String, String, String)>],
 ) -> Result<Option<usize>, CompilerError> {
     let mut candidates = Vec::new();
     let mut capacity = 0;
@@ -2371,21 +2858,41 @@ fn virtual_project_entry(
                 continue;
             }
             key_bytes = key_bytes
-                .checked_add(u64_len(meter, module.path.len())?)
+                .checked_add(u64_len(
+                    meter,
+                    inputs[index]
+                        .as_ref()
+                        .map_or(module.path.as_str(), |(_, path, _)| path)
+                        .len(),
+                )?)
                 .ok_or_else(|| meter.overflow_error())?;
             push_slot(meter, &mut candidates, &mut capacity, index)?;
         }
         meter.sort(u64_len(meter, candidates.len())?, key_bytes)?;
         candidates.sort_by(|left, right| {
-            let left = Path::new(&modules[*left].path);
-            let right = Path::new(&modules[*right].path);
+            let left = Path::new(
+                inputs[*left]
+                    .as_ref()
+                    .map_or(modules[*left].path.as_str(), |(_, path, _)| path),
+            );
+            let right = Path::new(
+                inputs[*right]
+                    .as_ref()
+                    .map_or(modules[*right].path.as_str(), |(_, path, _)| path),
+            );
             project_dir_rank(left)
                 .cmp(&project_dir_rank(right))
                 .then_with(|| left.cmp(right))
         });
         for index in &candidates {
             meter.work(1)?;
-            if text_eq(meter, &modules[*index].name, "main")? {
+            if text_eq(
+                meter,
+                inputs[*index]
+                    .as_ref()
+                    .map_or(modules[*index].name.as_str(), |(name, _, _)| name),
+                "main",
+            )? {
                 return Ok(Some(*index));
             }
         }
@@ -2448,6 +2955,13 @@ fn same_semantics(
                 &before.call_type_args,
                 &after.call_type_args,
                 |meter, before, after| same_ty_slice(meter, before, after),
+            )?
+            || !same_map(
+                meter,
+                4,
+                &before.dictionaries,
+                &after.dictionaries,
+                |meter, before, after| same_iter(meter, before.iter(), after.iter()),
             )?
             || !same_map(
                 meter,
@@ -2617,7 +3131,12 @@ fn same_calls(
 ) -> Result<bool, CompilerError> {
     same_map(meter, 4, before, after, |meter, before, after| {
         Ok(same_scalar(meter, before.target, after.target)?
-            && same_iter(meter, before.args.iter(), after.args.iter())?)
+            && same_iter(meter, before.args.iter(), after.args.iter())?
+            && same_iter(
+                meter,
+                before.inout_sources.iter(),
+                after.inout_sources.iter(),
+            )?)
     })
 }
 
@@ -3401,6 +3920,10 @@ fn identity_key(identity: Identity) -> (u8, u64, u32, u32) {
         Identity::Generic(index, span) => (8, index as u64, span.start, span.end),
         Identity::Binding(index, span) => (9, index as u64, span.start, span.end),
         Identity::Effect(id) => (10, u64::from(id.0), 0, 0),
+        Identity::Interface(index, span) => (11, index as u64, span.start, span.end),
+        Identity::Requirement(interface, requirement) => {
+            (12, u64::from(interface.0), requirement, 0)
+        }
     }
 }
 
@@ -4305,6 +4828,7 @@ mod tests {
         assert_eq!(expected.edits[0].edits[0].replacement, "renamed");
         assert!(expected.renames.is_empty());
 
+        let session = complete_virtual_session();
         let exact = CompilerRequest::new(exact_limits(usage).validate().unwrap());
         let replayed = session
             .rename_with_request(&exact, "a.wzi", 3, "renamed")
@@ -4334,6 +4858,7 @@ mod tests {
         let usage = measured.usage();
         measured.try_publish().unwrap();
 
+        let session = virtual_session();
         let exact = CompilerRequest::new(exact_limits(usage).validate().unwrap());
         session
             .validate_virtual(&exact, &session.role, &HashMap::new(), &[], &HashMap::new())
@@ -4394,5 +4919,394 @@ mod tests {
             boundary - project::MODULE_DATA_RETIREMENT_WORK
         );
         assert_eq!(one_under.try_publish(), Err(error));
+    }
+
+    fn session_of(modules: &[(&str, &str)]) -> Session {
+        let modules = modules
+            .iter()
+            .map(|(name, source)| {
+                project::analyze_source(name, &format!("{name}.wzi"), (*source).into()).unwrap()
+            })
+            .collect();
+        let mut session = Session::from_modules(modules, 0).unwrap();
+        session.complete_project = true;
+        session
+    }
+
+    #[test]
+    fn declaration_index_preserves_recovery_and_duplicate_identities() {
+        let source = "struct Token { value: Int }\nstruct Token { other: Int }\nenum Choice { First }\nenum Choice { Second }\nlet token = 1\nlet token = 2\nstruct { value: Int }\nenum { Missing }\nlet = 3\n";
+        let session = session_of(&[("left", source), ("right", source)]);
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let meter = request.control();
+        let world = &session.checked.world;
+        let declarations = DeclarationIndex::new(meter, world).unwrap();
+        let mut recovered = 0;
+        let mut rejected = 0;
+        for (index, module) in session.modules.iter().enumerate() {
+            if module.is_prelude() {
+                continue;
+            }
+            let module_id = module_id(meter, index).unwrap();
+            for item in &module.ast().items {
+                let (kind, name, expected) = match item {
+                    ast::Item::Struct(def) => (
+                        DeclarationKind::Struct,
+                        &def.name,
+                        world.structs.iter().position(|info| {
+                            info.module == module_id && info.name_span == def.name.span
+                        }),
+                    ),
+                    ast::Item::Enum(def) => (
+                        DeclarationKind::Enum,
+                        &def.name,
+                        world.enums.iter().position(|info| {
+                            info.module == module_id && info.name_span == def.name.span
+                        }),
+                    ),
+                    ast::Item::Const(def) => (
+                        DeclarationKind::Constant,
+                        &def.name,
+                        world.consts.iter().position(|info| {
+                            info.module == module_id && info.name_span == def.name.span
+                        }),
+                    ),
+                    _ => continue,
+                };
+                let actual = declarations.get(meter, kind, module_id, name.span).unwrap();
+                assert_eq!(actual, expected.map(|id| u32::try_from(id).unwrap()));
+                recovered += usize::from(name.text.is_empty() && actual.is_some());
+                rejected += usize::from(!name.text.is_empty() && actual.is_none());
+                assert_eq!(
+                    declarations
+                        .get(meter, kind, ModuleId(u32::MAX), name.span)
+                        .unwrap(),
+                    None
+                );
+            }
+        }
+        assert!(recovered >= 6, "recovered declarations: {recovered}");
+        assert!(rejected >= 6, "rejected duplicates: {rejected}");
+        declarations.retire(meter).unwrap();
+        request.try_publish().unwrap();
+    }
+
+    #[test]
+    fn declaration_index_uses_full_keys_and_constant_lookup_work() {
+        let session = session_of(&[("main", "struct Token { value: Int }\n")]);
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let meter = request.control();
+        let mut declarations = DeclarationIndex::new(meter, &session.checked.world).unwrap();
+        let key = (DeclarationKind::Struct, ModuleId(10_000), Span::new(5, 10));
+        declarations.insert(meter, key, 7).unwrap();
+        declarations.insert(meter, key, 8).unwrap();
+        let before = meter.usage();
+        assert_eq!(
+            declarations.get(meter, key.0, key.1, key.2).unwrap(),
+            Some(7)
+        );
+        let lookup_work = meter.usage().work - before.work;
+        for offset in 0..1000 {
+            declarations
+                .insert(
+                    meter,
+                    (
+                        DeclarationKind::Enum,
+                        ModuleId(10_000),
+                        Span::new(5, 10 + offset),
+                    ),
+                    offset,
+                )
+                .unwrap();
+        }
+        let before = meter.usage();
+        assert_eq!(
+            declarations.get(meter, key.0, key.1, key.2).unwrap(),
+            Some(7)
+        );
+        assert_eq!(meter.usage().work - before.work, lookup_work);
+        assert_eq!(
+            declarations
+                .get(meter, DeclarationKind::Enum, key.1, key.2)
+                .unwrap(),
+            Some(0)
+        );
+        assert_eq!(
+            declarations
+                .get(meter, key.0, key.1, Span::new(5, 11))
+                .unwrap(),
+            None
+        );
+        declarations.retire(meter).unwrap();
+        request.try_publish().unwrap();
+    }
+
+    struct DeclarationBoundary {
+        control: CompilerControl,
+        calls: Cell<usize>,
+        stop: Option<(usize, InsertionStop)>,
+    }
+
+    impl DeclarationBoundary {
+        fn step(&self) -> Result<(), CompilerError> {
+            let call = self.calls.get() + 1;
+            self.calls.set(call);
+            if let Some((at, stop)) = self.stop
+                && call == at
+            {
+                match stop {
+                    InsertionStop::Error => {
+                        return Err(self.control.stop_error(CompilerError::Invalidated));
+                    }
+                    InsertionStop::Cancel => {
+                        self.control.cancel_handle().cancel();
+                    }
+                    InsertionStop::Panic => panic!("declaration index boundary"),
+                }
+            }
+            self.control.poll()
+        }
+    }
+
+    impl Budget for DeclarationBoundary {
+        fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+            self.step()?;
+            self.control.charge(usage)
+        }
+
+        fn poll(&self) -> Result<(), CompilerError> {
+            self.step()
+        }
+
+        fn stop_error(&self, error: CompilerError) -> CompilerError {
+            self.control.stop_error(error)
+        }
+
+        fn overflow_error(&self) -> CompilerError {
+            self.control.overflow_error()
+        }
+    }
+
+    #[test]
+    fn declaration_index_owns_partial_construction_and_retirement_on_every_exit() {
+        let session = session_of(&[(
+            "main",
+            "struct Token { value: Int }\nenum Choice { First }\nlet token = 1\n",
+        )]);
+        let world = &session.checked.world;
+        let run = |meter: &dyn Budget| {
+            let declarations = DeclarationIndex::new(meter, world)?;
+            let queried = declarations.get(
+                meter,
+                DeclarationKind::Struct,
+                ModuleId(u32::MAX),
+                Span::new(0, 0),
+            );
+            finish_owned(meter, declarations, queried, |meter, declarations| {
+                declarations.retire(meter)
+            })
+        };
+        let measured = DeclarationBoundary {
+            control: CompilerControl::new(CompilerProfile::default()),
+            calls: Cell::new(0),
+            stop: None,
+        };
+        assert_eq!(run(&measured).unwrap(), None);
+        let usage = measured.control.usage();
+        for (work, storage, succeeds) in [
+            (usage.work, usage.storage, true),
+            (usage.work - 1, usage.storage, false),
+            (usage.work, usage.storage - 1, false),
+        ] {
+            let meter = CompilerControl::new(
+                CompilerLimits {
+                    work,
+                    storage,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            assert_eq!(run(&meter).is_ok(), succeeds);
+        }
+        for at in 1..=measured.calls.get() {
+            for stop in [
+                InsertionStop::Error,
+                InsertionStop::Cancel,
+                InsertionStop::Panic,
+            ] {
+                let meter = DeclarationBoundary {
+                    control: CompilerControl::new(CompilerProfile::default()),
+                    calls: Cell::new(0),
+                    stop: Some((at, stop)),
+                };
+                let result = catch_unwind(AssertUnwindSafe(|| run(&meter)));
+                if matches!(stop, InsertionStop::Panic) {
+                    assert!(result.is_err(), "at {at}");
+                } else {
+                    assert!(result.unwrap().is_err(), "at {at}");
+                    let usage = meter.control.usage();
+                    assert!(meter.control.charge_work(1).is_err());
+                    assert_eq!(meter.control.usage(), usage);
+                }
+            }
+        }
+        assert_eq!(
+            session.modules[0].source,
+            "struct Token { value: Int }\nenum Choice { First }\nlet token = 1\n"
+        );
+    }
+
+    /// Every file after the rename, in session order.
+    fn renamed(session: &Session, file: &str, needle: &str, new_name: &str) -> Vec<String> {
+        let index = session
+            .modules
+            .iter()
+            .position(|module| module.path == file)
+            .unwrap();
+        let offset = session.modules[index].source.find(needle).unwrap() as u32;
+        let change = session.rename(file, offset, new_name).unwrap();
+        session
+            .modules
+            .iter()
+            .filter(|module| !module.is_prelude())
+            .map(|module| {
+                let mut source = module.source.clone();
+                let mut edits: Vec<_> = change
+                    .edits
+                    .iter()
+                    .filter(|edits| edits.file == module.path)
+                    .flat_map(|edits| edits.edits.iter())
+                    .collect();
+                edits.sort_by_key(|edit| std::cmp::Reverse(edit.span.start));
+                for edit in edits {
+                    source.replace_range(
+                        edit.span.start as usize..edit.span.end as usize,
+                        &edit.replacement,
+                    );
+                }
+                source
+            })
+            .collect()
+    }
+
+    /// An interface is renamed where it is declared, bounded on and conformed
+    /// to; a derived trait beside it is not.
+    #[test]
+    fn an_interface_renames_with_its_bounds_and_conformances() {
+        let session = session_of(&[(
+            "main",
+            "interface Describe {\n    fn describe(value: Self) -> String\n}\n\nstruct Point {\n    x: Int\n}\n\nconform Point to Describe {\n    fn describe(point: Point) -> String {\n        \"point\"\n    }\n}\n\nfn show<T: Describe + Show>(value: T) -> String {\n    \"{value}\"\n}\n",
+        )]);
+        assert_eq!(
+            renamed(&session, "main.wzi", "Describe", "Describes"),
+            [
+                "interface Describes {\n    fn describe(value: Self) -> String\n}\n\nstruct Point {\n    x: Int\n}\n\nconform Point to Describes {\n    fn describe(point: Point) -> String {\n        \"point\"\n    }\n}\n\nfn show<T: Describes + Show>(value: T) -> String {\n    \"{value}\"\n}\n"
+            ]
+        );
+    }
+
+    /// Another module reaches the interface through the path of an import
+    /// and a qualified bound; the import's own binding is a separate name.
+    #[test]
+    fn an_interface_renames_across_the_modules_that_import_it() {
+        let session = session_of(&[
+            (
+                "main",
+                "import shapes as shapes\nimport shapes.Describe as Describe\n\nfn first<T: Describe>(value: T) -> T {\n    value\n}\n\nfn second<T: shapes.Describe>(value: T) -> T {\n    value\n}\n",
+            ),
+            (
+                "shapes",
+                "pub interface Describe {\n    fn describe(value: Self) -> String\n}\n",
+            ),
+        ]);
+        assert_eq!(
+            renamed(&session, "shapes.wzi", "Describe", "Describes"),
+            [
+                "import shapes as shapes\nimport shapes.Describes as Describe\n\nfn first<T: Describe>(value: T) -> T {\n    value\n}\n\nfn second<T: shapes.Describes>(value: T) -> T {\n    value\n}\n",
+                "pub interface Describes {\n    fn describe(value: Self) -> String\n}\n",
+            ]
+        );
+    }
+
+    /// A conformance's parameter is in scope in its functions.
+    #[test]
+    fn a_conformance_parameter_renames_with_its_uses_in_the_block() {
+        let session = session_of(&[(
+            "main",
+            "struct Pair<T> {\n    first: T\n}\n\nconform Pair<T: Show> to Describe {\n    fn describe(pair: Pair<T>) -> String {\n        \"pair\"\n    }\n}\n",
+        )]);
+        assert_eq!(
+            renamed(&session, "main.wzi", "T: Show", "Item"),
+            [
+                "struct Pair<T> {\n    first: T\n}\n\nconform Pair<Item: Show> to Describe {\n    fn describe(pair: Pair<Item>) -> String {\n        \"pair\"\n    }\n}\n"
+            ]
+        );
+    }
+
+    /// A bound names a trait, so a type that shares the trait's name is
+    /// renamed everywhere but there.
+    #[test]
+    fn a_type_named_like_a_derived_trait_leaves_bounds_alone() {
+        let session = session_of(&[(
+            "main",
+            "struct Show {\n    x: Int\n}\n\nfn shown<T: Show>(value: T) -> T {\n    value\n}\n\nfn make() -> Show {\n    Show(x: 1)\n}\n",
+        )]);
+        assert_eq!(
+            renamed(&session, "main.wzi", "Show", "Shown"),
+            [
+                "struct Shown {\n    x: Int\n}\n\nfn shown<T: Show>(value: T) -> T {\n    value\n}\n\nfn make() -> Shown {\n    Shown(x: 1)\n}\n"
+            ]
+        );
+    }
+
+    const REQUIREMENT: &str = "interface Describe {\n    fn describe(value: Self) -> String\n}\n\nstruct Point {\n    x: Int\n}\n\nstruct Label {\n    text: String\n}\n\nconform Point to Describe {\n    fn describe(point: Point) -> String {\n        \"point\"\n    }\n}\n\nconform Label to Describe {\n    fn describe(label: Label) -> String {\n        label.text\n    }\n}\n\nfn twice<T: Describe>(value: T) -> String {\n    value.describe()\n}\n\nfn show() -> String {\n    let label = Label(text: \"a\")\n    \"{Point(x: 1).describe()} {describe(label)}\"\n}\n";
+
+    /// A requirement and the functions that implement it are one name, renamed
+    /// together with every call that reaches them, from any of them.
+    #[test]
+    fn a_requirement_renames_with_its_implementations_and_their_calls() {
+        let session = session_of(&[("main", REQUIREMENT)]);
+        let expected = REQUIREMENT.replace("describe(", "render(");
+        assert_eq!(expected.matches("render(").count(), 6);
+        for needle in [
+            "describe(value: Self",
+            "describe(label: Label",
+            "describe(label)",
+        ] {
+            assert_eq!(
+                renamed(&session, "main.wzi", needle, "render"),
+                std::slice::from_ref(&expected),
+                "from {needle}"
+            );
+        }
+    }
+
+    /// An interface and a type share a module's names, so a rename that
+    /// would make them clash is refused in either direction.
+    #[test]
+    fn an_interface_and_a_type_never_rename_into_one_name() {
+        let session = session_of(&[(
+            "main",
+            "interface Describe {\n    fn describe(value: Self) -> String\n}\n\nstruct Point {\n    x: Int\n}\n",
+        )]);
+        let index = session
+            .modules
+            .iter()
+            .position(|module| module.path == "main.wzi")
+            .unwrap();
+        for (needle, new_name) in [("Describe", "Point"), ("Point", "Describe")] {
+            let offset = session.modules[index].source.find(needle).unwrap() as u32;
+            let Err(RenameError::Rejected(failure)) = session.rename("main.wzi", offset, new_name)
+            else {
+                panic!("renaming `{needle}` to `{new_name}` is refused");
+            };
+            assert_eq!(failure.code, "rename-collision");
+            assert!(
+                failure.message.contains("`duplicate-name`"),
+                "{}",
+                failure.message
+            );
+        }
     }
 }

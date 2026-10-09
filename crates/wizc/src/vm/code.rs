@@ -32,14 +32,56 @@ pub enum ScalarType {
 }
 
 /// Where a place is rooted. Every assignable path starts at a binding.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Root {
     Local(u32),
     Capture(u32),
 }
 
-/// One step of a place: `p.x`, `xs[i]`, `m[k]`, `xs[a..b]`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Copy,
+    Move,
+    Borrow,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Place {
+    pub root: Root,
+    pub path: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Operand {
+    pub place: Place,
+    pub mode: Mode,
+}
+
+impl Operand {
+    pub const fn new(root: Root, mode: Mode) -> Self {
+        Self {
+            place: Place { root, path: 0 },
+            mode,
+        }
+    }
+
+    pub const fn local(reg: Reg, mode: Mode) -> Self {
+        Self::new(Root::Local(reg), mode)
+    }
+
+    pub(crate) fn empty(self) -> bool {
+        self.place.path == 0
+    }
+
+    pub(crate) fn local_value(self) -> bool {
+        self.empty()
+            && matches!(self.place.root, Root::Local(_))
+            && matches!(self.mode, Mode::Copy | Mode::Move)
+    }
+}
+
+/// One step of a place: `p.x`, `xs[i]`, `m[k]`, `xs[a..b]`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Proj {
     Field(u32),
     /// A list index, held in a register because it is evaluated in order.
@@ -53,8 +95,8 @@ pub enum Proj {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Writeback {
     pub param: u32,
-    pub root: Root,
-    pub path: u32,
+    pub source: Operand,
+    pub ownership: OwnershipClass,
     /// The place, so a trap on the way out points where a trap on the way in
     /// would have.
     pub span: Span,
@@ -82,6 +124,8 @@ pub enum PlanKind {
 /// owners its call has taken, newest first, before its entries.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct CleanupPlan {
+    /// Vacant list positions removed before their remaining owner is closed.
+    pub vacancies: Vec<Place>,
     pub entries: Vec<CleanupDrop>,
     pub kind: PlanKind,
 }
@@ -89,6 +133,7 @@ pub struct CleanupPlan {
 impl CleanupPlan {
     /// `Program.cleanups[0]`.
     pub const EMPTY_SCOPE: Self = Self {
+        vacancies: Vec::new(),
         entries: Vec::new(),
         kind: PlanKind::Scope,
     };
@@ -105,6 +150,7 @@ pub(crate) fn resume_plan(cleanups: &[CleanupPlan], plan: u32) -> u32 {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Callee {
     Fn(FnId),
+    Dictionary(u32),
     Builtin(BuiltinId),
     Struct(StructId),
     Variant(EnumId, u32),
@@ -121,10 +167,8 @@ pub enum Op {
     /// `dst`, index into the string pool.
     Str(Reg, u32),
     Unit(Reg),
-    /// `dst`, `src`: duplicates a value whose source remains live.
-    Dup(Reg, Reg),
-    /// `dst`, `src`: transfers the last use without changing its refcount.
-    Move(Reg, Reg),
+    /// Copies or transfers a slot without reading through a cell.
+    Assign(Reg, Operand),
     /// Ends one register's ownership at its CFG-proven last use.
     Release(Reg),
     FnRef(Reg, FnId),
@@ -135,17 +179,9 @@ pub enum Op {
 
     // ---- bindings ----
     /// Reads a binding, following a cell or a capture.
-    Load(Reg, Root),
-    /// Borrows a local across one direct call. Materialization happens only
-    /// if the callee makes the value escape.
-    Borrow(Reg, Root),
-    /// Moves the last use of a binding into a register.
-    TakeLoad(Reg, Root),
+    Load(Reg, Operand),
     /// Writes a binding, through a cell when the slot has one.
-    Store(Root, Reg),
-    /// Stores the last use of a register without a refcount pair.
-    TakeStore(Root, Reg),
-
+    Store(Place, Operand),
     // ---- arithmetic, chosen by static type ----
     AddInt(Reg, Reg, Reg),
     SubInt(Reg, Reg, Reg),
@@ -198,33 +234,17 @@ pub enum Op {
     // ---- projection ----
     /// `dst`, base register, index into the path table. A missing map key
     /// reads as `None`: this is `m[k]` as an expression.
-    ReadPath(Reg, Reg, u32),
-    /// Projects from the last use of the base and moves through unique hops.
-    TakeReadPath(Reg, Reg, u32),
-    /// The same walk, but as a *place*: `&m[k]` reads the value itself, and a
-    /// missing key is a trap rather than a `None`.
-    ReadPlace(Reg, Reg, u32),
+    ReadPath(Reg, Operand),
     /// Root, path, value: rewrites the binding through the path.
-    WritePath(Root, u32, Reg),
-    /// Writes the last use of the new value.
-    TakeWritePath(Root, u32, Reg),
+    WritePath(Place, Operand),
     /// Root, target path, tuple, source path: transfers one tuple-assignment
     /// leaf while leaving a hole the source temporary can unwind around.
-    TupleWrite(Root, u32, Reg, u32),
+    TupleWrite(Root, u32, Reg, u32, OwnershipClass),
     /// Root, path: walks a place for its trap alone. A place is checked
     /// where it is written and taken from only once the call is ready to run,
     /// so nothing can run in between and read the hole.
     CheckPlace(Root, u32),
-    /// `dst`, root, path: the same walk, but it *moves* the value out and
-    /// leaves a hole the writeback fills. `f(&x)` is ownership threading
-    /// (`x = f(x_owned)`), so what the callee gets is uniquely held and
-    /// mutating it in place is not a copy ([docs/design/memory.md]).
-    TakePlace(Reg, Root, u32),
-    /// A constant index into a tuple, struct, or enum payload. Never traps:
-    /// the checker already proved the shape.
-    Project(Reg, Reg, u32),
-    /// Takes a field from the last use of an aggregate when it is unique.
-    TakeProject(Reg, Reg, u32),
+    Decompose(Reg, Operand, u32),
 
     // ---- calls ----
     /// `dst`, callee, first argument register, count, index into the
@@ -242,8 +262,7 @@ pub enum Op {
     // ---- enums, iteration, and traps ----
     /// `dst` is true when `src` is that variant.
     IsVariant(Reg, Reg, EnumId, u32),
-    Some(Reg, Reg),
-    TakeSome(Reg, Reg),
+    Some(Reg, Operand),
     None(Reg),
     /// The number of elements a `for` will visit.
     IterLen(Reg, Reg),
@@ -251,8 +270,7 @@ pub enum Op {
     /// emitted only when the iterable is a map.
     IterAdvance(Reg, Reg),
     /// The element at an index: a list item, or a `(key, value)` pair.
-    IterElem(Reg, Reg, Reg),
-    IterTake(Reg, Reg, Reg),
+    IterElem(Reg, Operand, Reg),
     Panic(Reg),
 
     // ---- structured concurrency ----
@@ -266,6 +284,23 @@ pub enum Op {
 }
 
 impl Op {
+    pub(crate) fn operand_domain(self) -> bool {
+        match self {
+            Self::Assign(_, source) | Self::Some(_, source) | Self::IterElem(_, source, _) => {
+                source.local_value()
+            }
+            Self::Decompose(_, source, _) => source.empty() && source.mode == Mode::Move,
+            Self::Load(_, _) => true,
+            Self::ReadPath(_, source) => {
+                matches!(source.place.root, Root::Local(_))
+                    && matches!(source.mode, Mode::Copy | Mode::Move)
+            }
+            Self::Store(target, source) => target.path == 0 && source.local_value(),
+            Self::WritePath(_, source) => source.local_value(),
+            _ => true,
+        }
+    }
+
     pub(crate) fn assigned_reg(self) -> Option<Reg> {
         Some(match self {
             Self::Int(dst, _)
@@ -273,16 +308,13 @@ impl Op {
             | Self::Bool(dst, _)
             | Self::Str(dst, _)
             | Self::Unit(dst)
-            | Self::Dup(dst, _)
-            | Self::Move(dst, _)
+            | Self::Assign(dst, _)
             | Self::FnRef(dst, _)
             | Self::BuiltinRef(dst, _)
             | Self::StructCtorRef(dst, _)
             | Self::VariantRef(dst, _, _)
             | Self::ConstRef(dst, _)
             | Self::Load(dst, _)
-            | Self::Borrow(dst, _)
-            | Self::TakeLoad(dst, _)
             | Self::AddInt(dst, _, _)
             | Self::SubInt(dst, _, _)
             | Self::MulInt(dst, _, _)
@@ -314,29 +346,109 @@ impl Op {
             | Self::Deque(dst)
             | Self::MapLit(dst, _, _, _)
             | Self::Closure(dst, _, _)
-            | Self::ReadPath(dst, _, _)
-            | Self::TakeReadPath(dst, _, _)
-            | Self::ReadPlace(dst, _, _)
-            | Self::TakePlace(dst, _, _)
-            | Self::Project(dst, _, _)
-            | Self::TakeProject(dst, _, _)
+            | Self::ReadPath(dst, _)
+            | Self::Decompose(dst, _, _)
             | Self::Call(dst, _, _, _, _)
             | Self::CallDefault(dst, _)
             | Self::Concat(dst, _, _)
             | Self::Format(dst, _, _)
             | Self::IsVariant(dst, _, _, _)
             | Self::Some(dst, _)
-            | Self::TakeSome(dst, _)
             | Self::None(dst)
             | Self::IterLen(dst, _)
             | Self::IterAdvance(dst, _)
             | Self::IterElem(dst, _, _)
-            | Self::IterTake(dst, _, _)
             | Self::Spawn(dst, _) => dst,
-            Self::Store(Root::Local(dst), _) | Self::TakeStore(Root::Local(dst), _) => dst,
+            Self::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: Mode::Copy,
+                },
+            )
+            | Self::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: Mode::Move,
+                },
+            ) => dst,
             _ => return None,
         })
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OwnershipClass {
+    None,
+    Counted,
+    Linear,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Decomposition {
+    pub nominal: StructId,
+    pub fields: Vec<OwnershipClass>,
+}
+
+impl Decomposition {
+    pub(crate) fn product(&self) -> OwnershipClass {
+        if self.fields.contains(&OwnershipClass::Linear) {
+            OwnershipClass::Linear
+        } else {
+            OwnershipClass::Counted
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ParamMode {
+    ByValue,
+    Inout,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ParamDecl {
+    pub mode: ParamMode,
+    pub ownership: OwnershipClass,
+}
+
+#[derive(Debug)]
+pub struct DictionaryCallDecl {
+    pub function: FnId,
+    pub params: Vec<ParamDecl>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CaptureStorage {
+    Cell,
+    Snapshot,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CaptureDecl {
+    pub storage: CaptureStorage,
+    pub ownership: OwnershipClass,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct BuiltinDecl {
+    pub kind: Builtin,
+    pub first_inout: bool,
 }
 
 /// One compiled body: a function, a test, a constant, a default, or a closure.
@@ -348,7 +460,8 @@ pub struct Body {
     /// For a closure body, its source-stable site, which survives a REPL
     /// recompilation even when this program's dense body IDs move.
     pub site: Option<(ModuleId, ClosureId)>,
-    pub params: u32,
+    pub params: Vec<ParamDecl>,
+    pub captures: Vec<CaptureDecl>,
     pub registers: u32,
     /// Registers proven to contain only immediate scalar values.
     pub scalar: Vec<bool>,
@@ -358,11 +471,7 @@ pub struct Body {
     /// Exact scalar representation written by each instruction, when any.
     pub scalar_results: Vec<Option<ScalarType>>,
     pub result_scalar: Option<ScalarType>,
-    /// Interned masks for registers that may hold a structural resource.
-    /// Native regions leave these registers VM-owned so unwinding can close them.
-    pub resource_masks: Vec<Vec<bool>>,
-    /// Resource-mask index for each instruction.
-    pub resource_states: Vec<u32>,
+    pub result_ownership: Vec<OwnershipClass>,
     /// The abnormal-exit plan each instruction names in `Program.cleanups`.
     pub unwind: Vec<u32>,
     /// Maximum dead heap cells this activation may retain for same-frame reuse.
@@ -377,7 +486,9 @@ pub struct Body {
 #[derive(Debug)]
 pub struct Program {
     pub(crate) bodies: Vec<Body>,
-    pub(crate) builtins: Vec<Builtin>,
+    pub(crate) builtins: Vec<BuiltinDecl>,
+    pub(crate) decompositions: Vec<Decomposition>,
+    pub(crate) dictionary_calls: Vec<DictionaryCallDecl>,
     pub(crate) fns: Vec<BodyId>,
     pub(crate) tests: Vec<BodyId>,
     pub(crate) consts: Vec<BodyId>,
@@ -387,25 +498,27 @@ pub struct Program {
     pub(crate) captures: Vec<Vec<CaptureSrc>>,
     pub(crate) writebacks: Vec<Vec<Writeback>>,
     pub(crate) cleanups: Vec<CleanupPlan>,
-    /// Closure site → body, so calling a closure value finds its code.
+    /// Closure site â†’ body, so calling a closure value finds its code.
     pub(crate) closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
     pub(crate) checked_identity: Option<Arc<()>>,
     #[cfg(not(target_family = "wasm"))]
     pub(crate) identity: Arc<()>,
 }
 
-/// Entry zero of the writeback and plan tables is the shared empty entry the validator requires.
+/// Path, writeback and plan entry zero are the shared empty entries.
 impl Default for Program {
     fn default() -> Self {
         Self {
             bodies: Vec::new(),
             builtins: Vec::new(),
+            decompositions: Vec::new(),
+            dictionary_calls: Vec::new(),
             fns: Vec::new(),
             tests: Vec::new(),
             consts: Vec::new(),
             strings: Vec::new(),
             specs: Vec::new(),
-            paths: Vec::new(),
+            paths: vec![Vec::new()],
             captures: Vec::new(),
             writebacks: vec![Vec::new()],
             cleanups: vec![CleanupPlan::EMPTY_SCOPE],
@@ -420,21 +533,89 @@ impl Default for Program {
 /// Where one capture of a closure comes from, and how it is held.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CaptureSrc {
-    /// Shares the enclosing frame's cell: a non-escaping closure, which may
-    /// mutate what it captured.
-    LocalShared(u32),
-    /// A fresh cell around the current value: escaping, but mutated inside.
-    LocalBoxed(u32),
-    /// An immutable copy taken at creation: the ordinary escaping case.
-    LocalCopy(u32),
-    LocalMove(u32),
-    CaptureShared(u32),
-    CaptureBoxed(u32),
-    CaptureCopy(u32),
-    CaptureMove(u32),
+    Shared(Root),
+    Boxed(Root),
+    Snapshot(Operand),
 }
 
 impl Program {
+    pub(crate) fn function(&self, callee: Callee) -> Option<FnId> {
+        match callee {
+            Callee::Fn(id) => Some(id),
+            Callee::Dictionary(index) => self
+                .dictionary_calls
+                .get(index as usize)
+                .map(|decl| decl.function),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn call_params(&self, callee: Callee) -> Option<&[ParamDecl]> {
+        match callee {
+            Callee::Fn(id) => self
+                .fn_body(id)
+                .map(|body| self.body(body).params.as_slice()),
+            Callee::Dictionary(index) => self
+                .dictionary_calls
+                .get(index as usize)
+                .map(|decl| decl.params.as_slice()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn resolve_callee(&self, callee: Callee) -> Callee {
+        match callee {
+            Callee::Dictionary(_) => {
+                Callee::Fn(self.function(callee).expect("a verified dictionary target"))
+            }
+            _ => callee,
+        }
+    }
+
+    pub(crate) fn finish_places(&mut self) {
+        if self.paths.first().is_some_and(Vec::is_empty) {
+            return;
+        }
+        self.paths.insert(0, Vec::new());
+        for body in &mut self.bodies {
+            for op in &mut body.code {
+                match op {
+                    Op::Load(
+                        _,
+                        Operand {
+                            place: Place { path, .. },
+                            ..
+                        },
+                    ) if *path != 0 => *path += 1,
+                    Op::ReadPath(
+                        _,
+                        Operand {
+                            place: Place { path, .. },
+                            ..
+                        },
+                    )
+                    | Op::CheckPlace(_, path) => *path += 1,
+                    Op::WritePath(target, _) => target.path += 1,
+                    Op::TupleWrite(_, target, _, source, _) => {
+                        *target += 1;
+                        *source += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for writeback in self.writebacks.iter_mut().flatten() {
+            writeback.source.place.path += 1;
+        }
+        for vacancy in self
+            .cleanups
+            .iter_mut()
+            .flat_map(|plan| &mut plan.vacancies)
+        {
+            vacancy.path += 1;
+        }
+    }
+
     pub fn bodies(&self) -> &[Body] {
         &self.bodies
     }
@@ -469,11 +650,6 @@ impl Program {
         self.specs.len() as u32 - 1
     }
 
-    pub(crate) fn intern_path(&mut self, path: Vec<Proj>) -> u32 {
-        self.paths.push(path);
-        self.paths.len() as u32 - 1
-    }
-
     pub(crate) fn intern_captures(&mut self, captures: Vec<CaptureSrc>) -> u32 {
         self.captures.push(captures);
         self.captures.len() as u32 - 1
@@ -489,16 +665,18 @@ impl Program {
 }
 
 impl Body {
-    pub(crate) fn holds_resource(&self, pc: usize, reg: Reg) -> bool {
-        let state = *self
-            .resource_states
-            .get(pc)
-            .expect("every instruction has a resource state");
-        self.resource_masks
-            .get(state as usize)
-            .expect("a resource state names an interned mask")
-            .get(reg as usize)
-            .copied()
-            .unwrap_or(false)
+    pub(crate) fn param_count(&self) -> u32 {
+        self.params.len() as u32
+    }
+
+    pub(crate) fn has_linear(&self) -> bool {
+        self.params
+            .iter()
+            .any(|param| param.ownership == OwnershipClass::Linear)
+            || self
+                .captures
+                .iter()
+                .any(|capture| capture.ownership == OwnershipClass::Linear)
+            || self.result_ownership.contains(&OwnershipClass::Linear)
     }
 }

@@ -12,6 +12,8 @@ pub(super) enum Use {
 
 pub(super) struct ClosureState<'a> {
     pub(super) state: State<'a>,
+    pub(super) comparison_loans: Vec<ExprId>,
+    pub(super) comparison_loan_capacity: u64,
     pub(super) block_starts: Vec<usize>,
     pub(super) block_start_capacity: u64,
     pub(super) block_slots: Vec<u32>,
@@ -43,6 +45,8 @@ pub(super) enum Frame<'a> {
     AfterExpr(ExprId, bool),
     Flow(Flow),
     Consume(ExprId),
+    ComparisonLoan(ExprId),
+    EndComparisonLoan,
     Discard(ExprId, Span),
     Unwind(Span),
     Drops(Span),
@@ -50,6 +54,7 @@ pub(super) enum Frame<'a> {
     Rejoin(State<'a>),
     Arguments(ExprId, &'a [ast::Arg]),
     PreCall(ExprId),
+    Writebacks(ExprId),
     Method {
         expr: ExprId,
         base: ExprId,
@@ -93,6 +98,12 @@ pub(super) enum Frame<'a> {
     AssignTarget {
         target: ExprId,
         gives_linear: bool,
+        source: Option<(ExprId, Path)>,
+    },
+    AssignDelivered {
+        target: ExprId,
+        value: ExprId,
+        path: Path,
     },
     Loop {
         kind: &'a ast::LoopKind,
@@ -176,13 +187,34 @@ impl<'a> Walk<'a> {
             match frame {
                 Frame::Expr(expr, usage) => self.start_expr(expr, usage, &mut work)?,
                 Frame::AfterExpr(expr, own) => {
-                    self.record_unwind(self.expr_span(expr)?)?;
+                    let span = self.expr_span(expr)?;
+                    self.record_unwind(span)?;
+                    if let ExprKind::Index { base, .. } = self.expr_kind(expr)? {
+                        let base = *base;
+                        self.budget.lookup(4)?;
+                        if self.linear_ty(expr)?.is_some()
+                            && self.tables.index_kind.get(&expr)
+                                == Some(&crate::check::IndexKind::ListSlice)
+                        {
+                            self.discard_result(base, span)?;
+                        }
+                    }
                     if own {
                         self.own_result(expr, work.flow)?;
                     }
                 }
                 Frame::Flow(flow) => work.flow = flow,
                 Frame::Consume(expr) => self.consume_result(expr)?,
+                Frame::ComparisonLoan(expr) => push_scalar(
+                    self.budget,
+                    &mut self.comparison_loans,
+                    &mut self.comparison_loan_capacity,
+                    || expr,
+                )?,
+                Frame::EndComparisonLoan => {
+                    pop_scalar(self.budget, &mut self.comparison_loans)?
+                        .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+                }
                 Frame::Discard(expr, span) => self.discard_result(expr, span)?,
                 Frame::Unwind(span) => self.record_unwind(span)?,
                 Frame::Drops(span) => self.record_drops(span, 0)?,
@@ -196,6 +228,7 @@ impl<'a> Walk<'a> {
                     let drops = self.live_drops(&[])?;
                     self.pre_call_drops.set(self.budget, expr, drops)?;
                 }
+                Frame::Writebacks(expr) => self.record_writebacks(expr)?,
                 Frame::Arguments(expr, args) => {
                     for arg in args.iter().rev() {
                         self.budget.work(1)?;
@@ -206,6 +239,9 @@ impl<'a> Walk<'a> {
                     work.push(|| Frame::PreCall(expr))?;
                     for arg in args.iter().rev() {
                         self.budget.work(1)?;
+                        if arg.is_ref {
+                            self.check_comparison_mutation(arg.value)?;
+                        }
                         work.push(|| {
                             Frame::Expr(
                                 arg.value,
@@ -221,6 +257,7 @@ impl<'a> Walk<'a> {
                     optional,
                 } => {
                     work.push(|| Frame::Flow(Flow::Normal))?;
+                    work.push(|| Frame::Writebacks(expr))?;
                     if self.receiver_borrows(expr)? {
                         let span = self.expr_span(expr)?;
                         work.push(|| Frame::Discard(base, span))?;
@@ -352,12 +389,14 @@ impl<'a> Walk<'a> {
                     span,
                 } => {
                     let tuple = matches!(self.expr_kind(target)?, ExprKind::Tuple(_));
+                    if tuple && work.flow.diverges() {
+                        continue;
+                    }
                     if tuple {
                         self.record_unwind(span)?;
-                        self.record_assign_unwinds(target)?;
-                    }
-                    self.consume_result(value)?;
-                    if !tuple {
+                        self.discard_result(value, span)?;
+                    } else {
+                        self.consume_result(value)?;
                         self.record_unwind(span)?;
                         self.record_assign_unwinds(target)?;
                     }
@@ -366,7 +405,25 @@ impl<'a> Walk<'a> {
                 Frame::AssignTarget {
                     target,
                     gives_linear,
-                } => self.start_assignment(target, gives_linear, &mut work)?,
+                    source,
+                } => match source {
+                    Some((_, path)) if work.flow.diverges() => path.finish(self.budget)?,
+                    source => {
+                        self.start_assignment(target, gives_linear, source, &mut work)?;
+                    }
+                },
+                Frame::AssignDelivered {
+                    target,
+                    value,
+                    path,
+                } => {
+                    if work.flow.diverges() {
+                        path.finish(self.budget)?;
+                    } else {
+                        self.record_unwind(self.expr_span(target)?)?;
+                        self.move_assignment_source(Some((value, path)), self.expr_span(target)?)?;
+                    }
+                }
                 Frame::Loop { kind, span } => self.start_loop(kind, span, &mut work)?,
                 Frame::LoopBody { kind, span } => self.start_loop_body(kind, span, &mut work)?,
                 Frame::LoopFinish(state) => {

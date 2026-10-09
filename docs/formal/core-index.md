@@ -62,6 +62,8 @@ does not establish all program shapes, aggregate memory bounds or other target p
 | `S-SPAWN` | spawned typing | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/traits.rs` |
 | `S-SCOPE` | deterministic scope checks | `crates/wizc/tests/determinism.rs` |
 | `S-MARK` | unknown recovery | `crates/wizc/tests/holes.rs`, `crates/wizc/tests/resilience.rs` |
+| `S-CONFORM` | conformance well-formedness | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs` |
+| `S-ENTAIL` | interface bound entailment | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs` |
 | `S-FREE` | lexical captures | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/concurrency.rs` |
 | `S-READS` | exclusivity reads | `crates/wizc/tests/check.rs` |
 | `S-OVERLAP` | place overlap | `crates/wizc/tests/check.rs` |
@@ -77,6 +79,7 @@ does not establish all program shapes, aggregate memory bounds or other target p
 | `E-STMT` | statement elaboration | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs` |
 | `E-FOR-INOUT` | mutating-iteration elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
 | `E-SUGAR` | resolved surface sugar | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
+| `E-REQUIRE` | requirement-call elaboration | `crates/wizc/tests/traits.rs` |
 | `R-CONTEXT` | evaluation contexts | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `R-LOCAL` | local reductions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs`, `crates/wizc/src/vm/memory/oracle.rs` |
 | `R-MAP` | map collision reduction and cleanup | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/determinism.rs` |
@@ -117,11 +120,13 @@ variant therefore fails compilation until its stable key is mapped here.
 | `item.constant` | `E-PROGRAM`, `R-CONST` | `crates/wizc/tests/const_stack.rs` |
 | `item.test` | `E-PROGRAM` | `crates/wizc/tests/run.rs` |
 | `item.effect` | `E-PROGRAM`, `G-SUMMARY` | `crates/wizc/tests/effects.rs` |
+| `item.interface` | `E-PROGRAM`, `S-CONFORM` | `crates/wizc/tests/traits.rs` |
+| `item.conformance` | `E-PROGRAM`, `S-CONFORM`, `S-ENTAIL`, `E-REQUIRE` | `crates/wizc/tests/traits.rs` |
 | `expr.missing` | `E-EXPR`, `S-MARK` | `crates/wizc/tests/resilience.rs` |
 | `expr.hole` | `E-EXPR`, `S-MARK` | `crates/wizc/tests/holes.rs` |
-| `expr.break` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs` |
-| `expr.continue` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs` |
-| `expr.return` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs` |
+| `expr.break` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs`, `crates/wizc/tests/core_oracle.rs` |
+| `expr.continue` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs`, `crates/wizc/tests/core_oracle.rs` |
+| `expr.return` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `expr.int` | `E-EXPR`, `G-VALUE` | `crates/wizc/tests/run.rs` |
 | `expr.float` | `E-EXPR`, `P-PURE` | `crates/wizc/tests/float.rs` |
 | `expr.bool` | `E-EXPR`, `G-VALUE` | `crates/wizc/tests/run.rs` |
@@ -129,9 +134,9 @@ variant therefore fails compilation until its stable key is mapped here.
 | `expr.name` | `E-EXPR`, `R-LOCAL` | `crates/wizc/tests/run.rs` |
 | `expr.field` | `E-EXPR`, `R-LOCAL` | `crates/wizc/tests/vm.rs` |
 | `expr.method_call` | `E-EXPR`, `E-SUGAR`, `R-CALL` | `crates/wizc/tests/vm.rs` |
-| `expr.call` | `E-EXPR`, `R-CALL` | `crates/wizc/tests/differential.rs` |
+| `expr.call` | `E-EXPR`, `R-CALL` | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `expr.index` | `E-EXPR`, `R-LOCAL` | `crates/wizc/tests/vm.rs` |
-| `expr.range` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/range.rs` |
+| `expr.range` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/range.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `expr.unary` | `E-EXPR`, `P-PURE` | `crates/wizc/tests/differential.rs` |
 | `expr.binary` | `E-EXPR`, `P-PURE`, `R-CONTROL` | `crates/wizc/tests/differential.rs` |
 | `expr.if` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs` |
@@ -149,9 +154,9 @@ variant therefore fails compilation until its stable key is mapped here.
 | `stmt.expr` | `E-STMT`, `R-CONTEXT` | `crates/wizc/tests/run.rs` |
 | `stmt.loop` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/vm.rs` |
 | `stmt.assert` | `E-STMT`, `E-SUGAR` | `crates/wizc/tests/run.rs` |
-| `loop.iter` | `E-STMT`, `R-CONTROL` | `crates/wizc/tests/range.rs` |
+| `loop.iter` | `E-STMT`, `R-CONTROL` | `crates/wizc/tests/range.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `loop.inout_iter` | `E-FOR-INOUT`, `S-FOR-INOUT`, `R-FOR-INOUT` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/resources.rs` |
-| `loop.while` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
+| `loop.while` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `loop.infinite` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/vm.rs`, `crates/wizc/tests/concurrency.rs` |
 | `pat.missing` | `E-PATTERN`, `S-MARK` | `crates/wizc/tests/resilience.rs` |
 | `pat.wildcard` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |

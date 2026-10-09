@@ -1,0 +1,31 @@
+struct Box<T> {
+    item: T
+}
+
+fn boxed(n: Int) -> Box<Int> {
+    Box(item: n)
+}
+
+fn boxed_option(n: Int) -> Box<Int?> {
+    Box(item: Some(n))
+}
+
+fn weight<T: Copy>(x: T) -> Int {
+    1
+}
+
+fn measure<T: Copy>(b: Box<T>) -> Int {
+    weight(b.item)
+}
+
+fn total(n: Int) -> Int {
+    var sum = 0
+    for i in 0..n {
+        sum += measure(boxed(i)) + measure(boxed_option(i))
+    }
+    sum
+}
+
+fn main() uses io {
+    print("{total(2000)}")
+}

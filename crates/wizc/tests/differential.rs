@@ -17,212 +17,22 @@
 
 mod shrink;
 
-use std::any::Any;
-use std::num::NonZeroUsize;
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use wizc::RootDatabase;
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
-use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::span::Span;
-use wizc::vm;
 
 #[path = "support/generated.rs"]
 mod generated;
-use generated::{Choices, PRELUDE, Piece, assemble, program};
-
-/// splitmix64, so a failure reproduces from its seed and nothing else.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-}
-
-impl Choices for Rng {
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-}
-
-/// What one program did on each backend: `(output, panic)`.
-type Ran = ((String, String), (String, String));
-
 #[cfg(not(target_family = "wasm"))]
-type NativeObserved = (String, String, String);
-
-#[cfg(not(target_family = "wasm"))]
-type NativeRan = (NativeObserved, NativeObserved);
-
-/// Runs one program on both backends, or says why it never ran.
-///
-/// Fallible because the shrinker asks about programs the generator did not
-/// write: deleting a statement can leave a name unbound, and a candidate that
-/// no longer compiles is one the shrinker must reject rather than one the test
-/// should die on.
-fn outcome(source: &str) -> Result<Ran, String> {
-    let source = source.to_string();
-    std::thread::spawn(move || {
-        let modules = project::with_prelude(vec![
-            project::analyze_source("main", "main.wzi", source).unwrap(),
-        ])
-        .unwrap();
-        for module in &modules {
-            let found = module.syntax_diagnostics();
-            if !found.is_empty() {
-                return Err(format!("bad syntax: {found:?}"));
-            }
-        }
-        let checked = project::check_modules(&modules, 0).unwrap();
-        for tables in checked.module_tables() {
-            // Errors only. A warning says the program is unfinished, not that
-            // it does not check, and a generator that binds a name it then
-            // chooses not to read has written an unfinished program, which
-            // still runs and is still worth running on both backends.
-            let refused: Vec<&wizc::diagnostics::Diagnostic> = tables
-                .diagnostics
-                .iter()
-                .filter(|d| d.severity == wizc::diagnostics::Severity::Error)
-                .collect();
-            if !refused.is_empty() {
-                return Err(format!("does not check: {refused:?}"));
-            }
-        }
-        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
-
-        let args = vec!["main.wzi".to_string()];
-        let mut walked = Vec::new();
-        let walk_panic = interp::run_main(
-            &checked,
-            &units,
-            args.clone(),
-            interp::eval::TEST_SEED,
-            &mut walked,
-        )
-        .err()
-        .unwrap_or_default();
-        let mut compiled = Vec::new();
-        let vm_panic = vm::run_main(
-            &checked,
-            &units,
-            args,
-            interp::eval::TEST_SEED,
-            &mut compiled,
-        )
-        .err()
-        .unwrap_or_default();
-        Ok((
-            (String::from_utf8(walked).expect("utf-8"), walk_panic),
-            (String::from_utf8(compiled).expect("utf-8"), vm_panic),
-        ))
-    })
-    .join()
-    .expect("the compiler thread finishes")
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn native_outcome(source: &str) -> Result<NativeRan, String> {
-    let source = source.to_string();
-    std::thread::spawn(move || {
-        let modules = project::with_prelude(vec![
-            project::analyze_source("main", "main.wzi", source).unwrap(),
-        ])
-        .unwrap();
-        for module in &modules {
-            let found = module.syntax_diagnostics();
-            if !found.is_empty() {
-                return Err(format!("bad syntax: {found:?}"));
-            }
-        }
-        let checked = project::check_modules(&modules, 0).unwrap();
-        for tables in checked.module_tables() {
-            let refused: Vec<&wizc::diagnostics::Diagnostic> = tables
-                .diagnostics
-                .iter()
-                .filter(|diagnostic| diagnostic.severity == wizc::diagnostics::Severity::Error)
-                .collect();
-            if !refused.is_empty() {
-                return Err(format!("does not check: {refused:?}"));
-            }
-        }
-        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
-        let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
-        let native = wizc::native::NativeProgram::compile(&program)?;
-        let twice = program
-            .bodies()
-            .iter()
-            .position(|body| body.name == "twice")
-            .map(|index| vm::code::BodyId(index as u32))
-            .ok_or_else(|| "generated program has no `twice` body".to_string())?;
-        if !native.supports(twice) {
-            return Err("generated scalar helper has no complete native lowering".to_string());
-        }
-        let main = checked
-            .main_fn()
-            .ok_or_else(|| "generated program has no main".to_string())?;
-
-        let mut outcomes = Vec::new();
-        for use_native in [false, true] {
-            let mut stdout = Vec::new();
-            let mut stderr = Vec::new();
-            let panic = {
-                let mut driver = wizc::runtime::ProductionDriver::new(
-                    vec!["main.wzi".to_string()],
-                    interp::eval::TEST_SEED,
-                    &mut stdout,
-                    &mut stderr,
-                );
-                let result = if use_native {
-                    let mut machine = vm::Vm::new_native(&program, &checked, &mut driver, &native)
-                        .map_err(|error| error.to_string())?;
-                    // A host panic under native execution is an answer the
-                    // shrinker can compare, not the end of the run.
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        machine.call_named_fn(main)
-                    }))
-                } else {
-                    let mut machine = vm::Vm::new(&program, &checked, &mut driver)
-                        .map_err(|error| error.to_string())?;
-                    Ok(machine.call_named_fn(main))
-                };
-                match result {
-                    Ok(Ok(_)) => String::new(),
-                    Ok(Err(panic)) => interp::render_panic(&panic, &units),
-                    Err(payload) => {
-                        format!(
-                            "host panic: {}",
-                            panic_message(&*payload).unwrap_or_default()
-                        )
-                    }
-                }
-            };
-            outcomes.push((
-                String::from_utf8(stdout).expect("guest stdout is UTF-8"),
-                String::from_utf8(stderr).expect("guest stderr is UTF-8"),
-                panic,
-            ));
-        }
-        let native = outcomes.pop().expect("native outcome");
-        let bytecode = outcomes.pop().expect("bytecode outcome");
-        Ok((bytecode, native))
-    })
-    .join()
-    .expect("the compiler thread finishes")
-}
-
-/// The same, for a program the generator wrote, where anything but a run is
-/// a generator bug and the test says so rather than skipping it.
-fn both(source: &str) -> Ran {
-    outcome(source).unwrap_or_else(|why| panic!("the generator wrote a program that {why}"))
-}
+use generated::native_outcome;
+use generated::{
+    PRELUDE, Piece, Rng, SEEDS, assemble, both, first_line, outcome, panic_message, per_seed,
+    per_seed_on, program,
+};
 
 /// The smallest program from these pieces that still fails.
 fn shrink(pieces: &[Piece], fails: impl Fn(&str) -> bool) -> String {
@@ -258,68 +68,6 @@ fn native_report(statements: &[Piece], seed: u64, case: usize) -> String {
          bytecode: {bytecode:?}\n\
          native:   {native:?}"
     )
-}
-
-/// Seeds, not a count: each names a run that can be re-run on its own.
-const SEEDS: &[u64] = &[1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233];
-
-/// A panic payload's message, when it is text.
-fn panic_message(payload: &(dyn Any + Send)) -> Option<String> {
-    payload
-        .downcast_ref::<&str>()
-        .map(|message| message.to_string())
-        .or_else(|| payload.downcast_ref::<String>().cloned())
-}
-
-/// `check` for every seed on `available_parallelism` threads, answered in
-/// seed order; a failure is the one a sequential run would report.
-fn per_seed<T: Send>(seeds: &[u64], check: impl Fn(u64) -> T + Sync) -> Vec<T> {
-    let workers = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
-    per_seed_on(workers, seeds, check)
-}
-
-/// The earliest failing seed is raised again last; no seed after a known
-/// failure starts.
-fn per_seed_on<T: Send>(workers: usize, seeds: &[u64], check: impl Fn(u64) -> T + Sync) -> Vec<T> {
-    let next = AtomicUsize::new(0);
-    let first_failure = AtomicUsize::new(usize::MAX);
-    let slots: Vec<Mutex<Option<std::thread::Result<T>>>> =
-        seeds.iter().map(|_| Mutex::new(None)).collect();
-    std::thread::scope(|scope| {
-        for _ in 0..workers.min(seeds.len()) {
-            scope.spawn(|| {
-                loop {
-                    let at = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(&seed) = seeds.get(at) else {
-                        break;
-                    };
-                    if at > first_failure.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let result = catch_unwind(AssertUnwindSafe(|| check(seed)));
-                    if result.is_err() {
-                        first_failure.fetch_min(at, Ordering::Relaxed);
-                    }
-                    *slots[at].lock().expect("a seed slot") = Some(result);
-                }
-            });
-        }
-    });
-    let mut answers = Vec::with_capacity(seeds.len());
-    for slot in slots {
-        let result = slot
-            .into_inner()
-            .expect("a seed slot")
-            .expect("every seed before the first failure ran");
-        match result {
-            Ok(answer) => answers.push(answer),
-            Err(payload) => match panic_message(&*payload) {
-                Some(message) => panic!("{message}"),
-                None => resume_unwind(payload),
-            },
-        }
-    }
-    answers
 }
 
 #[test]
@@ -426,7 +174,7 @@ fn assert_native_regions_agree(cases: usize) {
         let mut rng = Rng(seed ^ 0x4e41_5449_5645);
         for case in 0..cases {
             let mut statements = program(&mut rng);
-            statements.push(Piece::Statement("    print(\"{twice(21)}\")\n".to_string()));
+            statements.push(Piece::statement("    print(\"{twice(21)}\")\n".to_string()));
             let source = assemble(&statements);
             let (bytecode, native) = native_outcome(&source)
                 .unwrap_or_else(|why| panic!("seed {seed}, case {case}: {why}\n{source}"));
@@ -502,11 +250,6 @@ fn formatting_does_not_change_what_a_program_does() {
     });
 }
 
-/// The panic itself, without the place it happened.
-fn first_line(panic: &str) -> &str {
-    panic.lines().next().unwrap_or("")
-}
-
 /// The same gate, over far more programs than a test run should take.
 ///
 /// Ignored by default and meant to be asked for:
@@ -568,7 +311,7 @@ fn a_long_soak_finds_nothing_either() {
 fn a_failure_shrinks_to_the_statement_that_caused_it() {
     let statements: Vec<Piece> = (0..16)
         .map(|n| {
-            Piece::Statement(format!(
+            Piece::statement(format!(
                 "    print(\"{}\")\n",
                 if n == 11 { "boom" } else { "quiet" }
             ))
@@ -587,11 +330,11 @@ fn a_failure_shrinks_to_the_statement_that_caused_it() {
 /// than panicking.
 #[test]
 fn shrinking_will_not_break_the_program_it_is_shrinking() {
-    let mut statements = vec![Piece::Statement(include_str!("fixtures/embedded/templates/differential/shrinking_will_not_break_the_program_it_is_shrinking-01.wzi").to_string())];
+    let mut statements = vec![Piece::statement(include_str!("fixtures/embedded/templates/differential/shrinking_will_not_break_the_program_it_is_shrinking-01.wzi").to_string())];
     for n in 0..8 {
-        statements.push(Piece::Statement(format!("    print(\"{n}\")\n")));
+        statements.push(Piece::statement(format!("    print(\"{n}\")\n")));
     }
-    statements.push(Piece::Statement("    print(\"{v0}\")\n".to_string()));
+    statements.push(Piece::statement("    print(\"{v0}\")\n".to_string()));
 
     // The failure is the binding's value reaching the output, which only
     // happens while both the binding and the print that reads it survive.
@@ -609,7 +352,7 @@ fn shrinking_will_not_break_the_program_it_is_shrinking() {
 #[test]
 fn shrinking_keeps_the_function_a_failure_calls() {
     let function = |name: &str, body: &str| {
-        Piece::Item(format!(
+        Piece::item(format!(
             include_str!("fixtures/embedded/templates/differential/program-08.wzi"),
             body,
             name = name,
@@ -619,12 +362,12 @@ fn shrinking_keeps_the_function_a_failure_calls() {
     };
     let mut pieces = vec![function("f0", "(p).weight * 111"), function("f1", "0")];
     for n in 0..6 {
-        pieces.push(Piece::Statement(format!("    print(\"{n}\")\n")));
+        pieces.push(Piece::statement(format!("    print(\"{n}\")\n")));
     }
-    pieces.push(Piece::Statement(
+    pieces.push(Piece::statement(
         "    print(\"{f1(tree(0))}\")\n".to_string(),
     ));
-    pieces.push(Piece::Statement(
+    pieces.push(Piece::statement(
         "    print(\"{f0(tree(3))}\")\n".to_string(),
     ));
 

@@ -145,6 +145,7 @@ fn limit(failure: &Panic, expected: u32, attempted: u64) -> &ResourceLimit {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn roots_and_selected_tests_have_exact_fresh_allowances() {
     for &native in backends() {
         let (output, result) = run(ENTRY, 0, "main", native);
@@ -176,6 +177,7 @@ fn roots_and_selected_tests_have_exact_fresh_allowances() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_four_call_chain_keeps_its_permits_across_entry_yields() {
     for &native in backends() {
         let (output, result) = run(CHAIN, 3, "main", native);
@@ -197,6 +199,7 @@ fn a_four_call_chain_keeps_its_permits_across_entry_yields() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn function_values_and_synthetic_defaults_obey_the_same_boundary() {
     for &native in backends() {
         let (_, result) = run(VALUES, 2, "main", native);
@@ -218,6 +221,7 @@ fn function_values_and_synthetic_defaults_obey_the_same_boundary() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn cleanup_is_exempt_while_explicit_close_and_helpers_count() {
     for &native in backends() {
         let (output, result) = run(CLEANUP, 1, "main", native);
@@ -238,6 +242,7 @@ fn cleanup_is_exempt_while_explicit_close_and_helpers_count() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn refused_transferred_arguments_close_without_copyout_or_body_effects() {
     for &native in backends() {
         let (output, result) = run(TRANSFERRED, 1, "main", native);
@@ -252,6 +257,7 @@ fn refused_transferred_arguments_close_without_copyout_or_body_effects() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn children_inherit_the_limit_and_do_not_inherit_occupied_depth_or_ancestry() {
     for &native in backends() {
         let (output, result) = run(TASK_ROOTS, 2, "main", native);
@@ -261,6 +267,7 @@ fn children_inherit_the_limit_and_do_not_inherit_occupied_depth_or_ancestry() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_child_limit_cancels_and_closes_its_waiting_sibling_before_root_cleanup() {
     for &native in backends() {
         let (output, result) = run(CHILD_FAILURE, 1, "main", native);
@@ -274,6 +281,7 @@ fn a_child_limit_cancels_and_closes_its_waiting_sibling_before_root_cleanup() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn cancellation_retires_a_reserved_child_without_running_its_body() {
     for &native in backends() {
         let (output, result) = run(PRESTART_CANCEL, 1, "main", native);
@@ -334,7 +342,7 @@ fn a_failed_writeback_retains_callee_depth_through_owned_return_cleanup() {
         assert_eq!(vm.task(0).depth.active(), 2);
         let entries = &program.writebacks[frame.writebacks as usize];
         assert_eq!(entries.len(), 1);
-        let Root::Local(slot) = entries[0].root else {
+        let Root::Local(slot) = entries[0].source.place.root else {
             panic!("a local list owns this place")
         };
         let caller_base = frame.caller_base;
@@ -354,10 +362,12 @@ fn a_failed_writeback_retains_callee_depth_through_owned_return_cleanup() {
     };
     assert_eq!(failure.cause, FailureCause::Panic);
     assert!(failure.message.contains("out of bounds"), "{failure:?}");
-    assert_eq!(failure.suppressed.len(), 2);
-    for cleanup in &failure.suppressed {
+    assert_eq!(failure.suppressed.len(), 3, "{failure:?}");
+    for cleanup in &failure.suppressed[..2] {
         assert_eq!(limit(cleanup, 2, 3).callee.name, "helper");
     }
+    assert_eq!(failure.suppressed[2].cause, FailureCause::Panic);
+    assert_eq!(failure.suppressed[2].message, "invalid list vacancy");
     assert_eq!(
         String::from_utf8(output).expect("text"),
         "closed argument\nclosed result\n"
@@ -366,6 +376,7 @@ fn a_failed_writeback_retains_callee_depth_through_owned_return_cleanup() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_zero_limit_cleanup_spawn_has_an_unpublished_child_identity() {
     let (modules, checked) = load(REFUSED_SPAWN);
     let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();

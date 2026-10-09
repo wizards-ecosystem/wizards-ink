@@ -1,7 +1,9 @@
 use std::hash::BuildHasherDefault;
 
 use super::*;
-use crate::compiler_control::{CompilerLimits, CompilerProfile, LOGICAL_SLOT_BYTES};
+use crate::compiler_control::{
+    CompilerControl, CompilerLimits, CompilerProfile, LOGICAL_SLOT_BYTES,
+};
 use crate::db::intern::tests::Collision;
 
 fn request(work: u64, storage: u64) -> Request {
@@ -117,34 +119,21 @@ fn empty_admission_has_an_exact_bill_and_stops_before_insertion() {
 }
 
 #[test]
-fn source_admission_stops_with_the_registry_mutex_unlocked() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+fn source_admission_charges_and_stops_with_the_registry_mutex_unlocked() {
+    use crate::db::arena::tests::{Fault, ProbeBudget};
 
-    let request = Request::new(
-        CompilerLimits {
-            work: 0,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    );
-    let sources = Arc::clone(&request.sources);
-    let observed = Arc::new(AtomicBool::new(false));
-    let callback_observed = Arc::clone(&observed);
-    let _registration = request
-        .control
-        .register_signal(move || {
-            callback_observed.store(sources.try_lock().is_ok(), Ordering::SeqCst);
-        })
-        .unwrap();
-
-    assert!(matches!(
-        request.source_admission("main.wzi", ""),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-    assert!(observed.load(Ordering::SeqCst));
-    let sources = request.source_registry().unwrap();
-    assert_eq!(sources.counts(), (0, 0));
+    for (work, admitted) in [(0, 0), (1_000_000, 1)] {
+        let request = request(work, 1_000_000);
+        let watched = Arc::clone(&request.sources);
+        let budget = ProbeBudget::new(request.control.clone(), Fault::None)
+            .watching(move || watched.try_lock().is_ok());
+        let mut sources = request.source_registry().unwrap();
+        let result = sources.admit(&budget, "main.wzi", "");
+        assert_eq!(result.is_ok(), admitted == 1);
+        assert!(budget.watched.get() > 0);
+        assert_eq!(budget.held.get(), 0);
+        assert_eq!(sources.counts().0, admitted);
+    }
 }
 
 #[test]
@@ -382,4 +371,163 @@ fn colliding_files_resolve_by_metered_byte_equality() {
         );
     }
     assert_eq!(colliding.counts(), (2, 4));
+}
+
+#[test]
+fn immutable_sources_reuse_owned_identity_but_public_text_is_validated() {
+    let request = request(1_000_000, 1_000_000);
+    let path: Arc<str> = Arc::from("large.wzi");
+    let text: Arc<str> = Arc::from("x".repeat(65_536));
+    let first = request
+        .immutable_source_admission(path.clone(), text.clone())
+        .unwrap();
+    let before = request.control.usage();
+    let second = request
+        .immutable_source_admission(path.clone(), text.clone())
+        .unwrap();
+    let after = request.control.usage();
+    assert!(Arc::ptr_eq(&first.text, &second.text));
+    assert_eq!(after.work - before.work, 18 + 1);
+    assert_eq!(after.operation_source_bytes, before.operation_source_bytes);
+    let changed = request.source_admission(&path, "different").unwrap();
+    assert_eq!(&*changed.text, "different");
+    assert!(!Arc::ptr_eq(&first.text, &changed.text));
+    let original = request.source_admission(&path, &text).unwrap();
+    assert!(Arc::ptr_eq(&first.text, &original.text));
+    assert!(request.control.usage().work - after.work > text.len() as u64);
+}
+
+#[test]
+fn immutable_source_alias_owns_both_inputs_until_the_request_releases_them() {
+    let path: Arc<str> = Arc::from("held.wzi");
+    let text: Arc<str> = Arc::from("held text");
+    let weak_path = Arc::downgrade(&path);
+    let weak_text = Arc::downgrade(&text);
+    let request = request(1_000_000, 1_000_000);
+    request.immutable_source_admission(path, text).unwrap();
+    assert!(weak_path.upgrade().is_some());
+    assert!(weak_text.upgrade().is_some());
+    drop(request);
+    assert!(weak_path.upgrade().is_none());
+    assert!(weak_text.upgrade().is_none());
+}
+
+pub(in crate::db::operation) struct AliasBoundary<'a> {
+    pub(in crate::db::operation) control: &'a CompilerControl,
+    pub(in crate::db::operation) calls: std::cell::Cell<usize>,
+    pub(in crate::db::operation) stop: Option<(usize, u8)>,
+}
+
+impl AliasBoundary<'_> {
+    fn step(&self) -> Result<(), CompilerError> {
+        let at = self.calls.get() + 1;
+        self.calls.set(at);
+        if let Some((stop, mode)) = self.stop
+            && at == stop
+        {
+            match mode {
+                0 => return Err(self.control.stop_error(CompilerError::Invalidated)),
+                1 => {
+                    self.control.cancel_handle().cancel();
+                }
+                _ => panic!("alias admission boundary"),
+            }
+        }
+        self.control.poll()
+    }
+}
+
+impl Budget for AliasBoundary<'_> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.step()?;
+        self.control.charge(usage)
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.step()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.stop_error(self.control.budget_error())
+    }
+}
+
+#[test]
+fn immutable_alias_publication_has_exact_limits_and_all_stop_boundaries() {
+    let control = CompilerControl::new(CompilerProfile::default());
+    let measured = AliasBoundary {
+        control: &control,
+        calls: std::cell::Cell::new(0),
+        stop: None,
+    };
+    let mut registry: SourceRegistry = SourceRegistry::default();
+    registry
+        .admit_immutable(&measured, Arc::from("a"), Arc::from("text"), false)
+        .unwrap();
+    assert_eq!(registry.immutable.len(), 1);
+    let usage = control.usage();
+    for (work, storage, succeeds) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let request = request(work, storage);
+        let mut registry: SourceRegistry = SourceRegistry::default();
+        let result =
+            registry.admit_immutable(&request.control, Arc::from("a"), Arc::from("text"), false);
+        assert_eq!(result.is_ok(), succeeds);
+        assert_eq!(registry.immutable.len(), usize::from(succeeds));
+    }
+    let mut source_before_alias = false;
+    for at in 1..=measured.calls.get() {
+        for mode in 0..=2 {
+            let control = CompilerControl::new(CompilerProfile::default());
+            let boundary = AliasBoundary {
+                control: &control,
+                calls: std::cell::Cell::new(0),
+                stop: Some((at, mode)),
+            };
+            let mut registry: SourceRegistry = SourceRegistry::default();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                registry.admit_immutable(&boundary, Arc::from("a"), Arc::from("text"), false)
+            }));
+            if mode == 2 {
+                assert!(result.is_err());
+            } else {
+                assert!(result.unwrap().is_err());
+            }
+            source_before_alias |= !registry.files.is_empty();
+            assert!(registry.immutable.is_empty(), "at {at}, mode {mode}");
+        }
+    }
+    assert!(source_before_alias);
+}
+
+#[test]
+fn immutable_aliases_do_not_cross_request_source_limits() {
+    let path: Arc<str> = Arc::from("a");
+    let text: Arc<str> = Arc::from("text");
+    let admitted = Request::new(CompilerProfile::default());
+    admitted
+        .immutable_source_admission(path.clone(), text.clone())
+        .unwrap();
+    let limited = Request::new(
+        CompilerLimits {
+            source_bytes: 3,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    assert!(matches!(
+        limited.immutable_source_admission(path, text),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert!(matches!(
+        limited.poll(),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(limited.source_registry().unwrap().counts(), (0, 0));
+    assert_eq!(limited.control.usage().operation_source_bytes, 0);
 }

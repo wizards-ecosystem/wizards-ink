@@ -1,0 +1,3 @@
+fn change(x: Int) -> Int { x }
+fn keep() -> Int { change(1) }
+fn main() {}

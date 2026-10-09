@@ -10,13 +10,13 @@ pub(crate) mod operation;
 pub(crate) mod phase;
 mod queries;
 mod root;
-#[cfg(test)]
-mod salsa_tests;
+mod spine;
 
 pub use accounting::ArenaCounts;
 pub(crate) use accounting::{AnalysisPurpose, AnalysisRole};
-pub(crate) use input::ModuleFile;
+pub(crate) use input::{ModuleFile, Program, SourceFile};
 pub(crate) use queries::{single_source, single_source_with_request};
+pub(crate) use spine::Versions;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,6 +38,27 @@ pub struct QueryCounters {
     lower: AtomicU64,
     analyze: AtomicU64,
     check: AtomicU64,
+    inference: crate::check::InferenceCounters,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SemanticQueryCounts {
+    pub inference_executions: u64,
+    pub inference_reuses: u64,
+    pub linearity_executions: u64,
+    pub linearity_reuses: u64,
+    pub effect_executions: u64,
+    pub effect_reuses: u64,
+    pub effect_iterations: u64,
+    pub effect_component_solves: u64,
+    pub reach_executions: u64,
+    pub reach_reuses: u64,
+    pub determinism_executions: u64,
+    pub determinism_reuses: u64,
+    pub shape_executions: u64,
+    pub shape_reuses: u64,
+    pub shape_iterations: u64,
+    pub shape_component_solves: u64,
 }
 
 impl QueryCounters {
@@ -52,66 +73,23 @@ impl QueryCounters {
     }
 }
 
-#[salsa::input(constructor = new_salsa)]
-pub(crate) struct SourceFile {
-    #[returns(ref)]
-    pub path: String,
-    #[returns(ref)]
-    pub text: String,
-}
-
-impl SourceFile {
-    pub(crate) fn new(
-        request: &operation::Request,
-        db: &dyn Db,
-        path: String,
-        text: String,
-    ) -> Result<Self, crate::compiler_control::CompilerError> {
-        request.poll()?;
-        Ok(Self::new_salsa(db, path, text))
-    }
-}
-
-#[salsa::input(constructor = new_salsa)]
-pub(crate) struct Program {
-    #[returns(ref)]
-    pub files: Vec<ModuleFile>,
-    #[returns(copy)]
-    pub entry: usize,
-}
-
-impl Program {
-    pub(crate) fn new(
-        request: &operation::Request,
-        db: &dyn Db,
-        files: Vec<ModuleFile>,
-        entry: usize,
-    ) -> Result<Self, crate::compiler_control::CompilerError> {
-        request.poll()?;
-        Ok(Self::new_salsa(db, files, entry))
-    }
-}
-
-#[salsa::db]
-pub(crate) trait Db: salsa::Database {
+pub(crate) trait Db {
     fn query_counters(&self) -> &QueryCounters;
     fn operation_context(&self) -> &operation::OperationContext;
-    fn implicit_prelude(&self) -> &input::ImplicitPrelude;
     fn arena_store(&self) -> &Arc<accounting::ArenaStore>;
+    fn uses(&self) -> &root::scoped::Uses;
 }
 
-#[salsa::db]
 #[derive(Default)]
-pub(crate) struct SalsaDatabase {
-    storage: salsa::Storage<Self>,
-    counters: Arc<QueryCounters>,
+pub(crate) struct Database {
+    counters: QueryCounters,
     operation: operation::OperationContext,
-    prelude: Arc<input::ImplicitPrelude>,
     arenas: Arc<accounting::ArenaStore>,
+    uses: root::scoped::Uses,
 }
 
 #[cfg(test)]
-impl SalsaDatabase {
+impl Database {
     pub(crate) fn query_counts(&self) -> QueryCounts {
         self.counters.snapshot()
     }
@@ -120,10 +98,31 @@ impl SalsaDatabase {
 /// The exclusive owner of one incremental compiler database.
 #[derive(Default)]
 pub struct RootDatabase {
-    database: SalsaDatabase,
+    database: Database,
 }
 
 impl RootDatabase {
+    pub fn semantic_query_counts(&self) -> SemanticQueryCounts {
+        let counters = &self.database.counters.inference;
+        SemanticQueryCounts {
+            inference_executions: counters.executions.load(Ordering::Relaxed),
+            inference_reuses: counters.reuses.load(Ordering::Relaxed),
+            linearity_executions: counters.linearity_executions.load(Ordering::Relaxed),
+            linearity_reuses: counters.linearity_reuses.load(Ordering::Relaxed),
+            effect_executions: counters.effect_executions.load(Ordering::Relaxed),
+            effect_reuses: counters.effect_reuses.load(Ordering::Relaxed),
+            effect_iterations: counters.effect_iterations.load(Ordering::Relaxed),
+            effect_component_solves: counters.effect_component_solves.load(Ordering::Relaxed),
+            reach_executions: counters.reach_executions.load(Ordering::Relaxed),
+            reach_reuses: counters.reach_reuses.load(Ordering::Relaxed),
+            determinism_executions: counters.determinism_executions.load(Ordering::Relaxed),
+            determinism_reuses: counters.determinism_reuses.load(Ordering::Relaxed),
+            shape_executions: counters.shape_executions.load(Ordering::Relaxed),
+            shape_reuses: counters.shape_reuses.load(Ordering::Relaxed),
+            shape_iterations: counters.shape_iterations.load(Ordering::Relaxed),
+            shape_component_solves: counters.shape_component_solves.load(Ordering::Relaxed),
+        }
+    }
     pub fn query_counts(&self) -> QueryCounts {
         self.database.counters.snapshot()
     }
@@ -134,26 +133,26 @@ impl RootDatabase {
         self.database.arenas.counts()
     }
 
-    pub(crate) fn with_database<'db, T>(
-        &'db self,
-        work: impl FnOnce(&'db SalsaDatabase) -> T,
-    ) -> T {
+    /// Runs `work` as one use of this database, or inside the use already open
+    /// on it. A request that binds to the database during the use gets a root
+    /// private to the use, which owns what the request admits; the guard of the
+    /// use that opened it releases those roots when that use ends, on success,
+    /// error, cancellation or panic. Helpers run inside one use therefore share
+    /// their roots and what they computed.
+    pub(crate) fn with_database<'db, T>(&'db self, work: impl FnOnce(&'db Database) -> T) -> T {
+        let _use = self.database.uses.open();
         work(&self.database)
     }
 
-    pub(crate) fn with_database_mut<'db, T>(
-        &'db mut self,
-        work: impl FnOnce(&'db mut SalsaDatabase) -> T,
-    ) -> T {
-        work(&mut self.database)
+    /// The database for a session's own requests. What they admit stays with
+    /// each request's root until the request drops, so the session's versions
+    /// can adopt it.
+    pub(crate) fn database(&self) -> &Database {
+        &self.database
     }
 }
 
-#[salsa::db]
-impl salsa::Database for SalsaDatabase {}
-
-#[salsa::db]
-impl Db for SalsaDatabase {
+impl Db for Database {
     fn query_counters(&self) -> &QueryCounters {
         &self.counters
     }
@@ -162,11 +161,11 @@ impl Db for SalsaDatabase {
         &self.operation
     }
 
-    fn implicit_prelude(&self) -> &input::ImplicitPrelude {
-        &self.prelude
-    }
-
     fn arena_store(&self) -> &Arc<accounting::ArenaStore> {
         &self.arenas
+    }
+
+    fn uses(&self) -> &root::scoped::Uses {
+        &self.uses
     }
 }

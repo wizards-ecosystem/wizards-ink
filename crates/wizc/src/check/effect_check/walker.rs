@@ -1,7 +1,7 @@
 use crate::ast::{self, ExprId};
 use crate::check::transaction::retire::{Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Producer};
-use crate::check::types::{FnId, Ty};
+use crate::check::types::{FnId, InterfaceId, Ty};
 use crate::check::world::{self, World};
 use crate::check::{CaptureSource, ModuleTables, NameRes};
 use crate::compiler_control::{
@@ -289,6 +289,42 @@ impl<'a> Walker<'a> {
             Some(found) => found.copy_in(self.budget),
             None => FnEffects::new_in(self.budget),
         }
+    }
+
+    /// What a call through an interface bound may do: whatever its
+    /// requirement's ceiling admits, supplied by the caller's type argument,
+    /// and every behavior, because the implementation it reaches is the type
+    /// argument's.
+    pub(super) fn requirement_summary(
+        &self,
+        interface: InterfaceId,
+        requirement: u32,
+    ) -> Result<FnEffects, CompilerError> {
+        let info = &self.world.interface_info(interface).requirements[requirement as usize];
+        let mut found = FnEffects::new_in(self.budget)?;
+        for effect in info.declared_effects.iter() {
+            self.budget.work(1)?;
+            found.ground.insert_in(self.budget, effect)?;
+            found.origins.insert_in(
+                self.budget,
+                CaptureOrigin {
+                    effect,
+                    provenance: CaptureProvenance::Supplied,
+                },
+            )?;
+        }
+        for facet in [
+            BehaviorFacet::State,
+            BehaviorFacet::Suspend,
+            BehaviorFacet::Nondeterministic,
+            BehaviorFacet::Terminate,
+            BehaviorFacet::Nonportable,
+        ] {
+            self.budget.work(1)?;
+            found.facets.insert_in(self.budget, facet)?;
+        }
+        self.budget.poll()?;
+        Ok(found)
     }
 
     pub(super) fn primitive_summary(

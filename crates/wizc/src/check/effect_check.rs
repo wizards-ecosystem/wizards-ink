@@ -24,6 +24,8 @@ mod walker;
 
 pub use slots::SlotEffects;
 pub(crate) use solver::check;
+pub(in crate::check) use solver::{check_reusing, components as recursive_components};
+pub(in crate::check) use summary::OrderedSet;
 pub use summary::{BehaviorFacet, CaptureOrigin, CaptureProvenance, FnEffects};
 
 use crate::ast;
@@ -50,6 +52,81 @@ impl Retirement for EffectAnalysis {
 impl Retirement for FnEffects {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         FnEffects::retirement_work_in(self, budget)
+    }
+}
+
+pub(in crate::check) struct BodyEffects {
+    pub(in crate::check) summary: FnEffects,
+    pub(in crate::check) slots: SlotEffects,
+    pub(in crate::check) calls: summary::OrderedSet<crate::check::types::FnId>,
+    pub(in crate::check) diagnostics:
+        crate::check::transaction::retire::TransferredVec<crate::diagnostics::Diagnostic>,
+    pub(in crate::check) erased: bool,
+}
+
+impl BodyEffects {
+    pub(in crate::check) fn rebound(
+        &self,
+        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
+    ) -> Result<Self, CompilerError> {
+        use crate::check::transaction::retire::TransferredVec;
+        let budget = rebind.budget;
+        let summary = self.summary.rebound(rebind)?;
+        let slots = self.slots.rebound(rebind)?;
+        let mut calls = summary::OrderedSet::<crate::check::types::FnId>::new_in(budget)?;
+        for callee in self.calls.iter() {
+            budget.work(1)?;
+            calls.insert_in(budget, rebind.function_id(*callee)?)?;
+        }
+        let mut diagnostics = TransferredVec::new(budget)?;
+        for diagnostic in self.diagnostics.as_slice() {
+            budget.work(1)?;
+            diagnostics.try_push_with(budget, || rebind.diagnostic_transferred(diagnostic))?;
+        }
+        budget.nodes(1)?;
+        let owner = crate::compiler_control::materialize::RetirementPermit::new(budget, 1)?;
+        budget.poll()?;
+        Ok(owner
+            .create(|| Self {
+                summary,
+                slots,
+                calls,
+                diagnostics,
+                erased: self.erased,
+            })
+            .into_inner())
+    }
+}
+
+impl Retirement for SlotEffects {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        SlotEffects::retirement_work_in(self, budget)
+    }
+}
+
+impl Retirement for summary::OrderedSet<crate::check::types::FnId> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        summary::OrderedSet::retirement_work_in(self, budget)
+    }
+}
+
+impl Retirement for summary::OrderedSet<u32> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        summary::OrderedSet::retirement_work_in(self, budget)
+    }
+}
+
+impl Retirement for BodyEffects {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        record(
+            budget,
+            [
+                &self.summary as &dyn Retirement,
+                &self.slots,
+                &self.calls,
+                &self.diagnostics,
+            ],
+        )
     }
 }
 

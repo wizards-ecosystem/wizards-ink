@@ -11,7 +11,7 @@ use wizc::authority::Launch;
 use wizc::check::Checked;
 use wizc::execution::ExecutionProfile;
 use wizc::interp::{self, ModuleUnit, RunOutcome};
-use wizc::native::NativeProgram;
+use wizc::native::{NativeProgram, NativeTransitions};
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{ScheduleStrategy, SimulationDriver};
 use wizc::vm::{self, NativeTier, Program};
@@ -122,9 +122,10 @@ fn compile_group(main: &str, modules: &[(&str, &str)]) -> Result<Compiled, Skip>
 }
 
 /// Runs a fixture on the VM and natively, requires a native region in
-/// `native_body`, equal observations, and the VM's known answer.
-fn agree(source: &'static str, native_body: &'static str, expected: &str) {
-    agree_group(source, &[], native_body, expected);
+/// `native_body`, equal observations, and the VM's known answer, and returns
+/// the native run's transitions.
+fn agree(source: &'static str, native_body: &'static str, expected: &str) -> NativeTransitions {
+    agree_group(source, &[], native_body, expected)
 }
 
 fn agree_group(
@@ -132,8 +133,8 @@ fn agree_group(
     modules: &'static [(&'static str, &'static str)],
     native_body: &'static str,
     expected: &str,
-) {
-    let (vm, native) = std::thread::spawn(move || {
+) -> NativeTransitions {
+    let (vm, native, transitions) = std::thread::spawn(move || {
         let compiled = compile_group(main, modules).expect("the fixture is a program");
         let native = NativeProgram::compile(&compiled.program).expect("the fixture lowers");
         let body = compiled
@@ -147,7 +148,10 @@ fn agree_group(
             (0..compiled.program.body(body).code.len()).any(|pc| native.supports_region(body, pc)),
             "{native_body} has no native region"
         );
-        (compiled.run(None), compiled.run(Some(&native)))
+        let vm = compiled.run(None);
+        wizc::native::reset_transitions();
+        let native = compiled.run(Some(&native));
+        (vm, native, wizc::native::transitions())
     })
     .join()
     .expect("the fixture runs");
@@ -155,6 +159,7 @@ fn agree_group(
     let outcome = vm.outcome.expect("the VM does not panic the host");
     assert_eq!((outcome.code, outcome.failure), (0, None));
     assert_eq!(vm.stdout, expected);
+    transitions
 }
 #[test]
 fn a_projected_option_field_compares_with_none_like_the_vm() {
@@ -337,6 +342,165 @@ fn a_direct_body_runs_every_instruction_a_struct_fusion_would_cover() {
         "second",
         "66 5 22\n",
     );
+}
+
+/// `xs.len()` copies `xs` while the borrow that feeds `xs[...]` is live, and
+/// the copy makes the list shared. Every register that can hold the list
+/// reloads its tag after the copy, so the borrow and its owner stay paired when
+/// native code leaves for the VM at `len`.
+#[test]
+fn a_copied_list_reloads_its_tag_after_clone_object() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_copied_list_reloads_its_tag_after_clone_object-01.wzi"
+        ),
+        "main",
+        "358\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_copied_list_reloads_its_tag_after_clone_object-02.wzi"
+        ),
+        "main",
+        "1306 1279 1210\n",
+    );
+}
+
+/// Read loops over a list another binding shares agree on both tiers: one
+/// copied with `let`, a parameter the callee stores as a shared copy, and two
+/// parameters sharing one list, each loop with its own guard. Each list is built
+/// natively; `memory.rs` counts that such a loop stays native.
+#[test]
+fn a_read_only_guard_accepts_a_shared_list() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_read_only_guard_accepts_a_shared_list-01.wzi"
+        ),
+        "main",
+        "16274104 961\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_read_only_guard_accepts_a_shared_list-02.wzi"
+        ),
+        "weighted",
+        "285000 17\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_read_only_guard_accepts_a_shared_list-03.wzi"
+        ),
+        "pairs",
+        "450000 8\n",
+    );
+}
+
+/// A read loop and a write loop over a list shorter than their index bound fail
+/// their guards and agree on both tiers, the VM reading or writing with its own
+/// checks; `memory.rs` counts that the VM keeps such a region for the rest of
+/// the activation.
+#[test]
+fn a_failed_guard_stops_re_entry_for_the_activation() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_failed_guard_stops_re_entry_for_the_activation-01.wzi"
+        ),
+        "main",
+        "350000\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_failed_guard_stops_re_entry_for_the_activation-02.wzi"
+        ),
+        "main",
+        "99980000 100000004\n",
+    );
+}
+
+/// A `match` passed as a call argument keeps its selected arm's value natively:
+/// interpolated in `main` (`-01`), in a function (`-02`), twice in one
+/// expression (`-03`), and bound by a `let` first (`-04`). Each body prints, so
+/// the VM runs the match and native code starts at the call. The compiler
+/// types the copy that passes the result by the match's unreachable last
+/// write, `Unit`, so native code must take the argument's kind from the
+/// writes that reach the call.
+#[test]
+fn a_match_passed_as_a_call_argument_keeps_its_arm() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_match_passed_as_a_call_argument_keeps_its_arm-01.wzi"
+        ),
+        "main",
+        "7\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_match_passed_as_a_call_argument_keeps_its_arm-02.wzi"
+        ),
+        "show",
+        "7\n5\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_match_passed_as_a_call_argument_keeps_its_arm-03.wzi"
+        ),
+        "main",
+        "7 8\n11\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_match_passed_as_a_call_argument_keeps_its_arm-04.wzi"
+        ),
+        "main",
+        "3\n7\n5\n",
+    );
+}
+
+/// A projected field is a tree only where the schema table says so. In `-01`
+/// a box holds an `Int`, so the generic payload `measure` passes on is not
+/// proven a tree, `weight` takes it with its tag, and the loop stays native:
+/// with the payload taken for a tree, every call fell back to the VM. `-02`
+/// passes both an `Int` and an `Option` payload the same way. In `-03`
+/// `Node` holds an `Int` in field 0, the field of a `Some` payload, and the
+/// recursion stays native; it would with every schema counted too, since a
+/// tagged tree argument takes the guarded return inline, so
+/// `a_match_arm_reads_the_schemas_of_its_variant` is the test of the match
+/// arm's narrowing.
+#[test]
+fn a_tree_consumer_reads_field_kinds_from_the_schema() {
+    for (fixture, body, expected, transitions) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/native_agreement/a_tree_consumer_reads_field_kinds_from_the_schema-01.wzi"
+            ),
+            "measure",
+            "2000\n",
+            (0, 1, 0),
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/native_agreement/a_tree_consumer_reads_field_kinds_from_the_schema-02.wzi"
+            ),
+            "measure",
+            "4000\n",
+            (0, 1, 0),
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/native_agreement/a_tree_consumer_reads_field_kinds_from_the_schema-03.wzi"
+            ),
+            "sum",
+            "10040\n",
+            (1, 1, 1),
+        ),
+    ] {
+        let counted = agree(fixture, body, expected);
+        assert_eq!(
+            (counted.vm_fallbacks, counted.region_starts, counted.exports),
+            transitions,
+            "{counted:?}"
+        );
+    }
 }
 
 /// The launcher runs a native program only beside the program it was compiled

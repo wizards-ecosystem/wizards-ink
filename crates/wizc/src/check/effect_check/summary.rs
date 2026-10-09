@@ -65,6 +65,44 @@ impl FnEffects {
     pub(crate) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
         Self::new_for(&Controlled(budget))
     }
+    pub(in crate::check) fn rebound(
+        &self,
+        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
+    ) -> Result<Self, CompilerError> {
+        let budget = rebind.budget;
+        let mut result = Self::new_in(budget)?;
+        for effect in self.ground.iter() {
+            budget.work(1)?;
+            result.ground.insert_in(budget, rebind.effect(effect)?)?;
+        }
+        for origin in self.origins.iter() {
+            budget.work(1)?;
+            result.origins.insert_in(
+                budget,
+                CaptureOrigin {
+                    effect: rebind.effect(origin.effect)?,
+                    provenance: origin.provenance,
+                },
+            )?;
+        }
+        for param in self.params.iter() {
+            budget.work(1)?;
+            result.params.insert_in(budget, *param)?;
+        }
+        for param in self.cleanup_params.iter() {
+            budget.work(1)?;
+            result.cleanup_params.insert_in(budget, *param)?;
+        }
+        for facet in self.facets.iter() {
+            budget.work(1)?;
+            result.facets.insert_in(budget, *facet)?;
+        }
+        budget.work(1)?;
+        result.unknown = self.unknown;
+        budget.poll()?;
+        Ok(result)
+    }
+
     pub(crate) fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
         self.copy_for(&Controlled(budget))
     }
@@ -185,7 +223,7 @@ impl FnEffects {
         Ok(changed)
     }
 
-    pub(super) fn equal_for<M: Materializer>(
+    pub(in crate::check) fn equal_for<M: Materializer>(
         &self,
         meter: &M,
         other: &Self,

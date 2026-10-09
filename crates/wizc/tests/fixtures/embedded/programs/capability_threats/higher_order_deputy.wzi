@@ -1,0 +1,11 @@
+fn inner(callback: fn()) {
+    callback()
+}
+
+fn outer(callback: fn()) {
+    inner(callback)
+}
+
+fn main(caps: Caps) uses io {
+    outer(fn() { print("permitted") })
+}

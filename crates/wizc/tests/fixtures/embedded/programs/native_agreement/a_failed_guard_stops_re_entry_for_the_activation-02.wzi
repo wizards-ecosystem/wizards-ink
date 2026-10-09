@@ -1,0 +1,14 @@
+fn main() uses io {
+    var xs: List<Int> = []
+    for i in 0..5 {
+        xs.push(i)
+    }
+    let n = xs.len()
+    for i in 0..40000 {
+        let j = i % 8
+        if j < n {
+            xs[j] = xs[j] + i
+        }
+    }
+    print("{xs[0]} {xs[4]}")
+}

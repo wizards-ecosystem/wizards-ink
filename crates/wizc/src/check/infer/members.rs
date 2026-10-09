@@ -36,28 +36,7 @@ impl Checker<'_> {
             }
             Resolved::Value(res, ty) => {
                 if let NameRes::Fn(id) = res {
-                    let info = self.world.fn_info(id);
-                    let mut inout = false;
-                    for param in &info.params {
-                        self.budget.work(1)?;
-                        if param.inout {
-                            inout = true;
-                            break;
-                        }
-                    }
-                    if inout {
-                        self.error(
-                            "inout-fn-value",
-                            span,
-                            format_text(
-                                self.budget,
-                                format_args!(
-                                    "`{name}` has an inout parameter, so it can only be called \
-                                 directly, not passed as a value"
-                                ),
-                            )?,
-                        )?;
-                    }
+                    self.refuse_fn_value(id, None, name, span)?;
                 }
                 if !self.allow_fn_param
                     && let Some((_, _, _, true, _)) = self.lookup_local(name)?
@@ -479,6 +458,55 @@ impl Checker<'_> {
         })
     }
 
+    /// A function is a value only when its type says all a call needs, and a
+    /// function type has no place for an `inout` parameter's write-back or for
+    /// the conformances an interface bound takes.
+    fn refuse_fn_value(
+        &mut self,
+        id: FnId,
+        module: Option<&str>,
+        name: &str,
+        span: Span,
+    ) -> CheckResult<()> {
+        let dot = if module.is_some() { "." } else { "" };
+        let module = module.unwrap_or("");
+        let info = self.world.fn_info(id);
+        let mut inout = false;
+        for param in &info.params {
+            self.budget.work(1)?;
+            if param.inout {
+                inout = true;
+                break;
+            }
+        }
+        if inout {
+            self.error(
+                "inout-fn-value",
+                span,
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "`{module}{dot}{name}` has an inout parameter, so it can only be called \
+                         directly, not passed as a value"
+                    ),
+                )?,
+            )?;
+        } else if !info.witnesses.is_empty() {
+            self.error(
+                "bounded-fn-value",
+                span,
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "`{module}{dot}{name}` has an interface bound, so it can only be called \
+                         directly, not passed as a value: pass a closure that calls it"
+                    ),
+                )?,
+            )?;
+        }
+        Ok(())
+    }
+
     pub(super) fn module_member(
         &mut self,
         expr: ExprId,
@@ -486,6 +514,9 @@ impl Checker<'_> {
         name: &ast::Name,
         span: Span,
     ) -> CheckResult<Ty> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.value(self.budget, module, &name.text)?;
+        }
         self.budget.work(1)?;
         let world = self.world;
         let module_name = &world.module(module).name;
@@ -551,6 +582,9 @@ impl Checker<'_> {
                 }
                 match self.value_def_to_resolved(def)? {
                     Resolved::Value(res, ty) => {
+                        if let NameRes::Fn(id) = res {
+                            self.refuse_fn_value(id, Some(module_name), &name.text, span)?;
+                        }
                         self.insert_name_res(expr, res)?;
                         Ok(ty)
                     }

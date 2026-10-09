@@ -5,6 +5,10 @@
 - Status: implemented and tested on `lane/native-cost` from base `b18b45c`; the quiet,
   pinned memory gate held at `eabd06d`, and one more run on the final tree is owed
 
+On 2026-10-03: the run owed above was made on the final tree on 2026-09-28 at `bd730d6`,
+and it held every row (the 2026-09-28 entry of [the benchmark
+record](../../benchmarks/memory/RESULTS.md), and What remains below).
+
 This record explains why the native tier's memory-benchmark rows `alloc_churn`,
 `green_fanout` and `cow_unique` ran 2x to 22x slower after `583a4a2` (2026-09-05,
 "Implement declared guest-call budgets and native continuations"), what restores their
@@ -206,14 +210,15 @@ whole-arena clone written later would not be counted unless it counts itself.
 | `cancellation_while_resident_at_a_yield_matches_the_vm` | same | a task resident at a loop yield inside a 20-deep direct chain, with 0 call exits, is cancelled by a failing sibling as on the VM |
 | `a_summarized_return_through_a_direct_call_matches_the_vm` | same | a recursion whose last call is a guarded-return summary reaches the limit exactly with 0 call exits; one more is refused at the summarized call |
 | `a_spawn_refused_at_zero_allowance_publishes_nothing` | same, and `crates/wizc/src/native/continuation/tests.rs` | a native spawning loop runs with no spawn exit and native first chunks at a limit of 1; at a zero allowance a close run for a refused host entry spawns natively, and the prepared child's root is refused at attempted depth 1 before publication, as on the VM |
-| `deep_direct_recursion_with_large_frames_matches_the_vm`, `deep_direct_recursion_with_192_kib_left_matches_the_vm`, `native_main_thread` | `crates/wizc/tests/native_direct_calls.rs` | a recursion 600 deep with 1,000 values live across each call finishes as on the VM on a fresh 1 MiB thread (the budget term binds), on a 1 MiB thread with only 192 KiB of stack left when the program starts (the thread term binds; the compile runs first, because the debug build's front end needs more than 192 KiB), and on the process's main thread: `crates/wizc/tests/native_main_thread.rs` is a test target without a harness (`harness = false`), so its own `main` runs on the main thread, which Rust names `main`; it compiles the program there, leaves 192 KiB of the main thread's stack by recursing into padded frames, and runs it natively, and exits nonzero when the output differs from the VM's. Cargo builds and runs it under `cargo test` like any test target, so it needs no other build artifact. The first two make more call exits than the 256 register windows alone allow (at most 3 for 600 calls), so the stack floor routed calls to the trampoline; with 10 values live, 150 deep on the fresh thread, every call stays direct. At `01a246b`, which bounded machine calls only by count, the program overflows the 1 MiB thread's stack; at `eabd06d`, whose floor ignored the thread's bounds, the 192 KiB-left test overflows. The unit tests `the_direct_stack_floor_keeps_the_budget_and_the_thread_reserve`, `a_direct_frame_over_the_bound_leaves_its_body_indirect` (in `crates/wizc/src/native.rs`), `a_thread_stack_low_bound_lies_below_its_live_frames_at_least_its_size_away` and `an_address_outside_the_thread_stack_has_no_known_bound` (in `crates/wizc/src/native/stack.rs`) check the floor, the frame bound and the stack query |
+| `deep_direct_recursion_with_large_frames_matches_the_vm`, `deep_direct_recursion_with_192_kib_left_matches_the_vm`, `native_main_thread` | `crates/wizc/tests/native_direct_calls.rs` and `crates/wizc/tests/native_main_thread.rs` | a recursion 600 deep with 1,000 values live across each call finishes as on the VM on a fresh 1 MiB thread (the budget term binds), on a 1 MiB thread with only 192 KiB of stack left when the program starts (the thread term binds; the compile runs first, because the debug build's front end needs more than 192 KiB), and on the process's main thread: `crates/wizc/tests/native_main_thread.rs` is a test target without a harness (`harness = false`), so its own `main` runs on the main thread, which Rust names `main`; it compiles the program there, leaves 192 KiB of the main thread's stack by recursing into padded frames, and runs it natively, and exits nonzero when the output differs from the VM's. Cargo builds and runs it under `cargo test` like any test target, so it needs no other build artifact. All three run one fixture and require that `deep` is entered natively and makes more call exits than the 256 register windows alone allow (at most 3 for 600 calls), so the stack floor routed calls to the trampoline (the main-thread target's two checks were added on 2026-10-01). With 10 values live, 150 deep on the fresh thread, every call stays direct; that run would fail if the thread's stack bound went unreported, since no call is direct then. The main-thread target has no such run, and since 2026-10-03 it also requires fewer exits than its 600 calls, so some of its calls were direct. At `01a246b`, which bounded machine calls only by count, the program overflows the 1 MiB thread's stack; at `eabd06d`, whose floor ignored the thread's bounds, the 192 KiB-left test overflows. The unit tests `the_direct_stack_floor_keeps_the_budget_and_the_thread_reserve`, `a_direct_frame_over_the_bound_leaves_its_body_indirect` (in `crates/wizc/src/native.rs`), `a_thread_stack_low_bound_lies_below_its_live_frames_at_least_its_size_away` and `an_address_outside_the_thread_stack_has_no_known_bound` (in `crates/wizc/src/native/stack.rs`) check the floor, the frame bound and the stack query |
 | `helpers_called_at_the_stack_floor_fit_in_the_reserve` | `crates/wizc/src/native/continuation/tests.rs` | in the debug build, a recursive build and sum (tree construction, field projection, variant tests, releases) and a 297-deep chain that yields in its innermost loop (`stage_call`) start ever closer to the thread's low bound plus the reserve, 2 KiB at a time, until their direct calls stop; the last run with direct calls made them down to the floor and called each helper there, and every run matches the VM. Rerun with the reserve's guard and headroom changed (controls `c7-*` in the evidence), in the debug build on Windows, where the lowest 28 KiB above the reported bound is unusable: guard 32 KiB with headroom 0 and 0 with 32 overflow; 32 with 16 and 32 with 32 pass. So the helpers at the floor need more than 4 KiB and at most 20 KiB, and the 64 KiB headroom holds them with room to spare |
 | `a_parent_that_fails_after_native_spawns_cancels_its_queued_children` | `crates/wizc/tests/concurrency.rs` | a parent that divides by zero, or is refused a call at a limit of 8, in the chunk that spawned 10 native children fails as on the VM, with no spawn exit, no yield and no child first chunk, so the failure falls in the chunk that queued them; the queued children are registered and cancelled with the scope, and the scheduler's own assertions check that each root permit is retired once |
 | `a_resource_limit_in_a_childs_first_chunk_matches_the_vm` | same | a child whose native first chunk recurses 11 deep finishes; one that recurses 41 deep at a limit of 16 is refused in its first chunk, before it has a VM frame, as on the VM |
 | `a_childs_first_chunk_drops_within_the_deferred_budget` | same | eight children whose native first chunks call bodies that build and drop depth-12 trees, and the same with one child dividing by zero, keep every deferred-drop batch within 256 values with nothing drained unbudgeted, on the VM and natively with counters. The drops happen where the counted runs leave compiled code, so the test checks the budget, not that a native first chunk drops anything; it passes at the base too |
 | `tearing_down_a_vm_with_a_resident_task_releases_its_state` | `crates/wizc/tests/memory.rs` | a host that panics at a scheduling event drops the machine while a child is resident at a loop yield, with and without a direct chain in flight; nothing is left live or deferred, and the next run on the thread matches the VM |
+| `tearing_down_a_vm_with_a_resident_task_retires_its_deep_value_through_bounded_turns` | same | the same stop while the resident child holds a 2,000-deep chain, so teardown retires it through synthetic turns under the per-turn bound of [ADR-0140](../decisions/0140-teardown-retires-through-bounded-synthetic-turns.md): the test requires that teardown deferred and drained values, that no batch exceeded 256 and that nothing drained unbudgeted. Measured on 2026-10-01 at `ff3358c` by a probe that repeats the test's stopped run and prints its counters (`s0-teardown-measurement`, retained with the round-3 task records), three runs alike: 12 turns, the largest 256 values, 2,977 values in all. With teardown's drain unbudgeted in an isolated copy (control `s0-teardown-unbudgeted`, retained with the round-3 task records), the test fails on its batch bound: one turn of 2,977 |
 | `stage_call_refuses_a_window_outside_the_direct_call_windows` | `crates/wizc/src/native/continuation/tests.rs` | a window inside the entry's direct-call windows stages the call and admits its one permit; a window outside them fails the chunk before any permit is taken or any frame changes |
-| `a_cell_register_keeps_its_cell_across_a_native_region`, `direct_calls_reach_their_callees_at_any_distance` | `crates/wizc/src/native/continuation/tests.rs`, `crates/wizc/src/native.rs` | a callback's update to a captured `Int` reaches the VM through a native region that carries the variable's cell, as on the VM (the corpus program `run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-02.wzi` printed `0` for `2` before); and no generated function calls anything as a near function. Both fail without their fixes |
+| `a_cell_register_keeps_its_cell_across_a_native_region`, `direct_calls_reach_their_callees_at_any_distance` | `crates/wizc/src/native/continuation/tests.rs`, `crates/wizc/src/native.rs` | a callback's update to a captured `Int` reaches the VM through a native region that carries the variable's cell, as on the VM (the corpus program `run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-02.wzi` printed `0` for `2` before); every native entry of `main` lies after its call to `run`, and the native run starts one region (both required since 2026-10-01) and exports one state to a VM frame (required since 2026-10-03), which only `main`'s region does here, because `first`'s region returns owning nothing and `run` and the callback have no entry, so compiled code resumed `main` after the callback; and no generated function calls anything as a near function. Both fail without their fixes |
 
 Each control runs natively, natively with memory counters, and on the VM, and all three
 agree; each first checks that native code enters its recursive functions, and asserts the
@@ -287,6 +292,11 @@ between the two runners. The context stays, as a defensive measure. The gaps aga
 
 ## What remains
 
+On 2026-10-01, the first two items below are done: the quiet, pinned gate on the final tree
+ran on 2026-09-28 at `bd730d6` and holds every row (the 2026-09-28 entry of [the benchmark
+record](../../benchmarks/memory/RESULTS.md)), and [ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)'s
+ownership note of 2026-09-27 names the resident state as the arena's one holder.
+
 - One more quiet, pinned gate run, `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate`,
   on the final tree with the stack-bounds fix, recorded in [the benchmark
   record](../../benchmarks/memory/RESULTS.md).
@@ -304,3 +314,52 @@ between the two runners. The context stays, as a defensive measure. The gaps aga
   where both rows stay under 1.5x of Go; closing them against `12e1564` is separate work.
 - Compile memory grows quadratically with a function's locals (review 2, pre-existing): a
   follow-on for the integrator, outside this change.
+
+## Resident arena reclamation, 2026-10-07
+
+Safe-point reclamation is `implemented` under ADR-0107's ownership notes. Before the VM
+resumes a resident native continuation, `NativeState::reclaim_tree_arena` synchronizes
+compiled appends and checks the arena's owners. A nonempty arena is cleared only when
+its storage has one `Rc` holder and neither an owned nor a borrowed tree remains in the
+current registers, any outer or staged call frame, the staged active window, or the
+pending result. An exported aggregate keeps another storage holder and prevents the
+clear. Retired register-pool windows are not live owners. Empty storage skips the scan.
+The clear retains capacity, refreshes the compiled view and records the arena reset and
+reclaimed field counts; it changes no guest heap count, call permit or scheduler fuel.
+
+The host-built continuation tests exercise each live carrier, an exported aggregate,
+empty storage, initialized compiled appends not yet reflected in the vector length,
+capacity and view preservation, repeated reuse, and retired-window exclusion. These
+tests run without compiling native code and remain eligible for the existing Miri scope;
+no nightly job was run for this change.
+
+VM/native agreement is `tested` by
+`a_suspended_continuation_reclaims_its_arena_at_a_safe_point` in
+`crates/wizc/tests/memory.rs`. Both fixtures build short-lived trees in sixteen rounds,
+each followed by a long scalar stretch. The first prints `322168`; the second overflows
+after all rounds and propagates the same panic and cleanup on both backends. Counted
+native execution agrees as well and retires every admitted heap allocation. Each run
+must reset at least eight times and reclaim at least three quarters of the 6,176 fields
+the trees append: per round, 129 two-field nodes and 128 one-field optional wrappers.
+The existing two-million and four-million-link yielding chains require zero arena resets
+while their tree remains live across every yield.
+
+The [untimed transition packet](artifacts/native-continuation-arenas-2026-10-07/README.md)
+compares all seven memory workloads and three fixtures at `b9705bd` and `df6df2c`.
+All VM, native and counted-native observations agree; the nine existing transition
+counters and counted guest counters are unchanged. Each new fixture resets sixteen
+times and clears 6,176 fields. Allocation churn clears 494,109 fields in one reset;
+the live-tree fixture and other six workloads reset zero times. Counted execution
+disables the compact tree representation, so its guest counters establish cleanup
+agreement rather than arena reclamation. The base's two new-counter placeholders are
+explicitly unavailable, not measured zeros.
+
+An isolated archive of `df6df2c` passes the selected integration test before mutation.
+Removing only the resume-point reclamation call rebuilds the library and test executable
+and fails at the reset-count assertion, with zero resets. The packet retains the exact
+mutation, source and executable identities, failure location and raw-log hashes, and
+states the measured candidate's nonverbose build-log limit. Clearing retains buffer
+capacity for reuse; field counts do not measure bytes returned to the operating system.
+The earlier timed performance records are unchanged. This evidence adds no timing gate
+or G-026 declaration. ADR-0107's dated undelivered-status sentence is reserved for the
+owner's update after acceptance.

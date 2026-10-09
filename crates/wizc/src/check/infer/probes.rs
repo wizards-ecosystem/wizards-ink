@@ -10,7 +10,7 @@ use crate::check::transaction::{
     Snapshot,
 };
 use crate::check::types::{ModuleId, Ty, Unifier, UnifierStorage};
-use crate::check::world::World;
+use crate::check::world::{BoundWitness, World};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, reserve_vec};
 use crate::diagnostics::{Diagnostic, Severity};
@@ -343,23 +343,27 @@ pub(super) struct Inputs<'a> {
 }
 
 pub(super) struct Context<'a> {
+    pub(super) lookups: Option<&'a crate::check::definitions::LookupRecorder>,
     pub(super) budget: &'a dyn Budget,
     pub(super) unifier_storage: &'a UnifierStorage,
     pub(super) world: &'a World,
     pub(super) module: ModuleId,
     pub(super) unifier: &'a mut Unifier,
     pub(super) bounds: &'a [TraitSet],
+    pub(super) witnesses: &'a [BoundWitness],
     pub(super) names: &'a [String],
 }
 
 impl Context<'_> {
     fn obligations(&self) -> obligations::Context<'_> {
         obligations::Context {
+            lookups: self.lookups,
             budget: self.budget,
             world: self.world,
             module: self.module,
             unifier: self.unifier,
             bounds: self.bounds,
+            witnesses: self.witnesses,
             names: self.names,
         }
     }

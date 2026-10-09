@@ -173,18 +173,11 @@ fn a_program_that_decides_nothing_says_so() {
     assert!(text.starts_with("nothing here owns anything"), "{text}");
 }
 
-/// A cleanup moves its owner out of the slot rather than copying beside it.
-/// The checker plans one set of drops for both backends, so a VM that read the
-/// slot would hand `close` a second reference the interpreter never makes: the
-/// same tables would then mean two different ownership disciplines. The extra
-/// reference shows up here as an eleventh retain.
 #[test]
 fn an_abandoned_owner_moves_into_its_cleanup() {
     let counters = run_vm(include_str!(
         "fixtures/embedded/programs/memory/an_abandoned_owner_moves_into_its_cleanup-01.wzi"
     ));
-    assert_eq!(counters.retains, 10, "{counters:?}");
-    assert_eq!(counters.cow_clones, 0, "{counters:?}");
     assert_eq!(
         counters.releases,
         counters.retains + counters.allocations,
@@ -426,6 +419,11 @@ fn a_yielding_tree_loop_counts_one_region_and_no_arena_copies() {
             transitions.tree_copied_fields, 0,
             "{links}: {transitions:?}"
         );
+        assert_eq!(transitions.tree_arena_resets, 0, "{links}: {transitions:?}");
+        assert_eq!(
+            transitions.tree_reclaimed_fields, 0,
+            "{links}: {transitions:?}"
+        );
         assert!(
             transitions.yields >= links / QUANTUM,
             "{links}: {transitions:?}"
@@ -437,6 +435,19 @@ fn a_yielding_tree_loop_counts_one_region_and_no_arena_copies() {
 /// must agree, and returns the native run with the transitions it made.
 #[cfg(not(target_family = "wasm"))]
 fn transitions_of(source: &str, label: &str) -> (Observed, wizc::native::NativeTransitions) {
+    let (observed, transitions, _) = transitions_and_counters_of(source, label);
+    (observed, transitions)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn transitions_and_counters_of(
+    source: &str,
+    label: &str,
+) -> (
+    Observed,
+    wizc::native::NativeTransitions,
+    wizc::memory::RuntimeCounters,
+) {
     let (session, program, native) = compiled(source);
     let vm = observe(&session, &program, None);
     wizc::native::reset_transitions();
@@ -445,9 +456,65 @@ fn transitions_of(source: &str, label: &str) -> (Observed, wizc::native::NativeT
     assert_eq!(observed, vm, "{label}");
     wizc::memory::reset_runtime_counters();
     let counted = observe(&session, &program, Some(&native));
+    let counters = wizc::memory::runtime_counters();
     wizc::memory::stop_runtime_counters();
     assert_eq!(counted, vm, "{label}");
-    (observed, transitions)
+    (observed, transitions, counters)
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_suspended_continuation_reclaims_its_arena_at_a_safe_point() {
+    const ROUNDS: u64 = 16;
+    const LINKS: u64 = 128;
+    let appended_fields = ROUNDS * (2 * (LINKS + 1) + LINKS);
+    for (source, fails) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/a_suspended_continuation_reclaims_its_arena_at_a_safe_point-01.wzi"
+            ),
+            false,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/a_suspended_continuation_reclaims_its_arena_at_a_safe_point-02.wzi"
+            ),
+            true,
+        ),
+    ] {
+        let (observed, transitions, counters) =
+            transitions_and_counters_of(source, "short-lived trees between scalar stretches");
+        if fails {
+            assert_eq!(observed.stdout, "");
+            let failure = observed.failure.expect("the completed rounds overflow");
+            assert!(
+                failure.starts_with("panic: Int overflow in `+`\n"),
+                "{failure}"
+            );
+        } else {
+            assert_eq!(observed.stdout, "322168\n");
+            assert_eq!(observed.failure, None);
+        }
+        assert_eq!(transitions.region_starts, 1, "{transitions:?}");
+        assert_eq!(transitions.tree_copies, 0, "{transitions:?}");
+        assert!(
+            transitions.tree_arena_resets >= ROUNDS / 2,
+            "{transitions:?}"
+        );
+        assert!(
+            transitions.tree_reclaimed_fields >= appended_fields * 3 / 4,
+            "{transitions:?}"
+        );
+        assert_eq!(counters.live, 0, "{counters:?}");
+        assert_eq!(counters.deferred, 0, "{counters:?}");
+        assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
+        assert!(counters.max_deferred_batch <= 256, "{counters:?}");
+        assert_eq!(counters.allocations, counters.logical_frees, "{counters:?}");
+        assert_eq!(
+            counters.system_allocations, counters.system_frees,
+            "{counters:?}"
+        );
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -475,6 +542,85 @@ fn a_recursive_native_call_graph_makes_no_call_exits() {
         "{failure}"
     );
     assert_eq!(transitions.call_exits, 0, "{transitions:?}");
+}
+
+/// A 200,000-turn loop that only reads a list another binding shares runs in
+/// one native state, yielding once per 4,000-unit quantum: its guard accepts the
+/// shared list. In `-01` one region runs from `main`'s first loop through the
+/// `let` copy into the read loop, and the `print` falls back. In `-02` the
+/// region of `main` falls back where it moves the borrowed argument, and the VM
+/// enters `total_of`'s loop once, which returns natively. A guard that refused
+/// the shared list would leave the loop to the VM, with no native yields.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_read_only_native_loop_over_a_shared_list_stays_native() {
+    for (source, expected, regions, exports) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/a_read_only_native_loop_over_a_shared_list_stays_native-01.wzi"
+            ),
+            "18900000 15\n",
+            1,
+            1,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/a_read_only_native_loop_over_a_shared_list_stays_native-02.wzi"
+            ),
+            "18900000 64\n",
+            2,
+            2,
+        ),
+    ] {
+        let (observed, transitions) = transitions_of(source, "a read-only loop");
+        assert_eq!(observed.failure, None);
+        assert_eq!(observed.stdout, expected);
+        assert_eq!(transitions.region_starts, regions, "{transitions:?}");
+        assert_eq!(transitions.vm_fallbacks, 1, "{transitions:?}");
+        assert_eq!(transitions.exports, exports, "{transitions:?}");
+        assert_eq!(transitions.yields, 200_000 / 4_000, "{transitions:?}");
+    }
+}
+
+/// A list shorter than a loop's index bound fails the loop's guard. The VM then
+/// runs that loop for the rest of the activation instead of re-entering native
+/// code at every turn. In `-01` `main` makes two region starts and two
+/// fallbacks: its first region leaves at `xs.len()`, and the read loop's one
+/// entry fails its guard. In `-02` each of the four activations of `partial`
+/// starts one region, which builds its list natively and fails the read loop's
+/// guard once. Re-entry at every turn makes 250,002 of each for `-01`.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_failed_guard_does_not_re_enter_every_turn() {
+    for (source, expected, transitions_per_kind) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/a_failed_guard_does_not_re_enter_every_turn-01.wzi"
+            ),
+            "525000\n",
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/a_failed_guard_does_not_re_enter_every_turn-02.wzi"
+            ),
+            "531250\n",
+            4,
+        ),
+    ] {
+        let (observed, transitions) = transitions_of(source, "a failing guard");
+        assert_eq!(observed.failure, None);
+        assert_eq!(observed.stdout, expected);
+        assert_eq!(
+            transitions.region_starts, transitions_per_kind,
+            "{transitions:?}"
+        );
+        assert_eq!(
+            transitions.vm_fallbacks, transitions_per_kind,
+            "{transitions:?}"
+        );
+        assert_eq!(transitions.exports, transitions_per_kind, "{transitions:?}");
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]

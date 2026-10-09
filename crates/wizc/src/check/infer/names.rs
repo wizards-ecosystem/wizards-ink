@@ -17,6 +17,9 @@ impl Checker<'_> {
         if let Some(local) = self.resolve_local_name(name)? {
             return Ok(local);
         }
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.qualifier(self.budget, self.module_id, name, member)?;
+        }
         self.budget.lookup(name.len() as u64)?;
         self.budget.lookup(member.len() as u64)?;
         if let Some(def) = self
@@ -38,6 +41,9 @@ impl Checker<'_> {
     }
 
     fn resolve_nonlocal_name(&mut self, name: &str) -> CheckResult<Resolved> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.value(self.budget, self.module_id, name)?;
+        }
         let world = self.world;
         let module = world.module(self.module_id);
         self.budget.lookup(name.len() as u64)?;
@@ -142,6 +148,9 @@ impl Checker<'_> {
     }
 
     pub(super) fn shares_name_with_prelude(&self, name: &str) -> CheckResult<bool> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.value(self.budget, self.module_id, name)?;
+        }
         self.budget.lookup(name.len() as u64)?;
         if self.world.prelude_fns.contains_key(name) {
             return Ok(true);
@@ -157,6 +166,9 @@ impl Checker<'_> {
         name: &str,
         args: &'args [ast::Arg],
     ) -> CheckResult<Result<Option<&'args ast::Arg>, ()>> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.value(self.budget, self.module_id, name)?;
+        }
         self.budget.lookup(name.len() as u64)?;
         let own = self
             .world
@@ -202,6 +214,27 @@ impl Checker<'_> {
                     .ok_or_else(|| self.budget.overflow_error())?;
                 reserve_vec(self.budget, &mut firsts, &mut capacity, required)?;
                 firsts.push(label);
+            }
+        }
+        for witness in self.witnesses {
+            self.budget.work(1)?;
+            for requirement in &self.world.interface_info(witness.interface).requirements {
+                self.budget.work(1)?;
+                if !text_eq(self.budget, &requirement.name, name)? {
+                    continue;
+                }
+                if let Some(label) = requirement
+                    .params
+                    .first()
+                    .and_then(|param| param.label.as_deref())
+                {
+                    let required = firsts
+                        .len()
+                        .checked_add(1)
+                        .ok_or_else(|| self.budget.overflow_error())?;
+                    reserve_vec(self.budget, &mut firsts, &mut capacity, required)?;
+                    firsts.push(label);
+                }
             }
         }
         let mut named = Vec::new();

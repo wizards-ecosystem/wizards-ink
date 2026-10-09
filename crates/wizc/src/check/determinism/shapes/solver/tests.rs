@@ -67,7 +67,7 @@ fn assert_struct_formula(workspace: &Workspace<'_>, index: usize, always: bool, 
 fn solved(world: &World, check: impl FnOnce(&Workspace<'_>)) {
     let budget = CompilerControl::new(CompilerProfile::default());
     let mut workspace = Workspace::new(&budget).unwrap();
-    solve(&budget, world, &mut workspace).unwrap();
+    solve(&budget, world, &mut workspace, None).unwrap();
     check(&workspace);
     retire::finish(&budget, workspace, Ok(())).unwrap();
 }
@@ -283,7 +283,7 @@ fn every_solver_poll_is_atomic_on_error_cancellation_and_panic() {
         let budget = PollBudget::new();
         let mut workspace = Workspace::new(&budget).unwrap();
         budget.arm(None);
-        solve(&budget, &world, &mut workspace).unwrap();
+        solve(&budget, &world, &mut workspace, None).unwrap();
         let polls = budget.polls.get();
         retire::finish(&budget, workspace, Ok(())).unwrap();
         polls
@@ -300,7 +300,9 @@ fn every_solver_poll_is_atomic_on_error_cancellation_and_panic() {
             let mut workspace = Workspace::new(&budget).unwrap();
             let baseline = workspace_retirement(&workspace);
             budget.arm(Some((target, stop)));
-            let result = catch_unwind(AssertUnwindSafe(|| solve(&budget, &world, &mut workspace)));
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                solve(&budget, &world, &mut workspace, None)
+            }));
 
             assert!(budget.triggered.get(), "missed poll {target} for {stop:?}");
             assert_injected_result(stop, result);
@@ -350,7 +352,7 @@ fn metered_run(
     let budget = CompilerControl::new(profile);
     let result = match Workspace::new(&budget) {
         Ok(mut workspace) => {
-            let result = solve(&budget, world, &mut workspace);
+            let result = solve(&budget, world, &mut workspace, None);
             retire::finish(&budget, workspace, result)
         }
         Err(error) => Err(error),
@@ -442,7 +444,7 @@ fn solver_retirement_admission_accepts_exactly_and_refuses_one_under() {
         let budget = AdmissionBudget::new();
         let mut workspace = Workspace::new(&budget).unwrap();
         budget.arm(None);
-        solve(&budget, &world, &mut workspace).unwrap();
+        solve(&budget, &world, &mut workspace, None).unwrap();
         let admitted = budget.admitted.get();
         budget.arm(None);
         retire::finish(&budget, workspace, Ok(())).unwrap();
@@ -453,7 +455,7 @@ fn solver_retirement_admission_accepts_exactly_and_refuses_one_under() {
     let exact = AdmissionBudget::new();
     let mut workspace = Workspace::new(&exact).unwrap();
     exact.arm(Some(admitted));
-    solve(&exact, &world, &mut workspace).unwrap();
+    solve(&exact, &world, &mut workspace, None).unwrap();
     assert_eq!(exact.admitted.get(), admitted);
     exact.arm(None);
     retire::finish(&exact, workspace, Ok(())).unwrap();
@@ -463,7 +465,7 @@ fn solver_retirement_admission_accepts_exactly_and_refuses_one_under() {
     let baseline = workspace_retirement(&workspace);
     short.arm(Some(admitted - 1));
     assert_eq!(
-        solve(&short, &world, &mut workspace),
+        solve(&short, &world, &mut workspace, None),
         Err(CompilerError::Invalidated)
     );
     assert_unpublished(&workspace, baseline);

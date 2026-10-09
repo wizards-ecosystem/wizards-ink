@@ -524,3 +524,653 @@ initialization analysis keeps its pre-instruction owner check for pending-call p
 as before. The evidence that the table equals the base commit's plans at every instruction
 and every abnormal exit is in the
 [implementation record](wirm-plans-2026-09-22.md).
+
+## Metamorphic relations, 2026-10-02
+
+A metamorphic relation pairs a program with a rewrite of it that means the same thing by
+construction and requires each backend to answer the same for both. Backend agreement
+holds the tree walker and the VM to each other, so a defect they share passes it; a
+relation holds each backend to itself. This slice delivers the five rewrites that
+[G-023's acceptance](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
+names, as part of the second level of its validation ladder, held over the generated
+corpus of [`tests/differential.rs`](../../crates/wizc/tests/differential.rs) by
+[`tests/metamorphic.rs`](../../crates/wizc/tests/metamorphic.rs). It is `tested` evidence
+on that corpus, with each rewrite's construction `argued` from its code and checked by unit
+tests. It does not establish semantic preservation for other programs and does not close
+G-023, M1 or the Foundation gate.
+
+### What the generator records
+
+A rewrite reads facts the [generator](../../crates/wizc/tests/support/generated.rs) records
+where it writes each piece, instead of parsing the program again. Every name the generator
+binds is kept apart from the text around it, at its binding and at every read: the
+bindings of `main`, pattern bindings, loop locals, closure and function parameters, and the
+names of generated functions. A statement records the bindings of `main` it declares,
+whether it prints or calls something that does, and whether it may panic; a `let` of one
+name records its value. A piece may panic when it holds `Int` arithmetic, `Float`
+arithmetic (the [Float contract](../spec/03-types.md) panics on an infinite or NaN result
+and on division by zero), or a call to a function whose body may. No generated form
+suspends: the generator writes no `spawn`, `scope`, channel or sleep.
+
+The restructured generator writes byte-identical programs. A reviewer's side-by-side
+harness takes the base's generator and the change's from Git objects, builds both into one
+standalone Rust program that does not link the compiler, draws each program from both off
+the same state, and requires the same text and the same generator state after every draw.
+It passed over the 21,932 programs the existing generated tests and the ignored soak draw
+(62,441,253 bytes, each program followed by a newline) and over 128,800 further draws:
+2,400 per seed from the backend differential's stream, as many as a relation may draw, and
+25 from each of 4,000 arbitrary states. The harness and its output are retained with the
+review's records in the private records mirror, in
+`2026-10-01-round-3/reviews/oracles-review-1-evidence/genid/` (`prep.py`, `main.rs`,
+`run-sep.log`), each file listed with its sha256 in that evidence directory's
+`MANIFEST.sha256`. The runner the generated tests share (`outcome`, `native_outcome`,
+`per_seed`) moved with it from `tests/differential.rs` to the support module, unchanged, so
+both test binaries run programs and report seeds one way.
+
+### The five rewrites
+
+The rewrites live in [`metamorphic/transform.rs`](../../crates/wizc/tests/metamorphic/transform.rs).
+Each refuses a target whose condition fails rather than producing a program of another
+meaning.
+
+| Rewrite | Construction | Refused when |
+| --- | --- | --- |
+| Rename a bound name | Every recorded occurrence of the name becomes a name the program does not contain anywhere, so each read keeps its binding and nothing can capture one or be captured | The new name occurs in the program |
+| Reorder independent items | Two neighbouring generated functions trade places, or two neighbouring statements when the second reads nothing the first declares and at most one of them prints or may panic; no statement writes a binding another declares | Either condition fails |
+| Inline a `let` | A `let` of one name, whose value cannot panic, print or suspend and which is read exactly once, is removed and its read replaced by the value in parentheses; the bindings the value reads are the same bindings at the read, because no generated binding shares a name with one of `main` | The value may panic, or the binding is read other than once |
+| Extract a function | A run of one to three consecutive statements moves into a new function: the bindings of `main` it reads become parameters of the same names, passed by value, and each binding it declares that a later statement reads is written back through an `inout` parameter into a `var` the caller declares first with the generator's simplest value of its type; the function says `uses io` exactly when the run prints | The run is not consecutive |
+| Add a dead branch | `if false` holding a generated `print` over the bindings in scope goes between two statements | A binding the body reads is declared after it |
+
+Unit tests in the same file check each construction on the 720 programs of the backend
+differential, without running them. Renaming back restores the original text exactly. An
+admitted reorder, inline or extract meets its conditions and a refused one fails one; the
+corpus exercises every refusal (394 neighbouring statements refused because the second
+reads the first, 2,204 because both print or may panic, 97 lets whose value may panic, 425
+read other than once, and a run with a gap in every program of three or more statements).
+An admitted inline removes exactly the binding and adds exactly
+the parenthesized value. An extract passes exactly the bindings its run reads and writes
+back exactly the bindings later statements read. A dead branch begins with `if false` and
+leaves every other piece as it was. A further test checks the record itself: no binding of
+`main` is declared twice or written before its declaration, and no recorded name longer
+than one letter appears in the text around the recorded names. The one-letter names (`n`,
+`v`, `x`, `p`, `l`, `t`, `i`) are letters of other words, so that they are always recorded
+is `argued` from the generator's code.
+
+### How a relation is held
+
+For each relation and each of the backend differential's 12 seeds, the test draws that
+differential's programs in order and rewrites the first 60 the relation fits, choosing
+the target from a separate stream: 720 rewritten programs per relation. Renaming fits 720
+of the first 723 programs drawn, reordering 720 of 1,298, inlining 720 of 10,319 (at most
+1,021 for one seed), and extraction and dead branches every program. A program and its
+rewrite must print the same output and panic with the same message on the tree walker and
+on the VM, each backend compared with itself. The panic is compared by its message, not
+its location, because every rewrite moves code, as the formatting relation already does; a
+generated program never calls `exit`, so the same panic, or none, is the same exit status.
+Natively, the first 8 rewritten programs of each seed, 96 per relation, run on the VM with
+native regions and must agree in output, error output and panic message, before and after.
+
+A disagreement fails the test with the smallest list of pieces on which the rewrite still
+applies and still changes an observation, found by the existing shrinker; the rewrite's
+target follows the pieces the shrinker keeps. The failure path has its own test,
+`a_rewrite_that_changes_meaning_is_reported_on_a_smaller_program`: a branch made live is
+caught and reported on a smaller program that still shows the change. The relation tests
+are its success path.
+
+### Results
+
+All five relations hold on the tree walker and the VM over 720 rewritten programs each,
+and natively over 96 each, the first 8 rewritten programs of each of the 12 seeds
+(`tested`, Windows GNU debug build). Rename, reorder, inline and dead branch held natively
+from the change; extraction holds natively since 2026-10-04, after the repair below.
+
+The extract relation did not hold natively at first. At seed 55, case 4, the rewritten
+program printed a different tree natively than on the VM. Reduced by hand to the
+differential prelude and `fn id(n: Int) -> Int { n }`, the statement
+`print("{id(match Some(7) { Some(q) => 3, _ => 0 })}")` printed `3` on the VM and `0`
+natively, in `main` or in a function it calls; with the call's result returned instead of
+interpolated, or with an `if` in place of the match, the two agreed. The native
+differential's 96 programs never held this shape; moving the statement into a function
+changed what native code it reached. The cause was in the native tier, which took a
+register-wide scalar type the bytecode compiler records for a copy as a proof of what the
+copy holds. The runtime-tcb lane's `0a45727` repairs it, and it is on `main` from
+`6ced523`; the
+[native correctness record](native-correctness-2026-09-26.md#a-match-passed-as-a-call-argument-2026-10-03)
+states the cause, the repair and its fixtures. With the repair,
+`extracting_a_run_of_statements_into_a_function_changes_nothing_natively` holds over the
+same 96 programs as the other four native tests, seed 55's among them (`tested`).
+
+While the relations were written, the inline relation caught one unsound fact of the
+generator's own: `Float` arithmetic was recorded as unable to panic, so a `let` whose
+value divided a `Float` by zero was inlined past a `print`, and the panic moved after the
+output (seed 1, case 125). The fact now follows the Float contract, and the generated text
+did not change.
+
+### Negative controls
+
+Each relation has an isolated negative control, run on 2026-10-03 at `a720376`. In a fresh
+copy of that commit, one rewrite was made deliberately wrong, and the relation's unchanged
+test caught it on generated programs, reporting each catch on a shrunk program; an
+unchanged copy of the same commit passed first. No production code changed in any control:
+the wrong code is the test's own rewrite.
+
+| Wrong rewrite | Seeds caught | What the shrunk reports show |
+| --- | --- | --- |
+| A rename that captures: the new name is a binding of the same type inside a piece that reads the renamed one | 5 of 12 | Four programs that still check and change their output, a read now meeting the inner binding; one that no longer checks |
+| A reorder across a dependency: any two neighbouring statements trade places | 12 of 12 | A statement moved before the binding it reads, two prints in the other order, or a panic moved across a print |
+| An inline past an effect: a `let` whose value may panic is inlined | 8 of 12 | A panic that now follows output, or vanishes because the run never evaluates the inlined read |
+| An extract that drops a writeback: the first binding it should write back is not | 11 of 12 | A binding that keeps the placeholder its `var` was declared with, so the output changes |
+| A branch that is not dead: `if true` in place of `if false` | 12 of 12 | An extra printed line, or a panic while evaluating it |
+
+This is `tested` evidence that each relation fails on a wrong rewrite of its class over its
+own corpus; it does not measure what share of a class's mistakes the relations would
+catch. The procedure, an extract of every run, and a manifest with each wrong rewrite as a
+diff and each test executable's sha256 are in the
+[controls' artifacts](artifacts/metamorphic-2026-10-02/README.md). The full logs are
+retained with the round's task records in the private records mirror, in
+`2026-10-03-round-4/evidence-oracles/stage-2/`, each listed with its sha256 in
+`evidence-oracles/MANIFEST.sha256`.
+
+### Limits
+
+The relations cover the generator's shapes and the five rewrites applied one at a time,
+never composed. A rewrite's meaning preservation rests on the recorded facts, whose
+soundness is `argued` from the generator and tested only as far as the relations
+themselves would expose it. Panic locations, the frames a panic prints, allocation and
+reference-count observations and scheduler behavior are not compared. Native execution is
+compared on 96 programs per relation. The generated programs hold no resources, no loops
+with `break` or `continue` and no suspension, so the relations say nothing about cleanup
+order, abnormal unwind or scheduling.
+
+## Loops and calls in the Core reference, 2026-10-03
+
+The [Core reference](../../crates/wizc/tests/core_reference/mod.rs) now admits a bounded
+loop form and direct calls between generated functions, beside its Boolean control, call
+phases and scalar locals. [`calls.rs`](../../crates/wizc/tests/core_reference/calls.rs)
+holds a small-step machine whose every step is one transition of the
+[Core relation](../formal/core.md): `[R-CONTEXT]` order for operands and arguments,
+`[R-CALL]` for entry, return and `inout` writeback, and `[R-CONTROL]` for branches and
+loops, whose `for` and `while` forms and their pass, `break` and `continue` transitions
+live in [`loops.rs`](../../crates/wizc/tests/core_reference/loops.rs). The machine holds
+integers, Booleans and names, and imports nothing but the standard library, so it shares
+no type, checker, lowering or runtime value with the compiler. This is finite conformance
+evidence, `tested` on the programs below; it is not a proof, and the
+[propositions](../formal/core.md#8-stated-properties) these rules serve, T1, T3 and T7,
+stay `specified`.
+
+### The programs
+
+A seeded generator in `calls.rs` writes 96 programs, one per seed. Function `f0(event,
+value)` prints `e:event` and returns `value`; it is an ordinary generated function and a
+call of it an ordinary call, so when each operand is evaluated is part of what a program
+prints. Each program then declares two to four functions over `Int`, each calling only
+functions declared before it, so every program ends. A function prints its first argument
+through `f0`, accumulates into a `var`, and holds one loop: a `for` over a range whose start
+and end are read through `f0`, so evaluating them once shows, or a `while` counting down
+from at most 3 whose test reads through `f0`, so every evaluation of the test shows. Each
+pass adds the counter, sometimes leaves under a test of the counter with `break`,
+`continue` or `return`, and sometimes calls an earlier function with value arguments read
+through `f0` and the accumulator as an `inout` argument. A function with an `inout`
+parameter adds its accumulator to it last. `main` calls two functions, the last declared
+first, and prints each result and the variable each wrote back.
+
+The [harness](../../crates/wizc/tests/core_oracle.rs) computes each program's expected
+output with the machine before invoking the compiler, renders the program from the same
+description as Wizzy source, requires it to check with no diagnostic at all, and runs it on
+the tree walker, on the VM and on the VM with native regions. Each backend's output is
+compared with the expectation separately. A program written by hand pins the machine
+itself: its expected output and transitions were calculated by hand and are written in the
+test.
+
+The 96 programs reach every transition the subset names: 1,698 calls, 137 `inout`
+writebacks, 381 loop passes, 72 loops that run no pass, 29 `break`s, 33 `continue`s, 45
+`return`s from inside a loop, and calls four deep. The population test requires at least
+half of each count, and calls four deep, so it fails if the generator stops reaching one.
+
+### Result and subset
+
+All 96 programs match the expectation on the tree walker and on the VM (`tested`,
+Windows GNU debug build at the change). They also match it on the VM with native
+regions, but native code covers only parts of them. 53 of the 287 generated functions
+other than `f0`, in 46 of the 96 programs, hold a region native code can enter, a static
+count of the compiled programs; no generated function compiles to native code whole,
+because each calls `f0`, which prints. The runs themselves start a native region 67 times,
+in 32 of the programs; in the other 64 no native code runs. The native test fails if fewer
+than half of the 53, of the 67 or of the 32 remain (`tested`).
+
+The admitted subset is: `Int` and `Bool` values; `let`, `var`, `=` and `+=` on `Int`
+locals; `+`, `-`, `<` and `==`; `if` (the machine also takes an `else`, which no program
+writes); `for` over an exclusive `Int` range whose start and end are evaluated once, in that
+order; `while` with its test before every pass; `break`, `continue`, and `return` from
+inside a loop; direct calls of functions declared earlier, with `Int` parameters passed by
+value or `inout`, value arguments evaluated left to right, and an `inout` place taken once
+the values are ready and written back on return, an early return included; and `print` of
+an `Int`. Each function has at most one `inout` parameter, so the order in which several
+places are taken and written back is the machine's rule, and no program checks it.
+
+Outside it remain recursion and the call-depth budget, closures, captures and function
+values, aggregates, lists, strings beyond a print's label, `match`, `loop` without a test,
+`for` over a list and mutating iteration, labeled control, panics with abnormal exit and
+cleanup, resources, tasks and suspension, and arithmetic overflow, which the generator's
+bounds exclude. Every name is unique within its function, so shadowing is not exercised,
+and the generator never passes one place twice to a call, which the checker's exclusivity
+rule would refuse.
+
+### Sensitivity to a wrong shared lowering
+
+The tree walker and the VM share one lowering, so a defect there passes backend agreement;
+the reference is meant to catch it. In a fresh copy of `94091dd`, the lowering of a range
+(`N::RangeExpr` in `crates/wizc/src/lower/finish.rs`) was changed to take a range's first
+operand as its end and its second as its start; an unchanged copy of the same commit
+passed first. With the change, the test failed on its first program, seed 0: in
+`for i4 in f0(14, 0)..f0(15, 2)`, both backends printed `e:15` before `e:14` and ran no
+pass, so the tree walker and the VM printed the same output as each other, and the
+reference's expectation rejected both. This is one experiment showing that the reference
+can reject a defect the backends share; it does not measure what share of lowering
+defects the reference catches. The logs, both test executables' sha256 and the change as a
+diff are retained with the round's task records in the private records mirror, in
+`2026-10-03-round-4/evidence-oracles/stage-3/`, each listed with its sha256 in
+`evidence-oracles/MANIFEST.sha256`.
+
+## Test cost of the relations and the widened Core reference, 2026-10-03
+
+This slice adds one test binary, `metamorphic`, and changes two: `differential`, whose
+runner moved to the shared support module, and `core_oracle`, which gained the
+loop-and-call tests. Each side was built from its own `git archive` copy, the base
+`ff3358c` and the head `e6a2b7f`, in a Windows GNU debug build. Each executable then ran
+alone inside a build slot, base before head, binary by binary, in two rounds. The times are
+each executable's own wall clock, without the wait for a slot (measured).
+
+| Binary | Base, rounds 1 and 2 | Head, rounds 1 and 2 | Tests, base and head |
+| --- | --- | --- | --- |
+| `differential` | 62.1 s, 52.4 s | 61.9 s, 52.9 s | 9 passed and 2 ignored on both |
+| `core_oracle` | 16.0 s, 14.3 s | 16.5 s, 15.0 s | 3 passed; 7 passed |
+| `metamorphic` | absent | 164.2 s, 166.7 s | 21 passed |
+
+The host was not quiet. Before and after every run, one or both of the other two build
+slots held other work: a reviewer's full commit tier throughout, and other lanes' test
+runs and checks. `differential` is the same code on both sides, so its ten-second drop
+between rounds is that load changing. Within a round, base and head ran under the same load
+and differ by under a second for `differential` and `core_oracle`. On this measurement the
+slice adds about 165 s of test time per run of these binaries, nearly all of it the
+metamorphic relations; the moved runner costs nothing measurable, and the four new Core
+tests about half a second. The logs, the executables' sha256, the other slots' holders
+around each run and the harness are retained with the round's task records in the private
+records mirror, in `2026-10-03-round-4/evidence-oracles/stage-4/`, each listed with its
+sha256 in `evidence-oracles/MANIFEST.sha256`.
+
+
+## 2026-10-07: declaration boundary controls
+
+The G023 step-2 candidate starts from `fb0b88ce786eef913ebc4f3632a9373f9614c7bc`.
+Its declaration controls mutate capture arity/storage and the direct-callee inout set,
+and check a body with no callers still rejects an uninitialized inout return. REPL
+controls cover item publication, incompatible retained capture arity, the last successful
+registry surviving a runtime panic, and exact/one-under work and storage preparation
+with cancellation. The builtin delivery control distinguishes the declared return plan
+from an empty scope by the held resource's close trace; the successful execution is
+checked alongside it. The integrated builtin-mode control admits canonical `ListPush`
+and `Print` declarations, refuses each with its mode flipped, and admits it after
+restoration; unused declarations are checked too. These controls establish the
+declaration boundary only. They
+do not establish the move-path validator, source-move corpus agreement, or portable
+byte roundtrip required by the later G023 checkpoints.
+
+
+## 2026-10-07: operand representation controls
+
+G023 step 3 starts at `2ed75b275cb8e7344e740628ac27cea442326488`. Its structural
+controls pair representable operands with rejected borrowed assignment, construction,
+projection, path read, iteration and path-write sources; capture roots in local-only
+families; nonempty load bases; and projected root-store targets. Refusals retain the
+instruction position. A separate finalization control starts with a nonempty path
+zero and duplicate later empty entries, checks every legacy projection reference and
+writeback shifts once, and checks aligned metadata and all original pool entries
+survive. Snapshot controls reject borrow mode and nonempty source paths beside a
+valid checked closure. The memory oracle keeps its independent reference execution;
+only its input instructions and path-pool finalization change at this checkpoint.
+These controls establish representation domains, not the independent move-path
+cleanup validator required by step 5.
+
+The source-bound step-3 candidate subsequently passed the complete corpus and
+paired runtime comparisons. The [WIR-M measurement record](wirm-plans-2026-09-22.md#2026-10-07-step-3-corpus-and-paired-measurements)
+owns the candidate revision, corpus counts, normalization boundary, timing and
+sampled-state limits, runtime observations and receipt hashes. These are `tested`
+representation comparisons against step 2. They do not establish the later
+source-move correction or independent ownership validator.
+
+## 2026-10-07: tuple assignment delivery plans
+
+The canonical linearity walk now records each tuple destination's cleanup state
+before delivering its value. A successful delivery restores that destination and
+marks the corresponding right-hand-side field as moved. A later target therefore
+sees the restored prefix and the remaining right-hand-side fields; it never sees
+a destination that has not yet been filled. Successful completion has an explicit
+structural cleanup entry for the right-hand-side container and its moved paths.
+These producer facts and their tree-walker consumption are `implemented` and
+`tested`. The independent WIR-M disposition validator remains a separate G023 stage.
+
+The nested `(first, (values[4], second))` control checks the exact pre-delivery
+owner set and nested moved paths. Its tree-walker pairs cover success, an invalid
+index, a panic in target evaluation, a typed guest-call-depth limit and an early
+return. Each closes the remaining right-hand-side resource and the already
+restored destination once, preserving the cleanup trace. The compiler's new
+source-path owners are exercised at every admission and poll with error,
+cancellation and panic, beside exact and one-under work/storage runs. These
+controls replace neither the full source corpus comparison nor the backend cost
+measurements required by ADR-0145.
+
+
+## 2026-10-07: consuming list-slice residue
+
+Consuming a slice of a linear list now transfers only the selected elements. The
+canonical producer keeps the whole base temporary in the slice operation's unwind
+plan, then records its residue in the existing cleanup plan before owning the result.
+The tree walker replaces selected elements with empty values in that temporary,
+preserving its acquisition position. Existing expression cleanup closes the unselected
+residue in reverse source order. Copy-list slicing preserves its input.
+
+The source control selecting `[1..2]` from resources numbered 1, 2 and 3 prints
+`closed 3`, `closed 1`, then `closed 2`. Empty and full selections also close every
+resource once. Bounds failure, index panic and a typed guest-call-depth failure retain
+and close the complete base as 3, 2, 1. Observable base and index functions execute
+once in written order. These canonical producer facts and tree-walker traces are
+`implemented` and `tested`; the separate WIRM consumer needs its own integration
+controls.
+
+If residue cleanup fails, its continuation still owns the remaining residue and the
+pending selected result. On the first failure, the existing caller-plan override
+excludes exactly the drops owned by that continuation. The first close failure stays
+primary; remaining residue and selected-result failures are suppressed in cleanup
+order. A paired bounds failure stays primary before all three close failures. An
+outer resource still closes afterward. Successful nested cleanup leaves a later
+caller panic's cleanup plan current.
+
+Exact and one-under work/storage limits plus ordinary failure, cancellation and panic
+at every compiler admission and poll cover the changed producer boundary. A shifted
+source edit retains actual unchanged inference and linearity result owners while
+rebinding the slice's complete-base unwind and residue cleanup facts. Complete tables,
+diagnostics and effect summaries equal fresh checking. These focused controls do not
+replace the final combined backend and cost gates.
+
+
+## 2026-10-07: exact mutating-loop vacancies in the tree walker
+
+The tree walker removes the exact transferred element position before abnormal
+cleanup can expose the remaining collection to a nominal resource's `close`.
+The captured collection place and current turn index identify that vacancy;
+legitimate `()` values are never searched for or removed by value. This follows
+[ADR-0106](../decisions/0106-mutating-iteration-is-an-exclusive-element-projection.md):
+abnormal exits do not write the binder back, and the collection owns every
+remaining element.
+
+Place writes and takes use the same mutable traversal. Vacancy removal resolves
+the captured projection through the shared Value storage operation; slice windows
+carry offsets without constructing an owning temporary list. The exact selected
+slot must contain the transferred hole; an invalid claim fails without removing a
+present value. The shared list removal operation preserves unique sliced backing
+storage and detaches a genuinely shared snapshot. Iteration reads its
+initial length through the existing borrowed place projection, so startup does
+not create an artificial COW alias.
+
+Real-source controls close `Row(xs: [1, 2])` with `[2]` after a first-turn panic
+or guest-call-depth refusal. Fallthrough and `continue` retain `[11, 12]`, while
+`break`, explicit return and a propagating `try` retain `[11, 2]`. A list of real
+Unit elements retains both unvisited Units after a first-turn panic. A nested
+collection index prints once. Taken resource cleanup precedes the reverse-order
+unvisited elements, and close failures remain suppressed beneath the original
+loop panic.
+
+Private controls separately exercise direct, cell and captured-cell roots and
+composed slice windows, preserving the unique backing allocation after both a valid
+removal and an invalid claim. Combined source
+controls also exercise slice collections and composed windows: removing the first
+taken element of `[9, 1, 2, 8][0..4][1..3]` leaves `[9, 2, 8]` in the resource.
+These walker controls do not establish a VM, native or compiler-scale gate.
+
+The combined source control exposed a determinism-checker refusal before execution:
+assignment-place resolution did not accept a list slice. That resolver now maps a
+slice update to an imprecise element path at the same collection depth. Whole-slice
+replacement projects its elements once; nested windows widen the existing element
+selector. Existing conservative replacement retains unselected channel owners.
+Source controls accept composed mutating slices and still reject two task owners
+using a channel introduced through a slice. Exact and one-under work/storage limits,
+plus ordinary failure, cancellation and panic at every admission and poll, preserve
+the previous environment until the complete replacement is published.
+
+## 2026-10-07: explicit consuming-cursor exhaustion cleanup
+
+The canonical linearity producer now records the consuming loop's cursor in the
+loop statement's normal cleanup plan. Exhaustion leaves an aggregate of moved
+elements; that residue still needs explicit disposition under ADR-0145. The old
+producer marked the cursor moved before closing its scope, omitting that plan.
+Existing `break`, return and abnormal-exit plans already own their cursor cleanup.
+The normal cleanup's failure continuation excludes the cursor it is disposing.
+
+The tree walker selects this normal plan on exhaustion, including an empty
+iterable. A `break` keeps its existing cleanup and bypasses the exhaustion path.
+Source controls inspect the still-live frame after empty and complete iteration,
+`continue`, `break`, return and panic: the cursor slot is uninitialized, and each
+resource closes once in the existing order. Canonical-plan controls separately
+retain an outer owner and verify disjoint cleanup and failure-continuation sets.
+Exact and one-under work/storage limits plus ordinary failure, cancellation and
+panic at every producer admission and poll leave the input tables unchanged.
+These producer and walker properties are `implemented` and `tested`; the WIRM
+consumer and final backend cost gate remain separate integration evidence.
+
+The fixed determinism fixture acquires one additional normal cleanup fact: the
+prelude's generic `map` cursor, with type `List<T>` and no constant moved paths.
+The scan now follows that cleanup type and retires its traversal owners. Its bill
+changes from 56,099 / 659,100 to 56,236 / 660,772 work / storage; workspace retirement
+changes from 10,730 / 8,256 to 10,747 / 8,640. The other five phase bills are unchanged.
+A control removes only that cursor fact from copied fixture tables and recovers
+every previous phase bill. The integrated total is now 68,762 / 695,556 with one
+diagnostic, and exact and one-under limits retain their original refusal semantics.
+
+## 2026-10-07: retained selected types for `inout` arguments
+
+Each canonical `InoutSource` now retains the resolved type of the selected source
+place beside its parameter index and copy-or-move mode. Finalization already
+resolved that type to decide the mode; it now keeps the same value. A field's
+selected type can differ from its containing owner's type, and a generic formal
+parameter can be more conservative than the actual argument. Neither is a
+substitute for this source fact when WIRM classifies argument seating.
+
+The type participates in controlled copying, retirement and immutable-result
+rebinding. Place-only arguments still create no expression-type or linear
+temporary entries. Source controls retain exact types for named and method calls,
+generic and nested-closure bounds, late-inferred lists, list and map elements,
+and resource collections. Scalar and nested owned-type controls exercise exact
+and one-under limits plus ordinary failure, cancellation and panic at every
+transaction charge, admission and poll. A shifted declaration-ID edit preserves
+the unchanged inference owner while rebinding its selected nominal type; all
+tables, diagnostics and effects equal fresh checking. These canonical facts are
+`implemented` and `tested`; the WIRM seating-class consumer needs its own coupled
+validation.
+
+## 2026-10-09: qualified source-move migration costs
+
+ADR-0145 migration step 4 is qualified at `85b0db6d`. The retained packet covers
+1,505 classified corpus entries, 868 successful compilations, 59 unchanged portable
+v1 byte identities with explicit decode/re-encode comparisons, and 28 successful
+runtime variants. The clean source passes the nine-command integration gate.
+Earlier failed migration gates remain retained. These results are `tested` stage-4
+evidence; they do not qualify the independent stage-5 validator or compiler scale.
+
+The paired cost observations use Rust's default dev build profile, distinct from
+Wizzy's compiler-operation budget profile. The observer does not change the driver's
+compiler requests. They cover 1,201 primary entry identities and 1,241 compiler
+invocations. Static totals below cover their
+714 compiled entries, rather than all 868 successful corpus compilations. Timer-only
+wall observations include observer overhead and visible editor/background activity;
+coordinated quiet excludes task builds, not all host work. These are not release
+latencies or Tier A measurements.
+
+| Source | Bodies | Instructions | Interned cleanup plans | Lowering total (s) | Ownership-pass total (s) | Validation before (s) | Validation after (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Step 2 | 6,124 | 178,886 | 11,035 | 1.6017188 | 2.5937387 | 0.3155937 | 0.3270212 |
+| Step 3 | 6,124 | 178,886 | 11,035 | 1.3473636 | 2.2808679 | 0.2567572 | 0.2515329 |
+| Stage 4 `85b0db6d` | 6,124 | 183,416 | 23,425 | 4.4311220 | 6.1292904 | 0.5483161 | 0.5548071 |
+
+The separate all-corpus static inventory covers all 1,505 classified outcomes.
+Both qualified baselines and stage 4 compile 868 programs containing 7,572 bodies.
+Instructions grow from 211,975 to 217,345, interned cleanup plans from 13,768 to
+29,194, and cleanup-drop entries from 21,976 to 48,351. These are complete static
+program totals, not runtime dispatches or the 714-entry paired timing subset.
+The inventory is `corpus-baseline/stage4-owner-final-static-inventory-20261009.json`
+(SHA-256 `ee84c57324ae977a8be521bff1c530c8b2ef11e2271a3d7263859a013a68888a`).
+
+The separate sampled-state observer records simultaneous payload estimates, not
+allocator use, resident memory or total process peaks. Its initialization snapshots
+count bitset, map and set payloads at the boundaries before and after instruction
+transfer and after successor merge. They exclude allocator and BTree-node overhead,
+unused BTree capacity, program input pools, uncounted stack frames, and
+intra-transfer/merge temporaries. Empty bodies return before dataflow allocation;
+they and global-only empty programs have no state samples, so these estimates do
+not measure their global-only storage. Before optimization, the baseline
+payload winner has 71 states, 461 containers, 428 cells and 15,358 payload bytes;
+stage 4 has the same states/containers, 430 cells and 15,366 bytes. After optimization,
+the baseline winner has 101 states, 641 containers, 607 cells and 20,668 bytes; stage
+4 has 609 cells and 20,676 bytes. The baseline reports 10,853 observations per
+validation phase and stage 4 reports 21,706: identical invocation, entry, body and
+phase keys recur through an additional summary fixed-point pass, not twice as many
+static bodies.
+
+The new producer observer has no synthetic historical zero. Its payload-winning
+snapshot has 8 states, 1,036 containers, 3,071 cells and 114,832 bytes; its distinct
+cell-winning snapshot has 4 states, 1,030 containers, 3,073 cells and 114,712 bytes.
+Independent maxima are not summed, and sample-mode timers are excluded from the
+paired timing table.
+
+The seven retained workloads record these plain-VM instruction counts:
+
+| Workload | Step 2 | Step 3 | Stage 4 |
+| --- | ---: | ---: | ---: |
+| alloc_churn | 15,557,016 | 15,557,016 | 15,761,816 |
+| cow_shared | 201,411 | 201,411 | 211,411 |
+| cow_unique | 16,032,794 | 16,032,794 | 17,032,794 |
+| deep_drop | 12,900,051 | 12,900,051 | 12,900,050 |
+| frame_reuse | 21,000,016 | 21,000,016 | 21,000,015 |
+| green_fanout | 2,500,030 | 2,500,030 | 2,500,030 |
+| list_map_churn | 4,899,016 | 4,899,016 | 4,902,016 |
+
+No retained workload increases its retain, copy-on-write clone or allocation count
+against either qualified baseline, and native-enabled and plain-VM memory counters
+agree. Instruction and plan growth and higher observed compilation/validation
+costs remain migration costs, not waived equality requirements. The independent
+stage-5 ownership validator has not yet been measured in this packet.
+
+The retained external summary is
+`corpus-baseline/stage4-owner-final-metrics-summary-20261009.json`
+(SHA-256 `930ebbede4f62002c5465f98b0815df71cdbf913c7a318b863794fb43eb4805e`);
+its source-file digests, binaries, profiles, paired receipts and winning raw snapshots
+bind each observation. The runtime comparison is
+`corpus-baseline/instrumented-stage4-owner-final-20261009-runtime-comparison.json`
+(SHA-256 `b5ccf3e6ac2dc5241117cf2c5cdd9444c1254ca94166d0a6f63de99d4e915c67`).
+The owner qualification record is `stage4-owner-final-qualification-20261009.json`.
+[The WIR-M record](wirm-plans-2026-09-22.md) owns the migration mechanism and disposition.
+
+## 2026-10-09: corrected stage-5 corpus and measured costs
+
+The independent ownership validator and its coupled corrections are `implemented`
+and `tested` at `bfb8a059`. The unchanged original corpus completes all 1,505
+classified contexts with 867 compilations. All 59 portable-v1 artifacts preserve
+their original bytes and pass explicit decode/re-encode checks. The seven memory
+workloads complete all 28 variants without a retain, COW or allocation increase
+against either qualified baseline. Their outcomes, counters, instruction counts and
+native-transition fields match stage 4 exactly; only the independently verified
+source path differs. Integration acceptance is recorded separately at the documented
+revision; these finite measurements do not claim general semantic preservation.
+
+Four raw diagnostic differences remain in both the original and actual stage-4
+comparisons. One original resource-capturing program changes from compiled to
+`resource-captured` refusal under the existing resource law. Its already-refused
+module group keeps the three original naming errors in order alongside the new
+capture error. Two existing refused capture cases keep their messages and fix-its;
+attribution moves from the captured name to closure or spawn creation. Original
+inputs and failed comparator reports are preserved. The byte-identical negative and
+lawful named-`inout` counterpart remain a separate supplement, not replacements for
+original corpus identities.
+
+### Paired compiler costs
+
+The primary measurement manifest retains 1,201 entry identities. The paired table
+uses the 713 compiled identities common to each historical baseline and the final
+compiler, with 1,239 compiler invocations paired by entry and local ordinal. The
+lawfully refused original capture source had two baseline invocations and no final
+compiled invocation; it is unpaired, not a zero cost or inferred improvement. The
+historical stage-4 table above retains its original 714-entry scope.
+
+| Source, paired 713 entries | Bodies | Instructions | Interned cleanup plans | Lowering total (s) | Ownership-pass total (s) | Validation before (s) | Validation after (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Step 2 | 6,113 | 178,639 | 11,017 | 1.5992264 | 2.5919664 | 0.3149381 | 0.3265529 |
+| Step 3 | 6,113 | 178,639 | 11,017 | 1.3455824 | 2.2795401 | 0.2562940 | 0.2511079 |
+| Stage 5 `bfb8a059` | 6,113 | 183,160 | 23,391 | 3.8858482 | 5.3515900 | 5.0400009 | 5.4952126 |
+
+These are timer-only wall observations with the default Rust dev build profile,
+distinct from Wizzy's compiler-operation budget. Probe overhead includes dictionary
+pool reporting. No team build ran concurrently, but the post-sample host observation
+found unrelated cargo processes 8556/40560 and rustc processes 21828/38172. Their
+overlap was not sampled: no idle-host or uncontended timing claim is made. Sample-mode
+times are excluded. These values are neither release latencies nor compiler Tier A
+measurements. Higher validation time and instruction/plan growth are reported costs,
+not exceptions to the portable-byte or runtime-counter gates.
+
+The complete static inventory separately covers all 1,505 classified contexts:
+867 programs, 7,561 bodies, 217,089 instructions and 29,154 interned cleanup plans.
+Their dictionary pools contain 96 declarations, 161 parameter entries and 96 call
+references. The dynamic pool-capacity winner is primary entry 526,
+`an_interface_bound_dispatches_on_every_backend-01.wzi`, invocation 444: 33
+declarations and 44 parameter entries occupy 2,136 vector-capacity payload bytes,
+with a separate 24-byte outer vector shell. This is retained declaration sizing,
+not process memory; historical absence is unavailable, not a synthetic zero.
+
+### Sampled ownership state
+
+The observers report separate simultaneous payload estimates. Initialization's
+winning entry is `a_tombstoned_container_keeps_its_order-01.wzi`, index 1,017,
+invocation 939: 15,366 bytes before optimization and 20,676 bytes after. They retain
+the historical bitset/map/set accounting and its exclusions for allocator and
+BTree-node overhead, unused BTree capacity, program pools, uncounted stack state and
+intra-transfer temporaries. Empty/global-only bodies have no dataflow samples.
+
+The producer's winning entry is
+`deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi`, index 626,
+invocation 628. Its payload snapshot has 8 states, 1,036 containers, 3,071 cells and
+114,832 bytes. Its separate cell winner has 4 states, 1,030 containers, 3,073 cells
+and 114,712 bytes. Incoming block states, working and transfer copies, ordered owner
+buffers and sampled cleanup vectors are included; map/allocator overhead and
+unsampled transient overlap remain excluded.
+
+The independent validator's payload winner is the same entry and invocation,
+body 0, pc 4,014 at `parameter-seated`. Before and after optimization, validator
+ordinals 1,255 and 1,256 each report 232,305 bytes, 5 states and 5,375 slots, including
+16,125 cell/occupied storage flags. The independent slot-winning snapshots each
+have 5,375 slots and 232,265 bytes. The observer counts incoming, working, seated
+and final states, CFG/queue buffers, holes, vacancies and sampled claim temporaries.
+Map/node/allocator overhead, program inputs, observer bookkeeping and unsampled
+intra-operation overlap remain excluded. Per-block storage avoids an instruction
+matrix but can approach it when each instruction occupies its own block.
+
+These are sampled payload estimates, not allocator peaks, RSS or total compiler
+memory. Winning raw snapshots and identities remain in the summary. Independent
+maxima are not summed, and the new producer and ownership families have no invented
+historical zero.
+
+The source-bound summary is
+`corpus-baseline/stage5-corrected-final-bfb8-metrics-summary-20261009.json`
+(SHA-256 `9a602ebe0788f249bc1b2a27236d6c9be49e10ee8e007a4848df1414f858915c`).
+The all-corpus inventory is `stage5-corrected-final-bfb8-all1505-static-costs-20261009.json`
+(SHA-256 `b419697d9dfd4bb04477a67de85c180aecd12a6c8139df933513f1aa86d6a832`).
+The exact stage-4 runtime comparison is
+`stage5-corrected-final-bfb8-runtime-vs-stage4-20261009-v2.json`
+(SHA-256 `6b036f15d8f143a7604f140cacc6280dc4131b22f4d48af333d8f4a2495d01da`).
+The original baseline comparison retains SHA-256
+`2c775bf963a88b5d2687e27a5d537ddfadd91cee094425100335c50cef393239`.
+Corpus review, explicit codec identities and host observation are retained as
+`stage5-requalified-bfb8-corpus-cap-review-20261009.json`,
+`stage5-requalified-bfb8a059-codec-20261009/receipt.json` and
+`stage5-corrected-final-bfb8-cost-host-observation-20261009.json`.
+[The WIR-M record](wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence)
+owns the mechanism and source-law disposition. Wider Core and native semantic
+preservation work remains within the open G-023 roadmap scope.

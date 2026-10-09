@@ -35,7 +35,13 @@ impl TyPermit {
 }
 
 impl PrepaidTy {
-    fn new<M: Producer>(materializer: &M, make: impl FnOnce() -> Ty) -> Result<Self, M::Error> {
+    pub(in crate::check) fn as_ref(&self) -> &Ty {
+        &self.0
+    }
+    pub(super) fn new<M: Producer>(
+        materializer: &M,
+        make: impl FnOnce() -> Ty,
+    ) -> Result<Self, M::Error> {
         Ok(Self::reserve(materializer)?.write(make()))
     }
 
@@ -207,7 +213,45 @@ pub(super) fn rebuild_with<'a, M: Producer>(
 pub(super) fn rebuild_prepaid<'a, M: Producer>(
     ty: &'a Ty,
     materializer: &M,
+    rewrite: impl FnMut(&'a Ty) -> Result<Rewrite<'a>, M::Error>,
+) -> Result<PrepaidTy, M::Error> {
+    rebuild_nominals(ty, materializer, rewrite, Ok, Ok, Ok)
+}
+
+pub(super) fn copy_rebinding(
+    ty: &Ty,
+    budget: &dyn Budget,
+    structs: impl FnMut(super::StructId) -> Result<super::StructId, CompilerError>,
+    enums: impl FnMut(super::EnumId) -> Result<super::EnumId, CompilerError>,
+) -> Result<Ty, CompilerError> {
+    copy_rebinding_prepaid(ty, budget, structs, enums).map(PrepaidTy::transfer)
+}
+
+pub(super) fn copy_rebinding_prepaid(
+    ty: &Ty,
+    budget: &dyn Budget,
+    structs: impl FnMut(super::StructId) -> Result<super::StructId, CompilerError>,
+    enums: impl FnMut(super::EnumId) -> Result<super::EnumId, CompilerError>,
+) -> Result<PrepaidTy, CompilerError> {
+    let value = rebuild_nominals(
+        ty,
+        &Controlled(budget),
+        |ty| Ok(Rewrite::Descend(ty)),
+        structs,
+        enums,
+        Ok,
+    )?;
+    budget.poll()?;
+    Ok(value)
+}
+
+pub(super) fn rebuild_nominals<'a, M: Producer>(
+    ty: &'a Ty,
+    materializer: &M,
     mut rewrite: impl FnMut(&'a Ty) -> Result<Rewrite<'a>, M::Error>,
+    mut structs: impl FnMut(super::StructId) -> Result<super::StructId, M::Error>,
+    mut enums: impl FnMut(super::EnumId) -> Result<super::EnumId, M::Error>,
+    mut finish: impl FnMut(PrepaidTy) -> Result<PrepaidTy, M::Error>,
 ) -> Result<PrepaidTy, M::Error> {
     materializer.work(1)?;
     let ty = match rewrite(ty)? {
@@ -216,7 +260,7 @@ pub(super) fn rebuild_prepaid<'a, M: Producer>(
     };
     materializer.nodes(1)?;
     if let Some(value) = prepaid_leaf(ty, materializer)? {
-        return Ok(value);
+        return finish(value);
     }
     let mut pending = PrepaidWorkspace::new_for(materializer)?;
     let mut completed = PrepaidWorkspace::new_for(materializer)?;
@@ -236,7 +280,7 @@ pub(super) fn rebuild_prepaid<'a, M: Producer>(
                     };
                     materializer.nodes(1)?;
                     if let Some(value) = prepaid_leaf(ty, materializer)? {
-                        completed.push_prepaid_ty(materializer, value)?;
+                        completed.push_prepaid_ty(materializer, finish(value)?)?;
                     } else {
                         schedule_build(materializer, &mut pending, ty, completed.len())?;
                     }
@@ -283,12 +327,13 @@ pub(super) fn rebuild_prepaid<'a, M: Producer>(
                                 )
                             }
                             Ty::Struct(id, _) => Ty::Struct(
-                                *id,
+                                structs(*id)?,
                                 split_completed(materializer, &mut completed, start)?,
                             ),
-                            Ty::Enum(id, _) => {
-                                Ty::Enum(*id, split_completed(materializer, &mut completed, start)?)
-                            }
+                            Ty::Enum(id, _) => Ty::Enum(
+                                enums(*id)?,
+                                split_completed(materializer, &mut completed, start)?,
+                            ),
                             Ty::Int
                             | Ty::Float
                             | Ty::Bool
@@ -298,7 +343,7 @@ pub(super) fn rebuild_prepaid<'a, M: Producer>(
                             | Ty::Param(_)
                             | Ty::Var(_) => unreachable!("leaf types finish on entry"),
                         };
-                    completed.push_prepaid_ty(materializer, retirement.write(value))?;
+                    completed.push_prepaid_ty(materializer, finish(retirement.write(value))?)?;
                 }
             }
         }
@@ -360,6 +405,25 @@ pub(super) fn equal<M: Producer>(
     right: &Ty,
     materializer: &M,
 ) -> Result<bool, M::Error> {
+    compare(left, right, materializer, false)
+}
+
+/// Equality where an error type matches anything, so a type that already
+/// failed draws no second diagnostic.
+pub(super) fn agree<M: Producer>(
+    left: &Ty,
+    right: &Ty,
+    materializer: &M,
+) -> Result<bool, M::Error> {
+    compare(left, right, materializer, true)
+}
+
+fn compare<M: Producer>(
+    left: &Ty,
+    right: &Ty,
+    materializer: &M,
+    lenient: bool,
+) -> Result<bool, M::Error> {
     let mut pending = PrepaidWorkspace::new_for(materializer)?;
     let result = (|| {
         pending.frame(materializer, || (left, right))?;
@@ -373,6 +437,7 @@ pub(super) fn equal<M: Producer>(
                 | (Ty::Str, Ty::Str)
                 | (Ty::Never, Ty::Never)
                 | (Ty::Error, Ty::Error) => {}
+                (Ty::Error, _) | (_, Ty::Error) if lenient => {}
                 (Ty::Param(left), Ty::Param(right)) | (Ty::Var(left), Ty::Var(right))
                     if left == right => {}
                 (Ty::Tuple(left), Ty::Tuple(right)) if left.len() == right.len() => {

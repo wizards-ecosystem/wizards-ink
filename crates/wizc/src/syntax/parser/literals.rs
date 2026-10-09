@@ -191,10 +191,15 @@ impl Parser<'_, '_, '_> {
                     return Ok(());
                 }
                 let argument = self.open()?;
-                if matches!(self.nth(0)?, T::Ident | T::Reserved | T::Opaque)
-                    && self.nth(1)? == T::Colon
+                if matches!(
+                    self.nth(0)?,
+                    T::Ident | T::Reserved | T::Opaque | T::Interface | T::Conform
+                ) && self.nth(1)? == T::Colon
                 {
-                    if matches!(self.nth(0)?, T::Reserved | T::Opaque) {
+                    if matches!(
+                        self.nth(0)?,
+                        T::Reserved | T::Opaque | T::Interface | T::Conform
+                    ) {
                         let diagnostic = self.reserved_diagnostic()?;
                         self.push_diagnostic(diagnostic)?;
                     }

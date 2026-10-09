@@ -147,8 +147,8 @@ fn staged_arguments(vm: &Vm<'_>, base: usize, call: &Call, resources: bool) {
         panic!("one inout argument")
     };
     assert_eq!(writeback.param, 1);
-    assert!(vm.program.paths[writeback.path as usize].is_empty());
-    let Root::Local(slot) = writeback.root else {
+    assert!(vm.program.paths[writeback.source.place.path as usize].is_empty());
+    let Root::Local(slot) = writeback.source.place.root else {
         panic!("the caller's local owns the inout value")
     };
     let Slot::Direct(Value::Struct { fields, .. }) = vm.resolved_slot(base + slot as usize) else {
@@ -326,6 +326,7 @@ fn resource_ownership_crosses_the_call_boundary_before_admission_and_entry_fuel(
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_and_vm_calls_preserve_the_cancellation_admission_boundary() {
     for &native in backends() {
         exercise(SCALAR, "countdown", "countdown", false, native);

@@ -180,93 +180,6 @@ fn publish_two_diagnostics(
     )
 }
 
-fn fresh_worklist(count: usize) -> Worklist {
-    Worklist::new(&CompilerControl::new(Default::default()), count).unwrap()
-}
-
-fn pop_and_consume(
-    budget: &dyn Budget,
-    pending: &mut Worklist,
-) -> Result<Option<usize>, CompilerError> {
-    let output = pending.pop(budget)?;
-    budget.work(1)?;
-    budget.poll()?;
-    Ok(output)
-}
-
-fn worklist_lifecycle(budget: &dyn Budget, count: usize) -> Result<(), CompilerError> {
-    let mut pending = Worklist::new(budget, count)?;
-    for expected in (0..count).rev() {
-        let index = pop_and_consume(budget, &mut pending)?.expect("a queued function");
-        assert_eq!(index, expected);
-        let slots = pending.take_slots(budget, index)?;
-        pending.put_slots(budget, index, slots)?;
-    }
-    assert_eq!(pop_and_consume(budget, &mut pending)?, None);
-    pending.finish(budget)
-}
-
-fn requeue_lifecycle(budget: &dyn Budget) -> Result<(), CompilerError> {
-    let mut pending = Worklist::new(budget, 1)?;
-    assert_eq!(pop_and_consume(budget, &mut pending)?, Some(0));
-    pending.wake(budget, 0)?;
-    assert_eq!(pop_and_consume(budget, &mut pending)?, Some(0));
-    assert_eq!(pop_and_consume(budget, &mut pending)?, None);
-    pending.finish(budget)
-}
-
-#[test]
-fn a_new_worklist_queues_every_function_and_pops_in_reverse_order() {
-    let budget = CompilerControl::new(Default::default());
-    let mut pending = Worklist::new(&budget, 3).unwrap();
-    assert_eq!(pop_and_consume(&budget, &mut pending).unwrap(), Some(2));
-    assert_eq!(pop_and_consume(&budget, &mut pending).unwrap(), Some(1));
-    assert_eq!(pop_and_consume(&budget, &mut pending).unwrap(), Some(0));
-    assert_eq!(pop_and_consume(&budget, &mut pending).unwrap(), None);
-    assert!(pending.queued.iter().all(|queued| !queued));
-    pending.finish(&budget).unwrap();
-}
-
-#[test]
-fn waking_requeues_a_function_once_until_it_is_popped_again() {
-    let budget = CompilerControl::new(Default::default());
-    let mut pending = Worklist::new(&budget, 2).unwrap();
-    assert_eq!(pop_and_consume(&budget, &mut pending).unwrap(), Some(1));
-    pending.wake(&budget, 1).unwrap();
-    pending.wake(&budget, 1).unwrap();
-    assert_eq!(pending.queue, vec![0, 1]);
-    pending.wake(&budget, 0).unwrap();
-    assert_eq!(pending.queue, vec![0, 1]);
-    assert_eq!(pop_and_consume(&budget, &mut pending).unwrap(), Some(1));
-    assert_eq!(pop_and_consume(&budget, &mut pending).unwrap(), Some(0));
-    assert_eq!(pop_and_consume(&budget, &mut pending).unwrap(), None);
-    pending.finish(&budget).unwrap();
-}
-
-#[test]
-fn slots_are_owned_by_one_walk_at_a_time() {
-    let budget = CompilerControl::new(Default::default());
-    let mut pending = Worklist::new(&budget, 1).unwrap();
-    let slots = pending.take_slots(&budget, 0).unwrap();
-    assert!(slots.get_in(&budget, &(None, 0)).unwrap().is_none());
-
-    let invalid_take = CompilerControl::new(Default::default());
-    assert_eq!(
-        pending.take_slots(&invalid_take, 0).err(),
-        Some(CompilerError::Invalidated)
-    );
-    pending.put_slots(&budget, 0, slots).unwrap();
-
-    let replacement = SlotEffects::new_in(&budget).unwrap();
-    let invalid_put = CompilerControl::new(Default::default());
-    assert_eq!(
-        pending.put_slots(&invalid_put, 0, replacement).err(),
-        Some(CompilerError::Invalidated)
-    );
-    assert!(pending.slots[0].is_some());
-    pending.finish(&budget).unwrap();
-}
-
 #[test]
 fn mismatched_module_tables_invalidate_the_check_before_any_walk() {
     let budget = CompilerControl::new(Default::default());
@@ -403,214 +316,93 @@ fn diagnostic_batch_builder_and_every_terminal_poll_are_atomic() {
     }
 }
 
-#[test]
-fn worklist_construction_and_full_lifecycle_have_exact_bills() {
-    for (count, work, storage) in [(0, 6, 320), (1, 18, 768), (3, 42, 1_408)] {
-        exact_boundary(work, storage, |budget| {
-            Worklist::new(budget, count).map(drop)
-        });
+fn recursive_component_lifecycle(budget: &dyn Budget) -> Result<(), CompilerError> {
+    let mut graph = sequence(budget, 5)?;
+    for edges in [&[1][..], &[2], &[1], &[2], &[]] {
+        let mut row = OrderedSet::<FnId>::new_in(budget)?;
+        for &edge in edges {
+            row.insert_in(budget, FnId(edge))?;
+        }
+        graph.push(row);
     }
-
-    for (count, work, storage) in [(0, 19, 384), (1, 51, 896), (3, 115, 1_664)] {
-        exact_boundary(work, storage, |budget| worklist_lifecycle(budget, count));
+    let solved = components(budget, &graph, |id| id.0 as usize)?;
+    assert_eq!(solved.members.len(), 4);
+    assert_eq!(solved.owners[1], solved.owners[2]);
+    assert!(solved.owners[0] < solved.owners[1]);
+    assert!(solved.owners[3] < solved.owners[1]);
+    assert_eq!(solved.callers[1], [0, 2]);
+    let mut progress = Progress::new(budget, 5, None)?;
+    let mut queue = sequence(budget, 0)?;
+    let mut capacity = 0;
+    let mut queued = sequence(budget, 5)?;
+    for _ in 0..5 {
+        budget.nodes(1)?;
+        queued.push(retire::admit(budget, 1, || false)?);
     }
-
-    exact_boundary(59, 1_024, requeue_lifecycle);
+    for group in solved.members.iter().rev() {
+        for &index in group {
+            wake(budget, index, &mut queue, &mut capacity, &mut queued)?;
+            wake(budget, index, &mut queue, &mut capacity, &mut queued)?;
+        }
+        assert_eq!(queue.len(), group.len());
+        while let Some(index) = pop_index(budget, &mut queue)? {
+            queued[index] = false;
+            let slots = SlotEffects::new_in(budget)?;
+            progress.enter(budget, index)?;
+            retire::finish(budget, slots, Ok(()))?;
+        }
+    }
+    assert!(progress.observed.iter().all(|observed| *observed));
+    assert!(queued.iter().all(|queued| !queued));
+    retire::finish(budget, progress, Ok(()))?;
+    retire::finish(budget, queue, Ok(()))?;
+    retire::finish(budget, queued, Ok(()))?;
+    retire::finish(budget, solved, Ok(()))?;
+    retire::finish(budget, graph, Ok(()))
 }
 
 #[test]
-fn worklist_retirement_formula_tracks_every_live_owner() {
-    let empty = fresh_worklist(0);
-    let exact = limited(5, 0);
-    assert_eq!(empty.retirement_work_in(&exact), Ok(5));
-    assert_eq!(exact.usage().work, 5);
-    assert!(matches!(
-        empty.retirement_work_in(&limited(4, 0)),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-
-    let mut pending = fresh_worklist(3);
-    let exact = limited(26, 0);
-    assert_eq!(pending.retirement_work_in(&exact), Ok(26));
-    assert_eq!(exact.usage().work, 26);
-    assert!(matches!(
-        pending.retirement_work_in(&limited(25, 0)),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-
-    let transfer = CompilerControl::new(Default::default());
-    assert_eq!(pop_and_consume(&transfer, &mut pending).unwrap(), Some(2));
-    let slots = pending.take_slots(&transfer, 2).unwrap();
-    let exact = limited(23, 0);
-    assert_eq!(pending.retirement_work_in(&exact), Ok(23));
-    pending.put_slots(&transfer, 2, slots).unwrap();
-    pending.wake(&transfer, 2).unwrap();
-    let exact = limited(26, 0);
-    assert_eq!(pending.retirement_work_in(&exact), Ok(26));
-}
-
-#[test]
-fn constructor_admits_root_shells_and_each_function_owner_before_construction() {
-    const ADMISSIONS: &[u64] = &[5, 1, 2, 2, 1, 1, 1, 2, 2, 1, 1];
-
-    let success = FaultBudget::new();
-    Worklist::new(&success, 2).unwrap();
-    assert_eq!(success.admitted.borrow().as_slice(), ADMISSIONS);
-
-    for target in 1..=ADMISSIONS.len() {
+fn recursive_component_ownership_has_exact_and_every_abnormal_boundary() {
+    let measured = CompilerControl::new(Default::default());
+    recursive_component_lifecycle(&measured).unwrap();
+    let usage = measured.usage();
+    exact_boundary(usage.work, usage.storage, recursive_component_lifecycle);
+    let trace = FaultBudget::new();
+    recursive_component_lifecycle(&trace).unwrap();
+    for (admission, index) in (1..=trace.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+    {
         for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
             let budget = FaultBudget::new();
-            budget.stop_at_admission(target, stop);
-            expect_stop(&budget, stop, || Worklist::new(&budget, 2));
-            assert_eq!(budget.admissions.get(), target);
-            assert_eq!(budget.admitted.borrow().as_slice(), &ADMISSIONS[..target]);
+            if admission {
+                budget.stop_at_admission(index, stop);
+            } else {
+                budget.stop_at_poll(index, stop);
+            }
+            expect_stop(&budget, stop, || recursive_component_lifecycle(&budget));
         }
     }
 }
 
 #[test]
-fn constructor_final_poll_precedes_publication_on_every_abnormal_exit() {
-    let success = FaultBudget::new();
-    Worklist::new(&success, 2).unwrap();
-    let final_poll = success.polls.get();
-    let admissions = success.admitted.borrow().clone();
-
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
-        let budget = FaultBudget::new();
-        budget.stop_at_poll(final_poll, stop);
-        expect_stop(&budget, stop, || Worklist::new(&budget, 2));
-        assert_eq!(budget.admitted.borrow().as_slice(), admissions.as_slice());
-        assert_eq!(budget.polls.get(), final_poll);
+fn component_discovery_handles_empty_and_deep_graphs_iteratively() {
+    let budget = CompilerControl::new(Default::default());
+    let empty = components::<FnId>(&budget, &[], |id| id.0 as usize).unwrap();
+    assert!(empty.members.is_empty());
+    retire::finish(&budget, empty, Ok(())).unwrap();
+    let count = 2048;
+    let mut graph = sequence(&budget, count).unwrap();
+    for index in 0..count {
+        let mut row = OrderedSet::<FnId>::new_in(&budget).unwrap();
+        if index + 1 < count {
+            row.insert_in(&budget, FnId((index + 1) as u32)).unwrap();
+        }
+        graph.push(row);
     }
-}
-
-#[test]
-fn take_and_put_wait_for_their_final_poll_before_replacing_the_option() {
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
-        let mut pending = fresh_worklist(1);
-        let budget = FaultBudget::new();
-        budget.stop_at_poll(1, stop);
-        expect_stop(&budget, stop, || pending.take_slots(&budget, 0));
-        assert!(pending.slots[0].is_some());
-
-        let setup = CompilerControl::new(Default::default());
-        let mut pending = fresh_worklist(1);
-        let slots = pending.take_slots(&setup, 0).unwrap();
-        let budget = FaultBudget::new();
-        budget.stop_at_poll(1, stop);
-        expect_stop(&budget, stop, || pending.put_slots(&budget, 0, slots));
-        assert!(pending.slots[0].is_none());
-    }
-}
-
-#[test]
-fn wake_and_pop_cover_members_before_atomic_queue_changes() {
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
-        let mut pending = fresh_worklist(1);
-        let admission = FaultBudget::new();
-        admission.stop_at_admission(1, stop);
-        expect_stop(&admission, stop, || pending.pop(&admission));
-        assert_eq!(pending.queue, vec![0]);
-        assert_eq!(pending.queued, vec![true]);
-
-        let mut pending = fresh_worklist(1);
-        let final_poll = FaultBudget::new();
-        final_poll.stop_at_poll(2, stop);
-        expect_stop(&final_poll, stop, || pending.pop(&final_poll));
-        assert_eq!(pending.queue, vec![0]);
-        assert_eq!(pending.queued, vec![true]);
-    }
-
-    let setup = CompilerControl::new(Default::default());
-    let mut success_pending = fresh_worklist(1);
-    assert_eq!(
-        pop_and_consume(&setup, &mut success_pending).unwrap(),
-        Some(0)
-    );
-    let success = FaultBudget::new();
-    success_pending.wake(&success, 0).unwrap();
-    let wake_final_poll = success.polls.get();
-    assert_eq!(success.admitted.borrow().as_slice(), &[1]);
-
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
-        let setup = CompilerControl::new(Default::default());
-        let mut pending = fresh_worklist(1);
-        assert_eq!(pop_and_consume(&setup, &mut pending).unwrap(), Some(0));
-
-        let admission = FaultBudget::new();
-        admission.stop_at_admission(1, stop);
-        expect_stop(&admission, stop, || pending.wake(&admission, 0));
-        assert!(pending.queue.is_empty());
-        assert_eq!(pending.queued, vec![false]);
-
-        let setup = CompilerControl::new(Default::default());
-        let mut pending = fresh_worklist(1);
-        assert_eq!(pop_and_consume(&setup, &mut pending).unwrap(), Some(0));
-        let final_poll = FaultBudget::new();
-        final_poll.stop_at_poll(wake_final_poll, stop);
-        expect_stop(&final_poll, stop, || pending.wake(&final_poll, 0));
-        assert!(pending.queue.is_empty());
-        assert_eq!(pending.queued, vec![false]);
-    }
-
-    let setup = CompilerControl::new(Default::default());
-    let mut pending = fresh_worklist(1);
-    assert_eq!(pop_and_consume(&setup, &mut pending).unwrap(), Some(0));
-    let wake_budget = FaultBudget::new();
-    pending.wake(&wake_budget, 0).unwrap();
-    assert_eq!(wake_budget.admitted.borrow().as_slice(), &[1]);
-    pending.wake(&wake_budget, 0).unwrap();
-    assert_eq!(wake_budget.admitted.borrow().as_slice(), &[1]);
-    assert_eq!(pending.queue, vec![0]);
-    assert_eq!(pending.queued, vec![true]);
-}
-
-#[test]
-fn pop_output_consumption_stops_while_its_wrapper_is_intact() {
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
-        let mut pending = fresh_worklist(1);
-        let budget = FaultBudget::new();
-        let output = pending.pop(&budget).unwrap();
-        assert_eq!(budget.admitted.borrow().as_slice(), &[1]);
-        budget.stop_at_poll(budget.polls.get() + 1, stop);
-        expect_stop(&budget, stop, || {
-            budget.work(1)?;
-            budget.poll()?;
-            assert_eq!(output, Some(0));
-            Ok(())
-        });
-        assert_eq!(output, Some(0));
-        assert!(pending.queue.is_empty());
-        assert_eq!(pending.queued, vec![false]);
-    }
-}
-
-#[test]
-fn finish_charges_the_full_formula_and_polls_before_destruction() {
-    for (count, work) in [(0, 10), (1, 24), (3, 52)] {
-        let pending = fresh_worklist(count);
-        let exact = limited(work, 0);
-        pending.finish(&exact).unwrap();
-        assert_eq!(exact.usage().work, work);
-
-        let pending = fresh_worklist(count);
-        assert!(matches!(
-            pending.finish(&limited(work - 1, 0)),
-            Err(CompilerError::BudgetExceeded { .. })
-        ));
-    }
-
-    let success = FaultBudget::new();
-    fresh_worklist(0).finish(&success).unwrap();
-    let final_poll = success.polls.get();
-    assert_eq!(success.control.usage().work, 10);
-
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
-        let pending = fresh_worklist(0);
-        let budget = FaultBudget::new();
-        budget.stop_at_poll(final_poll, stop);
-        expect_stop(&budget, stop, || pending.finish(&budget));
-        assert_eq!(budget.polls.get(), final_poll);
-        assert_eq!(budget.control.usage().work, 10);
-    }
+    let solved = components(&budget, &graph, |id| id.0 as usize).unwrap();
+    assert_eq!(solved.members.len(), count);
+    assert!(solved.owners.windows(2).all(|pair| pair[0] < pair[1]));
+    retire::finish(&budget, solved, Ok(())).unwrap();
+    retire::finish(&budget, graph, Ok(())).unwrap();
 }

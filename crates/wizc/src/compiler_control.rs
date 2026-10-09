@@ -270,6 +270,7 @@ pub struct CompilerUsage {
 }
 
 impl CompilerUsage {
+    #[inline]
     pub(crate) fn checked_add(self, other: Self) -> Option<Self> {
         Some(Self {
             operation_source_bytes: self

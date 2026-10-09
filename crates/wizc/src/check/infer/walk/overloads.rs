@@ -69,6 +69,35 @@ Ok(())
             }
             let unresolved = !checker.is_resolved(&first_ty)?;
             let known = checker.known(&first_ty)?;
+            if state.receiver.is_none()
+                && let Ty::Param(param) = &known
+            {
+                let found = checker.requirement_candidates(&state.name, *param, ReceiverUse::Any)?;
+                if let [target] = found.as_slice() {
+                    let target = *target;
+                    walk.rollback(checker, state.scope)?;
+                    walk.function_call(
+                        state.call.expr,
+                        target,
+                        materialize::copy_args(checker.budget, &state.call.args)?,
+                        None,
+                        state.call.span,
+                    )?;
+                    return Ok(());
+                }
+                if !found.is_empty() {
+                    checker.error(
+                        "ambiguous-call",
+                        state.call.span,
+                        format_args!(
+                            "`{}` is required by more than one interface bound on this type parameter",
+                            state.name
+                        ),
+                    )?;
+                    walk.overload_error_arguments(state)?;
+                    return Ok(());
+                }
+            }
             checker.budget.work(2)?;
             checker.budget.nodes(2)?;
             let probe = CandidateInput {
@@ -317,9 +346,16 @@ Ok(())
         let args = call.copy_in(checker.budget)?.args;
         self.next(move |checker, walk| {
             checker.check_exclusivity(&call.args, None, call.span)?;
+            if checker.world.builtin(id).first_inout
+                && let Some(arg) = call.args.first().filter(|arg| arg.is_ref)
+            {
+                let ty = checker.place_type_only(arg.value)?;
+                checker.push_inout_type(call.expr, 0, ty)?;
+            }
             checker.insert_call_res(
                 call.expr,
                 CallRes {
+                    inout_sources: checker.empty_inout_sources()?,
                     target: CallTarget::Builtin(id),
                     args: sources,
                 },

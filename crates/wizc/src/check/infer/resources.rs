@@ -12,29 +12,31 @@ use crate::compiler_control::materialize::{Budget, reserve_vec};
 
 #[derive(Default)]
 pub(crate) struct TableStorage {
-    pub(super) diagnostics: Cell<u64>,
-    pub(super) name_res: MapStorage,
-    pub(super) storage_roots: MapStorage,
-    pub(super) call_res: MapStorage,
-    pub(super) call_type_args: MapStorage,
-    pub(super) field_res: MapStorage,
-    pub(super) index_kind: MapStorage,
-    pub(super) pat_res: MapStorage,
-    pub(super) iter_slots: MapStorage,
-    pub(super) bodies: MapStorage,
-    pub(super) closures: MapStorage,
-    pub(super) opt_flatten: MapStorage,
-    pub(super) float_exprs: Cell<u64>,
-    pub(super) linear_exprs: MapStorage,
+    pub(in crate::check) diagnostics: Cell<u64>,
+    pub(in crate::check) name_res: MapStorage,
+    pub(in crate::check) storage_roots: MapStorage,
+    pub(in crate::check) call_res: MapStorage,
+    pub(in crate::check) call_type_args: MapStorage,
+    pub(in crate::check) dictionaries: MapStorage,
+    pub(in crate::check) field_res: MapStorage,
+    pub(in crate::check) index_kind: MapStorage,
+    pub(in crate::check) pat_res: MapStorage,
+    pub(in crate::check) iter_slots: MapStorage,
+    pub(in crate::check) bodies: MapStorage,
+    pub(in crate::check) closures: MapStorage,
+    pub(in crate::check) opt_flatten: MapStorage,
+    pub(in crate::check) float_exprs: Cell<u64>,
+    pub(in crate::check) linear_exprs: MapStorage,
     pub(in crate::check) linear_temps: MapStorage,
-    pub(super) linear_pats: MapStorage,
+    pub(in crate::check) linear_pats: MapStorage,
     pub(in crate::check) drops: MapStorage,
     pub(in crate::check) unwind_drops: MapStorage,
     pub(in crate::check) pre_call_drops: MapStorage,
-    pub(super) bindings: Cell<u64>,
-    pub(super) holes: Cell<u64>,
-    pub(super) expr_tys: MapStorage,
-    pub(super) pat_tys: MapStorage,
+    pub(in crate::check) writeback_drops: MapStorage,
+    pub(in crate::check) bindings: Cell<u64>,
+    pub(in crate::check) holes: Cell<u64>,
+    pub(in crate::check) expr_tys: MapStorage,
+    pub(in crate::check) pat_tys: MapStorage,
 }
 
 #[derive(Clone, Copy)]
@@ -65,12 +67,13 @@ impl TableStorage {
         self.map_storages().into_iter().all(MapStorage::settled)
     }
 
-    pub(super) fn map_storages(&self) -> [&MapStorage; 19] {
+    pub(super) fn map_storages(&self) -> [&MapStorage; 21] {
         [
             &self.name_res,
             &self.storage_roots,
             &self.call_res,
             &self.call_type_args,
+            &self.dictionaries,
             &self.field_res,
             &self.index_kind,
             &self.pat_res,
@@ -84,6 +87,7 @@ impl TableStorage {
             &self.drops,
             &self.unwind_drops,
             &self.pre_call_drops,
+            &self.writeback_drops,
             &self.expr_tys,
             &self.pat_tys,
         ]
@@ -183,6 +187,7 @@ pub(super) struct InferenceResources {
     pub(super) pat_tys: u64,
     pub(super) holes_found: u64,
     pub(super) call_type_args: u64,
+    pub(super) inout_types: u64,
     pub(super) scope_spans: u64,
     pub(super) body_slots: u64,
     pub(super) body: Vec<BodyStorage>,
@@ -209,6 +214,7 @@ impl InferenceResources {
             pat_tys: 0,
             holes_found: 0,
             call_type_args: 0,
+            inout_types: 0,
             scope_spans: 0,
             body_slots: 0,
             body: Vec::new(),

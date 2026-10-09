@@ -1,4 +1,6 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use crate::check::types::FnId;
 use crate::execution::{ExecutionOptions, FailureCause};
 use crate::native::tests::program as scalar_program;
@@ -30,6 +32,7 @@ fn constant_call() -> Program {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_summary_admits_before_entry_fuel_yield_and_retires_after_delivery() {
     let program = constant_call();
     let native = NativeProgram::compile(&program).expect("native program");
@@ -56,6 +59,7 @@ fn native_summary_admits_before_entry_fuel_yield_and_retires_after_delivery() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_summary_refusal_keeps_exact_callee_owner_without_spending_fuel() {
     let program = constant_call();
     let native = NativeProgram::compile(&program).expect("native program");
@@ -91,6 +95,7 @@ fn native_summary_refusal_keeps_exact_callee_owner_without_spending_fuel() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_small_recursive_calls_share_the_public_profile() {
     let mut program = scalar_program(
         vec![
@@ -106,7 +111,13 @@ fn native_small_recursive_calls_share_the_public_profile() {
         ],
         5,
     );
-    program.bodies[0].params = 1;
+    program.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
     program.bodies[0].name = "count".into();
     program.bodies[0].scalar_types[4] = Some(ScalarType::Bool);
     program.bodies[0].scalar_results[1] = Some(ScalarType::Bool);
@@ -129,6 +140,7 @@ fn native_small_recursive_calls_share_the_public_profile() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_zero_profile_refuses_root_before_arithmetic() {
     let program = scalar_program(
         vec![Op::Int(0, 1), Op::DivIntImm(1, 0, 0), Op::Return(1)],
@@ -153,10 +165,20 @@ fn native_zero_profile_refuses_root_before_arithmetic() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_traps_export_current_register_ownership() {
     let mut program = scalar_program(
         vec![
-            Op::Move(1, 0),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Int(2, 7),
             Op::DivIntImm(3, 2, 0),
             Op::Return(3),
@@ -164,7 +186,13 @@ fn native_traps_export_current_register_ownership() {
         4,
     );
     let body = &mut program.bodies[0];
-    body.params = 1;
+    body.params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
     body.scalar[..2].fill(false);
     body.scalar_types[..2].fill(None);
     body.scalar_results[0] = None;
@@ -209,6 +237,7 @@ fn native_traps_export_current_register_ownership() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_sequential_calls_retire_before_the_next_admission() {
     let mut program = constant_call();
     let mut caller = scalar_program(
@@ -285,9 +314,16 @@ fn native_export_preserves_cross_window_borrow_origins_before_taking_owners() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_borrowed_return_delivers_an_owner_before_retiring_the_callee() {
     let mut target = scalar_program(vec![Op::Return(0)], 1).bodies.remove(0);
-    target.params = 1;
+    target.params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
     target.name = "identity".into();
     target.scalar.fill(false);
     target.scalar_types.fill(None);
@@ -295,7 +331,16 @@ fn native_borrowed_return_delivers_an_owner_before_retiring_the_callee() {
     target.result_scalar = None;
     let mut caller = scalar_program(
         vec![
-            Op::Borrow(1, Root::Local(0)),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             Op::Call(2, Callee::Fn(FnId(0)), 1, 1, 0),
             Op::Str(3, 0),
             Op::Return(3),
@@ -304,7 +349,13 @@ fn native_borrowed_return_delivers_an_owner_before_retiring_the_callee() {
     )
     .bodies
     .remove(0);
-    caller.params = 1;
+    caller.params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
     caller.scalar.fill(false);
     caller.scalar_types.fill(None);
     caller.scalar_results.fill(None);
@@ -348,10 +399,20 @@ fn native_borrowed_return_delivers_an_owner_before_retiring_the_callee() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_closure_handoff_resumes_compiled_state_without_replaying_capture_preloads() {
     let program = scalar_program(
         vec![
-            Op::Load(0, Root::Capture(0)),
+            Op::Load(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Capture(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Int(1, 0),
             Op::Int(2, 3),
             Op::JumpIfIntGe(1, 2, 6),
@@ -407,7 +468,16 @@ fn wrapped_chain(count: i64) -> Program {
             Op::Int(1, 0),
             Op::Int(2, count),
             Op::JumpIfIntGe(1, 2, 7),
-            Op::Move(3, 0),
+            Op::Assign(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Call(0, Callee::Struct(StructId(77)), 3, 1, 0),
             Op::IncrementInt(1, 3),
             Op::Return(0),
@@ -462,6 +532,7 @@ fn resumed_chain(native: &NativeProgram, frame: NativeContinuationFrame) -> Nati
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mutation() {
     let program = wrapped_chain(3);
     let native = NativeProgram::compile(&program).expect("native tree chain");
@@ -500,6 +571,273 @@ fn a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mut
     assert_eq!(state.tree_view.field_len, 0);
     assert!(state.take_owned(3).is_some());
     depth.retire(root);
+}
+
+fn reclaimable_tree_state() -> NativeState {
+    let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
+    let mut state = NativeState::new(
+        BodyId(0),
+        3,
+        Rc::new(HashMap::new()),
+        vec![
+            TreeSchema::simple(PackedKind::Struct(StructId(77)), &[SLOT_INT as u8])
+                .expect("one scalar field"),
+        ]
+        .into(),
+        vec![vec![SLOT_INT as u8]].into(),
+        &pool,
+    );
+    {
+        let mut tree = state.tree_storage.borrow_mut();
+        tree.fields.reserve(8);
+        tree.fields.extend([7, 11, 19]);
+    }
+    state.refresh_tree_view();
+    reset_transitions();
+    state
+}
+
+fn tree_frame(tag: i64) -> NativeCallFrame {
+    NativeCallFrame {
+        body: BodyId(1),
+        registers: vec![0, SLOT_INT, 0, tag],
+        call_pc: 7,
+        pc: 8,
+        dst: 0,
+        arg_start: 0,
+        arg_count: 0,
+        ownership: None,
+    }
+}
+
+fn assert_tree_arena_retained(state: &mut NativeState) {
+    state.reclaim_tree_arena();
+    assert_eq!(state.tree_storage.borrow().fields, [7, 11, 19]);
+    assert_eq!(state.tree_view.field_len, 3);
+    assert_eq!(transitions().tree_arena_resets, 0);
+    assert_eq!(transitions().tree_reclaimed_fields, 0);
+}
+
+#[test]
+fn tree_arena_reclamation_keeps_owned_and_borrowed_current_trees() {
+    for tag in [SLOT_TREE_OBJECT, SLOT_TREE_BORROWED] {
+        for slot in [1, 5] {
+            let mut state = reclaimable_tree_state();
+            state.registers[slot] = tag;
+            assert_tree_arena_retained(&mut state);
+            state.registers[slot] = SLOT_UNINIT;
+            state.reclaim_tree_arena();
+            assert_eq!(transitions().tree_arena_resets, 1);
+            assert_eq!(transitions().tree_reclaimed_fields, 3);
+        }
+    }
+}
+
+#[test]
+fn tree_arena_reclamation_keeps_every_outer_call_window() {
+    for tag in [SLOT_TREE_OBJECT, SLOT_TREE_BORROWED] {
+        for frame in 0..2 {
+            for slot in [1, 3] {
+                let mut state = reclaimable_tree_state();
+                state.call_frames.push(tree_frame(SLOT_INT));
+                state.call_frames.push(tree_frame(SLOT_INT));
+                state.call_frames[frame].registers[slot] = tag;
+                assert_tree_arena_retained(&mut state);
+                state.call_frames[frame].registers[slot] = SLOT_UNINIT;
+                state.reclaim_tree_arena();
+                assert_eq!(transitions().tree_arena_resets, 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn tree_arena_reclamation_keeps_every_staged_call_window() {
+    for tag in [SLOT_TREE_OBJECT, SLOT_TREE_BORROWED] {
+        for frame in 0..2 {
+            for slot in [1, 3] {
+                let mut state = reclaimable_tree_state();
+                state.staged.push(tree_frame(SLOT_INT));
+                state.staged.push(tree_frame(SLOT_INT));
+                state.staged[frame].registers[slot] = tag;
+                assert_tree_arena_retained(&mut state);
+                state.staged[frame].registers[slot] = SLOT_UNINIT;
+                state.reclaim_tree_arena();
+                assert_eq!(transitions().tree_arena_resets, 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn tree_arena_reclamation_keeps_the_staged_active_window() {
+    for tag in [SLOT_TREE_OBJECT, SLOT_TREE_BORROWED] {
+        for slot in [1, 3] {
+            let mut state = reclaimable_tree_state();
+            state.staged_active = Some((BodyId(1), vec![0, SLOT_INT, 0, SLOT_INT]));
+            state.staged_active.as_mut().expect("staged active").1[slot] = tag;
+            assert_tree_arena_retained(&mut state);
+            state.staged_active.as_mut().expect("staged active").1[slot] = SLOT_UNINIT;
+            state.reclaim_tree_arena();
+            assert_eq!(transitions().tree_arena_resets, 1);
+        }
+    }
+}
+
+#[test]
+fn tree_arena_reclamation_keeps_owned_and_borrowed_summaries() {
+    for tag in [SLOT_TREE_OBJECT, SLOT_TREE_BORROWED] {
+        let mut state = reclaimable_tree_state();
+        state.summary = Some((0, tag));
+        assert_tree_arena_retained(&mut state);
+        state.summary = None;
+        state.reclaim_tree_arena();
+        assert_eq!(transitions().tree_arena_resets, 1);
+    }
+}
+
+#[test]
+fn tree_arena_reclamation_waits_for_an_exported_handle() {
+    let mut state = reclaimable_tree_state();
+    let exported = TreeAggregate {
+        storage: state.tree_storage.clone(),
+        schemas: state.tree_schemas.clone(),
+        schema_tags: state.tree_schema_tags.clone(),
+        handle: TreeAggregate::encode_handle(0, 0),
+    };
+    assert_tree_arena_retained(&mut state);
+    assert!(matches!(
+        exported.take_field(0),
+        Some(NativeOwned::Scalar(NativeValue::Int(7)))
+    ));
+    assert_eq!(Rc::strong_count(&state.tree_storage), 1);
+    state.reclaim_tree_arena();
+    assert!(state.tree_storage.borrow().fields.is_empty());
+    assert_eq!(transitions().tree_arena_resets, 1);
+    assert_eq!(transitions().tree_reclaimed_fields, 3);
+}
+
+#[test]
+fn tree_arena_reclamation_preserves_capacity_and_refreshes_the_view() {
+    let mut state = reclaimable_tree_state();
+    state.write(0, NativeValue::Int(SLOT_TREE_OBJECT));
+    state.pc = 9;
+    state.summary = Some((SLOT_TREE_BORROWED, SLOT_INT));
+    let mut depth = CallDepth::new(profile(2));
+    state.ownership = Some(CallOwnership::Guest(depth.admit().expect("root admission")));
+    let capacity = state.tree_storage.borrow().fields.capacity();
+    let fields = state.tree_view.fields;
+    let schemas = state.tree_view.schemas;
+    let schema_len = state.tree_view.schema_len;
+    let enabled = state.tree_view.enabled;
+
+    state.reclaim_tree_arena();
+
+    let tree = state.tree_storage.borrow();
+    assert!(tree.fields.is_empty());
+    assert_eq!(tree.fields.capacity(), capacity);
+    assert_eq!(state.tree_view.fields, fields);
+    assert_eq!(state.tree_view.fields, tree.fields.as_ptr().cast_mut());
+    assert_eq!(state.tree_view.field_len, 0);
+    assert_eq!(state.tree_view.field_capacity, capacity as u64);
+    assert_eq!(state.tree_view.schemas, schemas);
+    assert_eq!(state.tree_view.schema_len, schema_len);
+    assert_eq!(state.tree_view.enabled, enabled);
+    assert_eq!(state.read(0), Some(NativeValue::Int(SLOT_TREE_OBJECT)));
+    assert_eq!(state.pc, 9);
+    assert_eq!(state.summary, Some((SLOT_TREE_BORROWED, SLOT_INT)));
+    assert_eq!(depth.active(), 1);
+    state
+        .ownership
+        .take()
+        .expect("unchanged permit")
+        .retire(&mut depth);
+    assert_eq!(depth.active(), 0);
+    assert_eq!(transitions().tree_arena_resets, 1);
+    assert_eq!(transitions().tree_reclaimed_fields, 3);
+}
+
+#[test]
+fn tree_arena_reclamation_skips_empty_storage() {
+    let mut state = reclaimable_tree_state();
+    state.tree_storage.borrow_mut().fields.clear();
+    state.refresh_tree_view();
+    let capacity = state.tree_view.field_capacity;
+    state.registers[5] = SLOT_TREE_OBJECT;
+    state.summary = Some((0, SLOT_TREE_BORROWED));
+
+    state.reclaim_tree_arena();
+
+    assert_eq!(state.tree_view.field_len, 0);
+    assert_eq!(state.tree_view.field_capacity, capacity);
+    assert_eq!(transitions().tree_arena_resets, 0);
+    assert_eq!(transitions().tree_reclaimed_fields, 0);
+}
+
+#[test]
+fn tree_arena_reclamation_synchronizes_appends_before_testing_empty() {
+    let mut state = reclaimable_tree_state();
+    {
+        let mut tree = state.tree_storage.borrow_mut();
+        tree.fields.clear();
+        for (slot, value) in tree.fields.spare_capacity_mut().iter_mut().zip([29, 31]) {
+            slot.write(value);
+        }
+    }
+    state.tree_view.field_len = 2;
+
+    state.reclaim_tree_arena();
+
+    assert!(state.tree_storage.borrow().fields.is_empty());
+    assert_eq!(state.tree_view.field_len, 0);
+    assert_eq!(transitions().tree_arena_resets, 1);
+    assert_eq!(transitions().tree_reclaimed_fields, 2);
+}
+
+#[test]
+fn tree_arena_reclamation_allows_repeated_storage_reuse() {
+    let mut state = reclaimable_tree_state();
+    let capacity = state.tree_view.field_capacity;
+    let fields = state.tree_view.fields;
+    state.reclaim_tree_arena();
+    for value in [41, 43, 47] {
+        let tree = TreeAggregate::append(
+            state.tree_storage.clone(),
+            state.tree_schemas.clone(),
+            state.tree_schema_tags.clone(),
+            0,
+            [TreeField::scalar(NativeValue::Int(value))],
+        )
+        .expect("reused arena");
+        state.refresh_tree_view();
+        assert_eq!(tree.handle, TreeAggregate::encode_handle(0, 0));
+        assert!(matches!(
+            tree.take_field(0),
+            Some(NativeOwned::Scalar(NativeValue::Int(found))) if found == value
+        ));
+        state.reclaim_tree_arena();
+        assert!(state.tree_storage.borrow().fields.is_empty());
+        assert_eq!(state.tree_view.field_len, 0);
+        assert_eq!(state.tree_view.field_capacity, capacity);
+        assert_eq!(state.tree_view.fields, fields);
+    }
+    assert_eq!(transitions().tree_arena_resets, 4);
+    assert_eq!(transitions().tree_reclaimed_fields, 6);
+}
+
+#[test]
+fn tree_arena_reclamation_ignores_retired_register_windows() {
+    let mut state = reclaimable_tree_state();
+    state
+        .register_pool
+        .push(vec![0, SLOT_TREE_OBJECT, 0, SLOT_TREE_BORROWED]);
+
+    state.reclaim_tree_arena();
+
+    assert!(state.tree_storage.borrow().fields.is_empty());
+    assert_eq!(state.register_pool.len(), 1);
+    assert_eq!(transitions().tree_arena_resets, 1);
+    assert_eq!(transitions().tree_reclaimed_fields, 3);
 }
 
 const LINEAR_TEMPLATE: &str = include_str!(
@@ -578,6 +916,7 @@ fn agreed(source: &str, profile: ExecutionProfile) -> Run {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_suspended_continuation_resumes_its_trees_in_their_arena() {
     let run = agreed(&template(20_000, 1, 0), ExecutionProfile::default());
     assert_eq!(run.stdout, "true 1\n");
@@ -585,6 +924,7 @@ fn a_suspended_continuation_resumes_its_trees_in_their_arena() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn every_frame_of_a_suspended_recursion_resumes_in_its_arena() {
     let run = agreed(&template(0, 15, 100), ExecutionProfile::default());
     assert_eq!(run.stdout, "false 101\n");
@@ -593,6 +933,7 @@ fn every_frame_of_a_suspended_recursion_resumes_in_its_arena() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_resource_limit_after_a_resumed_recursion_unwinds_in_its_arena() {
     let run = agreed(&template(0, 15, 100), profile(64));
     assert_eq!(run.stdout, "");
@@ -608,6 +949,7 @@ fn a_resource_limit_after_a_resumed_recursion_unwinds_in_its_arena() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_trap_after_a_suspended_tree_loop_unwinds_in_its_arena() {
     let run = agreed(
         include_str!(
@@ -624,6 +966,7 @@ fn a_trap_after_a_suspended_tree_loop_unwinds_in_its_arena() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_cancelled_task_with_a_suspended_tree_loop_unwinds_in_its_arena() {
     let run = agreed(
         include_str!(
@@ -645,6 +988,7 @@ fn a_cancelled_task_with_a_suspended_tree_loop_unwinds_in_its_arena() {
 /// is refused, its exempt close runs a native spawning loop, and the loop's
 /// first spawn refuses the prepared child's root before anything is published.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_spawn_refused_at_zero_allowance_publishes_nothing() {
     let source = include_str!(
         "../../../tests/fixtures/embedded/programs/native_direct_calls/a_spawn_refused_at_zero_allowance_publishes_nothing-02.wzi"
@@ -736,6 +1080,7 @@ fn a_spawn_refused_at_zero_allowance_publishes_nothing() {
 /// is taken or any frame changes; a window inside them stages the call and
 /// admits its one permit.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn stage_call_refuses_a_window_outside_the_direct_call_windows() {
     let program = constant_call();
     let native = NativeProgram::compile(&program).expect("native program");
@@ -793,15 +1138,78 @@ fn stage_call_refuses_a_window_outside_the_direct_call_windows() {
 /// A captured variable lives in a cell register that a native region carries
 /// from its entry to the VM: a resume entry keeps the cell's own tag, not the
 /// scalar kind of what the cell holds, so the VM reads the callback's update.
+/// Every native entry of `main` lies after its call to `run`, and the native run
+/// starts one region and exports one state to a VM frame. Only `main`'s region
+/// exports here (`first`'s returns owning nothing, and `run` and the callback
+/// have no entry), so compiled code resumed `main` after the callback.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_cell_register_keeps_its_cell_across_a_native_region() {
     let source = include_str!(
         "../../../tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-02.wzi"
     );
-    let native = run_through_vm(source, ExecutionProfile::default(), true);
+    let module =
+        crate::project::analyze_source("main", "main.wzi", source.to_string()).expect("analyzes");
+    let session = crate::api::Session::from_modules(vec![module], 0).expect("program session");
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let program = crate::vm::compile(&session.checked, &units).expect("program compiles");
+    let native = NativeProgram::compile(&program).expect("program lowers natively");
+    let body = |name: &str| {
+        let index = program
+            .bodies
+            .iter()
+            .position(|body| body.name == name)
+            .expect("fixture function");
+        BodyId(index as u32)
+    };
+    let (main, run) = (body("main"), body("run"));
+    let call = program
+        .body(main)
+        .code
+        .iter()
+        .position(|op| {
+            matches!(*op, Op::Call(_, Callee::Fn(id), _, _, _) if program.fn_body(id) == Some(run))
+        })
+        .expect("main calls run");
+    let entries: Vec<_> = (0..program.body(main).code.len())
+        .filter(|pc| native.supports_region(main, *pc))
+        .collect();
+    assert!(
+        !entries.is_empty() && entries.iter().all(|pc| *pc > call),
+        "{entries:?}"
+    );
+
+    crate::native::reset_transitions();
+    let natively = run_through_vm(source, ExecutionProfile::default(), true);
+    let transitions = crate::native::transitions();
     let vm = run_through_vm(source, ExecutionProfile::default(), false);
     assert_eq!(vm.stdout, "1\n2\n");
-    assert_eq!((native.stdout, native.failure), (vm.stdout, vm.failure));
+    assert_eq!((natively.stdout, natively.failure), (vm.stdout, vm.failure));
+    assert_eq!(
+        (transitions.region_starts, transitions.exports),
+        (1, 1),
+        "{transitions:?}"
+    );
+}
+
+/// The VM runs a `match` whose value is a call's argument and native code
+/// starts at the call, so the argument comes from the VM's frame; the callee
+/// then overflows on the selected arm's value and traps as on the VM. Typed by
+/// the match's unreachable last write, the argument reached the callee as 0,
+/// which does not overflow.
+#[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn a_matched_call_argument_that_overflows_traps_like_the_vm() {
+    let source = "fn twice(n: Int) -> Int {\n    n * 2\n}\n\nfn main() uses io {\n    print(\"{twice(match Some(7) { Some(_) => 4611686018427387904, _ => 5 })}\")\n}\n";
+    let natively = run_through_vm(source, ExecutionProfile::default(), true);
+    let vm = run_through_vm(source, ExecutionProfile::default(), false);
+    assert!(
+        vm.failure
+            .as_deref()
+            .is_some_and(|failure| failure.contains("overflow")),
+        "{vm:?}"
+    );
+    assert_eq!((natively.stdout, natively.failure), (vm.stdout, vm.failure));
 }
 
 /// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
@@ -827,6 +1235,7 @@ fn below(stop: usize, run: &mut dyn FnMut()) {
 /// matches the VM. A reserve without its guard and helper headroom overflows
 /// here instead (the evidence's `c7-headroom` control).
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn helpers_called_at_the_stack_floor_fit_in_the_reserve() {
     let programs: [(&'static str, ExecutionProfile, u64); 2] = [
         (

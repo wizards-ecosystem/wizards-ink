@@ -1,0 +1,3 @@
+fn hold(_values: Channel<Caps>) {}
+
+fn main(caps: Caps) {}

@@ -29,6 +29,9 @@ impl retire::Retirement for UfcsSuggestionSource<'_> {
 
 impl Checker<'_> {
     pub(super) fn suggest<'a>(&'a self, name: &str) -> CheckResult<Option<&'a str>> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.suggestions(self.budget, self.module_id)?;
+        }
         let candidates = self.nameable()?;
         candidates.with_sorted(self.budget, |candidates| {
             self.best_suggestion(candidates, name)
@@ -40,6 +43,9 @@ impl Checker<'_> {
         name: &str,
         receiver: &Ty,
     ) -> CheckResult<Option<&'a str>> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.suggestions(self.budget, self.module_id)?;
+        }
         let known = self.known(receiver)?;
         let result = (|| {
             let home = match receiver {
@@ -48,6 +54,11 @@ impl Checker<'_> {
                 _ => None,
             };
             let candidates = BorrowedCandidates::collect(self.budget, |candidates| {
+                if let Some(home) = home
+                    && let Some(lookups) = self.lookup_dependencies
+                {
+                    lookups.suggestions(self.budget, home)?;
+                }
                 for (candidate, definition) in &self.world.module(self.module_id).values {
                     self.budget.work(1)?;
                     candidates.push_candidate(
@@ -135,6 +146,9 @@ impl Checker<'_> {
     }
 
     pub(super) fn variant_named<'a>(&'a self, name: &str) -> CheckResult<Option<&'a str>> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.suggestions(self.budget, self.module_id)?;
+        }
         let types = BorrowedCandidates::collect(self.budget, |types| {
             for (key, definition) in &self.world.module(self.module_id).types {
                 self.budget.work(1)?;
@@ -352,6 +366,15 @@ impl Checker<'_> {
     }
 
     pub(super) fn lower_type(&mut self, ty: ast::TypeId) -> CheckResult<Ty> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.type_tree(
+                self.budget,
+                self.module_id,
+                self.ast,
+                ty,
+                &self.generic_names,
+            )?;
+        }
         let generics = self.generic_names.copy_in(self.budget)?;
         let (lowered, diagnostics) = self.world.lower_type(
             self.budget,
@@ -400,6 +423,149 @@ impl Checker<'_> {
             }
         }
         Ok(false)
+    }
+
+    /// Works out how a call to a function with interface bounds meets each of
+    /// them, now that the call's types are final.
+    /// `written` are the call's type arguments as inference left them, and
+    /// `type_args` the same resolved, where nothing inferred is an error type.
+    fn settle_dictionaries(
+        &mut self,
+        expr: ExprId,
+        written: &[Ty],
+        type_args: &[Ty],
+    ) -> CheckResult<()> {
+        self.budget.lookup(0)?;
+        if !self
+            .tables
+            .dictionaries
+            .get(&expr)
+            .is_some_and(Vec::is_empty)
+        {
+            return Ok(());
+        }
+        self.budget.lookup(0)?;
+        let Some(CallTarget::Fn(id)) = self.tables.call_res.get(&expr).map(|res| res.target) else {
+            return Ok(());
+        };
+        let world = self.world;
+        let info = world.fn_info(id);
+        let mut found = Vec::new();
+        let mut capacity = 0;
+        for witness in &info.witnesses {
+            self.budget.work(1)?;
+            if let Some(lookups) = self.lookup_dependencies {
+                lookups.interface(self.budget, witness.interface)?;
+            }
+            let subject = &type_args[witness.param as usize];
+            let args = materialize::instantiate_tys(self.budget, &witness.args, type_args)?;
+            let answer = world.entails_in(
+                self.budget,
+                subject,
+                witness.interface,
+                &args,
+                BoundScope {
+                    traits: &self.param_bounds,
+                    interfaces: self.witnesses,
+                },
+            )?;
+            retire_tys(self.budget, &args)?;
+            let steps = match answer {
+                Entailment::Holds(steps) => steps,
+                // The call's own obligation reports a missing conformance.
+                Entailment::Missing => return Ok(()),
+                Entailment::Unknown => {
+                    // An earlier error already explains an error type; an
+                    // inference variable nothing settled has no other report.
+                    let mut unresolved = !self.is_resolved(&written[witness.param as usize])?;
+                    let parts = materialize::instantiate_tys(self.budget, &witness.args, written)?;
+                    for part in &parts {
+                        self.budget.work(1)?;
+                        unresolved |= !self.is_resolved(part)?;
+                    }
+                    retire_tys(self.budget, &parts)?;
+                    if unresolved {
+                        let interface = &world.interface_info(witness.interface).name;
+                        self.error(
+                            "cannot-infer",
+                            self.ast.expr(expr).span,
+                            format_text(
+                                self.budget,
+                                format_args!(
+                                    "the type here can't be inferred, and `{}` needs it to \
+                                     choose a conformance to `{interface}`: add an annotation",
+                                    info.name
+                                ),
+                            )?,
+                        )?;
+                    }
+                    return Ok(());
+                }
+            };
+            let required = found
+                .len()
+                .checked_add(steps.len())
+                .ok_or_else(|| self.budget.overflow_error())?;
+            reserve_vec(self.budget, &mut found, &mut capacity, required)?;
+            for step in &steps {
+                self.budget.work(1)?;
+                found.push(*step);
+            }
+            self.budget.work(1)?;
+            drop(steps);
+        }
+        insert_final(
+            self.budget,
+            &self.table_storage.dictionaries,
+            &mut self.tables.finalized().dictionaries,
+            expr,
+            found,
+            |old| {
+                let work = retire::Retirement::retirement_work_in(old, self.budget)?;
+                self.budget.work(work)
+            },
+        )
+    }
+
+    pub(super) fn publish_inout_source(&mut self, pending: PendingInout) -> CheckResult<()> {
+        let result = (|| {
+            self.budget.work(1)?;
+            let ty = self.resolve(&pending.ty)?;
+            let linear =
+                self.world
+                    .is_linear_in(self.budget, self.module_id, &ty, &pending.bounds)?;
+            self.budget.lookup(4)?;
+            let resolution = self
+                .tables
+                .call_res
+                .get(&pending.call)
+                .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+            let mut resolution = resolution.copy_in(self.budget)?;
+            let required = resolution
+                .inout_sources
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| self.budget.overflow_error())?;
+            crate::compiler_control::materialize::reserve_vec(
+                self.budget,
+                &mut resolution.inout_sources,
+                &mut 0,
+                required,
+            )?;
+            let source = retire::admit(self.budget, 1, || InoutSource {
+                param: pending.param,
+                mode: if linear {
+                    InoutMode::Move
+                } else {
+                    InoutMode::Copy
+                },
+                ty,
+            })?;
+            resolution.inout_sources.push(source);
+            self.insert_call_res(pending.call, resolution)?;
+            Ok(())
+        })();
+        retire::finish(self.budget, pending, result)
     }
 
     pub(super) fn finish(mut self) -> CheckResult<ModuleTables> {
@@ -506,6 +672,9 @@ impl Checker<'_> {
         for (expr, args) in std::mem::take(&mut self.call_type_args) {
             self.budget.work(1)?;
             let resolved = materialize::sequence(self.budget, &args, |ty| self.resolve(ty))?;
+            if !self.tables.dictionaries.is_empty() {
+                self.settle_dictionaries(expr, &args, &resolved)?;
+            }
             insert_final(
                 self.budget,
                 &self.table_storage.call_type_args,
@@ -515,6 +684,9 @@ impl Checker<'_> {
                 |old| retire_tys(self.budget, old),
             )?;
             retire_tys(self.budget, &args)?;
+        }
+        for pending in std::mem::take(&mut self.inout_types) {
+            self.publish_inout_source(pending)?;
         }
         for (expr, unresolved) in std::mem::take(&mut self.expr_tys) {
             self.budget.work(1)?;
@@ -599,6 +771,8 @@ impl Checker<'_> {
             }
             retire_ty(self.budget, &unresolved)?;
         }
+        let retirement = self.u.retirement_work_in(self.budget)?;
+        self.budget.work(retirement)?;
         self.budget.poll()?;
         Ok(self.tables.into_inner())
     }

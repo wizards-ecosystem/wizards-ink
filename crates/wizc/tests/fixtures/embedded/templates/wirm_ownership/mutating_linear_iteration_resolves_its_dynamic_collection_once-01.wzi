@@ -1,0 +1,15 @@
+
+resource Token { n: Int }
+fn close(t: Token) uses io { match t { Token(n: n) => print("closed {n}") } }
+fn select(calls: inout Int) -> Int {
+ calls += 1
+ SELECTED_INDEX
+}
+fn main() uses io {
+ var calls = 0
+ var grid = [[Token(n: 1), Token(n: 2)]]
+ for inout token in &grid[select(&calls)] {
+  token.n += 10
+ }
+ print("{calls}")
+}

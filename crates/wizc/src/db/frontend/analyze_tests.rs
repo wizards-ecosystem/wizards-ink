@@ -1,9 +1,10 @@
-use super::tests::{KNOWN_PHASE_WORK, warm_role_work};
+use super::tests::{KNOWN_PHASE_WORK, LOWER_DAG, warm_role_work};
 use super::*;
-use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerRequest, CompilerUsage};
-use crate::db::SalsaDatabase;
+use crate::compiler_control::{
+    ACCOUNTING_VERSION, CompilerLimits, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES,
+};
+use crate::db::Database;
 use crate::db::{AnalysisPurpose, AnalysisRole};
-use salsa::Setter;
 
 fn request(work: u64, storage: u64) -> CompilerRequest {
     CompilerRequest::new(
@@ -36,15 +37,34 @@ fn usage(work: u64, storage: u64) -> CompilerUsage {
     }
 }
 
-fn analysis_phase(db: &SalsaDatabase, module: ModuleFile) -> Arc<CompletedPhase> {
+/// The analysis of the empty module `empty` at `empty.wzi`: its materialization
+/// (one unit, two nodes and nine slots, then the three texts copied, five and
+/// nine bytes and none), its publication, and the five resolutions that read
+/// the module's name, path and source.
+const ANALYZE_EXCLUSIVE: CompilerUsage = CompilerUsage {
+    work: (1 + 5 + 9) + (1 + 1 + 1 + 1) + 5,
+    storage: (2 * LOGICAL_NODE_BYTES + 9 * 8 + 5 + 9) + LOGICAL_NODE_BYTES,
+    operation_source_bytes: 0,
+    modules: 0,
+    import_edges: 0,
+    program_targets: 0,
+    diagnostics: 0,
+    answer_bytes: 0,
+};
+
+fn analysis_dag() -> CompilerUsage {
+    LOWER_DAG.checked_add(ANALYZE_EXCLUSIVE).unwrap()
+}
+
+fn analysis_phase(db: &Database, module: ModuleFile) -> Arc<CompletedPhase> {
     let request = generous_request();
-    let (admitted, handle, source) = request.admit_module_input(db, module).unwrap();
+    let (admitted, source) = request.admit_module_input(db, module).unwrap();
     let role = AnalysisRole {
         root: admitted.source.file,
         purpose: AnalysisPurpose::Check,
     };
     let phase = operation::run(db, &request, &role, || {
-        operation::outcome(db, operation::seed_module(db, module, handle, source));
+        operation::seed_module(db, module, source)?;
         super::analyze(db, module)
     })
     .unwrap();
@@ -64,15 +84,16 @@ fn assert_analysis_dag(node: &CompletedPhase) {
     };
     assert!(Arc::ptr_eq(lex, parse_lex));
     assert!(matches!(&lex.dependencies, PhaseDependencies::Lex));
-    let parse_usage = lex.exclusive.checked_add(parse.exclusive).unwrap();
-    assert_eq!(parse_usage, usage(15 + 2 * 2, 960));
-    assert_eq!(lower.exclusive, usage(2 + 2, 128));
-    let lower_usage = parse_usage.checked_add(lower.exclusive).unwrap();
-    assert_eq!(lower_usage, usage(17 + 3 * 2, 1088));
-    assert_eq!(node.exclusive, usage(15 + 4 + 5, 214));
+    let lower_usage = lex
+        .exclusive
+        .checked_add(parse.exclusive)
+        .and_then(|usage| usage.checked_add(lower.exclusive))
+        .unwrap();
+    assert_eq!(lower_usage, LOWER_DAG);
+    assert_eq!(node.exclusive, ANALYZE_EXCLUSIVE);
     assert_eq!(
         lower_usage.checked_add(node.exclusive).unwrap(),
-        usage(32 + 3 * 2 + 4 + 5, 1302)
+        analysis_dag()
     );
 }
 
@@ -83,26 +104,14 @@ fn budget_error(request: &CompilerRequest) -> CompilerError {
     }
 }
 
-fn module(db: &SalsaDatabase, path: &str, name: &str, source: &str) -> ModuleFile {
-    let request = generous_request();
-    let source = SourceFile::new(&request, db, path.into(), source.into()).unwrap();
-    let module = ModuleFile::new(&request, db, source, name.into()).unwrap();
-    request.try_publish().unwrap();
-    module
-}
-
-fn input_source(db: &SalsaDatabase, path: &str, text: &str) -> SourceFile {
-    let request = generous_request();
-    let source = SourceFile::new(&request, db, path.into(), text.into()).unwrap();
-    request.try_publish().unwrap();
-    source
-}
-
-fn module_for_source(db: &SalsaDatabase, source: SourceFile, name: &str) -> ModuleFile {
-    let request = generous_request();
-    let module = ModuleFile::new(&request, db, source, name.into()).unwrap();
-    request.try_publish().unwrap();
-    module
+fn module(
+    owner: &CompilerRequest,
+    db: &Database,
+    path: &str,
+    name: &str,
+    text: &str,
+) -> ModuleFile {
+    ModuleFile::new(owner, db, path, text, name).unwrap()
 }
 
 fn role(purpose: AnalysisPurpose) -> AnalysisRole {
@@ -112,26 +121,32 @@ fn role(purpose: AnalysisPurpose) -> AnalysisRole {
     }
 }
 
-/// Runs the analysis memo itself in an operation seeded with `module`.
-fn direct_analysis(
-    db: &SalsaDatabase,
+/// Runs the analysis in an operation seeded with `module`, past the request's
+/// own analysis entry point.
+fn seeded_analysis(
+    db: &Database,
     request: &CompilerRequest,
     role: &AnalysisRole,
     module: ModuleFile,
 ) -> Result<Arc<ModuleData>, CompilerError> {
-    let (_, handle, source) = request.admit_module_input(db, module)?;
+    let (_, source) = request.admit_module_input(db, module)?;
     let phase = operation::run(db, request, role, || {
-        operation::outcome(db, operation::seed_module(db, module, handle, source));
-        analyze_memo(db, module)
+        operation::seed_module(db, module, source)?;
+        super::analyze(db, module)
     })?;
     Ok(Arc::clone(analyzed(&phase)))
 }
 
+/// While an owner keeps the module, a warm request finds the published cells
+/// and pays the same bill for a repeated input as the cold one did. Equal
+/// inputs name one module version.
 #[test]
 fn empty_analysis_retains_the_full_dag_and_exact_materialization_bill() {
-    let db = SalsaDatabase::default();
-    let first = module(&db, "empty.wzi", "empty", "");
-    let spare = module(&db, "empty.wzi", "empty", "");
+    let db = Database::default();
+    let owner = generous_request();
+    let first = module(&owner, &db, "empty.wzi", "empty", "");
+    let spare = module(&owner, &db, "empty.wzi", "empty", "");
+    assert_eq!(first, spare);
     let cold = generous_request();
     let expected = cold.analyze(&db, first).unwrap();
     assert_eq!(expected.name, "empty");
@@ -183,8 +198,9 @@ fn empty_analysis_retains_the_full_dag_and_exact_materialization_bill() {
     warm.try_publish().unwrap();
 
     for (work_under, storage_under) in [(1, 0), (0, 33)] {
-        let fresh_db = SalsaDatabase::default();
-        let fresh = module(&fresh_db, "empty.wzi", "empty", "");
+        let fresh_db = Database::default();
+        let fresh_owner = generous_request();
+        let fresh = module(&fresh_owner, &fresh_db, "empty.wzi", "empty", "");
         for (database, input, baseline) in [
             (&fresh_db, fresh, cold_first_usage),
             (&db, first, warm_first_usage),
@@ -202,9 +218,10 @@ fn empty_analysis_retains_the_full_dag_and_exact_materialization_bill() {
 
 #[test]
 fn original_path_and_name_are_materialized_without_rebinding_shared_frontend_values() {
-    let db = SalsaDatabase::default();
-    let original = module(&db, "empty.wzi", "empty", "");
-    let alias = module(&db, "./empty.wzi", "alias", "");
+    let db = Database::default();
+    let owner = generous_request();
+    let original = module(&owner, &db, "empty.wzi", "empty", "");
+    let alias = module(&owner, &db, "./empty.wzi", "alias", "");
     let request = CompilerRequest::new(Default::default());
     let role = role(AnalysisPurpose::Check);
     let first = request.analyze_in(&db, original, &role).unwrap();
@@ -241,144 +258,69 @@ fn original_path_and_name_are_materialized_without_rebinding_shared_frontend_val
     request.try_publish().unwrap();
 }
 
+/// A module record is one version: equal inputs are one record with one
+/// analysis, and an input that differs in any field is another record with
+/// its own.
 #[test]
-fn direct_validation_guard_records_every_real_module_input_before_retained_return() {
-    for changed in 0..4 {
-        let mut db = SalsaDatabase::default();
-        let first = module(&db, "empty.wzi", "empty", "");
-        let spare = module(&db, "empty.wzi", "empty", "");
+fn every_real_module_input_field_selects_its_own_analysis() {
+    let changes = [
+        ("empty.wzi", "other", ""),
+        ("./empty.wzi", "empty", ""),
+        ("empty.wzi", "empty", "\n"),
+        ("other.wzi", "empty", ""),
+    ];
+    for (path, name, text) in changes {
+        let db = Database::default();
+        let owner = generous_request();
+        let first = module(&owner, &db, "empty.wzi", "empty", "");
+        let spare = module(&owner, &db, "empty.wzi", "empty", "");
+        assert_eq!(first, spare);
         let request = CompilerRequest::new(Default::default());
         let role = role(AnalysisPurpose::Check);
         let original = request.analyze_in(&db, first, &role).unwrap();
-        let retained = direct_analysis(&db, &request, &role, spare).unwrap();
+        let retained = seeded_analysis(&db, &request, &role, spare).unwrap();
         assert!(Arc::ptr_eq(&original, &retained));
-        assert_eq!(db.query_counts().analyze, 2);
+        assert_eq!(db.query_counts().analyze, 1);
         request.try_publish().unwrap();
-        let source = spare.source(&db);
-        match changed {
-            0 => {
-                spare.set_name(&mut db).to("other".into());
-            }
-            1 => {
-                source.set_path(&mut db).to("./empty.wzi".into());
-            }
-            2 => {
-                source.set_text(&mut db).to("\n".into());
-            }
-            3 => {
-                let replacement = input_source(&db, "other.wzi", "");
-                spare.set_source(&mut db).to(replacement);
-            }
-            _ => unreachable!(),
-        }
+        let changed = module(&owner, &db, path, name, text);
+        assert_ne!(changed, first);
         let fresh = CompilerRequest::new(Default::default());
-        fresh.input_module_admission(&db, spare).unwrap();
-        let actual = direct_analysis(&db, &fresh, &role, spare).unwrap();
-        assert_eq!(db.query_counts().analyze, 3);
+        let actual = seeded_analysis(&db, &fresh, &role, changed).unwrap();
+        assert_eq!(db.query_counts().analyze, 2);
         assert!(!Arc::ptr_eq(
             actual.execution_identity(),
             original.execution_identity()
         ));
-        assert_eq!(actual.name, spare.name(&db).as_str());
-        assert_eq!(actual.path, spare.source(&db).path(&db).as_str());
-        assert_eq!(actual.source, spare.source(&db).text(&db).as_str());
+        assert_eq!(
+            (
+                actual.name.as_str(),
+                actual.path.as_str(),
+                actual.source.as_str()
+            ),
+            (name, path, text)
+        );
         assert!(!actual.is_prelude());
         fresh.try_publish().unwrap();
+        drop(request);
     }
 }
 
+/// A request stopped one unit short of a cold analysis ends at the analysis's
+/// ledger admission, after its publication: a resumed request replays the
+/// whole published graph for each of its roles and recomputes nothing.
 #[test]
-fn authentic_module_fields_are_validated_on_warm_and_direct_memo_paths() {
-    let canonical = include_str!("../../prelude.wzi");
-    for direct in [false, true] {
-        for changed in 0..4 {
-            let mut db = SalsaDatabase::default();
-            let first = CompilerRequest::new(Default::default());
-            let input = crate::project::prelude_input(&first, &db).unwrap();
-            let role = role(AnalysisPurpose::Check);
-            let expected = first.analyze_in(&db, input, &role).unwrap();
-            assert!(expected.is_prelude());
-            first.try_publish().unwrap();
-            let source = input.source(&db);
-            match changed {
-                0 => {
-                    input.set_name(&mut db).to("display".into());
-                }
-                1 => {
-                    source.set_path(&mut db).to("display.wzi".into());
-                }
-                2 => {
-                    source.set_text(&mut db).to("\n".into());
-                }
-                3 => {
-                    let replacement = input_source(&db, crate::project::PRELUDE, "\n");
-                    input.set_source(&mut db).to(replacement);
-                }
-                _ => unreachable!(),
-            }
-            let stopped = CompilerRequest::new(Default::default());
-            let result = if direct {
-                direct_analysis(&db, &stopped, &role, input)
-            } else {
-                stopped.analyze_in(&db, input, &role)
-            };
-            assert_eq!(result.err(), Some(CompilerError::Invalidated));
-            assert_eq!(stopped.try_publish(), Err(CompilerError::Invalidated));
-            let cached = CompilerRequest::new(Default::default());
-            assert_eq!(
-                crate::project::prelude_input(&cached, &db).err(),
-                Some(CompilerError::Invalidated)
-            );
-
-            input.set_name(&mut db).to(crate::project::PRELUDE.into());
-            source.set_path(&mut db).to(crate::project::PRELUDE.into());
-            source.set_text(&mut db).to(canonical.into());
-            input.set_source(&mut db).to(source);
-            let fresh = CompilerRequest::new(Default::default());
-            fresh.input_module_admission(&db, input).unwrap();
-            let restored = direct_analysis(&db, &fresh, &role, input).unwrap();
-            assert!(restored.is_prelude());
-            assert_eq!(restored.name, crate::project::PRELUDE);
-            assert_eq!(restored.path, crate::project::PRELUDE);
-            assert_eq!(restored.source, canonical);
-            fresh.try_publish().unwrap();
-        }
-    }
-}
-
-#[test]
-fn equivalent_authentic_source_handles_keep_identity_and_track_the_replacement() {
-    let canonical = include_str!("../../prelude.wzi");
-    let mut db = SalsaDatabase::default();
-    let first = CompilerRequest::new(Default::default());
-    let input = crate::project::prelude_input(&first, &db).unwrap();
-    let role = role(AnalysisPurpose::Check);
-    let expected = first.analyze_in(&db, input, &role).unwrap();
-    let replacement = input_source(&db, crate::project::PRELUDE, canonical);
-    input.set_source(&mut db).to(replacement);
-    let actual = direct_analysis(&db, &first, &role, input).unwrap();
-    assert!(actual.is_prelude());
-    assert_eq!(actual.source, expected.source);
-    assert!(Arc::ptr_eq(&actual, &expected));
-    first.try_publish().unwrap();
-    replacement.set_text(&mut db).to("\n".into());
-    let stopped = CompilerRequest::new(Default::default());
-    let result = direct_analysis(&db, &stopped, &role, input);
-    assert_eq!(result.err(), Some(CompilerError::Invalidated));
-    assert_eq!(stopped.try_publish(), Err(CompilerError::Invalidated));
-}
-
-#[test]
-fn analysis_roles_pay_retained_materializations_after_a_late_stopped_request() {
-    let measured_db = SalsaDatabase::default();
-    let measured_input = module(&measured_db, "empty.wzi", "empty", "");
+fn analysis_roles_pay_published_materializations_after_a_late_stopped_request() {
+    let measured_db = Database::default();
+    let measured_owner = generous_request();
+    let measured_input = module(&measured_owner, &measured_db, "empty.wzi", "empty", "");
     let measured = generous_request();
     measured.analyze(&measured_db, measured_input).unwrap();
     let successful_usage = measured.control().usage();
     measured.try_publish().unwrap();
 
-    let db = SalsaDatabase::default();
-    let input = module(&db, "empty.wzi", "empty", "");
+    let db = Database::default();
+    let owner = generous_request();
+    let input = module(&owner, &db, "empty.wzi", "empty", "");
     let stopped = limited_request(successful_usage, 1, 0);
     let stopped_error = budget_error(&stopped);
     assert_eq!(
@@ -387,6 +329,7 @@ fn analysis_roles_pay_retained_materializations_after_a_late_stopped_request() {
     );
     assert_eq!(stopped.try_publish(), Err(stopped_error));
     let counts = db.query_counts();
+    assert_eq!(db.arena_store().counts().cache_cells, 4);
     let resumed = generous_request();
     let first = resumed
         .analyze_in(&db, input, &role(AnalysisPurpose::Check))
@@ -400,30 +343,28 @@ fn analysis_roles_pay_retained_materializations_after_a_late_stopped_request() {
     let second_role_usage = resumed.control().usage().checked_sub(first_usage).unwrap();
     assert!(Arc::ptr_eq(&first, &second));
     assert_eq!(db.query_counts(), after_retry);
-    assert!(
-        second_role_usage
-            .checked_sub(usage(32 + 3 * 2 + 4 + 5, 1302))
-            .is_some()
-    );
+    assert!(second_role_usage.checked_sub(analysis_dag()).is_some());
     assert_eq!(second_role_usage.modules, 0);
     assert_eq!(resumed.control().usage().modules, 1);
     resumed.try_publish().unwrap();
+    drop(stopped);
 }
 
 #[test]
 fn a_known_module_is_validated_in_constant_work_for_any_source_length() {
     let long = "w".repeat(4_096);
     for text in ["", long.as_str()] {
-        let db = SalsaDatabase::default();
-        let input = module(&db, "main.wzi", "main", text);
+        let db = Database::default();
+        let owner = generous_request();
+        let input = module(&owner, &db, "main.wzi", "main", text);
         let request = generous_request();
-        let (_, handle, source) = request.admit_module_input(&db, input).unwrap();
+        let (_, source) = request.admit_module_input(&db, input).unwrap();
         let known = operation::run(&db, &request, &role(AnalysisPurpose::Check), || {
-            operation::outcome(&db, operation::seed_module(&db, input, handle, source));
-            super::analyze(&db, input);
+            operation::seed_module(&db, input, source)?;
+            super::analyze(&db, input)?;
             let before = request.control().usage();
-            super::analyze(&db, input);
-            request.control().usage().checked_sub(before).unwrap()
+            super::analyze(&db, input)?;
+            Ok(request.control().usage().checked_sub(before).unwrap())
         })
         .unwrap();
         assert_eq!(known, usage(KNOWN_PHASE_WORK, 0), "{} bytes", text.len());
@@ -434,8 +375,9 @@ fn a_known_module_is_validated_in_constant_work_for_any_source_length() {
 fn a_warm_module_analysis_costs_the_same_beyond_admission_for_any_source_length() {
     let long = "w".repeat(4_096);
     for text in ["", long.as_str()] {
-        let db = SalsaDatabase::default();
-        let input = module(&db, "empty.wzi", "empty", text);
+        let db = Database::default();
+        let owner = generous_request();
+        let input = module(&owner, &db, "empty.wzi", "empty", text);
         let warm = generous_request();
         let role = role(AnalysisPurpose::Check);
         warm.analyze_in(&db, input, &role).unwrap();
@@ -465,9 +407,10 @@ fn a_warm_module_analysis_costs_the_same_beyond_admission_for_any_source_length(
 fn import_occurrences_belong_to_the_shared_lowering_not_module_naming() {
     let source =
         "import std.io as console\nimport missing as missing\nimport missing as repeated\n";
-    let db = SalsaDatabase::default();
-    let first = module(&db, "imports.wzi", "imports", source);
-    let other_name = module_for_source(&db, first.source(&db), "renamed");
+    let db = Database::default();
+    let owner = generous_request();
+    let first = module(&owner, &db, "imports.wzi", "imports", source);
+    let other_name = module(&owner, &db, "imports.wzi", "renamed", source);
     let request = CompilerRequest::new(
         CompilerLimits {
             import_edges: 3,

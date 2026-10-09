@@ -1,4 +1,6 @@
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 use std::cell::{Cell, RefCell};
+
 use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::rc::{Rc, Weak};
@@ -7,7 +9,7 @@ use std::sync::Arc;
 use cranelift::codegen::ir::{FuncRef, MemFlagsData, UserFuncName};
 use cranelift::frontend::{Switch, Variable};
 use cranelift::jit::{JITBuilder, JITModule};
-use cranelift::module::{Linkage, Module, default_libcall_names};
+use cranelift::module::{DataDescription, Linkage, Module, default_libcall_names};
 use cranelift::prelude::*;
 
 use crate::ast::ClosureId;
@@ -28,18 +30,22 @@ mod calls;
 mod continuation;
 mod dataflow;
 #[cfg(test)]
+mod helper_tests;
+#[cfg(test)]
 mod list_guard_tests;
 mod preparation;
+#[cfg(test)]
+mod schema_tests;
 mod sign;
 mod stack;
 use calls::{NativeCall, emit_call, emit_owns_heap_value, emit_tag_in};
 use dataflow::{
-    entry_reaches_without_assignment, entry_reaches_without_write, forward, kills, op_successors,
-    reaching_assignments, reaching_writes, unique_reaching_assignment,
+    entry_reaches_without_write, forward, kills, op_successors, reaching_writes,
+    unique_reaching_assignment,
 };
 use sign::{RangeGuards, SignFacts};
 
-use preparation::{borrowed_list_origin, scalar_kind_at};
+use preparation::{borrowed_list_origin, register_kinds, scalar_kind_at};
 
 type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
 
@@ -66,6 +72,10 @@ pub struct NativeTransitions {
     pub tree_copies: u64,
     /// The tree fields those copies appended.
     pub tree_copied_fields: u64,
+    /// Resident tree arenas cleared before resuming compiled code.
+    pub tree_arena_resets: u64,
+    /// Dead tree fields cleared at resident resume points.
+    pub tree_reclaimed_fields: u64,
 }
 
 const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
@@ -78,6 +88,8 @@ const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
     yields: 0,
     tree_copies: 0,
     tree_copied_fields: 0,
+    tree_arena_resets: 0,
+    tree_reclaimed_fields: 0,
 };
 
 thread_local! {
@@ -142,7 +154,7 @@ const STRUCT_HELPER: &str = "wizzy_native_construct_struct";
 const STRUCT_PROJECT_HELPER: &str = "wizzy_native_construct_project_struct";
 const ENUM_HELPER: &str = "wizzy_native_construct_enum";
 const AGGREGATE_PAIR_HELPER: &str = "wizzy_native_construct_aggregate_pair";
-const TAKE_PROJECT_HELPER: &str = "wizzy_native_take_project";
+const FIELD_HELPER: &str = "wizzy_native_field";
 const LIST_PUSH_HELPER: &str = "wizzy_native_list_push";
 const CLONE_HELPER: &str = "wizzy_native_clone_object";
 const LIST_READ_HELPER: &str = "wizzy_native_list_read";
@@ -211,6 +223,25 @@ const OWNED_TAGS: [i64; 8] = [
 ];
 /// The owned tags whose storage the arena does not keep.
 const HEAP_OWNED_TAGS: &[i64] = OWNED_TAGS.split_last().expect("owned tags").1;
+/// The tags whose value a release only clears: nothing, a scalar or a tree.
+const CLEARED_TAGS: [i64; 7] = [
+    SLOT_UNINIT,
+    SLOT_INT,
+    SLOT_FLOAT,
+    SLOT_BOOL,
+    SLOT_UNIT,
+    SLOT_TREE_OBJECT,
+    SLOT_TREE_BORROWED,
+];
+const BORROWED_TAGS: [i64; 7] = [
+    SLOT_BORROWED,
+    SLOT_INT_LIST_BORROWED,
+    SLOT_SHARED_INT_LIST_BORROWED,
+    SLOT_INT_MAP_BORROWED,
+    SLOT_SHARED_INT_MAP_BORROWED,
+    SLOT_PACKED_BORROWED,
+    SLOT_SHARED_PACKED_BORROWED,
+];
 
 fn owned_tag(tag: i64) -> bool {
     OWNED_TAGS.contains(&tag)
@@ -223,6 +254,8 @@ const STATUS_SPAWN: u32 = 5;
 /// A direct call's frame continues in its body's resumable entry at the exit
 /// pc, where the instruction can use the state's register window.
 const STATUS_HANDOFF: u32 = 6;
+/// A loop region's list guard failed at the exit pc.
+const STATUS_GUARD_FAILED: u32 = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -432,9 +465,9 @@ impl NativeIntMapData {
             "native map length stays within its initialized append window"
         );
         if len > start {
-            // SAFETY: the JIT initializes every whole entry in `start..len`
-            // before publishing `len`; the assertion bounds that append window
-            // by this unique Vec's capacity.
+            // SAFETY: JIT-only. The JIT initializes every whole entry in
+            // `start..len` before publishing `len`; the assertion bounds that
+            // append window by this unique Vec's capacity.
             unsafe { self.entries.set_len(len) };
         }
         for at in start..len {
@@ -692,9 +725,9 @@ impl PackedAggregate {
             "packed aggregate length stays within its initialized append window"
         );
         if len > nodes.len() {
-            // SAFETY: the JIT initializes every node below `len` before
-            // publishing it; the assertion bounds that append window by this
-            // unique Vec's capacity.
+            // SAFETY: JIT-only. The JIT initializes every node below `len`
+            // before publishing it; the assertion bounds that append window by
+            // this unique Vec's capacity.
             unsafe { nodes.set_len(len) };
         }
         assert!(root < len, "a packed aggregate root is an initialized node");
@@ -1676,9 +1709,9 @@ impl NativeObject {
                     "native list length stays within its initialized append window"
                 );
                 if len > values.len() {
-                    // SAFETY: the JIT initializes every slot below `len`
-                    // before publishing it; the assertion bounds that append
-                    // window by this unique Vec's capacity.
+                    // SAFETY: JIT-only. The JIT initializes every slot below
+                    // `len` before publishing it; the assertion bounds that
+                    // append window by this unique Vec's capacity.
                     unsafe { values.set_len(len) };
                 }
             }
@@ -1718,6 +1751,28 @@ impl NativeObject {
         self.into_value_with_view(NativeView::default())
     }
 
+    fn select_fields(&mut self, path: &[u32], transfer: bool) -> Option<NativeOwned> {
+        if let Self::Guest(value) = self {
+            let value = if transfer {
+                value.take_fields(path)?
+            } else {
+                value.copy_fields(path)?
+            };
+            return Some(match scalar_ref(&value) {
+                Some(value) => NativeOwned::Scalar(value),
+                None => NativeOwned::Object(Self::from_value(value)),
+            });
+        }
+        let mut selected = NativeOwned::Object(self.clone());
+        for field in path {
+            let NativeOwned::Object(value) = selected else {
+                return None;
+            };
+            selected = value.take_project(*field as usize)?;
+        }
+        Some(selected)
+    }
+
     pub(crate) fn take_project(self, field: usize) -> Option<NativeOwned> {
         match self {
             Self::Guest(value) => {
@@ -1747,37 +1802,6 @@ impl NativeObject {
             | Self::ScalarClosure(_)
             | Self::ScalarTask(_)
             | Self::TaskList(_) => None,
-        }
-    }
-
-    fn has_field(&self, field: usize) -> bool {
-        match self {
-            Self::Guest(GuestValue::Struct { fields, .. })
-            | Self::Guest(GuestValue::Enum {
-                payload: fields, ..
-            }) => field < fields.len(),
-            Self::OptionalInt { value: Some(_), .. } => field == 0,
-            Self::Packed(value) => {
-                field == 0 && value.storage.nodes[value.root as usize].child().is_some()
-            }
-            Self::Tree(value) => {
-                let (_, schema) = TreeAggregate::decode_handle(value.handle);
-                value.schemas.get(schema as usize).is_some_and(|schema| {
-                    field
-                        < if schema.nested == u32::MAX {
-                            schema.fields as usize
-                        } else {
-                            1
-                        }
-                })
-            }
-            Self::Guest(_)
-            | Self::IntList(_)
-            | Self::IntMap(_)
-            | Self::OptionalInt { .. }
-            | Self::ScalarClosure(_)
-            | Self::ScalarTask(_)
-            | Self::TaskList(_) => false,
         }
     }
 
@@ -2560,6 +2584,41 @@ impl NativeState {
         self.tree_view.field_capacity = tree.fields.capacity() as u64;
     }
 
+    pub(crate) fn reclaim_tree_arena(&mut self) {
+        self.sync_tree_storage();
+        let fields = self.tree_view.field_len;
+        if fields == 0 || Rc::strong_count(&self.tree_storage) != 1 {
+            return;
+        }
+        let holds_tree = |registers: &[i64]| {
+            registers
+                .chunks_exact(2)
+                .any(|slot| matches!(slot[1], SLOT_TREE_OBJECT | SLOT_TREE_BORROWED))
+        };
+        if holds_tree(&self.registers)
+            || self
+                .call_frames
+                .iter()
+                .chain(&self.staged)
+                .any(|frame| holds_tree(&frame.registers))
+            || self
+                .staged_active
+                .as_ref()
+                .is_some_and(|(_, registers)| holds_tree(registers))
+            || self
+                .summary
+                .is_some_and(|(_, tag)| matches!(tag, SLOT_TREE_OBJECT | SLOT_TREE_BORROWED))
+        {
+            return;
+        }
+        self.tree_storage.borrow_mut().fields.clear();
+        self.refresh_tree_view();
+        count_transition(|count| {
+            count.tree_arena_resets += 1;
+            count.tree_reclaimed_fields += fields;
+        });
+    }
+
     fn sync_tree_storage(&mut self) {
         let mut tree = self.tree_storage.borrow_mut();
         if tree.fields.len() as u64 == self.tree_view.field_len {
@@ -2577,11 +2636,10 @@ impl NativeState {
         );
         let len =
             usize::try_from(self.tree_view.field_len).expect("native tree length fits the host");
-        // SAFETY: the two asserts above establish that the view still
-        // describes this allocation and that `field_len` lies inside the
-        // window `refresh_tree_view` published; the JIT writes each field
-        // slot before advancing `field_len`, so every slot below it is
-        // initialized.
+        // SAFETY: JIT-only. The two asserts above establish that the view
+        // still describes this allocation and that `field_len` lies inside the
+        // window `refresh_tree_view` published; the JIT writes each field slot
+        // before advancing `field_len`, so every slot below it is initialized.
         unsafe {
             tree.fields.set_len(len);
         }
@@ -3130,7 +3188,6 @@ unsafe extern "C" fn construct_project_struct(
     project: u32,
     construct: u32,
     local: u32,
-    taken: u32,
     start: u32,
     count: u32,
     id: u32,
@@ -3144,7 +3201,7 @@ unsafe extern "C" fn construct_project_struct(
     let Some(end) = start.checked_add(count) else {
         return HELPER_FALLBACK;
     };
-    if [project, construct, local, taken]
+    if [project, construct, local]
         .into_iter()
         .any(|reg| reg as usize >= state.register_count())
         || end as usize > state.register_count()
@@ -3175,7 +3232,6 @@ unsafe extern "C" fn construct_project_struct(
     }
     state.clear_register(construct);
     state.clear_register(local);
-    state.clear_register(taken);
     if let Some(object) = object {
         drop(take_field(object, field as usize));
     }
@@ -3183,68 +3239,70 @@ unsafe extern "C" fn construct_project_struct(
     HELPER_SUCCESS
 }
 
-unsafe extern "C" fn take_project_object(
+unsafe extern "C" fn select_field_object(
     state: *mut NativeState,
     dst: u32,
     src: u32,
-    field: u32,
+    fields: *const u32,
+    count: u32,
+    transfer: u32,
 ) -> i32 {
-    // SAFETY: callers pass either null or an aligned, live NativeState to which
-    // this helper has exclusive access for the duration of the call.
+    // SAFETY: the JIT passes an aligned live state with exclusive access.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
-    if dst as usize >= state.register_count() || src as usize >= state.register_count() {
-        return HELPER_FALLBACK;
-    }
-    let field = field as usize;
-    if matches!(
-        state.registers[src as usize * 2 + 1],
-        SLOT_TREE_OBJECT | SLOT_TREE_BORROWED
-    ) {
-        let handle = state.registers[src as usize * 2];
-        state.sync_tree_storage();
-        let value = TreeAggregate {
-            storage: state.tree_storage.clone(),
-            schemas: state.tree_schemas.clone(),
-            schema_tags: state.tree_schema_tags.clone(),
-            handle,
-        };
-        let (_, schema) = TreeAggregate::decode_handle(handle);
-        let Some(schema) = value.schemas.get(schema as usize) else {
-            return HELPER_FALLBACK;
-        };
-        let fields = if schema.nested == u32::MAX {
-            schema.fields
-        } else {
-            1
-        };
-        if field >= fields as usize {
-            return HELPER_FALLBACK;
-        }
-        state.registers[src as usize * 2 + 1] = SLOT_UNINIT;
-        match value.take_field(field).expect("validated tree field") {
-            NativeOwned::Scalar(value) => state.write(dst, value),
-            NativeOwned::Object(value) => state.write_native_object(dst, value),
-        }
-        return HELPER_SUCCESS;
-    }
-    let Some(handle) = state.object_handle(src) else {
-        return HELPER_FALLBACK;
-    };
-    if !state.objects[handle]
-        .as_ref()
-        .is_some_and(|object| object.has_field(field))
+    if dst as usize >= state.register_count()
+        || src as usize >= state.register_count()
+        || dst == src
     {
         return HELPER_FALLBACK;
     }
-    let value = state
-        .take_native_object(src)
-        .and_then(|object| object.take_project(field))
-        .expect("validated native aggregate field");
-    match value {
-        NativeOwned::Scalar(value) => state.write(dst, value),
-        NativeOwned::Object(value) => state.write_native_object(dst, value),
+    if count == 0 || fields.is_null() {
+        return HELPER_FALLBACK;
+    }
+    // SAFETY: the caller owns an aligned path of count indices through the call.
+    let path = unsafe { std::slice::from_raw_parts(fields, count as usize) };
+    let source_handle = state.object_handle(src);
+    if state.borrowed(src) && state.owned(dst) {
+        let same_object = source_handle.is_some() && source_handle == state.object_handle(dst);
+        let same_tree = state.registers[src as usize * 2 + 1] == SLOT_TREE_BORROWED
+            && state.registers[dst as usize * 2 + 1] == SLOT_TREE_OBJECT
+            && state.registers[src as usize * 2] == state.registers[dst as usize * 2];
+        if same_object || same_tree {
+            return HELPER_FALLBACK;
+        }
+    }
+    let selected = if matches!(
+        state.registers[src as usize * 2 + 1],
+        SLOT_TREE_OBJECT | SLOT_TREE_BORROWED
+    ) {
+        state.sync_tree_storage();
+        NativeObject::Tree(TreeAggregate {
+            storage: state.tree_storage.clone(),
+            schemas: state.tree_schemas.clone(),
+            schema_tags: state.tree_schema_tags.clone(),
+            handle: state.registers[src as usize * 2],
+        })
+        .select_fields(path, transfer != 0)
+    } else {
+        let Some(handle) = source_handle else {
+            return HELPER_FALLBACK;
+        };
+        if !state.sync_object(handle) {
+            return HELPER_FALLBACK;
+        }
+        state.objects[handle]
+            .as_mut()
+            .and_then(|object| object.select_fields(path, transfer != 0))
+    };
+    match selected {
+        Some(NativeOwned::Scalar(value)) => state.write(dst, value),
+        Some(NativeOwned::Object(value)) => state.write_native_object(dst, value),
+        None => return HELPER_FALLBACK,
+    }
+    if let Some(handle) = source_handle {
+        state.refresh_view(handle);
+        state.retag_packed(handle);
     }
     HELPER_SUCCESS
 }
@@ -3371,12 +3429,21 @@ unsafe extern "C" fn clone_object(state: *mut NativeState, dst: u32, src: u32) -
     }
 }
 
-unsafe extern "C" fn list_read(state: *mut NativeState, dst: u32, src: u32, index: u32) -> i32 {
+unsafe extern "C" fn list_read(
+    state: *mut NativeState,
+    dst: u32,
+    src: u32,
+    index: u32,
+    retire: u32,
+) -> i32 {
     // SAFETY: callers pass either null or an aligned, live NativeState to which
     // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
+    if retire > 1 || (retire == 1 && (dst == src || index == src)) {
+        return HELPER_FALLBACK;
+    }
     if [dst, src, index]
         .into_iter()
         .any(|reg| reg as usize >= state.register_count())
@@ -3405,29 +3472,10 @@ unsafe extern "C" fn list_read(state: *mut NativeState, dst: u32, src: u32, inde
     let Some(value) = value else {
         return HELPER_FALLBACK;
     };
-    if state.owned(src) {
-        let Some((object, view)) = state.take_object(src) else {
-            return HELPER_FALLBACK;
-        };
-        match object {
-            NativeObject::Guest(value) => drop(take_field(value, index)),
-            NativeObject::IntList(_) => debug_assert_eq!(view.dirty, 0),
-            NativeObject::IntMap(_)
-            | NativeObject::OptionalInt { .. }
-            | NativeObject::Packed(_)
-            | NativeObject::Tree(_)
-            | NativeObject::ScalarClosure(_)
-            | NativeObject::ScalarTask(_)
-            | NativeObject::TaskList(_) => {
-                unreachable!("validated native list")
-            }
-        }
-    } else if state.borrowed(src) {
-        state.registers[src as usize * 2 + 1] = SLOT_UNINIT;
-    } else {
-        return HELPER_FALLBACK;
-    }
     state.write(dst, value);
+    if retire == 1 {
+        state.clear_register(src);
+    }
     HELPER_SUCCESS
 }
 
@@ -3566,7 +3614,7 @@ unsafe extern "C" fn map_read(
     let Some(handle) = state.object_handle(src) else {
         return HELPER_FALLBACK;
     };
-    if !state.owned(src) || !state.sync_object(handle) {
+    if !state.sync_object(handle) {
         return HELPER_FALLBACK;
     }
     let Some(map) = state.objects[handle]
@@ -3576,10 +3624,6 @@ unsafe extern "C" fn map_read(
         return HELPER_FALLBACK;
     };
     let value = map.get(key);
-    let Some((object, _)) = state.take_object(src) else {
-        return HELPER_FALLBACK;
-    };
-    drop(object);
     let id = EnumId(option);
     let object = if state.materialize_elided_allocations {
         NativeObject::Guest(GuestValue::Enum {
@@ -3642,7 +3686,15 @@ unsafe extern "C" fn is_variant(
     HELPER_SUCCESS
 }
 
+#[cfg(test)]
+thread_local! {
+    #[cfg_attr(all(windows, target_env = "gnu"), allow(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    static RELEASE_CALLS: Cell<u64> = const { Cell::new(0) };
+}
+
 unsafe extern "C" fn release_object(state: *mut NativeState, reg: u32) -> i32 {
+    #[cfg(test)]
+    RELEASE_CALLS.set(RELEASE_CALLS.get() + 1);
     // SAFETY: callers pass either null or an aligned, live NativeState to which
     // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
@@ -3846,9 +3898,19 @@ fn packed_field_tags(child: bool) -> &'static [u8] {
 
 /// The field tags a construction's schema records: each field's proven scalar
 /// kind at the construction, otherwise a tree.
-fn construction_tags(body: &Body, pc: usize, start: Reg, count: u32) -> Vec<u8> {
+fn construction_tags(
+    body: &Body,
+    program: &Program,
+    kinds: &[Option<ScalarKind>],
+    pc: usize,
+    start: Reg,
+    count: u32,
+) -> Vec<u8> {
     (start..start + count)
-        .map(|reg| scalar_kind_at(body, pc, reg).map_or(SLOT_TREE_OBJECT, ScalarKind::tag) as u8)
+        .map(|reg| {
+            scalar_kind_at(body, program, kinds, pc, reg).map_or(SLOT_TREE_OBJECT, ScalarKind::tag)
+                as u8
+        })
         .collect()
 }
 
@@ -3871,7 +3933,13 @@ pub(crate) enum NativeChunk {
     ResourceLimit(ResourceLimit),
     Yielded,
     VmFallback,
-    Spawn { dst: Reg, src: Reg },
+    /// A VM fallback at a guarded loop entry whose list guard failed: the VM
+    /// runs that loop region for the rest of the activation.
+    GuardFailed,
+    Spawn {
+        dst: Reg,
+        src: Reg,
+    },
 }
 
 struct CompiledBody {
@@ -3884,6 +3952,8 @@ struct CompiledBody {
     captures: Vec<ScalarKind>,
     capture_preloads: Vec<(Reg, usize)>,
     entries: Vec<bool>,
+    /// The loop region of each instruction whose region carries list guards.
+    guard_regions: Vec<Option<u32>>,
 }
 
 struct NativeHelpers {
@@ -3891,7 +3961,7 @@ struct NativeHelpers {
     construct_project: cranelift::module::FuncId,
     construct_enum: cranelift::module::FuncId,
     construct_pair: cranelift::module::FuncId,
-    take_project: cranelift::module::FuncId,
+    field: cranelift::module::FuncId,
     list_push: cranelift::module::FuncId,
     clone_object: cranelift::module::FuncId,
     list_read: cranelift::module::FuncId,
@@ -3917,7 +3987,7 @@ struct NativeHelperRefs {
     construct_project: FuncRef,
     construct_enum: FuncRef,
     construct_pair: FuncRef,
-    take_project: FuncRef,
+    field: FuncRef,
     list_push: FuncRef,
     clone_object: FuncRef,
     list_read: FuncRef,
@@ -3947,9 +4017,13 @@ struct EmitContext<'a> {
     body: &'a Body,
     guarded_lists: &'a [Option<Reg>],
     guarded_borrows: &'a [bool],
+    /// Registers that can hold the same compact object as another register: a
+    /// parameter, a borrow, or the local a borrow names.
+    aliasable: &'a [bool],
     sign: &'a SignFacts,
     guards: &'a RangeGuards,
     program: &'a Program,
+    field_paths: &'a HashMap<u32, (cranelift::codegen::ir::GlobalValue, u32)>,
     tree_schemas: &'a [TreeSchema],
     tree_schema_tags: &'a [Vec<u8>],
     direct_parameter_kinds: &'a [Vec<DirectParameterKind>],
@@ -3960,6 +4034,7 @@ struct EmitContext<'a> {
     fused_structs: &'a [Option<FusedStruct>],
     fused_pairs: &'a [Option<FusedAggregatePair>],
     fused_tree_wrappers: &'a [Option<FusedTreeWrapper>],
+    fused_list_reads: &'a [bool],
     /// Each direct body's direct call entry.
     direct_functions: &'a [Option<FuncRef>],
     /// In a direct call entry, the calls it may still admit inline.
@@ -3974,7 +4049,6 @@ struct FusedStruct {
     project: Reg,
     construct: Reg,
     local: Reg,
-    taken: Reg,
     start: Reg,
     count: u32,
     id: StructId,
@@ -4425,7 +4499,7 @@ impl NativeProgram {
         jit.symbol(STRUCT_PROJECT_HELPER, construct_project_struct as *const u8);
         jit.symbol(ENUM_HELPER, construct_enum as *const u8);
         jit.symbol(AGGREGATE_PAIR_HELPER, construct_aggregate_pair as *const u8);
-        jit.symbol(TAKE_PROJECT_HELPER, take_project_object as *const u8);
+        jit.symbol(FIELD_HELPER, select_field_object as *const u8);
         jit.symbol(LIST_PUSH_HELPER, list_push as *const u8);
         jit.symbol(CLONE_HELPER, clone_object as *const u8);
         jit.symbol(LIST_READ_HELPER, list_read as *const u8);
@@ -4445,11 +4519,17 @@ impl NativeProgram {
         jit.symbol(SPAWN_HELPER, continuation::start_task as *const u8);
         let mut module = JITModule::new(jit);
         let helpers = declare_helpers(&mut module)?;
+        let body_kinds: Vec<_> = program
+            .bodies
+            .iter()
+            .map(|body| regional_kinds(body, program))
+            .collect();
         let closure_plans = Rc::new(
             program
                 .bodies
                 .iter()
-                .flat_map(|outer| {
+                .zip(&body_kinds)
+                .flat_map(|(outer, kinds)| {
                     outer
                         .code
                         .iter()
@@ -4457,7 +4537,7 @@ impl NativeProgram {
                         .enumerate()
                         .filter_map(|(pc, op)| match op {
                             Op::Closure(_, body, captures) => {
-                                scalar_closure_plan(outer, pc, body, captures, program)
+                                scalar_closure_plan(outer, kinds, pc, body, captures, program)
                                     .map(|plan| ((body.0, captures), Rc::new(plan)))
                             }
                             _ => None,
@@ -4465,7 +4545,7 @@ impl NativeProgram {
                 })
                 .collect(),
         );
-        let (tree_schemas, tree_schema_tags) = collect_tree_schemas(program);
+        let (tree_schemas, tree_schema_tags) = collect_tree_schemas(program, &body_kinds);
         let tree_schemas: Rc<[TreeSchema]> = tree_schemas.into();
         let tree_schema_tags: Rc<[Vec<u8>]> = tree_schema_tags.into();
         let guarded_returns = program
@@ -4480,27 +4560,23 @@ impl NativeProgram {
         let DirectParameterAnalysis {
             kinds: direct_parameter_kinds,
             tree_results,
-        } = direct_parameter_analysis(program, &direct_bodies);
+        } = direct_parameter_analysis(program, &direct_bodies, &tree_schemas);
 
         for (index, body) in program.bodies.iter().enumerate() {
-            let kinds = regional_kinds(body);
-            let native: Vec<_> = body
-                .code
-                .iter()
-                .copied()
-                .enumerate()
-                .map(|(pc, op)| {
-                    op_is_native(
-                        op,
-                        pc,
-                        body,
-                        &kinds,
-                        program,
-                        &direct_bodies,
-                        direct_bodies[index],
-                    )
-                })
-                .collect();
+            let kinds = body_kinds[index].clone();
+            let ownership = crate::vm::memory::OwnershipFlow::new(program, body);
+            let mut native = vec![false; body.code.len()];
+            ownership.walk(program, body, |pc, classes| {
+                native[pc] = op_is_native(
+                    pc,
+                    body,
+                    &kinds,
+                    program,
+                    &direct_bodies,
+                    direct_bodies[index],
+                    classes,
+                );
+            });
             hot_loop_complete.push(
                 cyclic_instructions(body)
                     .iter()
@@ -4544,7 +4620,12 @@ impl NativeProgram {
                 *entry = true;
             }
             for (pc, op) in body.code.iter().enumerate() {
-                if native[pc] && matches!(op, Op::Call(_, Callee::Fn(_), _, _, 0) | Op::Spawn(..)) {
+                if native[pc]
+                    && matches!(
+                        op,
+                        Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..)
+                    )
+                {
                     entries[pc] = true;
                     if let Some(resume) = entries.get_mut(pc + 1) {
                         *resume = true;
@@ -4614,6 +4695,7 @@ impl NativeProgram {
             .max()
             .unwrap_or(0);
         let mut direct_frames = vec![0; program.bodies.len()];
+        let mut guard_regions = vec![Vec::new(); program.bodies.len()];
         for (index, plan) in prepared.iter().enumerate() {
             let Some((kinds, native, _, direct, _, _, _, entries)) = plan else {
                 continue;
@@ -4628,7 +4710,7 @@ impl NativeProgram {
                 } else {
                     functions[index].expect("prepared body has a function")
                 };
-                let (next, frame) = compile_body(
+                let compiled = compile_body(
                     &mut module,
                     &helpers,
                     observe,
@@ -4653,9 +4735,11 @@ impl NativeProgram {
                         tree_read_only: direct_tree_read_only[index],
                     },
                 )?;
-                handoffs = next;
+                handoffs = compiled.handoffs;
                 if direct_entry {
-                    direct_frames[index] = frame;
+                    direct_frames[index] = compiled.frame;
+                } else {
+                    guard_regions[index] = compiled.guard_regions;
                 }
             }
         }
@@ -4679,7 +4763,8 @@ impl NativeProgram {
             .into_iter()
             .zip(functions)
             .zip(&program.bodies)
-            .map(|((compiled, function), body)| {
+            .zip(guard_regions)
+            .map(|(((compiled, function), body), guard_regions)| {
                 compiled.map(
                     |(
                         kinds,
@@ -4692,7 +4777,7 @@ impl NativeProgram {
                         entries,
                     )| {
                         let params = if complete {
-                            kinds[..body.params as usize]
+                            kinds[..body.param_count() as usize]
                                 .iter()
                                 .copied()
                                 .collect::<Option<Vec<_>>>()
@@ -4701,10 +4786,11 @@ impl NativeProgram {
                             Vec::new()
                         };
                         CompiledBody {
-                            // SAFETY: `compile_body` declared and emitted this
-                            // finalized code with the exact `NativeFn` calling
-                            // convention and signature. The module owns the
-                            // executable allocation for the program's lifetime.
+                            // SAFETY: JIT-only. `compile_body` declared and
+                            // emitted this finalized code with the exact
+                            // `NativeFn` calling convention and signature. The
+                            // module owns the executable allocation for the
+                            // program's lifetime.
                             entry: unsafe {
                                 mem::transmute::<*const u8, NativeFn>(
                                     module.get_finalized_function(
@@ -4720,6 +4806,7 @@ impl NativeProgram {
                             captures,
                             capture_preloads,
                             entries,
+                            guard_regions,
                         }
                     },
                 )
@@ -4777,7 +4864,10 @@ impl NativeProgram {
             }
             for op in program.body(body_id).code.iter().copied() {
                 match op {
-                    Op::Call(_, Callee::Fn(id), _, _, _) => {
+                    Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
+                        let id = program
+                            .function(callee)
+                            .expect("a verified function target");
                         if let Some(body) = program.fns.get(id.0 as usize) {
                             work.push(*body);
                         }
@@ -4903,6 +4993,15 @@ impl NativeProgram {
             .unwrap_or(false)
     }
 
+    /// The loop region `pc` lies in, when that region runs list guards.
+    pub(crate) fn guarded_region(&self, body: BodyId, pc: usize) -> Option<u32> {
+        self.bodies
+            .get(body.0 as usize)
+            .and_then(Option::as_ref)
+            .and_then(|body| body.guard_regions.get(pc).copied())
+            .flatten()
+    }
+
     pub fn run_scalar(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeOutcome, String> {
         self.run_scalar_with_profile(body, args, ExecutionProfile::default())
     }
@@ -4934,7 +5033,10 @@ impl NativeProgram {
                     break Ok(NativeOutcome::ResourceLimit(limit));
                 }
                 Ok((NativeChunk::Yielded, _)) => fuel = u32::MAX,
-                Ok((NativeChunk::VmFallback | NativeChunk::Spawn { .. }, _)) => {
+                Ok((
+                    NativeChunk::VmFallback | NativeChunk::GuardFailed | NativeChunk::Spawn { .. },
+                    _,
+                )) => {
                     break Err(format!(
                         "body {} exited an allegedly complete native lowering",
                         body.0
@@ -5084,20 +5186,18 @@ fn result_kind(body: &Body, kinds: &[Option<ScalarKind>]) -> Option<ScalarKind> 
     result
 }
 
-fn regional_kinds(body: &Body) -> Vec<Option<ScalarKind>> {
-    let mut kinds: Vec<_> = body
-        .scalar_types
-        .iter()
-        .copied()
-        .map(|kind| kind.map(ScalarKind::from))
-        .collect();
+fn regional_kinds(body: &Body, program: &Program) -> Vec<Option<ScalarKind>> {
+    let mut kinds = register_kinds(body, program);
     for op in &body.code {
         let dst = match *op {
             Op::VariantRef(dst, _, _)
-            | Op::TakeProject(dst, _, _)
-            | Op::Call(dst, Callee::Fn(_) | Callee::Struct(_) | Callee::Variant(_, _), _, _, _) => {
-                dst
-            }
+            | Op::Call(
+                dst,
+                Callee::Fn(_) | Callee::Dictionary(_) | Callee::Struct(_) | Callee::Variant(_, _),
+                _,
+                _,
+                _,
+            ) => dst,
             _ => continue,
         };
         kinds[dst as usize] = None;
@@ -5110,14 +5210,35 @@ fn native_capture_kinds(body: &Body) -> Option<Vec<ScalarKind>> {
         .code
         .iter()
         .filter_map(|op| match *op {
-            Op::Load(_, Root::Capture(index)) => Some(index as usize + 1),
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(index),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => Some(index as usize + 1),
             _ => None,
         })
         .max()
         .unwrap_or(0);
     let mut captures = vec![None; count];
     for op in &body.code {
-        let Op::Load(dst, Root::Capture(index)) = *op else {
+        let Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Capture(index),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) = *op
+        else {
             continue;
         };
         let kind = body.scalar_types[dst as usize]?.into();
@@ -5134,8 +5255,28 @@ fn native_capture_preloads(body: &Body) -> Option<Vec<(Reg, usize)>> {
     let mut prefix = true;
     for op in &body.code {
         match *op {
-            Op::Load(dst, Root::Capture(index)) if prefix => loads.push((dst, index as usize)),
-            Op::Load(_, Root::Capture(_)) => return None,
+            Op::Load(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(index),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) if prefix => loads.push((dst, index as usize)),
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => return None,
             _ => prefix = false,
         }
     }
@@ -5144,6 +5285,7 @@ fn native_capture_preloads(body: &Body) -> Option<Vec<(Reg, usize)>> {
 
 fn scalar_closure_plan(
     outer: &Body,
+    kinds: &[Option<ScalarKind>],
     pc: usize,
     body: BodyId,
     captures: u32,
@@ -5153,8 +5295,22 @@ fn scalar_closure_plan(
     let captures = sources
         .iter()
         .map(|source| match *source {
-            CaptureSrc::LocalCopy(reg) => Some((reg, false)),
-            CaptureSrc::LocalMove(reg) => Some((reg, true)),
+            CaptureSrc::Snapshot(Operand {
+                place:
+                    Place {
+                        root: Root::Local(reg),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            }) => Some((reg, false)),
+            CaptureSrc::Snapshot(Operand {
+                place:
+                    Place {
+                        root: Root::Local(reg),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            }) => Some((reg, true)),
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
@@ -5162,7 +5318,7 @@ fn scalar_closure_plan(
         .into_iter()
         .map(|(reg, moved)| {
             (!outer.cells.contains(&reg))
-                .then(|| scalar_kind_at(outer, pc, reg))
+                .then(|| scalar_kind_at(outer, program, kinds, pc, reg))
                 .flatten()
                 .map(|kind| (reg, moved, kind))
         })
@@ -5176,19 +5332,51 @@ fn scalar_closure_plan(
     })
 }
 
-/// The bodies whose calls may run as machine calls: every operation has a
-/// direct lowering, every call goes to another direct body, and the body is
-/// not `excluded` for its frame size.
+/// Bodies with direct calls and operations, except terminal panic tails that
+/// hand their complete frames back to the VM; oversized frames are excluded.
 fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
-    fn shape(op: Op, body: &Body) -> bool {
+    fn terminal_tail(body: &Body, pc: usize) -> bool {
+        let mut message = match body.code[pc] {
+            Op::Panic(_) => return true,
+            Op::Str(dst, _) => dst,
+            _ => return false,
+        };
+        for next in pc + 1..body.code.len() {
+            if !fallthrough_only(body, next) {
+                return false;
+            }
+            match body.code[next] {
+                Op::Panic(src) => return src == message,
+                Op::Assign(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Move,
+                    },
+                ) if src == message => message = dst,
+                _ => return false,
+            }
+        }
+        false
+    }
+    fn shape(op: Op, body: &Body, program: &Program) -> bool {
         let local = |reg: Reg| !body.cells.contains(&reg);
         match op {
             Op::Int(..)
             | Op::Float(..)
             | Op::Bool(..)
             | Op::Unit(..)
-            | Op::Dup(..)
-            | Op::Move(..)
+            | Op::Assign(
+                _,
+                Operand {
+                    mode: OperandMode::Copy | OperandMode::Move,
+                    ..
+                },
+            )
             | Op::Release(..)
             | Op::AddInt(..)
             | Op::SubInt(..)
@@ -5218,9 +5406,42 @@ fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
             | Op::Le(..)
             | Op::Gt(..)
             | Op::Ge(..) => true,
-            Op::Load(_, Root::Local(src)) | Op::TakeLoad(_, Root::Local(src)) => local(src),
-            Op::Store(Root::Local(dst), _) | Op::TakeStore(Root::Local(dst), _) => local(dst),
-            Op::TakeProject(dst, src, _) => local(dst) && local(src),
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => local(src),
+            Op::Load(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+                },
+            ) => local(dst) && local(src) && selected_field(program, path).is_some() && dst != src,
+            Op::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => local(dst),
             Op::VariantRef(dst, _, _) => local(dst),
             Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), start, count, 0) => {
                 local(dst)
@@ -5228,7 +5449,7 @@ fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
                         .checked_add(count)
                         .is_some_and(|end| (start..end).all(local))
             }
-            Op::Call(dst, Callee::Fn(_), start, count, 0) => {
+            Op::Call(dst, Callee::Fn(_) | Callee::Dictionary(_), start, count, 0) => {
                 local(dst)
                     && start
                         .checked_add(count)
@@ -5247,12 +5468,13 @@ fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
         .map(|(body, excluded)| {
             !excluded
                 && body.cells.is_empty()
-                && !body
-                    .resource_masks
+                && !body.has_linear()
+                && body
+                    .code
                     .iter()
-                    .flatten()
-                    .any(|resource| *resource)
-                && body.code.iter().copied().all(|op| shape(op, body))
+                    .copied()
+                    .enumerate()
+                    .all(|(pc, op)| shape(op, body, program) || terminal_tail(body, pc))
         })
         .collect();
     loop {
@@ -5262,9 +5484,9 @@ fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
                 continue;
             }
             let calls_supported = body.code.iter().all(|op| match *op {
-                Op::Call(_, Callee::Fn(id), _, _, 0) => program
-                    .fns
-                    .get(id.0 as usize)
+                Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) => program
+                    .function(callee)
+                    .and_then(|id| program.fns.get(id.0 as usize))
                     .is_some_and(|body| direct[body.0 as usize]),
                 _ => true,
             });
@@ -5292,10 +5514,12 @@ fn direct_tree_read_only(program: &Program, direct_bodies: &[bool]) -> Vec<bool>
                     return true;
                 }
                 match op {
-                    Op::Call(_, Callee::Fn(id), _, _, _) => program
-                        .fns
-                        .get(id.0 as usize)
-                        .is_none_or(|body| !read_only[body.0 as usize]),
+                    Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
+                        program
+                            .function(callee)
+                            .and_then(|id| program.fns.get(id.0 as usize))
+                            .is_none_or(|body| !read_only[body.0 as usize])
+                    }
                     Op::Call(..) => true,
                     Op::CallDefault(_, body) => !read_only[body.0 as usize],
                     Op::Spawn(..) => true,
@@ -5319,10 +5543,78 @@ struct DirectParameterAnalysis {
     tree_results: Vec<bool>,
 }
 
-fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> DirectParameterAnalysis {
+/// The instruction before `pc` is its only predecessor.
+fn fallthrough_only(body: &Body, pc: usize) -> bool {
+    body.code
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| op_successors(body, *at).contains(&pc))
+        .map(|(at, _)| at)
+        .eq(std::iter::once(pc - 1))
+}
+
+/// The variant a match arm has proved `src` to be at `pc`: the arm's
+/// `IsVariant` and `JumpIfFalse` lead straight into `pc`.
+fn tested_variant(body: &Body, pc: usize, src: Reg) -> Option<PackedKind> {
+    let test_pc = pc.checked_sub(2)?;
+    let Op::IsVariant(test, tested, id, variant) = body.code[test_pc] else {
+        return None;
+    };
+    let Op::JumpIfFalse(condition, target) = body.code[test_pc + 1] else {
+        return None;
+    };
+    (tested == src
+        && test != src
+        && condition == test
+        && target as usize != pc
+        && fallthrough_only(body, test_pc + 1)
+        && fallthrough_only(body, pc))
+    .then_some(PackedKind::Enum(id, variant))
+}
+
+/// Whether projecting `field` out of `src` at `pc` yields a tree: the compiler
+/// proved no scalar result, and no schema the source can have holds a scalar
+/// in that field. A match arm's variant test narrows the schemas to its
+/// variant's; otherwise every unnested schema with the field counts.
+fn projection_is_tree(
+    body: &Body,
+    schemas: &[TreeSchema],
+    pc: usize,
+    src: Reg,
+    field: u32,
+) -> bool {
+    let tested = tested_variant(body, pc, src);
+    body.scalar_results[pc].is_none()
+        && schemas.iter().all(|schema| {
+            schema.nested != u32::MAX
+                || field >= schema.fields
+                || tested.is_some_and(|kind| schema.kind() != kind)
+                || !schema.scalar_field(field)
+        })
+}
+
+fn field_path(program: &Program, path: u32) -> Option<&[Proj]> {
+    let fields = program.paths.get(path as usize)?;
+    (!fields.is_empty() && fields.iter().all(|field| matches!(field, Proj::Field(_))))
+        .then_some(fields)
+}
+
+fn selected_field(program: &Program, path: u32) -> Option<u32> {
+    match program.paths.get(path as usize)?.as_slice() {
+        [Proj::Field(field)] => Some(*field),
+        _ => None,
+    }
+}
+
+fn direct_parameter_analysis(
+    program: &Program,
+    direct_bodies: &[bool],
+    schemas: &[TreeSchema],
+) -> DirectParameterAnalysis {
     fn states(
         body_id: BodyId,
         program: &Program,
+        schemas: &[TreeSchema],
         parameters: &[Vec<DirectParameterKind>],
         results: &[bool],
     ) -> Vec<Option<Vec<bool>>> {
@@ -5334,34 +5626,111 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
         let transfer = |pc: usize, _: usize, input: &Vec<bool>| {
             let mut outgoing = input.clone();
             match body.code[pc] {
-                Op::Dup(dst, src) | Op::Load(dst, Root::Local(src)) => {
+                Op::Assign(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                )
+                | Op::Load(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Borrow,
+                    },
+                ) => {
                     outgoing[dst as usize] = outgoing[src as usize];
                 }
-                Op::Move(dst, src) | Op::TakeLoad(dst, Root::Local(src)) => {
+                Op::Assign(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                )
+                | Op::Load(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                ) => {
                     outgoing[dst as usize] = outgoing[src as usize];
                     outgoing[src as usize] = false;
                 }
-                Op::Store(Root::Local(dst), src) => {
+                Op::Store(
+                    Place {
+                        root: Root::Local(dst),
+                        path: 0,
+                    },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) => {
                     outgoing[dst as usize] = outgoing[src as usize];
                 }
-                Op::TakeStore(Root::Local(dst), src) => {
+                Op::Store(
+                    Place {
+                        root: Root::Local(dst),
+                        path: 0,
+                    },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                ) => {
                     outgoing[dst as usize] = outgoing[src as usize];
                     outgoing[src as usize] = false;
                 }
-                Op::Project(dst, src, _) => {
-                    outgoing[dst as usize] =
-                        outgoing[src as usize] && body.scalar_results[pc].is_none();
-                }
-                Op::TakeProject(dst, src, _) => {
-                    outgoing[dst as usize] =
-                        outgoing[src as usize] && body.scalar_results[pc].is_none();
-                    outgoing[src as usize] = false;
+                Op::Load(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+                    },
+                ) if path != 0 => {
+                    outgoing[dst as usize] = outgoing[src as usize]
+                        && selected_field(program, path)
+                            .is_some_and(|field| projection_is_tree(body, schemas, pc, src, field));
                 }
                 Op::VariantRef(dst, _, _)
                 | Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), _, _, 0) => {
                     outgoing[dst as usize] = true;
                 }
-                Op::Call(dst, Callee::Fn(id), _, _, 0) => {
+                Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) => {
+                    let id = program
+                        .function(callee)
+                        .expect("a verified function target");
                     outgoing[dst as usize] = program
                         .fns
                         .get(id.0 as usize)
@@ -5394,10 +5763,11 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
         mut before: usize,
         mut reg: Reg,
         program: &Program,
+        schemas: &[TreeSchema],
         parameters: &[Vec<DirectParameterKind>],
         results: &[bool],
-        visiting: &mut Vec<(BodyId, usize, Reg)>,
     ) -> bool {
+        let mut visiting = Vec::new();
         let body = program.body(body_id);
         for _ in 0..body.code.len().max(1) {
             if visiting.contains(&(body_id, before, reg)) {
@@ -5407,7 +5777,7 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
             let Some((pc, op)) = unique_reaching_assignment(body, program, before, reg) else {
                 return reaching_writes(body, program, before, reg).is_empty()
                     && entry_reaches_without_write(body, program, before, reg)
-                    && (reg < body.params)
+                    && (reg < body.param_count())
                     && parameters[body_id.0 as usize][reg as usize] == DirectParameterKind::Tree;
             };
             match op {
@@ -5415,30 +5785,76 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                 | Op::Call(_, Callee::Struct(_) | Callee::Variant(_, _), _, _, 0) => {
                     return true;
                 }
-                Op::Call(_, Callee::Fn(id), _, _, 0) => {
+                Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) => {
+                    let id = program
+                        .function(callee)
+                        .expect("a verified function target");
                     return program
                         .fns
                         .get(id.0 as usize)
                         .is_some_and(|body| results[body.0 as usize]);
                 }
-                Op::TakeProject(..) if body.scalar_results[pc].is_some() => return false,
-                Op::Dup(_, src) | Op::Move(_, src) | Op::TakeProject(_, src, _) => {
+                Op::Load(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+                    },
+                ) if path != 0 => {
+                    let Some(field) = selected_field(program, path) else {
+                        return false;
+                    };
+                    if !projection_is_tree(body, schemas, pc, src, field) {
+                        return false;
+                    }
                     before = pc;
                     reg = src;
                 }
-                Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
-                    let Some((store_pc, store)) =
-                        unique_reaching_assignment(body, program, pc, local)
-                    else {
-                        return false;
-                    };
-                    let source = match store {
-                        Op::Store(Root::Local(_), source)
-                        | Op::TakeStore(Root::Local(_), source) => source,
-                        _ => return false,
-                    };
-                    before = store_pc;
-                    reg = source;
+                Op::Assign(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Move,
+                    },
+                )
+                | Op::Store(
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Move,
+                    },
+                ) => {
+                    before = pc;
+                    reg = src;
+                }
+                Op::Load(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(local),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+                    },
+                ) => {
+                    before = pc;
+                    reg = local;
                 }
                 _ => return false,
             }
@@ -5451,7 +5867,7 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
         .iter()
         .enumerate()
         .map(|(body_id, body)| {
-            (0..body.params)
+            (0..body.param_count())
                 .map(|reg| match body.scalar_types[reg as usize] {
                     Some(kind) => DirectParameterKind::Scalar(kind.into()),
                     None if direct_bodies[body_id] => DirectParameterKind::Tree,
@@ -5466,7 +5882,7 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
             .bodies
             .iter()
             .enumerate()
-            .map(|(body, _)| states(BodyId(body as u32), program, &parameters, &results))
+            .map(|(body, _)| states(BodyId(body as u32), program, schemas, &parameters, &results))
             .collect::<Vec<_>>();
         let mut changed = false;
         for (body_id, body) in program.bodies.iter().enumerate() {
@@ -5489,7 +5905,7 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
             }
         }
         for (target, body) in program.bodies.iter().enumerate() {
-            for param in 0..body.params as usize {
+            for param in 0..body.param_count() as usize {
                 if parameters[target][param] != DirectParameterKind::Tree {
                     continue;
                 }
@@ -5497,9 +5913,19 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                 let mut all_tree = true;
                 for (caller, caller_body) in program.bodies.iter().enumerate() {
                     for (pc, op) in caller_body.code.iter().copied().enumerate() {
-                        let Op::Call(_, Callee::Fn(id), start, count, 0) = op else {
+                        let Op::Call(
+                            _,
+                            callee @ (Callee::Fn(_) | Callee::Dictionary(_)),
+                            start,
+                            count,
+                            0,
+                        ) = op
+                        else {
                             continue;
                         };
+                        let id = program
+                            .function(callee)
+                            .expect("a verified function target");
                         if program.fns.get(id.0 as usize) != Some(&BodyId(target as u32))
                             || param >= count as usize
                         {
@@ -5514,9 +5940,9 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                             pc,
                             start + param as u32,
                             program,
+                            schemas,
                             &parameters,
                             &results,
-                            &mut Vec::new(),
                         );
                         all_tree &= argument_tree;
                     }
@@ -5537,28 +5963,45 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
 }
 
 fn op_is_native(
-    op: Op,
     pc: usize,
     body: &Body,
     kinds: &[Option<ScalarKind>],
     program: &Program,
     direct_bodies: &[bool],
     direct_body: bool,
+    classes: &[crate::vm::code::OwnershipClass],
 ) -> bool {
+    let op = body.code[pc];
+    if body.result_ownership[pc] == crate::vm::code::OwnershipClass::Linear {
+        return false;
+    }
     if native_regs(op, program)
         .into_iter()
-        .any(|reg| body.holds_resource(pc, reg))
+        .any(|reg| classes[reg as usize] == crate::vm::code::OwnershipClass::Linear)
     {
         return false;
     }
     let local = |reg: Reg| !body.cells.contains(&reg);
     match op {
+        Op::Cleanup(dst, plan) => {
+            local(dst)
+                && program.cleanups[plan as usize].vacancies.is_empty()
+                && program.cleanups[plan as usize]
+                    .entries
+                    .iter()
+                    .all(|drop| local(drop.slot))
+        }
         Op::Int(..)
         | Op::Float(..)
         | Op::Bool(..)
         | Op::Unit(..)
-        | Op::Dup(..)
-        | Op::Move(..)
+        | Op::Assign(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+        )
         | Op::Release(..)
         | Op::AddInt(..)
         | Op::SubInt(..)
@@ -5582,43 +6025,127 @@ fn op_is_native(
         | Op::JumpIfTrue(..)
         | Op::JumpIfIntGe(..)
         | Op::IncrementInt(..) => true,
-        Op::Load(_, Root::Local(src))
-        | Op::Borrow(_, Root::Local(src))
-        | Op::TakeLoad(_, Root::Local(src)) => local(src),
-        Op::Store(Root::Local(dst), _) | Op::TakeStore(Root::Local(dst), _) => local(dst),
-        Op::Load(dst, Root::Capture(_)) => {
-            kinds[dst as usize].is_some() && native_capture_preloads(body).is_some()
+        Op::Load(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+            },
+        ) => local(src),
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+            },
+        ) if list_index(program, path).is_some() => {
+            local(dst)
+                && local(src)
+                && kinds[dst as usize] == Some(ScalarKind::Int)
+                && list_index(program, path).is_some_and(local)
         }
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+            },
+        ) => local(dst) && local(src) && field_path(program, path).is_some() && dst != src,
+        Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        ) => local(dst),
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Capture(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => kinds[dst as usize].is_some() && native_capture_preloads(body).is_some(),
         Op::CheckPlace(Root::Local(root), path) => {
             local(root)
                 && (path_is_empty(program, path) || list_index(program, path).is_some_and(local))
         }
-        Op::TakePlace(dst, Root::Local(root), path) => {
-            local(dst)
-                && local(root)
-                && (path_is_empty(program, path) || list_index(program, path).is_some_and(local))
-        }
-        Op::TakeReadPath(dst, src, path) => {
+        Op::ReadPath(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => {
             local(dst)
                 && local(src)
                 && (list_index(program, path).is_some_and(local)
                     || (map_key(program, path).is_some_and(local)
                         && map_read_option(body, pc, dst).is_some()))
         }
-        Op::TakeWritePath(Root::Local(root), path, value) => {
+        Op::WritePath(
+            Place {
+                root: Root::Local(root),
+                path,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(value),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => {
             local(root)
                 && local(value)
                 && (list_index(program, path).is_some_and(local)
                     || map_key(program, path).is_some_and(local))
         }
-        Op::TakeProject(dst, src, _) => local(dst) && local(src),
         Op::List(dst, _, 0) => local(dst),
         Op::Closure(dst, closure, captures) => {
-            local(dst) && scalar_closure_plan(body, pc, closure, captures, program).is_some()
+            local(dst) && scalar_closure_plan(body, kinds, pc, closure, captures, program).is_some()
         }
         Op::Spawn(dst, src) => local(dst) && local(src),
         Op::IterLen(dst, src) => local(dst) && local(src),
-        Op::IterElem(dst, src, at) => local(dst) && local(src) && local(at),
+        Op::IterElem(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+            at,
+        ) => local(dst) && local(src) && local(at),
         Op::VariantRef(dst, _, _) => local(dst),
         Op::Call(dst, Callee::Struct(_), start, count, 0) => {
             local(dst)
@@ -5632,7 +6159,10 @@ fn op_is_native(
                     .checked_add(count)
                     .is_some_and(|end| (start..end).all(local))
         }
-        Op::Call(dst, Callee::Fn(id), start, count, 0) => {
+        Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
+            let id = program
+                .function(callee)
+                .expect("a verified function target");
             local(dst)
                 && start
                     .checked_add(count)
@@ -5645,16 +6175,29 @@ fn op_is_native(
         Op::Call(dst, Callee::Builtin(id), start, 2, writebacks) => {
             local(dst)
                 && start.checked_add(1).is_some_and(local)
-                && program.builtins.get(id.0 as usize) == Some(&Builtin::ListPush)
+                && program
+                    .builtins
+                    .get(id.0 as usize)
+                    .map(|builtin| &builtin.kind)
+                    == Some(&Builtin::ListPush)
                 && list_push_writeback(program, writebacks).is_some_and(local)
         }
         Op::Call(dst, Callee::Builtin(id), _, 0, 0) => {
-            local(dst) && program.builtins.get(id.0 as usize) == Some(&Builtin::MapNew)
+            local(dst)
+                && program
+                    .builtins
+                    .get(id.0 as usize)
+                    .map(|builtin| &builtin.kind)
+                    == Some(&Builtin::MapNew)
         }
         Op::Call(dst, Callee::Builtin(id), start, 1, 0) => {
             local(dst)
                 && local(start)
-                && program.builtins.get(id.0 as usize) == Some(&Builtin::TaskJoin)
+                && program
+                    .builtins
+                    .get(id.0 as usize)
+                    .map(|builtin| &builtin.kind)
+                    == Some(&Builtin::TaskJoin)
         }
         Op::IsVariant(dst, src, _, _) => local(dst) && local(src),
         Op::Eq(..) | Op::Ne(..) | Op::Lt(..) | Op::Le(..) | Op::Gt(..) | Op::Ge(..) => true,
@@ -5682,10 +6225,14 @@ fn map_key(program: &Program, path: u32) -> Option<Reg> {
 }
 
 fn map_read_option(body: &Body, pc: usize, result: Reg) -> Option<EnumId> {
-    match body.code.get(pc + 1).copied()? {
-        Op::IsVariant(_, src, id, _) if src == result => Some(id),
-        _ => None,
+    for op in body.code.iter().skip(pc + 1) {
+        match *op {
+            Op::Release(reg) if reg != result => {}
+            Op::IsVariant(_, src, id, _) if src == result => return Some(id),
+            _ => return None,
+        }
     }
+    None
 }
 
 fn path_regs(program: &Program, path: u32) -> Option<Vec<Reg>> {
@@ -5702,17 +6249,51 @@ fn list_push_writeback(program: &Program, writebacks: u32) -> Option<Reg> {
     let [writeback] = program.writebacks.get(writebacks as usize)?.as_slice() else {
         return None;
     };
-    let Root::Local(root) = writeback.root else {
+    let Root::Local(root) = writeback.source.place.root else {
         return None;
     };
-    (writeback.param == 0 && path_is_empty(program, writeback.path)).then_some(root)
+    (writeback.param == 0
+        && writeback.source.mode == OperandMode::Move
+        && path_is_empty(program, writeback.source.place.path))
+    .then_some(root)
 }
 
 fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
     match op {
+        Op::Cleanup(dst, plan) => std::iter::once(dst)
+            .chain(
+                program.cleanups[plan as usize]
+                    .entries
+                    .iter()
+                    .map(|drop| drop.slot),
+            )
+            .collect(),
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path,
+                    },
+                ..
+            },
+        ) if path != 0 => std::iter::once(dst)
+            .chain(std::iter::once(src))
+            .chain(path_regs(program, path).into_iter().flatten())
+            .collect(),
         Op::Int(dst, _) | Op::Float(dst, _) | Op::Bool(dst, _) | Op::Unit(dst) => vec![dst],
-        Op::Dup(dst, src)
-        | Op::Move(dst, src)
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        )
         | Op::AddIntImm(dst, src, _)
         | Op::SubIntImm(dst, src, _)
         | Op::MulIntImm(dst, src, _)
@@ -5722,23 +6303,73 @@ fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         | Op::NegFloat(dst, src)
         | Op::Not(dst, src) => vec![dst, src],
         Op::Release(reg) => vec![reg],
-        Op::Load(dst, Root::Local(src))
-        | Op::Borrow(dst, Root::Local(src))
-        | Op::TakeLoad(dst, Root::Local(src)) => vec![dst, src],
-        Op::Load(dst, Root::Capture(_)) => vec![dst],
-        Op::Store(Root::Local(dst), src) | Op::TakeStore(Root::Local(dst), src) => vec![dst, src],
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+            },
+        ) => vec![dst, src],
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Capture(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => vec![dst],
+        Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        ) => vec![dst, src],
         Op::CheckPlace(Root::Local(root), path) => std::iter::once(root)
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
-        Op::TakePlace(dst, Root::Local(root), path) => std::iter::once(dst)
-            .chain(std::iter::once(root))
-            .chain(path_regs(program, path).into_iter().flatten())
-            .collect(),
-        Op::TakeReadPath(dst, src, path) => std::iter::once(dst)
+        Op::ReadPath(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => std::iter::once(dst)
             .chain(std::iter::once(src))
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
-        Op::TakeWritePath(Root::Local(root), path, value) => std::iter::once(root)
+        Op::WritePath(
+            Place {
+                root: Root::Local(root),
+                path,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(value),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => std::iter::once(root)
             .chain(std::iter::once(value))
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
@@ -5751,16 +6382,41 @@ fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
                     .into_iter()
                     .flatten()
                     .filter_map(|source| match source {
-                        CaptureSrc::LocalCopy(reg) | CaptureSrc::LocalMove(reg) => Some(*reg),
+                        CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(reg),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy,
+                        })
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(reg),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        }) => Some(*reg),
                         _ => None,
                     }),
             )
             .collect(),
         Op::Spawn(dst, src) => vec![dst, src],
         Op::IterLen(dst, src) => vec![dst, src],
-        Op::IterElem(dst, src, at) => vec![dst, src, at],
+        Op::IterElem(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+            at,
+        ) => vec![dst, src, at],
         Op::VariantRef(dst, _, _) => vec![dst],
-        Op::TakeProject(dst, src, _) => vec![dst, src],
         Op::IsVariant(dst, src, _, _) => vec![dst, src],
         Op::Call(dst, Callee::Struct(_), start, count, 0) => {
             std::iter::once(dst).chain(start..start + count).collect()
@@ -5769,7 +6425,11 @@ fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
             std::iter::once(dst).chain(start..start + count).collect()
         }
         Op::Call(dst, Callee::Builtin(id), start, 2, writebacks)
-            if program.builtins.get(id.0 as usize) == Some(&Builtin::ListPush) =>
+            if program
+                .builtins
+                .get(id.0 as usize)
+                .map(|builtin| &builtin.kind)
+                == Some(&Builtin::ListPush) =>
         {
             std::iter::once(dst)
                 .chain(start.checked_add(1))
@@ -5879,7 +6539,9 @@ fn function_callees(program: &Program, body: BodyId) -> Vec<BodyId> {
         .code
         .iter()
         .filter_map(|op| match *op {
-            Op::Call(_, Callee::Fn(id), _, _, _) => program.fns.get(id.0 as usize).copied(),
+            Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => program
+                .function(callee)
+                .and_then(|id| program.fns.get(id.0 as usize).copied()),
             _ => None,
         })
         .collect()
@@ -5922,20 +6584,93 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
             | Op::Ge(dst, _, _)
             | Op::IncrementInt(dst, _)
             | Op::IterLen(dst, _) => state[dst as usize] = false,
-            Op::Dup(dst, src) | Op::Load(dst, Root::Local(src)) => {
+            Op::Assign(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            )
+            | Op::Load(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => {
                 state[dst as usize] = input[src as usize];
             }
-            Op::Move(dst, src) => {
+            Op::Assign(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 state[dst as usize] = input[src as usize];
                 state[src as usize] = false;
             }
-            Op::Borrow(dst, _) => state[dst as usize] = false,
-            Op::TakeLoad(dst, Root::Local(src)) => {
+            Op::Load(
+                dst,
+                Operand {
+                    place: Place { root: _, path: 0 },
+                    mode: OperandMode::Borrow,
+                },
+            ) => state[dst as usize] = false,
+            Op::Load(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 state[dst as usize] = input[src as usize];
                 state[src as usize] = false;
             }
-            Op::Store(Root::Local(dst), src) => state[dst as usize] = input[src as usize],
-            Op::TakeStore(Root::Local(dst), src) => {
+            Op::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => state[dst as usize] = input[src as usize],
+            Op::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 state[dst as usize] = input[src as usize];
                 state[src as usize] = false;
             }
@@ -5952,25 +6687,56 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
             }
             Op::Closure(_, _, captures) => {
                 for source in &program.captures[captures as usize] {
-                    if let CaptureSrc::LocalMove(reg) = *source {
+                    if let CaptureSrc::Snapshot(Operand {
+                        place:
+                            Place {
+                                root: Root::Local(reg),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    }) = *source
+                    {
                         state[reg as usize] = false;
                     }
                 }
             }
             Op::Spawn(_, src) => state[src as usize] = false,
-            Op::TakeReadPath(_, src, _) | Op::TakeProject(_, src, _) | Op::TakeSome(_, src) => {
+            Op::Some(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 state[src as usize] = false;
             }
-            Op::TakeWritePath(_, _, src) => state[src as usize] = false,
-            Op::TakePlace(_, Root::Local(root), _) => state[root as usize] = false,
+            Op::WritePath(
+                Place { root: _, path: _ },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => state[src as usize] = false,
             Op::Call(_, Callee::Builtin(id), _, 1, 0)
-                if program.builtins.get(id.0 as usize) == Some(&Builtin::TaskJoin) => {}
+                if program
+                    .builtins
+                    .get(id.0 as usize)
+                    .map(|builtin| &builtin.kind)
+                    == Some(&Builtin::TaskJoin) => {}
             Op::Call(_, _, start, count, writebacks) => {
                 for reg in start..start + count {
                     state[reg as usize] = false;
                 }
                 for writeback in &program.writebacks[writebacks as usize] {
-                    if let Root::Local(root) = writeback.root {
+                    if let Root::Local(root) = writeback.source.place.root {
                         state[root as usize] = !body.scalar[root as usize];
                     }
                 }
@@ -5985,7 +6751,7 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
     for (slot, scalar) in entry
         .iter_mut()
         .zip(&body.scalar)
-        .take(body.params as usize)
+        .take(body.param_count() as usize)
     {
         *slot = !*scalar;
     }
@@ -6019,7 +6785,7 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
 /// value: parameters and assignments, less what an instruction consumes.
 fn initialized_registers(body: &Body, program: &Program) -> Vec<Option<Vec<bool>>> {
     let mut entry = vec![false; body.registers as usize];
-    entry[..body.params as usize].fill(true);
+    entry[..body.param_count() as usize].fill(true);
     let transfer = |pc: usize, _: usize, input: &Vec<bool>| {
         let op = body.code[pc];
         let mut output = input.clone();
@@ -6096,11 +6862,31 @@ fn guaranteed_tree_value(
         match op {
             Op::VariantRef(..)
             | Op::Call(_, Callee::Struct(_) | Callee::Variant(_, _), _, _, 0) => return true,
-            Op::Dup(_, src) | Op::Move(_, src) => {
+            Op::Assign(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 before = pc;
                 reg = src;
             }
-            Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(local),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 let Some((store_pc, store)) = unique_reaching_assignment(body, program, pc, local)
                 else {
                     return false;
@@ -6109,9 +6895,20 @@ fn guaranteed_tree_value(
                     return false;
                 }
                 let source = match store {
-                    Op::Store(Root::Local(_), source) | Op::TakeStore(Root::Local(_), source) => {
-                        source
-                    }
+                    Op::Store(
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                        Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(source),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy | OperandMode::Move,
+                        },
+                    ) => source,
                     _ => return false,
                 };
                 before = store_pc;
@@ -6200,9 +6997,32 @@ fn loop_regions(body: &Body) -> Vec<usize> {
 /// keep the guard; any other instruction naming the owner ends it.
 fn invalidates_list_root(op: Op, owner: Reg, program: &Program) -> bool {
     match op {
-        Op::Borrow(dst, Root::Local(src)) if src == owner => dst == owner,
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Borrow,
+            },
+        ) if src == owner => dst == owner,
         Op::CheckPlace(..) => false,
-        Op::TakeWritePath(Root::Local(root), path, value) if root == owner => {
+        Op::WritePath(
+            Place {
+                root: Root::Local(root),
+                path,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(value),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) if root == owner => {
             value == owner || list_index(program, path).is_none_or(|index| index == owner)
         }
         _ => kills(op, program).contains(&owner) || native_regs(op, program).contains(&owner),
@@ -6232,13 +7052,36 @@ fn native_list_guards(
             continue;
         }
         let (owner, path, borrow) = match op {
-            Op::TakeReadPath(_, src, path) => {
+            Op::ReadPath(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => {
                 let Some((at, owner)) = borrowed_list_origin(body, program, pc, src) else {
                     continue;
                 };
                 (owner, path, Some(at))
             }
-            Op::TakeWritePath(Root::Local(owner), path, _) => (owner, path, None),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(owner),
+                    path,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => (owner, path, None),
             _ => continue,
         };
         let region = regions[pc];
@@ -6284,7 +7127,10 @@ fn native_resume_points(body: &Body, native: &[bool], entries: &[bool]) -> Vec<b
     let mut resumable = entries.to_vec();
     for (pc, op) in body.code.iter().enumerate() {
         if native[pc]
-            && matches!(op, Op::Call(_, Callee::Fn(_), _, _, 0) | Op::Spawn(..))
+            && matches!(
+                op,
+                Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..)
+            )
             && let Some(continuation) = resumable.get_mut(pc + 1)
         {
             *continuation = true;
@@ -6345,22 +7191,24 @@ fn fused_aggregate_pairs(
         }
     }
 
-    fn fallthrough_only(body: &Body, pc: usize) -> bool {
-        body.code
-            .iter()
-            .enumerate()
-            .filter(|(at, _)| op_successors(body, *at).contains(&pc))
-            .map(|(at, _)| at)
-            .eq(std::iter::once(pc - 1))
-    }
-
     let mut fused = vec![None; body.code.len()];
     let mut skipped = vec![false; body.code.len()];
     for pc in 0..body.code.len().saturating_sub(2) {
         let Some((first_dst, source, first)) = unary(body.code[pc]) else {
             continue;
         };
-        let Op::Move(intermediate, moved) = body.code[pc + 1] else {
+        let Op::Assign(
+            intermediate,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(moved),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) = body.code[pc + 1]
+        else {
             continue;
         };
         let Some((final_dst, second_source, second)) = unary(body.code[pc + 2]) else {
@@ -6407,29 +7255,43 @@ fn aggregate_construction(op: Op) -> Option<(Reg, Reg, u32, PackedKind)> {
     }
 }
 
-fn collect_tree_schemas(program: &Program) -> (Vec<TreeSchema>, Vec<Vec<u8>>) {
+fn collect_tree_schemas(
+    program: &Program,
+    body_kinds: &[Vec<Option<ScalarKind>>],
+) -> (Vec<TreeSchema>, Vec<Vec<u8>>) {
     let mut schemas = Vec::new();
     let mut schema_tags = Vec::new();
-    for body in &program.bodies {
+    for (body, kinds) in program.bodies.iter().zip(body_kinds) {
         for (pc, op) in body.code.iter().copied().enumerate() {
             let Some((_, start, fields, kind)) = aggregate_construction(op) else {
                 continue;
             };
-            let tags = construction_tags(body, pc, start, fields);
+            let tags = construction_tags(body, program, kinds, pc, start, fields);
             if TreeAggregate::simple_schema(&schemas, &schema_tags, kind, &tags).is_none() {
                 schemas.push(TreeSchema::simple(kind, &tags).expect("field count fits"));
                 schema_tags.push(tags);
             }
         }
     }
-    for body in &program.bodies {
+    for (body, kinds) in program.bodies.iter().zip(body_kinds) {
         for (pc, ops) in body.code.windows(3).enumerate() {
             let Some((inner_dst, inner_start, inner_fields, inner_kind)) =
                 aggregate_construction(ops[0])
             else {
                 continue;
             };
-            let Op::Move(intermediate, moved) = ops[1] else {
+            let Op::Assign(
+                intermediate,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(moved),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) = ops[1]
+            else {
                 continue;
             };
             let Some((_, outer_start, 1, outer_kind)) = aggregate_construction(ops[2]) else {
@@ -6438,7 +7300,7 @@ fn collect_tree_schemas(program: &Program) -> (Vec<TreeSchema>, Vec<Vec<u8>>) {
             if moved != inner_dst || outer_start != intermediate {
                 continue;
             }
-            let tags = construction_tags(body, pc, inner_start, inner_fields);
+            let tags = construction_tags(body, program, kinds, pc, inner_start, inner_fields);
             let inner = TreeAggregate::simple_schema(&schemas, &schema_tags, inner_kind, &tags)
                 .expect("simple tree schema was collected first");
             let schema = TreeSchema::wrapper(outer_kind, inner);
@@ -6451,23 +7313,20 @@ fn collect_tree_schemas(program: &Program) -> (Vec<TreeSchema>, Vec<Vec<u8>>) {
     (schemas, schema_tags)
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the fuser takes the body's kind proofs, its eligibility and the schema table"
+)]
 fn fused_tree_wrappers(
     body: &Body,
+    program: &Program,
+    kinds: &[Option<ScalarKind>],
     native: &[bool],
     entries: &[bool],
     schemas: &[TreeSchema],
     schema_tags: &[Vec<u8>],
     covered: &mut [bool],
 ) -> (Vec<Option<FusedTreeWrapper>>, Vec<bool>) {
-    fn fallthrough_only(body: &Body, pc: usize) -> bool {
-        body.code
-            .iter()
-            .enumerate()
-            .filter(|(at, _)| op_successors(body, *at).contains(&pc))
-            .map(|(at, _)| at)
-            .eq(std::iter::once(pc - 1))
-    }
-
     let mut fused = vec![None; body.code.len()];
     let mut skipped = vec![false; body.code.len()];
     for pc in 0..body.code.len().saturating_sub(2) {
@@ -6475,7 +7334,18 @@ fn fused_tree_wrappers(
         else {
             continue;
         };
-        let Op::Move(intermediate, moved) = body.code[pc + 1] else {
+        let Op::Assign(
+            intermediate,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(moved),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) = body.code[pc + 1]
+        else {
             continue;
         };
         let Some((final_dst, outer_start, 1, outer_kind)) =
@@ -6498,7 +7368,7 @@ fn fused_tree_wrappers(
         {
             continue;
         }
-        let tags = construction_tags(body, pc, start, count);
+        let tags = construction_tags(body, program, kinds, pc, start, count);
         let inner = TreeAggregate::simple_schema(schemas, schema_tags, inner_kind, &tags)
             .expect("inner tree schema exists");
         let expected = TreeSchema::wrapper(outer_kind, inner);
@@ -6546,7 +7416,7 @@ fn direct_guarded_returns(
     }
 
     let mut registers = vec![DirectAbstract::Unknown; body.registers as usize];
-    for param in 0..body.params {
+    for param in 0..body.param_count() {
         registers[param as usize] = DirectAbstract::Param(param);
     }
     let mut pending = vec![State {
@@ -6586,24 +7456,90 @@ fn direct_guarded_returns(
                     .expect("zero-field enum has a tree schema");
                     state.registers[dst as usize] = DirectAbstract::EmptyTree(schema);
                 }
-                Op::Dup(dst, src) => {
+                Op::Assign(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) => {
                     state.registers[dst as usize] = state.registers[src as usize];
                 }
-                Op::Load(dst, Root::Local(src)) => {
+                Op::Load(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) => {
                     state.registers[dst as usize] = state.locals[src as usize];
                 }
-                Op::Move(dst, src) => {
+                Op::Assign(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                ) => {
                     state.registers[dst as usize] = state.registers[src as usize];
                     state.registers[src as usize] = DirectAbstract::Unknown;
                 }
-                Op::Store(Root::Local(dst), src) => {
+                Op::Store(
+                    Place {
+                        root: Root::Local(dst),
+                        path: 0,
+                    },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) => {
                     state.locals[dst as usize] = state.registers[src as usize];
                 }
-                Op::TakeStore(Root::Local(dst), src) => {
+                Op::Store(
+                    Place {
+                        root: Root::Local(dst),
+                        path: 0,
+                    },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                ) => {
                     state.locals[dst as usize] = state.registers[src as usize];
                     state.registers[src as usize] = DirectAbstract::Unknown;
                 }
-                Op::TakeLoad(dst, Root::Local(src)) => {
+                Op::Load(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                ) => {
                     state.registers[dst as usize] = state.locals[src as usize];
                     state.locals[src as usize] = DirectAbstract::Unknown;
                 }
@@ -6720,33 +7656,61 @@ fn direct_guarded_returns(
 
 fn fused_struct_projects(
     body: &Body,
+    program: &Program,
+    kinds: &[Option<ScalarKind>],
     native: &[bool],
     entries: &[bool],
     covered: &mut [bool],
 ) -> (Vec<Option<FusedStruct>>, Vec<bool>) {
-    fn only_fallthrough_predecessor(body: &Body, pc: usize) -> bool {
-        let predecessors: Vec<_> = body
-            .code
-            .iter()
-            .enumerate()
-            .filter_map(|(at, _)| op_successors(body, at).contains(&pc).then_some(at))
-            .collect();
-        predecessors.as_slice() == [pc - 1]
-    }
-
-    fn scalar_shuffle(body: &Body, pc: usize, forbidden: [Reg; 3]) -> bool {
+    fn scalar_shuffle(
+        body: &Body,
+        program: &Program,
+        kinds: &[Option<ScalarKind>],
+        pc: usize,
+        forbidden: [Reg; 3],
+    ) -> bool {
         let (dst, src) = match body.code[pc] {
-            Op::Dup(dst, src)
-            | Op::Move(dst, src)
-            | Op::Load(dst, Root::Local(src))
-            | Op::TakeLoad(dst, Root::Local(src))
-            | Op::Store(Root::Local(dst), src)
-            | Op::TakeStore(Root::Local(dst), src) => (dst, src),
+            Op::Assign(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            )
+            | Op::Load(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            )
+            | Op::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => (dst, src),
             _ => return false,
         };
         !forbidden.contains(&dst)
             && !forbidden.contains(&src)
-            && scalar_kind_at(body, pc, src).is_some()
+            && scalar_kind_at(body, program, kinds, pc, src).is_some()
     }
 
     let mut fused = vec![None; body.code.len()];
@@ -6761,7 +7725,20 @@ fn fused_struct_projects(
         let Some(store_pc) = pc.checked_add(1) else {
             continue;
         };
-        let Some(Op::TakeStore(Root::Local(local), stored)) = body.code.get(store_pc).copied()
+        let Some(Op::Store(
+            Place {
+                root: Root::Local(local),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(stored),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )) = body.code.get(store_pc).copied()
         else {
             continue;
         };
@@ -6770,29 +7747,33 @@ fn fused_struct_projects(
         }
 
         for middle in 0..=1 {
-            let take_pc = pc + 2 + middle;
-            let project_pc = take_pc + 1;
-            let Some(Op::TakeLoad(taken, Root::Local(loaded))) = body.code.get(take_pc).copied()
+            let project_pc = pc + 2 + middle;
+            let Some(Op::Load(
+                project,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(source),
+                            path,
+                        },
+                    mode: OperandMode::Move,
+                },
+            )) = body.code.get(project_pc).copied()
             else {
                 continue;
             };
-            let Some(Op::TakeProject(project, source, field)) = body.code.get(project_pc).copied()
-            else {
+            let Some(field) = selected_field(program, path) else {
                 continue;
             };
-            if loaded != local || source != taken || field >= count {
-                continue;
-            }
-            let mut transfer_regs = [project, construct, local, taken];
-            transfer_regs.sort_unstable();
-            if transfer_regs.windows(2).any(|pair| pair[0] == pair[1]) {
-                continue;
-            }
-            if project_pc + 1 >= body.code.len()
-                || (pc..=project_pc).any(|at| !native[at] || covered[at])
-                || (store_pc..=project_pc)
-                    .any(|at| entries[at] || !only_fallthrough_predecessor(body, at))
-                || (middle == 1 && !scalar_shuffle(body, pc + 2, [local, taken, project]))
+            let release_pc = project_pc + 1;
+            if source != local
+                || field >= count
+                || body.code.get(release_pc) != Some(&Op::Release(local))
+                || [construct, local].contains(&project)
+                || (pc..=release_pc).any(|at| !native[at] || covered[at])
+                || (store_pc..=release_pc).any(|at| entries[at] || !fallthrough_only(body, at))
+                || (middle == 1
+                    && !scalar_shuffle(body, program, kinds, pc + 2, [local, construct, project]))
             {
                 continue;
             }
@@ -6800,16 +7781,15 @@ fn fused_struct_projects(
                 project,
                 construct,
                 local,
-                taken,
                 start,
                 count,
                 id,
                 field,
                 shuffle: (middle == 1).then_some(pc + 2),
-                next: project_pc + 1,
+                next: release_pc + 1,
             });
-            covered[pc..=project_pc].fill(true);
-            skipped[pc + 1..=project_pc].fill(true);
+            covered[pc..=release_pc].fill(true);
+            skipped[store_pc..=release_pc].fill(true);
             break;
         }
     }
@@ -6825,9 +7805,18 @@ fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
     }
     construct.returns.push(AbiParam::new(types::I32));
 
+    let mut field = module.make_signature();
+    field.params.push(AbiParam::new(pointer));
+    field.params.push(AbiParam::new(types::I32));
+    field.params.push(AbiParam::new(types::I32));
+    field.params.push(AbiParam::new(pointer));
+    field.params.push(AbiParam::new(types::I32));
+    field.params.push(AbiParam::new(types::I32));
+    field.returns.push(AbiParam::new(types::I32));
+
     let mut construct_project = module.make_signature();
     construct_project.params.push(AbiParam::new(pointer));
-    for _ in 0..8 {
+    for _ in 0..7 {
         construct_project.params.push(AbiParam::new(types::I32));
     }
     construct_project.returns.push(AbiParam::new(types::I32));
@@ -6846,12 +7835,12 @@ fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
     }
     construct_pair.returns.push(AbiParam::new(types::I32));
 
-    let mut take_project = module.make_signature();
-    take_project.params.push(AbiParam::new(pointer));
+    let mut three_registers = module.make_signature();
+    three_registers.params.push(AbiParam::new(pointer));
     for _ in 0..3 {
-        take_project.params.push(AbiParam::new(types::I32));
+        three_registers.params.push(AbiParam::new(types::I32));
     }
-    take_project.returns.push(AbiParam::new(types::I32));
+    three_registers.returns.push(AbiParam::new(types::I32));
 
     let mut clone_object = module.make_signature();
     clone_object.params.push(AbiParam::new(pointer));
@@ -6896,8 +7885,8 @@ fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
         construct_pair: module
             .declare_function(AGGREGATE_PAIR_HELPER, Linkage::Import, &construct_pair)
             .map_err(|error| error.to_string())?,
-        take_project: module
-            .declare_function(TAKE_PROJECT_HELPER, Linkage::Import, &take_project)
+        field: module
+            .declare_function(FIELD_HELPER, Linkage::Import, &field)
             .map_err(|error| error.to_string())?,
         list_push: module
             .declare_function(LIST_PUSH_HELPER, Linkage::Import, &construct)
@@ -6906,10 +7895,10 @@ fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
             .declare_function(CLONE_HELPER, Linkage::Import, &clone_object)
             .map_err(|error| error.to_string())?,
         list_read: module
-            .declare_function(LIST_READ_HELPER, Linkage::Import, &take_project)
+            .declare_function(LIST_READ_HELPER, Linkage::Import, &construct)
             .map_err(|error| error.to_string())?,
         list_write: module
-            .declare_function(LIST_WRITE_HELPER, Linkage::Import, &take_project)
+            .declare_function(LIST_WRITE_HELPER, Linkage::Import, &three_registers)
             .map_err(|error| error.to_string())?,
         list_new: module
             .declare_function(LIST_NEW_HELPER, Linkage::Import, &new_object)
@@ -6930,13 +7919,13 @@ fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
             .declare_function(RELEASE_HELPER, Linkage::Import, &new_object)
             .map_err(|error| error.to_string())?,
         closure: module
-            .declare_function(CLOSURE_HELPER, Linkage::Import, &take_project)
+            .declare_function(CLOSURE_HELPER, Linkage::Import, &three_registers)
             .map_err(|error| error.to_string())?,
         iter_len: module
             .declare_function(ITER_LEN_HELPER, Linkage::Import, &clone_object)
             .map_err(|error| error.to_string())?,
         iter_elem: module
-            .declare_function(ITER_ELEM_HELPER, Linkage::Import, &take_project)
+            .declare_function(ITER_ELEM_HELPER, Linkage::Import, &three_registers)
             .map_err(|error| error.to_string())?,
         task_join: module
             .declare_function(TASK_JOIN_HELPER, Linkage::Import, &clone_object)
@@ -6948,7 +7937,7 @@ fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
             .declare_function(STAGE_CALL_HELPER, Linkage::Import, &stage_call)
             .map_err(|error| error.to_string())?,
         spawn: module
-            .declare_function(SPAWN_HELPER, Linkage::Import, &take_project)
+            .declare_function(SPAWN_HELPER, Linkage::Import, &three_registers)
             .map_err(|error| error.to_string())?,
     })
 }
@@ -7003,12 +7992,47 @@ struct BodyCompile<'a> {
     tree_read_only: bool,
 }
 
+/// A compiled function: the instructions a direct entry handed to the
+/// resumable entry, the direct frame's size, and each instruction's guarded
+/// loop region.
+struct CompiledFunction {
+    handoffs: Vec<usize>,
+    frame: usize,
+    guard_regions: Vec<Option<u32>>,
+}
+
+/// The registers of `body` that can share a compact object with another
+/// register: parameters, which a caller may pass as borrows of one owner, and
+/// the destination and owner of every borrow.
+fn aliasable_registers(body: &Body) -> Vec<bool> {
+    let mut aliasable = vec![false; body.registers as usize];
+    aliasable[..body.param_count() as usize].fill(true);
+    for op in &body.code {
+        if let Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(owner),
+                        path: 0,
+                    },
+                mode: OperandMode::Borrow,
+            },
+        ) = *op
+        {
+            aliasable[dst as usize] = true;
+            aliasable[owner as usize] = true;
+        }
+    }
+    aliasable
+}
+
 fn compile_body(
     module: &mut JITModule,
     helpers: &NativeHelpers,
     observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
     plan: BodyCompile<'_>,
-) -> Result<(Vec<usize>, usize), String> {
+) -> Result<CompiledFunction, String> {
     let BodyCompile {
         id: body_id,
         function: id,
@@ -7032,6 +8056,7 @@ fn compile_body(
     let sign = SignFacts::analyze(body, program);
     let guards = RangeGuards::analyze(body, program);
     let list_guards = native_list_guards(body, program, native, &sign);
+    let aliasable = aliasable_registers(body);
     let mut resumable = native_resume_points(body, native, entries);
     let mut handoffs = handoffs.to_vec();
     for &pc in &handoffs {
@@ -7044,7 +8069,7 @@ fn compile_body(
     let (fused_structs, struct_skipped) = if direct {
         (vec![None; body.code.len()], vec![false; body.code.len()])
     } else {
-        fused_struct_projects(body, native, entries, &mut covered)
+        fused_struct_projects(body, program, kinds, native, entries, &mut covered)
     };
     let (fused_pairs, pair_skipped) = if direct {
         (vec![None; body.code.len()], vec![false; body.code.len()])
@@ -7054,6 +8079,8 @@ fn compile_body(
     let (fused_tree_wrappers, wrapper_skipped) = if direct {
         fused_tree_wrappers(
             body,
+            program,
+            kinds,
             native,
             entries,
             tree_schemas,
@@ -7063,12 +8090,56 @@ fn compile_body(
     } else {
         (vec![None; body.code.len()], vec![false; body.code.len()])
     };
-    let skipped: Vec<_> = struct_skipped
+    let mut skipped: Vec<_> = struct_skipped
         .into_iter()
         .zip(pair_skipped)
         .zip(wrapper_skipped)
         .map(|((structure, pair), wrapper)| structure || pair || wrapper)
         .collect();
+    let mut fused_list_reads = vec![false; body.code.len()];
+    for pc in 0..body.code.len().saturating_sub(1) {
+        let Op::ReadPath(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) = body.code[pc]
+        else {
+            continue;
+        };
+        if native[pc]
+            && native[pc + 1]
+            && !covered[pc]
+            && !covered[pc + 1]
+            && !entries[pc + 1]
+            && list_index(program, path).is_some()
+            && body.code[pc + 1] == Op::Release(src)
+            && dst != src
+            && matches!(
+                unique_reaching_assignment(body, program, pc, src),
+                Some((
+                    _,
+                    Op::Load(
+                        _,
+                        Operand {
+                            place: Place { path: 0, .. },
+                            mode: OperandMode::Move
+                        }
+                    )
+                ))
+            )
+        {
+            fused_list_reads[pc] = true;
+            skipped[pc + 1] = true;
+            covered[pc] = true;
+            covered[pc + 1] = true;
+        }
+    }
     let live_in = crate::vm::memory::live_in(program, body);
     let preserved = preserved_registers(body, program);
     let initialized = initialized_registers(body, program);
@@ -7095,6 +8166,48 @@ fn compile_body(
     let mut context = module.make_context();
     context.func.signature = signature;
     context.func.name = UserFuncName::user(0, id.as_u32());
+    let mut field_paths = HashMap::new();
+    for (pc, op) in body.code.iter().enumerate() {
+        let Op::Load(
+            _,
+            Operand {
+                place: Place { path, .. },
+                ..
+            },
+        ) = op
+        else {
+            continue;
+        };
+        if !native[pc] || field_paths.contains_key(path) {
+            continue;
+        }
+        let Some(fields) = field_path(program, *path) else {
+            continue;
+        };
+        let count = u32::try_from(fields.len()).map_err(|_| "field path count exceeds u32")?;
+        let bytes = fields
+            .len()
+            .checked_mul(size_of::<u32>())
+            .ok_or("field path byte count overflow")?;
+        let mut contents = Vec::with_capacity(bytes);
+        for field in fields {
+            let Proj::Field(field) = field else {
+                unreachable!()
+            };
+            contents.extend_from_slice(&field.to_ne_bytes());
+        }
+        let data = module
+            .declare_anonymous_data(false, false)
+            .map_err(|error| error.to_string())?;
+        let mut description = DataDescription::new();
+        description.define(contents.into_boxed_slice());
+        description.set_align(align_of::<u32>() as u64);
+        module
+            .define_data(data, &description)
+            .map_err(|error| error.to_string())?;
+        let global = module.declare_data_in_func(data, &mut context.func);
+        field_paths.insert(*path, (global, count));
+    }
     let mut function_context = cranelift::frontend::FunctionBuilderContext::new();
     {
         let mut builder = FunctionBuilder::new(&mut context.func, &mut function_context);
@@ -7127,7 +8240,7 @@ fn compile_body(
                         *leader = true;
                     }
                 }
-                Op::Call(_, Callee::Fn(_), _, _, 0) | Op::Spawn(..) => {
+                Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..) => {
                     if let Some(leader) = leaders.get_mut(pc + 1) {
                         *leader = true;
                     }
@@ -7234,7 +8347,7 @@ fn compile_body(
             construct_project: module.declare_func_in_func(helpers.construct_project, builder.func),
             construct_enum: module.declare_func_in_func(helpers.construct_enum, builder.func),
             construct_pair: module.declare_func_in_func(helpers.construct_pair, builder.func),
-            take_project: module.declare_func_in_func(helpers.take_project, builder.func),
+            field: module.declare_func_in_func(helpers.field, builder.func),
             list_push: module.declare_func_in_func(helpers.list_push, builder.func),
             clone_object: module.declare_func_in_func(helpers.clone_object, builder.func),
             list_read: module.declare_func_in_func(helpers.list_read, builder.func),
@@ -7275,9 +8388,11 @@ fn compile_body(
             body,
             guarded_lists: &list_guards.lists,
             guarded_borrows: &list_guards.borrows,
+            aliasable: &aliasable,
             sign: &sign,
             guards: &guards,
             program,
+            field_paths: &field_paths,
             tree_schemas,
             tree_schema_tags,
             direct_parameter_kinds,
@@ -7288,6 +8403,7 @@ fn compile_body(
             fused_structs: &fused_structs,
             fused_pairs: &fused_pairs,
             fused_tree_wrappers: &fused_tree_wrappers,
+            fused_list_reads: &fused_list_reads,
             direct_functions: &direct_functions,
             allowance,
             machine_stride,
@@ -7374,7 +8490,19 @@ fn compile_body(
         .compiled_code()
         .and_then(|code| code.buffer.frame_layout())
         .map_or(0, |layout| layout.frame_to_fp_offset as usize);
-    Ok((handoffs, frame + NATIVE_FRAME_SETUP))
+    let guard_regions = list_guards
+        .regions
+        .iter()
+        .map(|&region| {
+            (!list_guards.guards[region].is_empty())
+                .then(|| u32::try_from(region).expect("a body's loop regions fit u32"))
+        })
+        .collect();
+    Ok(CompiledFunction {
+        handoffs,
+        frame: frame + NATIVE_FRAME_SETUP,
+        guard_regions,
+    })
 }
 
 /// Removes each block parameter that every edge sets to one value, or to one
@@ -7761,70 +8889,154 @@ fn emit_op(
             );
             next(builder)?;
         }
-        Op::Dup(dst, src) => {
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => {
             copy_reg(builder, context, pc, dst, src, false);
             next(builder)?;
         }
-        Op::Move(dst, src) => {
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => {
             copy_reg(builder, context, pc, dst, src, true);
             next(builder)?;
         }
         Op::Release(reg) => {
-            if direct_scalar_kind_at(context, pc, reg).is_some() {
-                clear_reg(builder, regs, reg);
-                next(builder)?;
-                return Ok(());
-            }
-            let tag = load_tag(builder, regs, reg);
-            let tree = builder
-                .ins()
-                .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
-            let tree_borrow = builder
-                .ins()
-                .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_BORROWED);
-            let tree = builder.ins().bor(tree, tree_borrow);
-            let fast = builder.create_block();
-            let slow = builder.create_block();
-            let joined = builder.create_block();
-            builder.ins().brif(tree, fast, &[], slow, &[]);
-            builder.switch_to_block(fast);
-            clear_reg(builder, regs, reg);
-            builder.ins().jump(joined, &[]);
-            builder.switch_to_block(slow);
-            let args = [state, builder.ins().iconst(types::I32, reg as i64)];
-            emit_helper_call(builder, regs, &[reg], helpers.release, &args, exit, pc);
-            builder.ins().jump(joined, &[]);
-            builder.switch_to_block(joined);
+            emit_release_register(builder, context, pc, reg);
             next(builder)?;
         }
-        Op::Load(dst, Root::Local(src)) => {
+        Op::Cleanup(dst, plan) => {
+            for drop in &program.cleanups[plan as usize].entries {
+                let tag = load_tag(builder, regs, drop.slot);
+                let opaque = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OPAQUE);
+                fallback_if(builder, regs, opaque, exit, pc);
+            }
+            for drop in &program.cleanups[plan as usize].entries {
+                emit_release_register(builder, context, pc, drop.slot);
+            }
+            let zero = builder.ins().iconst(types::I64, 0);
+            store_reg(builder, regs, dst, zero, ScalarKind::Unit);
+            next(builder)?;
+        }
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => {
             copy_reg(builder, context, pc, dst, src, false);
             next(builder)?;
         }
-        Op::Load(_, Root::Capture(_)) => {
+        Op::Load(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Capture(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => {
             next(builder)?;
         }
-        Op::Borrow(dst, Root::Local(src)) => {
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Borrow,
+            },
+        ) => {
             if kinds[src as usize].is_some() {
                 copy_reg(builder, context, pc, dst, src, false);
             } else if context.guarded_borrows[pc] {
                 let view = load_reg(builder, regs, src);
+                let tag = load_tag(builder, regs, src);
+                let shared =
+                    builder
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_OBJECT);
+                let shared_borrowed = builder
+                    .ins()
+                    .iconst(types::I64, SLOT_SHARED_INT_LIST_BORROWED);
                 let borrowed = builder.ins().iconst(types::I64, SLOT_INT_LIST_BORROWED);
+                let borrowed = builder.ins().select(shared, shared_borrowed, borrowed);
                 store_tagged(builder, regs, dst, view, borrowed);
             } else {
                 borrow_reg(builder, regs, exit, pc, dst, src);
             }
             next(builder)?;
         }
-        Op::TakeLoad(dst, Root::Local(src)) => {
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => {
             copy_reg(builder, context, pc, dst, src, true);
             next(builder)?;
         }
-        Op::Store(Root::Local(dst), src) => {
+        Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => {
             copy_reg(builder, context, pc, dst, src, false);
             next(builder)?;
         }
-        Op::TakeStore(Root::Local(dst), src) => {
+        Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => {
             copy_reg(builder, context, pc, dst, src, true);
             next(builder)?;
         }
@@ -7837,19 +9049,17 @@ fn emit_op(
             emit_int_list_check(builder, context, pc, root, index);
             next(builder)?;
         }
-        Op::TakePlace(dst, Root::Local(src), path) if path_is_empty(program, path) => {
-            copy_reg(builder, context, pc, dst, src, true);
-            let zero = builder.ins().iconst(types::I64, 0);
-            store_reg(builder, regs, src, zero, ScalarKind::Unit);
-            next(builder)?;
-        }
-        Op::TakePlace(dst, Root::Local(root), path) => {
-            let index = list_index(program, path)
-                .ok_or_else(|| format!("instruction {pc} lost list-place eligibility"))?;
-            emit_int_list_take(builder, context, pc, dst, root, index);
-            next(builder)?;
-        }
-        Op::TakeReadPath(dst, src, path) => {
+        Op::ReadPath(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => {
             if let Some(index) = list_index(program, path) {
                 emit_int_list_read(builder, context, pc, dst, src, index);
             } else {
@@ -7874,9 +9084,25 @@ fn emit_op(
                     pc,
                 );
             }
-            next(builder)?;
+            continue_at(
+                builder,
+                pc + if context.fused_list_reads[pc] { 2 } else { 1 },
+            )?;
         }
-        Op::TakeWritePath(Root::Local(root), path, value) => {
+        Op::WritePath(
+            Place {
+                root: Root::Local(root),
+                path,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(value),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => {
             if let Some(index) = list_index(program, path) {
                 emit_int_list_write(builder, context, pc, root, index, value);
             } else {
@@ -7955,7 +9181,18 @@ fn emit_op(
             );
             next(builder)?;
         }
-        Op::IterElem(dst, src, at) => {
+        Op::IterElem(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+            at,
+        ) => {
             let args = [
                 state,
                 builder.ins().iconst(types::I32, dst as i64),
@@ -7973,14 +9210,17 @@ fn emit_op(
             );
             next(builder)?;
         }
-        Op::Call(dst, Callee::Fn(id), start, count, 0) => {
+        Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
+            let id = program
+                .function(callee)
+                .expect("a verified function target");
             let body = program
                 .fns
                 .get(id.0 as usize)
                 .ok_or_else(|| format!("instruction {pc} has an invalid function"))?;
             context.direct_functions[body.0 as usize]
                 .ok_or_else(|| format!("instruction {pc} lost its native target"))?;
-            if program.body(*body).params != count {
+            if program.body(*body).param_count() != count {
                 return Err(format!("instruction {pc} has an invalid argument run"));
             }
             let continuation = targets
@@ -8024,13 +9264,12 @@ fn emit_op(
                     builder.ins().iconst(types::I32, fused.project as i64),
                     builder.ins().iconst(types::I32, fused.construct as i64),
                     builder.ins().iconst(types::I32, fused.local as i64),
-                    builder.ins().iconst(types::I32, fused.taken as i64),
                     builder.ins().iconst(types::I32, start as i64),
                     builder.ins().iconst(types::I32, count as i64),
                     builder.ins().iconst(types::I32, id.0 as i64),
                     builder.ins().iconst(types::I32, fused.field as i64),
                 ];
-                let affected: Vec<_> = [fused.project, fused.construct, fused.local, fused.taken]
+                let affected: Vec<_> = [fused.project, fused.construct, fused.local]
                     .into_iter()
                     .chain(start..start + count)
                     .collect();
@@ -8108,30 +9347,26 @@ fn emit_op(
             let value = start
                 .checked_add(1)
                 .ok_or_else(|| format!("instruction {pc} has an invalid argument run"))?;
-            emit_int_list_push(
-                builder,
-                state,
-                regs,
-                exit,
-                pc,
-                dst,
-                writeback,
-                value,
-                writeback,
-                kinds[value as usize] == Some(ScalarKind::Int),
-                helpers.list_push,
-            );
+            emit_int_list_push(builder, context, pc, dst, writeback, value, writeback);
             next(builder)?;
         }
         Op::Call(dst, Callee::Builtin(id), _, 0, 0)
-            if program.builtins.get(id.0 as usize) == Some(&Builtin::MapNew) =>
+            if program
+                .builtins
+                .get(id.0 as usize)
+                .map(|builtin| &builtin.kind)
+                == Some(&Builtin::MapNew) =>
         {
             let args = [state, builder.ins().iconst(types::I32, dst as i64)];
             emit_helper_call(builder, regs, &[dst], helpers.map_new, &args, exit, pc);
             next(builder)?;
         }
         Op::Call(dst, Callee::Builtin(id), start, 1, 0)
-            if program.builtins.get(id.0 as usize) == Some(&Builtin::TaskJoin) =>
+            if program
+                .builtins
+                .get(id.0 as usize)
+                .map(|builtin| &builtin.kind)
+                == Some(&Builtin::TaskJoin) =>
         {
             let args = [
                 state,
@@ -8149,7 +9384,43 @@ fn emit_op(
             );
             next(builder)?;
         }
-        Op::TakeProject(dst, src, field) => {
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+            },
+        ) if list_index(program, path).is_some() => {
+            let index = list_index(program, path).expect("an eligible list element");
+            let (_, element) = emit_int_list_check(builder, context, pc, src, index);
+            let value = builder
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), element, 0);
+            store_reg(builder, regs, dst, value, ScalarKind::Int);
+            next(builder)?;
+        }
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path,
+                    },
+                mode,
+            },
+        ) if path != 0 => {
+            let fields = field_path(program, path)
+                .ok_or_else(|| format!("instruction {pc} lost field eligibility"))?;
+            let [Proj::Field(field)] = fields else {
+                emit_field_path_helper(builder, context, pc, dst, src, path, mode);
+                next(builder)?;
+                return Ok(());
+            };
             let source_tag = load_tag(builder, regs, src);
             let tree = builder
                 .ins()
@@ -8162,7 +9433,9 @@ fn emit_op(
                 .iter()
                 .enumerate()
                 .filter(|(_, schema)| {
-                    schema.nested == u32::MAX && field < schema.fields && schema.scalar_field(field)
+                    schema.nested == u32::MAX
+                        && *field < schema.fields
+                        && schema.scalar_field(*field)
                 })
                 .map(|(schema, _)| schema)
                 .collect::<Vec<_>>();
@@ -8172,33 +9445,16 @@ fn emit_op(
                 builder.switch_to_block(tagged);
                 let handle = load_reg(builder, regs, src);
                 let scalar =
-                    emit_tree_field_is_scalar(builder, context, handle, field, &scalar_schemas);
+                    emit_tree_field_is_scalar(builder, context, handle, *field, &scalar_schemas);
                 builder.ins().brif(scalar, slow, &[], fast, &[]);
             } else {
                 builder.ins().brif(tree, fast, &[], slow, &[]);
             }
-
             builder.switch_to_block(fast);
-            emit_tree_take_project(builder, context, pc, dst, src, field);
+            emit_tree_project(builder, context, pc, dst, src, *field);
             builder.ins().jump(joined, &[]);
-
             builder.switch_to_block(slow);
-            let args = [
-                state,
-                builder.ins().iconst(types::I32, dst as i64),
-                builder.ins().iconst(types::I32, src as i64),
-                builder.ins().iconst(types::I32, field as i64),
-            ];
-            let affected = [dst, src];
-            emit_helper_call(
-                builder,
-                regs,
-                &affected,
-                helpers.take_project,
-                &args,
-                exit,
-                pc,
-            );
+            emit_field_path_helper(builder, context, pc, dst, src, path, mode);
             builder.ins().jump(joined, &[]);
             builder.switch_to_block(joined);
             next(builder)?;
@@ -8457,7 +9713,7 @@ fn emit_op(
         Op::Return(reg) => {
             let value = load_reg(builder, regs, reg);
 
-            regs.spill_return(builder, &context.spill_at[pc], context.body.params);
+            regs.spill_return(builder, &context.spill_at[pc], context.body.param_count());
             regs.spill_fuel(builder, exit);
             store_exit(builder, exit, EXIT_VALUE, value);
             let zero = builder.ins().iconst(types::I32, 0);
@@ -8522,8 +9778,8 @@ fn direct_scalar_kind_at(
         if context.body.cells.contains(&reg) {
             return None;
         }
-        if let Some(kind) =
-            context.kinds[reg as usize].or_else(|| scalar_kind_at(context.body, before, reg))
+        if let Some(kind) = context.kinds[reg as usize]
+            .or_else(|| scalar_kind_at(context.body, context.program, context.kinds, before, reg))
         {
             return Some(kind);
         }
@@ -8532,7 +9788,8 @@ fn direct_scalar_kind_at(
             return Some(kind.into());
         }
         match op {
-            Op::Call(_, Callee::Fn(id), _, _, _) => {
+            Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
+                let id = context.program.function(callee)?;
                 let body = context.program.fns.get(id.0 as usize)?;
                 return context
                     .program
@@ -8540,17 +9797,48 @@ fn direct_scalar_kind_at(
                     .result_scalar
                     .map(ScalarKind::from);
             }
-            Op::Dup(_, src) | Op::Move(_, src) => {
+            Op::Assign(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 before = pc;
                 reg = src;
             }
-            Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(local),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 let (store, op) =
                     unique_reaching_assignment(context.body, context.program, pc, local)?;
                 let source = match op {
-                    Op::Store(Root::Local(_), source) | Op::TakeStore(Root::Local(_), source) => {
-                        source
-                    }
+                    Op::Store(
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                        Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(source),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy | OperandMode::Move,
+                        },
+                    ) => source,
                     _ => return None,
                 };
                 before = store;
@@ -8604,7 +9892,7 @@ fn emit_tree_field_is_scalar(
     builder.ins().icmp_imm_s(IntCC::NotEqual, bit, 0)
 }
 
-fn emit_tree_take_project(
+fn emit_tree_project(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
     pc: usize,
@@ -8622,7 +9910,6 @@ fn emit_tree_take_project(
             .ins()
             .load(types::I64, MemFlagsData::trusted(), field_pointer, 0);
         let tag = builder.ins().iconst(types::I64, projected_tag);
-        clear_reg(builder, context.regs, src);
         store_tagged(builder, context.regs, dst, value, tag);
         return;
     }
@@ -8667,7 +9954,6 @@ fn emit_tree_take_project(
     let nested = builder.ins().ishl_imm_u(nested, 32);
     let value = builder.ins().bor(root, nested);
     let tag = builder.ins().iconst(types::I64, SLOT_TREE_OBJECT);
-    clear_reg(builder, context.regs, src);
     store_tagged(builder, context.regs, dst, value, tag);
     builder.ins().jump(joined, &[]);
 
@@ -8678,7 +9964,6 @@ fn emit_tree_take_project(
         .ins()
         .load(types::I64, MemFlagsData::trusted(), field_pointer, 0);
     let tag = builder.ins().iconst(types::I64, projected_tag);
-    clear_reg(builder, context.regs, src);
     store_tagged(builder, context.regs, dst, value, tag);
     builder.ins().jump(joined, &[]);
     builder.switch_to_block(joined);
@@ -8746,6 +10031,39 @@ fn emit_tree_is_variant(
     store_reg(builder, context.regs, dst, matches, ScalarKind::Bool);
 }
 
+fn emit_field_path_helper(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    src: Reg,
+    path: u32,
+    mode: OperandMode,
+) {
+    let (data, count) = context.field_paths[&path];
+    let pointer = builder.func.dfg.value_type(context.state);
+    let fields = builder.ins().symbol_value(pointer, data);
+    let args = [
+        context.state,
+        builder.ins().iconst(types::I32, dst as i64),
+        builder.ins().iconst(types::I32, src as i64),
+        fields,
+        builder.ins().iconst(types::I32, count as i64),
+        builder
+            .ins()
+            .iconst(types::I32, i64::from(mode == OperandMode::Move)),
+    ];
+    emit_helper_call(
+        builder,
+        context.regs,
+        &[dst, src],
+        context.helpers.field,
+        &args,
+        context.exit,
+        pc,
+    );
+}
+
 fn emit_tree_construct(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -8755,7 +10073,14 @@ fn emit_tree_construct(
     count: u32,
     kind: PackedKind,
 ) {
-    let tags = construction_tags(context.body, pc, start, count);
+    let tags = construction_tags(
+        context.body,
+        context.program,
+        context.kinds,
+        pc,
+        start,
+        count,
+    );
     let schema =
         TreeAggregate::simple_schema(context.tree_schemas, context.tree_schema_tags, kind, &tags)
             .expect("native aggregate construction has a tree schema");
@@ -8954,11 +10279,22 @@ fn emit_vm_fallback(
     exit: Value,
     pc: usize,
 ) {
+    emit_vm_exit(builder, regs, exit, pc, STATUS_VM_FALLBACK);
+}
+
+/// Leaves compiled code for the VM to run `pc`, with `status` saying why.
+fn emit_vm_exit(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    exit: Value,
+    pc: usize,
+    status: u32,
+) {
     regs.spill_published(builder, pc);
     regs.spill_fuel(builder, exit);
     let pc = builder.ins().iconst(types::I32, pc as i64);
     store_exit(builder, exit, EXIT_PC, pc);
-    let status = builder.ins().iconst(types::I32, STATUS_VM_FALLBACK as i64);
+    let status = builder.ins().iconst(types::I32, status as i64);
     store_exit(builder, exit, EXIT_STATUS, status);
     regs.return_control(builder);
 }
@@ -9046,6 +10382,21 @@ fn emit_register_helper_call(
     regs.reload(builder, affected.iter().copied());
 }
 
+/// The registers a helper call must publish and read back when it may change
+/// whether the compact object in one of `operands` is shared: the operands,
+/// and every live register that can hold the same object, which the helper
+/// retags in memory.
+fn object_aliases(context: EmitContext<'_>, pc: usize, operands: &[Reg]) -> Vec<Reg> {
+    let mut affected = operands.to_vec();
+    for (reg, live) in context.regs.published[pc].iter().copied().enumerate() {
+        let reg = reg as Reg;
+        if live && context.aliasable[reg as usize] && !affected.contains(&reg) {
+            affected.push(reg);
+        }
+    }
+    affected
+}
+
 fn emit_clone_object(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -9065,11 +10416,10 @@ fn emit_clone_object(
         builder.ins().iconst(types::I32, dst as i64),
         builder.ins().iconst(types::I32, src as i64),
     ];
-    let affected = [dst, src];
     emit_helper_call(
         builder,
         regs,
-        &affected,
+        &object_aliases(context, pc, &[dst, src]),
         helpers.clone_object,
         &args,
         exit,
@@ -9231,6 +10581,8 @@ fn emit_list_index(
     (value, out_of_bounds)
 }
 
+/// A loop region's guard: the owner holds an integer list, shared or not, of at
+/// least the length the region's accesses need.
 fn emit_int_list_guard(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -9241,10 +10593,13 @@ fn emit_int_list_guard(
         state, regs, exit, ..
     } = context;
     let tag = load_tag(builder, regs, guard.owner);
-    let unsupported = builder
-        .ins()
-        .icmp_imm_s(IntCC::NotEqual, tag, SLOT_INT_LIST_OBJECT);
-    fallback_if(builder, regs, unsupported, exit, pc);
+    let list = emit_tag_in(
+        builder,
+        tag,
+        &[SLOT_INT_LIST_OBJECT, SLOT_SHARED_INT_LIST_OBJECT],
+    );
+    let unsupported = builder.ins().icmp_imm_s(IntCC::Equal, list, 0);
+    exit_if(builder, regs, unsupported, exit, pc, STATUS_GUARD_FAILED);
     let view = load_reg(builder, regs, guard.owner);
     let pointer = builder.func.dfg.value_type(state);
     let view = resize_integer(builder, view, pointer);
@@ -9255,7 +10610,7 @@ fn emit_int_list_guard(
         builder
             .ins()
             .icmp_imm_s(IntCC::UnsignedLessThan, len, guard.minimum_len as i64);
-    fallback_if(builder, regs, too_short, exit, pc);
+    exit_if(builder, regs, too_short, exit, pc, STATUS_GUARD_FAILED);
 }
 
 fn emit_int_list_check(
@@ -9309,6 +10664,41 @@ fn emit_int_list_check(
     (view, builder.ins().iadd(data, offset))
 }
 
+fn emit_release_register(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    reg: Reg,
+) {
+    let EmitContext {
+        regs,
+        state,
+        helpers,
+        exit,
+        ..
+    } = context;
+    if direct_scalar_kind_at(context, pc, reg).is_some() {
+        clear_reg(builder, regs, reg);
+        return;
+    }
+    let tag = load_tag(builder, regs, reg);
+    let cleared = emit_tag_in(builder, tag, &CLEARED_TAGS);
+    let borrowed = emit_tag_in(builder, tag, &BORROWED_TAGS);
+    let cleared = builder.ins().bor(cleared, borrowed);
+    let fast = builder.create_block();
+    let slow = builder.create_block();
+    let joined = builder.create_block();
+    builder.ins().brif(cleared, fast, &[], slow, &[]);
+    builder.switch_to_block(fast);
+    clear_reg(builder, regs, reg);
+    builder.ins().jump(joined, &[]);
+    builder.switch_to_block(slow);
+    let args = [state, builder.ins().iconst(types::I32, reg as i64)];
+    emit_helper_call(builder, regs, &[reg], helpers.release, &args, exit, pc);
+    builder.ins().jump(joined, &[]);
+    builder.switch_to_block(joined);
+}
+
 fn emit_int_list_read(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -9327,6 +10717,25 @@ fn emit_int_list_read(
         kinds,
         ..
     } = context;
+    if context.fused_list_reads[pc] {
+        let args = [
+            state,
+            builder.ins().iconst(types::I32, dst as i64),
+            builder.ins().iconst(types::I32, src as i64),
+            builder.ins().iconst(types::I32, index as i64),
+            builder.ins().iconst(types::I32, 1),
+        ];
+        emit_helper_call(
+            builder,
+            regs,
+            &[dst, src, index],
+            helpers.list_read,
+            &args,
+            exit,
+            pc,
+        );
+        return;
+    }
     if let Some(owner) = guarded_lists[pc] {
         let view = load_reg(builder, regs, owner);
         let pointer = builder.func.dfg.value_type(state);
@@ -9342,7 +10751,6 @@ fn emit_int_list_read(
             .ins()
             .load(types::I64, MemFlagsData::trusted(), element, 0);
         store_reg(builder, regs, dst, value, ScalarKind::Int);
-        clear_reg(builder, regs, src);
         return;
     }
     let slow = builder.create_block();
@@ -9389,7 +10797,6 @@ fn emit_int_list_read(
         .ins()
         .load(types::I64, MemFlagsData::trusted(), element, 0);
     store_reg(builder, regs, dst, value, ScalarKind::Int);
-    clear_reg(builder, regs, src);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
@@ -9400,25 +10807,17 @@ fn emit_int_list_read(
         builder.ins().iconst(types::I32, index as i64),
     ];
     let affected = [dst, src, index];
+    let args = [
+        args[0],
+        args[1],
+        args[2],
+        args[3],
+        builder.ins().iconst(types::I32, 0),
+    ];
     emit_helper_call(builder, regs, &affected, helpers.list_read, &args, exit, pc);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
-}
-
-fn emit_int_list_take(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    dst: Reg,
-    root: Reg,
-    index: Reg,
-) {
-    let (_, element) = emit_int_list_check(builder, context, pc, root, index);
-    let value = builder
-        .ins()
-        .load(types::I64, MemFlagsData::trusted(), element, 0);
-    store_reg(builder, context.regs, dst, value, ScalarKind::Int);
 }
 
 fn emit_int_list_write(
@@ -9439,7 +10838,38 @@ fn emit_int_list_write(
         kinds,
         ..
     } = context;
+    let slow = builder.create_block();
+    let fast = builder.create_block();
+    let joined = builder.create_block();
+    let write_helper = |builder: &mut FunctionBuilder<'_>| {
+        let args = [
+            state,
+            builder.ins().iconst(types::I32, root as i64),
+            builder.ins().iconst(types::I32, index as i64),
+            builder.ins().iconst(types::I32, value as i64),
+        ];
+        emit_helper_call(
+            builder,
+            regs,
+            &object_aliases(context, pc, &[root, index, value]),
+            helpers.list_write,
+            &args,
+            exit,
+            pc,
+        );
+        builder.ins().jump(joined, &[]);
+    };
+    // The guard licenses the bounds; whether the list is shared is the
+    // owner's own tag, which every helper that can share it reloads.
     if let Some(owner) = guarded_lists[pc] {
+        let tag = load_tag(builder, regs, owner);
+        let unique = builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_LIST_OBJECT);
+        builder.set_cold_block(slow);
+        builder.ins().brif(unique, fast, &[], slow, &[]);
+
+        builder.switch_to_block(fast);
         let view = load_reg(builder, regs, owner);
         let pointer = builder.func.dfg.value_type(state);
         let view = resize_integer(builder, view, pointer);
@@ -9455,12 +10885,14 @@ fn emit_int_list_write(
             .ins()
             .store(MemFlagsData::trusted(), new_value, element, 0);
         clear_reg(builder, regs, value);
+        builder.ins().jump(joined, &[]);
+
+        builder.switch_to_block(slow);
+        write_helper(builder);
+        builder.switch_to_block(joined);
         return;
     }
-    let slow = builder.create_block();
     let candidate = builder.create_block();
-    let fast = builder.create_block();
-    let joined = builder.create_block();
     let tag = load_tag(builder, regs, root);
     let owned = builder
         .ins()
@@ -9504,24 +10936,7 @@ fn emit_int_list_write(
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
-    let args = [
-        state,
-        builder.ins().iconst(types::I32, root as i64),
-        builder.ins().iconst(types::I32, index as i64),
-        builder.ins().iconst(types::I32, value as i64),
-    ];
-    let affected = [root, index, value];
-    emit_helper_call(
-        builder,
-        regs,
-        &affected,
-        helpers.list_write,
-        &args,
-        exit,
-        pc,
-    );
-    builder.ins().jump(joined, &[]);
-
+    write_helper(builder);
     builder.switch_to_block(joined);
 }
 
@@ -9659,7 +11074,7 @@ fn emit_int_map_write(
     emit_helper_call(
         builder,
         regs,
-        &[root, key, value],
+        &object_aliases(context, pc, &[root, key, value]),
         helpers.map_write,
         &args,
         exit,
@@ -9670,20 +11085,24 @@ fn emit_int_map_write(
     builder.switch_to_block(joined);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_int_list_push(
     builder: &mut FunctionBuilder<'_>,
-    state: Value,
-    regs: &NativeRegisters,
-    exit: Value,
+    context: EmitContext<'_>,
     pc: usize,
     dst: Reg,
     list: Reg,
     value: Reg,
     writeback: Reg,
-    value_is_int: bool,
-    helper: FuncRef,
 ) {
+    let EmitContext {
+        state,
+        regs,
+        exit,
+        helpers,
+        kinds,
+        ..
+    } = context;
+    let value_is_int = kinds[value as usize] == Some(ScalarKind::Int);
     let slow = builder.create_block();
     let candidate = builder.create_block();
     let fast = builder.create_block();
@@ -9752,8 +11171,8 @@ fn emit_int_list_push(
         builder.ins().iconst(types::I32, value as i64),
         builder.ins().iconst(types::I32, writeback as i64),
     ];
-    let affected = [dst, list, value, writeback];
-    emit_helper_call(builder, regs, &affected, helper, &args, exit, pc);
+    let affected = object_aliases(context, pc, &[dst, list, value, writeback]);
+    emit_helper_call(builder, regs, &affected, helpers.list_push, &args, exit, pc);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
@@ -10142,23 +11561,100 @@ fn fallback_if(
     exit: Value,
     pc: usize,
 ) {
+    exit_if(builder, regs, condition, exit, pc, STATUS_VM_FALLBACK);
+}
+
+fn exit_if(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    condition: Value,
+    exit: Value,
+    pc: usize,
+    status: u32,
+) {
     let fallback = builder.create_block();
     let continued = builder.create_block();
     builder.ins().brif(condition, fallback, &[], continued, &[]);
     builder.switch_to_block(fallback);
-    emit_vm_fallback(builder, regs, exit, pc);
+    emit_vm_exit(builder, regs, exit, pc, status);
     builder.switch_to_block(continued);
 }
 
 /// The register copy a fused struct projection absorbed, lowered as `emit_op` lowers it.
 fn emit_scalar_shuffle(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, pc: usize) {
     let (dst, src, take) = match context.body.code[pc] {
-        Op::Dup(dst, src) | Op::Load(dst, Root::Local(src)) | Op::Store(Root::Local(dst), src) => {
-            (dst, src, false)
-        }
-        Op::Move(dst, src)
-        | Op::TakeLoad(dst, Root::Local(src))
-        | Op::TakeStore(Root::Local(dst), src) => (dst, src, true),
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        )
+        | Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => (dst, src, false),
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => (dst, src, true),
         op => unreachable!("fused struct projections absorb only register copies, not {op:?}"),
     };
     copy_reg(builder, context, pc, dst, src, take);
@@ -10839,12 +12335,22 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn fused_packed_wrappers_preserve_an_interior_logical_root() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
         let code = vec![
             Op::Call(1, Callee::Struct(StructId(12)), 0, 1, 0),
-            Op::Move(2, 1),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Call(3, Callee::Struct(StructId(13)), 2, 1, 0),
             Op::JumpIfTrue(4, 5),
             Op::Jump(0),
@@ -10856,14 +12362,30 @@ mod tests {
                 module: ModuleId(0),
                 span: Span::new(0, 0),
                 site: None,
-                params: 0,
+                params: vec![
+                    crate::vm::code::ParamDecl {
+                        mode: crate::vm::code::ParamMode::ByValue,
+                        ownership: crate::vm::code::OwnershipClass::Counted
+                    };
+                    0
+                ],
+                captures: Vec::new(),
                 registers: 6,
                 scalar: vec![false, false, false, false, true, false],
                 scalar_types: vec![None, None, None, None, Some(ScalarType::Bool), None],
                 scalar_results: vec![None; code.len()],
+                result_ownership: code
+                    .iter()
+                    .map(|op| {
+                        if op.assigned_reg().is_some() && !matches!(op, Op::Store(..)) {
+                            crate::vm::code::OwnershipClass::Counted
+                        } else {
+                            crate::vm::code::OwnershipClass::None
+                        }
+                    })
+                    .collect(),
                 result_scalar: None,
-                resource_masks: vec![Vec::new()],
-                resource_states: vec![0; code.len()],
+
                 unwind: vec![0; code.len()],
                 reuse_capacity: 0,
                 cells: Vec::new(),
@@ -10924,6 +12446,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn aggregate_equality_never_compares_native_handles() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -10941,7 +12464,14 @@ mod tests {
                 module: ModuleId(0),
                 span: Span::new(0, 0),
                 site: None,
-                params: 0,
+                params: vec![
+                    crate::vm::code::ParamDecl {
+                        mode: crate::vm::code::ParamMode::ByValue,
+                        ownership: crate::vm::code::OwnershipClass::Counted
+                    };
+                    0
+                ],
+                captures: Vec::new(),
                 registers: 5,
                 scalar: vec![true, false, true, false, true],
                 scalar_types: vec![
@@ -10959,9 +12489,9 @@ mod tests {
                     Some(ScalarType::Bool),
                     Some(ScalarType::Bool),
                 ],
+                result_ownership: vec![crate::vm::code::OwnershipClass::None; code.len()],
                 result_scalar: Some(ScalarType::Bool),
-                resource_masks: vec![Vec::new()],
-                resource_states: vec![0; code.len()],
+
                 unwind: vec![0; code.len()],
                 reuse_capacity: 0,
                 cells: Vec::new(),
@@ -11176,14 +12706,21 @@ mod tests {
                 module: ModuleId(0),
                 span: Span::new(0, 0),
                 site: None,
-                params: 0,
+                params: vec![
+                    crate::vm::code::ParamDecl {
+                        mode: crate::vm::code::ParamMode::ByValue,
+                        ownership: crate::vm::code::OwnershipClass::Counted
+                    };
+                    0
+                ],
+                captures: Vec::new(),
                 registers,
                 scalar: vec![true; registers as usize],
                 scalar_types: vec![Some(ScalarType::Int); registers as usize],
                 scalar_results: vec![Some(ScalarType::Int); code.len()],
+                result_ownership: vec![crate::vm::code::OwnershipClass::None; code.len()],
                 result_scalar: Some(ScalarType::Int),
-                resource_masks: vec![Vec::new()],
-                resource_states: vec![0; code.len()],
+
                 unwind: vec![0; code.len()],
                 reuse_capacity: 0,
                 cells: Vec::new(),
@@ -11195,6 +12732,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn atomic_list_push_uses_the_writeback_root_and_preserves_fallback_inputs() {
         let mut program = program(
             vec![
@@ -11222,14 +12760,23 @@ mod tests {
             Some(ScalarType::Int),
         ];
         body.scalar_results = vec![Some(ScalarType::Unit), None, Some(ScalarType::Int), None];
-        program.builtins.push(Builtin::ListPush);
+        program.builtins.push(crate::vm::code::BuiltinDecl {
+            kind: Builtin::ListPush,
+            first_inout: true,
+        });
         program.paths.push(Vec::new());
         program.writebacks = vec![
             Vec::new(),
             vec![crate::vm::code::Writeback {
                 param: 0,
-                root: Root::Local(0),
-                path: 0,
+                ownership: crate::vm::code::OwnershipClass::Counted,
+                source: crate::vm::code::Operand {
+                    place: crate::vm::code::Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: crate::vm::code::Mode::Move,
+                },
                 span: Span::new(0, 0),
                 return_plan: 0,
             }],
@@ -11267,6 +12814,7 @@ mod tests {
                         NativeChunk::ResourceLimit(_) => "ResourceLimit".to_owned(),
                         NativeChunk::Yielded => "Yielded".to_owned(),
                         NativeChunk::VmFallback => "VmFallback".to_owned(),
+                        NativeChunk::GuardFailed => "GuardFailed".to_owned(),
                         NativeChunk::Spawn { .. } => "Spawn".to_owned(),
                     },
                     state.pc(),
@@ -11364,7 +12912,7 @@ mod tests {
     }
 
     #[test]
-    fn reaching_assignments_include_loop_backedges_and_entry_paths() {
+    fn reaching_writes_include_loop_backedges_and_entry_paths() {
         let loop_program = program(
             vec![
                 Op::Int(0, 0),
@@ -11375,18 +12923,24 @@ mod tests {
             2,
         );
         let loop_body = &loop_program.bodies[0];
-        let assignments = reaching_assignments(loop_body, 1, 0)
+        let writes = reaching_writes(loop_body, &loop_program, 1, 0)
             .into_iter()
             .map(|(pc, _)| pc)
             .collect::<Vec<_>>();
-        assert_eq!(assignments, [0, 2]);
+        assert_eq!(writes, [0, 2]);
         let facts = SignFacts::analyze(loop_body, &loop_program);
         assert!(facts.nonnegative_at(1, 0));
         assert_eq!(facts.upper_bound_at(1, 0), None);
 
         let mut branch_program =
             program(vec![Op::JumpIfTrue(1, 2), Op::Int(0, 0), Op::Return(0)], 2);
-        branch_program.bodies[0].params = 2;
+        branch_program.bodies[0].params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            2
+        ];
         let branch_body = &branch_program.bodies[0];
         assert!(entry_reaches_without_write(
             branch_body,
@@ -11403,7 +12957,17 @@ mod tests {
         branch_body.scalar_types[0] = None;
         branch_body.scalar_results[1] = Some(ScalarType::Float);
         branch_body.code[1] = Op::Float(0, 0.0);
-        assert!(scalar_kind_at(&branch_program.bodies[0], 2, 0).is_none());
+        let branch_body = &branch_program.bodies[0];
+        assert!(
+            scalar_kind_at(
+                branch_body,
+                &branch_program,
+                &register_kinds(branch_body, &branch_program),
+                2,
+                0
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -11427,9 +12991,27 @@ mod tests {
     fn borrowed_list_origins_merge_control_flow_predecessors() {
         let program = program(
             vec![
-                Op::Borrow(2, Root::Local(0)),
+                Op::Load(
+                    2,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 Op::JumpIfTrue(3, 4),
-                Op::Borrow(2, Root::Local(1)),
+                Op::Load(
+                    2,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(1),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 Op::Jump(4),
                 Op::Return(2),
             ],
@@ -11575,6 +13157,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_hot_native_loop_carries_only_what_it_uses() {
         let source = include_str!(
             "../tests/fixtures/embedded/programs/memory/a_hot_native_loop_carries_only_what_it_uses-01.wzi"
@@ -11609,6 +13192,7 @@ mod tests {
     /// frame of several KiB: the reserve covers it, and under a smaller frame
     /// bound the body stops being direct instead.
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_direct_frame_over_the_bound_leaves_its_body_indirect() {
         let source = include_str!(
             "../tests/fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi"
@@ -11640,6 +13224,7 @@ mod tests {
     /// function's code wherever it allocates memory, which can lie farther than
     /// a near call's 2 GiB reach once a process has compiled many programs.
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn direct_calls_reach_their_callees_at_any_distance() {
         let source = include_str!(
             "../tests/fixtures/embedded/programs/native_direct_calls/depth_refusal_at_the_exact_limit_inside_a_nested_direct_call-01.wzi"
@@ -11688,6 +13273,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn compiles_an_integer_loop() {
         let program = program(
             vec![
@@ -11711,6 +13297,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn direct_calls_reject_an_uninitialized_declared_result() {
         let target = program(vec![Op::Return(0)], 1)
             .bodies
@@ -11739,15 +13326,37 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn direct_helpers_return_without_replaying_the_parent_call() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
-        let mut target = program(vec![Op::Dup(1, 0), Op::Return(1)], 2)
-            .bodies
-            .pop()
-            .expect("target body");
+        let mut target = program(
+            vec![
+                Op::Assign(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
+                Op::Return(1),
+            ],
+            2,
+        )
+        .bodies
+        .pop()
+        .expect("target body");
         target.name = "target".to_string();
-        target.params = 1;
+        target.params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            1
+        ];
         target.scalar = vec![false, false];
         target.scalar_types = vec![None, None];
         target.scalar_results = vec![None; target.code.len()];
@@ -11765,7 +13374,13 @@ mod tests {
         .pop()
         .expect("caller body");
         caller.name = "caller".to_string();
-        caller.params = 1;
+        caller.params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            1
+        ];
         caller.scalar = vec![false, false, false];
         caller.scalar_types = vec![None, None, None];
         caller.scalar_results = vec![None; caller.code.len()];
@@ -11811,6 +13426,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn direct_tree_parameters_guard_a_vm_imported_representation() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -11819,7 +13435,13 @@ mod tests {
             .pop()
             .expect("target body");
         target.name = "target".to_string();
-        target.params = 1;
+        target.params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            1
+        ];
         target.scalar = vec![false, true];
         target.scalar_types = vec![None, Some(ScalarType::Int)];
         target.scalar_results = vec![None, Some(ScalarType::Int), Some(ScalarType::Int)];
@@ -11830,7 +13452,16 @@ mod tests {
                 Op::Int(0, 42),
                 Op::Call(1, Callee::Struct(StructId(77)), 0, 1, 0),
                 Op::Str(2, 0),
-                Op::Move(3, 1),
+                Op::Assign(
+                    3,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(1),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
                 Op::Call(4, Callee::Fn(FnId(0)), 3, 1, 0),
                 Op::Return(4),
             ],
@@ -11903,7 +13534,16 @@ mod tests {
         let mut node = program(
             vec![
                 Op::Call(0, Callee::Fn(FnId(0)), 1, 0, 0),
-                Op::Move(1, 0),
+                Op::Assign(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
                 Op::Call(2, Callee::Struct(StructId(77)), 1, 1, 0),
                 Op::Return(2),
             ],
@@ -11925,6 +13565,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_call_result_the_vm_delivered_is_checked_before_tree_construction() {
         let program = wrapped_call_result();
         let native = NativeProgram::compile(&program).expect("compile wrapped call");
@@ -11967,6 +13608,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_call_result_delivered_in_the_same_state_constructs_in_its_arena() {
         let program = wrapped_call_result();
         let native = NativeProgram::compile(&program).expect("compile wrapped call");
@@ -11998,25 +13640,50 @@ mod tests {
     /// `node` projects its struct's tree field into a register whose last
     /// assignment was an `Int`; the projection has no scalar result.
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_projection_is_tagged_by_what_it_produces_not_by_its_destination() {
         let mut program = wrapped_call_result();
+        let path = program.paths.len() as u32;
+        program.paths.push(vec![Proj::Field(0)]);
         let node = &mut program.bodies[1];
         node.code = vec![
             Op::Call(0, Callee::Fn(FnId(0)), 1, 0, 0),
-            Op::Move(1, 0),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Call(3, Callee::Struct(StructId(77)), 1, 1, 0),
             Op::Int(2, 7),
-            Op::TakeProject(2, 3, 0),
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(3),
+                        path,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Return(2),
         ];
         node.registers = 4;
         node.scalar = vec![false; 4];
         node.scalar_types = vec![None; 4];
         node.scalar_results = vec![None, None, None, Some(ScalarType::Int), None, None];
-        node.resource_states = vec![0; 6];
+        node.result_ownership = vec![crate::vm::code::OwnershipClass::Counted; 6];
         node.unwind = vec![0; 6];
         node.spans = vec![Span::new(0, 0); 6];
-        assert!(scalar_kind_at(node, 4, 2) == Some(ScalarKind::Int));
+        let node = &program.bodies[1];
+        assert!(
+            scalar_kind_at(node, &program, &register_kinds(node, &program), 4, 2)
+                == Some(ScalarKind::Int)
+        );
 
         let native = NativeProgram::compile(&program).expect("compile projection");
         let mut depth = CallDepth::new(ExecutionProfile::default());
@@ -12041,11 +13708,21 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn tree_proofs_stop_at_native_region_entries() {
         let mut constructed = program(
             vec![
                 Op::VariantRef(0, EnumId(0), 1),
-                Op::Move(1, 0),
+                Op::Assign(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
                 Op::Call(2, Callee::Struct(StructId(77)), 1, 1, 0),
                 Op::Return(2),
             ],
@@ -12072,11 +13749,25 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn borrowing_a_packed_aggregate_does_not_steal_its_owner() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
         let mut program = program(
-            vec![Op::Borrow(1, Root::Local(0)), Op::Release(1), Op::Jump(0)],
+            vec![
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
+                Op::Release(1),
+                Op::Jump(0),
+            ],
             2,
         );
         let body = &mut program.bodies[0];
@@ -12113,12 +13804,7 @@ mod tests {
         depth.retire(root);
     }
 
-    /// A loop that builds `Struct 77 { 41 }`, stores it, optionally copies a
-    /// scalar between the store and the load, loads it back and projects its
-    /// field, then adds the copy. The instruction after the projection is also
-    /// the target of a jump, so it starts a block of its own. An unreachable
-    /// empty list makes the body one the VM runs, where struct projections fuse.
-    /// Returns the program and the construction's pc.
+    /// The explicit residue retirement ends immediately before a jump target.
     fn fused_projection_before_a_jump_target(shuffle: bool) -> (Program, usize) {
         let mut code = vec![
             Op::JumpIfIntGe(9, 10, 0),
@@ -12133,12 +13819,45 @@ mod tests {
         let construct = code.len();
         code.extend([
             Op::Call(1, Callee::Struct(StructId(77)), 0, 1, 0),
-            Op::TakeStore(Root::Local(2), 1),
+            Op::Store(
+                Place {
+                    root: Root::Local(2),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
         ]);
         if shuffle {
-            code.push(Op::Move(5, 6));
+            code.push(Op::Assign(
+                5,
+                Operand {
+                    place: Place {
+                        root: Root::Local(6),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ));
         }
-        code.extend([Op::TakeLoad(3, Root::Local(2)), Op::TakeProject(4, 3, 0)]);
+        code.extend([
+            Op::Load(
+                4,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Release(2),
+        ]);
         let after = code.len();
         code.extend([
             Op::AddInt(7, 4, 5),
@@ -12150,6 +13869,7 @@ mod tests {
         code[0] = Op::JumpIfIntGe(9, 10, after as u32 + 2);
         code[2] = Op::JumpIfTrue(8, after as u32);
         let mut program = program(code, 12);
+        program.paths.push(vec![Proj::Field(0)]);
         let body = &mut program.bodies[0];
         body.scalar = (0..12).map(|reg| ![1, 2, 3, 11].contains(&reg)).collect();
         body.scalar_types = (0..12)
@@ -12164,7 +13884,22 @@ mod tests {
             .iter()
             .map(|op| match op {
                 Op::Bool(..) => Some(ScalarType::Bool),
-                Op::Call(..) | Op::TakeStore(..) | Op::TakeLoad(..) | Op::List(..) => None,
+                Op::Call(..)
+                | Op::Store(
+                    _,
+                    Operand {
+                        mode: OperandMode::Move,
+                        ..
+                    },
+                )
+                | Op::Load(
+                    _,
+                    Operand {
+                        mode: OperandMode::Move,
+                        ..
+                    },
+                )
+                | Op::List(..) => None,
                 _ => Some(ScalarType::Int),
             })
             .collect();
@@ -12173,6 +13908,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_fused_struct_projection_continues_at_a_jump_target_after_its_shuffle() {
         for shuffle in [true, false] {
             let (program, construct) = fused_projection_before_a_jump_target(shuffle);
@@ -12180,16 +13916,28 @@ mod tests {
             let direct = direct_body_candidates(&program, &vec![false; program.bodies.len()]);
             assert!(!direct[0], "the body is one the VM runs");
             let native = NativeProgram::compile(&program).expect("compile the fused projection");
-            let kinds = regional_kinds(body);
+            let kinds = regional_kinds(body, &program);
+            let ownership = crate::vm::memory::OwnershipFlow::new(&program, body);
             let supported: Vec<_> = body
                 .code
                 .iter()
                 .enumerate()
-                .map(|(pc, op)| op_is_native(*op, pc, body, &kinds, &program, &direct, false))
+                .map(|(pc, _)| {
+                    op_is_native(
+                        pc,
+                        body,
+                        &kinds,
+                        &program,
+                        &direct,
+                        false,
+                        &ownership.state_before(&program, body, pc),
+                    )
+                })
                 .collect();
             let entries = &native.bodies[0].as_ref().expect("compiled body").entries;
             let mut covered = vec![false; body.code.len()];
-            let (fused, skipped) = fused_struct_projects(body, &supported, entries, &mut covered);
+            let (fused, skipped) =
+                fused_struct_projects(body, &program, &kinds, &supported, entries, &mut covered);
             let fused = fused[construct].expect("compilation fuses the construction");
             let after = construct + if shuffle { 5 } else { 4 };
             assert_eq!(fused.shuffle, shuffle.then_some(construct + 2));
@@ -12215,6 +13963,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn yields_and_resumes_an_integer_loop_at_exact_backedge_budgets() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -12249,7 +13998,9 @@ mod tests {
                     break;
                 }
                 NativeChunk::Trapped(trap) => panic!("unexpected native trap: {trap:?}"),
-                NativeChunk::VmFallback => panic!("a complete scalar loop cannot fall back"),
+                NativeChunk::VmFallback | NativeChunk::GuardFailed => {
+                    panic!("a complete scalar loop cannot fall back")
+                }
                 NativeChunk::ResourceLimit(limit) => panic!("unexpected limit: {limit:?}"),
                 NativeChunk::Spawn { .. } => panic!("a scalar loop cannot spawn"),
             }
@@ -12261,6 +14012,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn integer_remainder_wrap_case_agrees_with_wizzy() {
         let program = program(
             vec![Op::Int(0, i64::MIN), Op::RemIntImm(1, 0, -1), Op::Return(1)],
@@ -12274,6 +14026,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn power_of_two_immediate_remainders_preserve_signed_semantics() {
         for divisor in [1, -1, 2, -2, 4096, -4096, i64::MIN] {
             for value in [i64::MIN, -4097, -1, 0, 1, 4097, i64::MAX] {
@@ -12297,6 +14050,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn rejects_an_invalid_resume_pc() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -12316,6 +14070,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn reports_the_exact_overflow_site() {
         let program = program(
             vec![Op::Int(0, i64::MAX), Op::AddIntImm(0, 0, 1), Op::Return(0)],
@@ -12333,6 +14088,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn rejects_a_body_with_heap_operations() {
         let mut program = program(vec![Op::Str(0, 0), Op::Return(0)], 1);
         program.strings.push("value".to_string());
@@ -12341,6 +14097,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn rejects_a_generic_operation_inside_a_hot_loop() {
         let mut program = program(
             vec![
@@ -12366,6 +14123,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn rejects_generic_recursive_execution() {
         let mut program = program(
             vec![
@@ -12387,6 +14145,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     #[allow(
         clippy::print_stdout,
         reason = "the compile timings are this test's report under --nocapture"
@@ -12457,26 +14216,28 @@ mod tests {
             path.display()
         );
         let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
-        crate::vm::compile(&session.checked, &units).expect("program compiles")
+        crate::vm::compile(&session.checked, &units)
+            .unwrap_or_else(|error| panic!("{}: {error:?}", path.display()))
     }
 
-    fn native_instructions(program: &Program, index: usize) -> Vec<bool> {
+    pub(super) fn native_instructions(program: &Program, index: usize) -> Vec<bool> {
         let direct_bodies = direct_body_candidates(program, &vec![false; program.bodies.len()]);
         let body = &program.bodies[index];
-        let kinds = regional_kinds(body);
+        let kinds = regional_kinds(body, program);
+        let ownership = crate::vm::memory::OwnershipFlow::new(program, body);
         body.code
             .iter()
             .copied()
             .enumerate()
-            .map(|(pc, op)| {
+            .map(|(pc, _)| {
                 op_is_native(
-                    op,
                     pc,
                     body,
                     &kinds,
                     program,
                     &direct_bodies,
                     direct_bodies[index],
+                    &ownership.state_before(program, body, pc),
                 )
             })
             .collect()
@@ -12497,9 +14258,31 @@ mod tests {
             .enumerate()
             .filter(|(pc, op)| {
                 let path = match **op {
-                    Op::TakeReadPath(_, _, path) | Op::TakeWritePath(Root::Local(_), path, _) => {
-                        path
-                    }
+                    Op::ReadPath(
+                        _,
+                        Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(_),
+                                    path,
+                                },
+                            mode: OperandMode::Copy,
+                        },
+                    )
+                    | Op::WritePath(
+                        Place {
+                            root: Root::Local(_),
+                            path,
+                        },
+                        Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(_),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        },
+                    ) => path,
                     _ => return false,
                 };
                 native[*pc]
@@ -12536,7 +14319,28 @@ mod tests {
             .enumerate()
             .filter_map(|(pc, owner)| owner.map(|owner| (pc, owner)))
         {
-            let (Op::TakeReadPath(_, _, path) | Op::TakeWritePath(_, path, _)) = body.code[access]
+            let (Op::ReadPath(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            )
+            | Op::WritePath(
+                Place { root: _, path },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            )) = body.code[access]
             else {
                 return Some(access);
             };
@@ -12565,7 +14369,7 @@ mod tests {
                 if !native[pc]
                     || matches!(
                         body.code[pc],
-                        Op::Call(_, Callee::Fn(_), _, _, 0) | Op::Spawn(..)
+                        Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..)
                     )
                 {
                     continue;
@@ -12615,35 +14419,203 @@ mod tests {
     fn only_borrows_place_checks_and_element_stores_keep_a_list_guard() {
         let mut program = program(Vec::new(), 4);
         program.paths = vec![Vec::new(), vec![Proj::Index(1)], vec![Proj::Index(0)]];
-        program.captures = vec![vec![CaptureSrc::LocalCopy(0)]];
+        program.captures = vec![vec![CaptureSrc::Snapshot(Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        })]];
         program.writebacks = vec![Vec::new()];
         let kept = [
-            Op::Borrow(1, Root::Local(0)),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             Op::CheckPlace(Root::Local(0), 1),
-            Op::TakeWritePath(Root::Local(0), 1, 2),
-            Op::Borrow(1, Root::Local(2)),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 1,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             Op::AddInt(1, 2, 3),
-            Op::TakeReadPath(1, 2, 1),
+            Op::ReadPath(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 1,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
         ];
         for op in kept {
             assert!(!invalidates_list_root(op, 0, &program), "{op:?}");
         }
         let ended = [
-            Op::Dup(1, 0),
-            Op::Load(1, Root::Local(0)),
-            Op::Store(Root::Local(1), 0),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::Store(
+                Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Closure(1, BodyId(0), 0),
-            Op::Move(1, 0),
-            Op::Move(0, 1),
-            Op::Borrow(0, Root::Local(0)),
-            Op::TakeLoad(1, Root::Local(0)),
-            Op::TakeStore(Root::Local(0), 1),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Assign(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Load(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Store(
+                Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::List(0, 1, 0),
             Op::Release(0),
-            Op::TakePlace(1, Root::Local(0), 1),
-            Op::TakeWritePath(Root::Local(0), 0, 2),
-            Op::TakeWritePath(Root::Local(0), 2, 1),
-            Op::TakeWritePath(Root::Local(0), 1, 0),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 2,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 1,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::IterLen(1, 0),
             Op::Call(1, Callee::Struct(StructId(0)), 0, 1, 0),
             Op::Call(0, Callee::Fn(FnId(0)), 1, 0, 0),
@@ -12654,6 +14626,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot open files under its isolation")]
     fn loops_keep_their_unchecked_list_accesses() {
         use super::list_guard_tests::{
             CONTINUATION, IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT,
@@ -12716,6 +14689,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn every_native_path_to_an_unchecked_access_runs_its_guard() {
         use super::list_guard_tests::{
             CONTINUATION, IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT,

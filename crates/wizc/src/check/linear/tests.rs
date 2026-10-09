@@ -5,6 +5,857 @@ use crate::compiler_control::{
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+#[test]
+fn consuming_cursor_has_separate_exhaustion_and_jump_cleanup() {
+    for body in [
+        "close(token)",
+        "continue",
+        "break",
+        "return",
+        "panic(\"stop\")",
+    ] {
+        let source = format!(
+            "resource Token {{ n: Int }}\n\
+             fn close(token: Token) {{ match token {{ Token(n: _) => {{}} }} }}\n\
+             fn main() {{\nlet outer = Token(n: 0)\n\
+             for token in [Token(n: 1), Token(n: 2)] {{ {body} }}\n}}\n"
+        );
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+        let ast = modules[0].ast();
+        let tables = &checked.module_tables()[0];
+        let statement = ast
+            .exprs
+            .iter()
+            .filter_map(|expr| match &expr.kind {
+                ExprKind::Block(block) => Some(&block.stmts),
+                _ => None,
+            })
+            .flatten()
+            .find(|statement| matches!(statement.kind, StmtKind::Loop(_)))
+            .unwrap();
+        let StmtKind::Loop(ast::LoopKind::Iter { iterable, .. }) = statement.kind else {
+            unreachable!()
+        };
+        let cursor = tables.iter_slots[&iterable];
+        assert_eq!(tables.drops[&statement.span].len(), 1, "{body}");
+        let drop = &tables.drops[&statement.span][0];
+        assert_eq!(drop.slot, cursor, "{body}");
+        assert!(drop.moved.is_empty());
+        let unwind = &tables.unwind_drops[&statement.span];
+        assert_eq!(unwind.len(), 1, "{body}");
+        assert_ne!(unwind[0].slot, cursor, "{body}");
+        for expression in &ast.exprs {
+            if matches!(expression.kind, ExprKind::Break | ExprKind::Return(_)) {
+                assert_eq!(
+                    tables.drops[&expression.span]
+                        .iter()
+                        .filter(|drop| drop.slot == cursor)
+                        .count(),
+                    1,
+                    "{body}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn consuming_cursor_cleanup_observes_every_stop() {
+    let source = "resource Token { n: Int }\n\
+        fn close(token: Token) { match token { Token(n: _) => {} } }\n\
+        fn main() { for token in [Token(n: 1)] { close(token) } }\n";
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let function = FnId(
+        checked
+            .world
+            .fns
+            .iter()
+            .position(|info| info.name == "main")
+            .unwrap() as u32,
+    );
+    let body = checked.world.fn_info(function).body;
+    let before = LinearSnapshot::of(&checked.module_tables[0]);
+    let exercise = |budget: &dyn Budget| {
+        let mut output = ModuleOutput::new(budget)?;
+        let mut walk = Walk::new(
+            budget,
+            &checked.world,
+            modules[0].ast(),
+            &checked.module_tables[0],
+            &mut output,
+        )?;
+        walk.enter_fn(function)?;
+        let flow = walk.expr(body)?;
+        walk.leave_block(flow, modules[0].ast().expr(body).span, Some(body))?;
+        walk.finish()?;
+        assert!(output.diagnostics.as_slice().is_empty());
+        for (span, drops) in &output.drops.values {
+            assert_eq!(
+                drops.iter().collect::<Vec<_>>(),
+                checked.module_tables[0].drops[span]
+                    .iter()
+                    .collect::<Vec<_>>()
+            );
+        }
+        retire::finish(budget, output, Ok(()))
+    };
+    let measured = CompilerControl::new(CompilerProfile::default());
+    exercise(&measured).unwrap();
+    let usage = measured.usage();
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        assert_eq!(
+            exercise(&limited(work, storage, usage.diagnostics)).is_ok(),
+            success
+        );
+    }
+    let admissions = AdmissionBudget::new(None);
+    exercise(&admissions).unwrap();
+    for at in 1..=admissions.seen.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((at, stop)));
+            assert_injected_stop(stop, || exercise(&budget));
+            assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
+        }
+    }
+    let polls = PollBudget::new();
+    exercise(&polls).unwrap();
+    for at in 1..=polls.polls.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = PollBudget::new();
+            budget.stop_at(at, stop);
+            assert_injected_stop(stop, || exercise(&budget));
+            assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
+        }
+    }
+}
+
+#[test]
+fn consuming_list_slice_keeps_base_until_operation_and_disposes_residue() {
+    let source = r#"
+resource Token { n: Int }
+fn close(token: Token) { match token { Token(n: _) => {} } }
+fn main() {
+    let items = [Token(n: 1), Token(n: 2), Token(n: 3)]
+    let selected = items[1..2]
+}
+"#;
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let ast = modules[0].ast();
+    let tables = &checked.module_tables()[0];
+    let (expr, base) = ast
+        .exprs
+        .iter()
+        .enumerate()
+        .find_map(|(id, expr)| match expr.kind {
+            ExprKind::Index { base, .. }
+                if tables.index_kind.get(&ExprId(id.try_into().unwrap()))
+                    == Some(&crate::check::IndexKind::ListSlice) =>
+            {
+                Some((ExprId(id.try_into().unwrap()), base))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let base_slot = tables.linear_temps[&base];
+    let result_slot = tables.linear_temps[&expr];
+    let span = ast.expr(expr).span;
+    assert!(
+        tables.unwind_drops[&span]
+            .iter()
+            .any(|drop| drop.slot == base_slot && drop.moved.is_empty())
+    );
+    assert!(
+        !tables.unwind_drops[&span]
+            .iter()
+            .any(|drop| drop.slot == result_slot)
+    );
+    assert_eq!(
+        tables.drops[&span]
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>(),
+        [base_slot]
+    );
+    assert!(tables.drops[&span][0].moved.is_empty());
+}
+
+fn consuming_slice_fixture(budget: &dyn Budget) -> Result<()> {
+    let world = World::new();
+    let mut ast = ast::Module::default();
+    let mut tables = ModuleTables::default();
+    let base = push(&mut ast, ExprKind::Name("items".into()));
+    let start = push(&mut ast, ExprKind::Int(1));
+    let end = push(&mut ast, ExprKind::Int(2));
+    let index = push(
+        &mut ast,
+        ExprKind::Range {
+            start,
+            end,
+            inclusive: false,
+        },
+    );
+    let slice = push(&mut ast, ExprKind::Index { base, index });
+    let ty = Ty::List(Box::new(Ty::Param(0)));
+    tables.name_res.insert(base, NameRes::Local(0));
+    tables.linear_exprs.insert(base, ty.clone());
+    tables.linear_exprs.insert(slice, ty.clone());
+    tables
+        .index_kind
+        .insert(slice, crate::check::IndexKind::ListSlice);
+    let mut output = ModuleOutput::new(budget)?;
+    let body_index = output.temps.start_body(budget, slice)?;
+    output
+        .temps
+        .insert(budget, body_index, base, 1, ty.clone())?;
+    output
+        .temps
+        .insert(budget, body_index, slice, 2, ty.clone())?;
+    {
+        let mut walk = Walk::new(budget, &world, &ast, &tables, &mut output)?;
+        walk.open_block()?;
+        walk.declare(0, ast.expr(base).span, &ty)?;
+        let flow = walk.expr(slice)?;
+        walk.leave_block(flow, Span::new(200_000, 200_001), Some(slice))?;
+        walk.finish()?;
+    }
+    let span = ast.expr(slice).span;
+    assert_eq!(
+        output.unwind_drops.values[&span]
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    assert_eq!(
+        output.drops.values[&span]
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    output.diagnostics.finish().finish_in(budget, Ok(()))?;
+    let work = retire::record(
+        budget,
+        [
+            &output.temps as &dyn Retirement,
+            &output.drops,
+            &output.unwind_drops,
+            &output.pre_call_drops,
+            &output.writeback_drops,
+        ],
+    )?;
+    budget.work(work)?;
+    drop((
+        output.temps,
+        output.drops,
+        output.unwind_drops,
+        output.pre_call_drops,
+        output.writeback_drops,
+    ));
+    budget.poll()
+}
+
+#[test]
+fn consuming_list_slice_cleanup_owners_observe_every_stop() {
+    let measured = CompilerControl::new(CompilerProfile::default());
+    consuming_slice_fixture(&measured).unwrap();
+    let usage = measured.usage();
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        assert_eq!(
+            consuming_slice_fixture(&limited(work, storage, usage.diagnostics)).is_ok(),
+            success
+        );
+    }
+    let admissions = AdmissionBudget::new(None);
+    consuming_slice_fixture(&admissions).unwrap();
+    for at in 1..=admissions.seen.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((at, stop)));
+            assert_injected_stop(stop, || consuming_slice_fixture(&budget));
+        }
+    }
+    let polls = PollBudget::new();
+    consuming_slice_fixture(&polls).unwrap();
+    for at in 1..=polls.polls.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = PollBudget::new();
+            budget.stop_at(at, stop);
+            assert_injected_stop(stop, || consuming_slice_fixture(&budget));
+        }
+    }
+}
+
+#[test]
+fn callable_field_comparisons_borrow_without_mutating_the_receiver() {
+    let source = "struct Holder<T> { value: T, read: fn() -> T }\nfn make() -> Int { 7 }\nfn same<T: Eq>(holder: Holder<T>) -> Bool { holder.value == holder.read() }\nfn main() { assert same(Holder(value: 7, read: make)) }\n";
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    let errors = checked.module_tables()[0]
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == Severity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn comparison_loan_owners_have_exact_and_abnormal_boundaries() {
+    let source = "fn identity<T>(x: T) -> T { x }\nfn same<T: Eq>(x: T) -> Bool { x == identity(x) }\nfn main() {}\n";
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    let function = FnId(
+        checked
+            .world
+            .fns
+            .iter()
+            .position(|info| info.name == "same")
+            .unwrap() as u32,
+    );
+    let body = checked.world.fn_info(function).body;
+    let exercise = |budget: &dyn Budget| {
+        let mut output = ModuleOutput::new(budget)?;
+        let mut walk = Walk::new(
+            budget,
+            &checked.world,
+            modules[0].ast(),
+            &checked.module_tables[0],
+            &mut output,
+        )?;
+        walk.enter_fn(function)?;
+        let flow = walk.expr(body)?;
+        walk.leave_block(flow, modules[0].ast().expr(body).span, Some(body))?;
+        walk.finish()?;
+        assert_eq!(output.diagnostics.as_slice().len(), 1);
+        assert_eq!(
+            output.diagnostics.as_slice()[0].code,
+            "resource-borrow-conflict"
+        );
+        retire::finish(budget, output, Ok(()))
+    };
+    let measured = CompilerControl::new(CompilerProfile::default());
+    exercise(&measured).unwrap();
+    let usage = measured.usage();
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = limited(work, storage, usage.diagnostics);
+        assert_eq!(exercise(&budget).is_ok(), success);
+    }
+    let admissions = AdmissionBudget::new(None);
+    exercise(&admissions).unwrap();
+    for index in 1..=admissions.seen.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((index, stop)));
+            assert_injected_stop(stop, || exercise(&budget));
+        }
+    }
+    let polls = PollBudget::new();
+    exercise(&polls).unwrap();
+    for index in 1..=polls.polls.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = PollBudget::new();
+            budget.stop_at(index, stop);
+            assert_injected_stop(stop, || exercise(&budget));
+        }
+    }
+}
+
+#[test]
+fn comparison_borrows_protect_noncopy_places_until_the_rhs_finishes() {
+    let declarations = "fn identity<T>(x: T) -> T { x }\nfn replace<T>(x: inout T, value: T) -> T { value }\nstruct Pair<T> { first: T, second: T }\nstruct Mixed<T> { value: T, n: Int }\n";
+    for (body, refused) in [
+        ("fn same<T: Eq>(x: T) -> Bool { x == identity(x) }", true),
+        (
+            "fn same<T: Eq>(value: T, y: T) -> Bool { var x = value\nx == x.replace(y) }",
+            true,
+        ),
+        (
+            "fn same<T: Eq + Copy>(x: T) -> Bool { x == identity(x) }",
+            false,
+        ),
+        ("fn same<T: Eq>(x: T) -> Bool { x == (identity(x)) }", true),
+        (
+            "fn same<T: Eq>(x: T) -> Bool { x == identity(identity(x)) }",
+            true,
+        ),
+        (
+            "fn same<T: Eq>(x: T) -> Bool { x == { let y = identity(x)\nlet zero = 1 / 0\ny } }",
+            true,
+        ),
+        (
+            "fn same<T: Eq>(x: T) -> Bool { x == { panic(\"stop\") } }",
+            false,
+        ),
+        (
+            "fn same<T: Eq>(x: T, y: T) -> Bool { x == { let f = fn(z: T) -> T { identity(z) }\nf(y) } }",
+            false,
+        ),
+        (
+            "fn same<T: Eq>(value: Pair<T>, y: T) -> Bool { var p = value\np.first == replace(&p.second, y) }",
+            false,
+        ),
+        (
+            "fn same<T: Eq>(x: T) -> Bool { x == if true { identity(x) } else { identity(x) } }",
+            true,
+        ),
+        (
+            "fn same<T: Eq>(value: T, y: T) -> Bool { var x = value
+x == replace(&x, y) }",
+            true,
+        ),
+        (
+            "fn same<T: Eq>(value: Mixed<T>) -> Bool { var x = value
+x == { x.n = 1\nreturn false } }",
+            true,
+        ),
+        (
+            "fn same<T: Eq>(p: Pair<T>) -> Bool { p.first == identity(p.second) }",
+            false,
+        ),
+        (
+            "fn same<T: Eq>(p: Pair<T>) -> Bool { p.first == identity(p.first) }",
+            true,
+        ),
+        (
+            "fn same<T: Eq>(x: T, y: T) -> Bool { identity(x) == identity(y) }",
+            false,
+        ),
+    ] {
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source(
+                "main",
+                "main.wzi",
+                format!("{declarations}{body}\nfn main() {{}}\n"),
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let errors = checked.module_tables()[0]
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .collect::<Vec<_>>();
+        if refused {
+            assert!(!errors.is_empty(), "{body}");
+            assert!(
+                errors
+                    .iter()
+                    .all(|diagnostic| diagnostic.code == "resource-borrow-conflict"),
+                "{body}: {errors:?}"
+            );
+        } else {
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        }
+    }
+}
+
+#[test]
+fn tuple_delivery_plans_follow_the_restored_prefix_and_rhs_holes() {
+    let source = r#"
+resource Marker { value: Int }
+fn close(value: Marker) { match value { Marker(value: _) => {} } }
+fn main() {
+    var first = Marker(value: 1)
+    var second = Marker(value: 2)
+    var values = [0]
+    close(first)
+    close(second)
+    (first, (values[4], second)) = (Marker(value: 3), (1, Marker(value: 4)))
+}
+
+"#;
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let ast = modules[0].ast();
+    let tables = &checked.module_tables()[0];
+    let (target, value, span) = ast
+        .exprs
+        .iter()
+        .find_map(|expr| match &expr.kind {
+            ExprKind::Block(block) => block.stmts.iter().find_map(|stmt| match stmt.kind {
+                StmtKind::Assign { target, value, .. } => Some((target, value, stmt.span)),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .unwrap();
+    let ExprKind::Tuple(outer) = &ast.expr(target).kind else {
+        panic!("tuple target")
+    };
+    let ExprKind::Tuple(inner) = &ast.expr(outer[1]).kind else {
+        panic!("nested tuple target")
+    };
+    let local = |expr| match tables.name_res[&expr] {
+        NameRes::Local(slot) => slot,
+        _ => panic!("local destination"),
+    };
+    let first = local(outer[0]);
+    let second = local(inner[1]);
+    let rhs = tables.linear_temps[&value];
+    let before_first = &tables.unwind_drops[&ast.expr(outer[0]).span];
+    assert_eq!(
+        before_first
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>(),
+        [rhs]
+    );
+    assert!(before_first[0].moved.is_empty());
+    let before_index = &tables.unwind_drops[&ast.expr(inner[0]).span];
+    assert_eq!(
+        before_index
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>(),
+        [rhs, first]
+    );
+    assert_eq!(before_index[0].moved, [vec![0]]);
+    let before_second = &tables.unwind_drops[&ast.expr(inner[1]).span];
+    assert_eq!(
+        before_second
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>(),
+        [rhs, first]
+    );
+    assert_eq!(before_second[0].moved, [vec![0], vec![1, 0]]);
+    assert!(!before_second.iter().any(|drop| drop.slot == second));
+    let residue = &tables.drops[&span];
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].slot, rhs);
+    assert_eq!(residue[0].moved, [vec![0], vec![1, 0], vec![1, 1]]);
+}
+
+fn tuple_delivery_fixture(budget: &dyn Budget) -> Result<()> {
+    let world = World::new();
+    let mut ast = ast::Module::default();
+    let mut tables = ModuleTables::default();
+    let first = push(&mut ast, ExprKind::Name("first".into()));
+    let second = push(&mut ast, ExprKind::Name("second".into()));
+    let value = push(&mut ast, ExprKind::Name("rhs".into()));
+    let values = push(&mut ast, ExprKind::Name("values".into()));
+    let index = push(&mut ast, ExprKind::Int(4));
+    let indexed = push(
+        &mut ast,
+        ExprKind::Index {
+            base: values,
+            index,
+        },
+    );
+    let inner = push(&mut ast, ExprKind::Tuple(vec![indexed, second]));
+    let target = push(&mut ast, ExprKind::Tuple(vec![first, inner]));
+    let span = Span::new(200_000, 200_001);
+    let body = push(
+        &mut ast,
+        ExprKind::Block(ast::Block {
+            stmts: vec![ast::Stmt {
+                kind: StmtKind::Assign {
+                    target,
+                    value,
+                    op: None,
+                },
+                span,
+            }],
+            tail: None,
+        }),
+    );
+    let component = Ty::Param(0);
+    let tuple = Ty::Tuple(vec![
+        component.clone(),
+        Ty::Tuple(vec![Ty::Int, component.clone()]),
+    ]);
+    for (expr, slot) in [(first, 0), (second, 1), (value, 2), (values, 4)] {
+        tables.name_res.insert(expr, NameRes::Local(slot));
+    }
+    tables.linear_exprs.insert(first, component.clone());
+    tables.linear_exprs.insert(second, component.clone());
+    tables.linear_exprs.insert(value, tuple.clone());
+    let mut output = ModuleOutput::new(budget)?;
+    let body_index = output.temps.start_body(budget, body)?;
+    output
+        .temps
+        .insert(budget, body_index, value, 3, tuple.clone())?;
+    {
+        let mut walk = Walk::new(budget, &world, &ast, &tables, &mut output)?;
+        walk.open_block()?;
+        for slot in 0..2 {
+            walk.declare(slot, span, &component)?;
+            let moved = Ownership::moved(budget, span)?;
+            walk.state
+                .get_mut(budget, slot)?
+                .unwrap()
+                .replace_ownership(budget, moved)?;
+        }
+        walk.declare(2, span, &tuple)?;
+        let flow = walk.expr(body)?;
+        walk.leave_block(flow, ast.expr(body).span, Some(body))?;
+        walk.finish()?;
+    }
+    assert_eq!(
+        output.drops.values[&span][0].moved,
+        [vec![0], vec![1, 0], vec![1, 1]]
+    );
+    assert_eq!(
+        output.unwind_drops.values[&ast.expr(indexed).span][0].moved,
+        [vec![0]]
+    );
+    output.diagnostics.finish().finish_in(budget, Ok(()))?;
+    let work = retire::record(
+        budget,
+        [
+            &output.temps as &dyn Retirement,
+            &output.drops,
+            &output.unwind_drops,
+            &output.pre_call_drops,
+            &output.writeback_drops,
+        ],
+    )?;
+    budget.work(work)?;
+    drop((
+        output.temps,
+        output.drops,
+        output.unwind_drops,
+        output.pre_call_drops,
+        output.writeback_drops,
+    ));
+    budget.poll()
+}
+
+#[test]
+fn tuple_delivery_owners_stop_at_every_admission_and_poll() {
+    let measured = CompilerControl::new(CompilerProfile::default());
+    tuple_delivery_fixture(&measured).unwrap();
+    let usage = measured.usage();
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = limited(work, storage, usage.diagnostics);
+        assert_eq!(tuple_delivery_fixture(&budget).is_ok(), success);
+    }
+    let admissions = AdmissionBudget::new(None);
+    tuple_delivery_fixture(&admissions).unwrap();
+    for index in 1..=admissions.seen.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((index, stop)));
+            assert_injected_stop(stop, || tuple_delivery_fixture(&budget));
+        }
+    }
+    let polls = PollBudget::new();
+    tuple_delivery_fixture(&polls).unwrap();
+    for index in 1..=polls.polls.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = PollBudget::new();
+            budget.stop_at(index, stop);
+            assert_injected_stop(stop, || tuple_delivery_fixture(&budget));
+        }
+    }
+}
+
+#[test]
+fn nominal_resource_ancestors_reject_separate_linear_transfers() {
+    for statement in [
+        "borrow(&parent.child)",
+        "borrow(value: &parent.child)",
+        "parent.child.borrow()",
+        "borrow(&envelope.payload.child)",
+        "borrow(&parents[0].child)",
+        "let _ = parent.children.pop()",
+        "close(envelope.payload.child)",
+    ] {
+        let source = resource_ancestor_source(statement);
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let errors = checked.module_tables()[0]
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .collect::<Vec<_>>();
+        assert_eq!(errors.len(), 1, "{statement}: {errors:?}");
+        assert_eq!(errors[0].code, "resource-field", "{statement}");
+    }
+}
+
+#[test]
+fn whole_resource_and_copy_field_places_keep_their_ownership_boundary() {
+    for statement in [
+        "borrow_parent(&parent)",
+        "borrow_parent(&envelope.payload)",
+        "borrow_parent(&parents[0])",
+        "borrow(&pair.first)",
+        "close(pair.first)",
+        "update(&parent.count)",
+        "update_text(&parent.text)",
+        "parent.ints.push(2)",
+        "update(&envelope.payload.count)",
+        "update(&parents[0].count)",
+        "close(parent)",
+    ] {
+        let source = resource_ancestor_source(statement);
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let errors = checked.module_tables()[0]
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .collect::<Vec<_>>();
+        assert!(errors.is_empty(), "{statement}: {errors:?}");
+    }
+}
+
+#[test]
+fn nominal_ancestor_projection_uses_substituted_generic_copy_bounds() {
+    for (body, refused) in [
+        (
+            "fn visit<T>(value: inout Container<T>) { borrow(&value.payload) }",
+            true,
+        ),
+        (
+            "fn visit<T: Copy>(value: inout Container<T>) { borrow(&value.payload) }",
+            false,
+        ),
+        (
+            "fn take<T>(value: Container<T>) -> T { value.payload }",
+            true,
+        ),
+        (
+            "fn take<T: Copy>(value: Container<T>) -> T { value.payload }",
+            false,
+        ),
+    ] {
+        let source = format!(
+            r#"
+resource Container<T> {{ payload: T }}
+fn close<T>(value: Container<T>) {{ match value {{ Container(payload: _) => {{}} }} }}
+fn borrow<T>(value: inout T) {{}}
+{body}
+fn main() {{}}
+"#
+        );
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let errors = checked.module_tables()[0]
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .collect::<Vec<_>>();
+        if refused {
+            assert_eq!(errors.len(), 1, "{body}: {errors:?}");
+            assert_eq!(errors[0].code, "resource-field", "{body}");
+        } else {
+            assert!(errors.is_empty(), "{body}: {errors:?}");
+        }
+    }
+}
+
+fn resource_ancestor_source(statement: &str) -> String {
+    format!(
+        r#"
+resource Marker {{ value: Int }}
+resource Parent {{ child: Marker, count: Int, text: String, ints: List<Int>, children: List<Marker> }}
+struct Envelope<T> {{ payload: T }}
+struct Pair {{ first: Marker, second: Marker }}
+fn close(value: Marker) {{ match value {{ Marker(value: _) => {{}} }} }}
+fn close(value: Parent) {{
+    match value {{ Parent(child: child, count: _, text: _, ints: _, children: children) => {{
+        close(child)
+        for child in children {{ close(child) }}
+    }} }}
+}}
+fn make() -> Parent {{ Parent(child: Marker(value: 1), count: 1, text: "old", ints: [1], children: []) }}
+fn borrow(value: inout Marker) {{}}
+fn borrow_parent(value: inout Parent) {{}}
+fn update(value: inout Int) {{ value += 1 }}
+fn update_text(value: inout String) {{ value = "new" }}
+fn main() {{
+    var parent = make()
+    var envelope = Envelope(payload: make())
+    var parents = [make()]
+    var pair = Pair(first: Marker(value: 2), second: Marker(value: 3))
+    {statement}
+}}
+"#
+    )
+}
+
 fn push(ast: &mut ast::Module, kind: ExprKind) -> ExprId {
     let id = ExprId(ast.exprs.len() as u32);
     ast.exprs.push(ast::Expr {
@@ -187,6 +1038,7 @@ struct LinearSnapshot {
     drops: Drops,
     unwind_drops: Drops,
     pre_call_drops: CallDrops,
+    writeback_drops: WritebackDrops,
     bodies: HashMap<ExprId, crate::check::BodyInfo>,
 }
 
@@ -198,6 +1050,7 @@ impl LinearSnapshot {
             drops: tables.drops.clone(),
             unwind_drops: tables.unwind_drops.clone(),
             pre_call_drops: tables.pre_call_drops.clone(),
+            writeback_drops: tables.writeback_drops.clone(),
             bodies: tables.bodies.clone(),
         }
     }
@@ -443,8 +1296,8 @@ fn assert_nested_published(tables: &[ModuleTables]) {
     }
 }
 
-const NESTED_FIXTURE_WORK: u64 = 1_821;
-const NESTED_FIXTURE_STORAGE: u64 = 15_272;
+const NESTED_FIXTURE_WORK: u64 = 1_821 + 2 * (1 + 1 + 2);
+const NESTED_FIXTURE_STORAGE: u64 = 15_272 + 2 * 64;
 const NESTED_FIXTURE_DIAGNOSTICS: u64 = 2;
 
 fn run_fixture(
@@ -1145,4 +1998,627 @@ fn deep_branch_loop_and_closure_contexts_use_the_default_stack() {
     })
     .join()
     .unwrap();
+}
+
+fn writeback_fixture(budget: &dyn Budget, partial: bool) -> Result<ModuleOutput> {
+    let world = World::new();
+    let mut ast = ast::Module::default();
+    let mut tables = ModuleTables::default();
+    let mut names = Vec::new();
+    for slot in 0..5 {
+        let expr = push(&mut ast, ExprKind::Name(format!("owner{slot}")));
+        tables.name_res.insert(expr, NameRes::Local(slot));
+        if slot != 0 {
+            tables.linear_exprs.insert(expr, Ty::Int);
+        }
+        names.push(expr);
+    }
+    let first = if partial {
+        let field = push(
+            &mut ast,
+            ExprKind::Field {
+                base: names[1],
+                name: ast::Name {
+                    text: "first".into(),
+                    span: Span::new(10, 11),
+                },
+                optional: false,
+            },
+        );
+        tables.field_res.insert(field, 0);
+        tables.linear_exprs.insert(field, Ty::Int);
+        field
+    } else {
+        names[1]
+    };
+    let scalar = if partial {
+        let expr = push(
+            &mut ast,
+            ExprKind::Field {
+                base: names[1],
+                name: ast::Name {
+                    text: "scalar".into(),
+                    span: Span::new(12, 13),
+                },
+                optional: false,
+            },
+        );
+        tables.field_res.insert(expr, 2);
+        expr
+    } else {
+        let expr = push(&mut ast, ExprKind::Name("scalar".into()));
+        tables.name_res.insert(expr, NameRes::Local(10));
+        expr
+    };
+    let call = push(
+        &mut ast,
+        ExprKind::Call {
+            callee: names[4],
+            type_args: Vec::new(),
+            args: [names[2], first, scalar, names[3]]
+                .into_iter()
+                .map(|value| ast::Arg {
+                    label: None,
+                    value,
+                    is_ref: true,
+                })
+                .collect(),
+        },
+    );
+    tables.call_res.insert(
+        call,
+        crate::check::CallRes {
+            inout_sources: (0..4)
+                .map(|param| crate::check::InoutSource {
+                    param,
+                    mode: crate::check::InoutMode::Move,
+                    ty: Ty::Int,
+                })
+                .collect(),
+            target: CallTarget::Value,
+            args: [2, 1, 0, 3]
+                .into_iter()
+                .map(crate::check::ArgSource::Given)
+                .collect(),
+        },
+    );
+    let mut output = ModuleOutput::new(budget)?;
+    let ty = Ty::Int;
+    let partial_ty = Ty::Tuple(vec![Ty::Param(0), Ty::Param(0), Ty::Int]);
+    {
+        let mut walk = Walk::new(budget, &world, &ast, &tables, &mut output)?;
+        walk.open_block()?;
+        for slot in 0..5 {
+            walk.declare(
+                slot,
+                Span::new(slot, slot + 1),
+                if partial && slot == 1 {
+                    &partial_ty
+                } else {
+                    &ty
+                },
+            )?;
+        }
+        let borrowed = Ownership::borrowed(budget)?;
+        walk.state
+            .get_mut(budget, 3)?
+            .unwrap()
+            .replace_ownership(budget, borrowed)?;
+        let transferred = Ownership::moved(budget, Span::new(20, 21))?;
+        walk.state
+            .get_mut(budget, 4)?
+            .unwrap()
+            .replace_ownership(budget, transferred)?;
+        if partial {
+            let mut path = Path::new(budget)?;
+            path.push(budget, 1)?;
+            let Ownership::Live { moved } = &mut walk.state.get_mut(budget, 1)?.unwrap().ownership
+            else {
+                unreachable!()
+            };
+            moved.insert(budget, path, Span::new(22, 23))?;
+        }
+        walk.record_writebacks(call)?;
+        assert!(matches!(
+            walk.state.get(budget, 1)?.unwrap().ownership,
+            Ownership::Live { .. }
+        ));
+        assert!(matches!(
+            walk.state.get(budget, 3)?.unwrap().ownership,
+            Ownership::Borrowed
+        ));
+        walk.leave_block(Flow::Normal, Span::new(30, 31), None)?;
+        walk.finish()?;
+    }
+    Ok(output)
+}
+
+fn published_writeback_fixture(budget: &dyn Budget, partial: bool) -> Result<ModuleTables> {
+    let module = writeback_fixture(budget, partial)?;
+    let mut output = owned_vec(budget)?;
+    let mut capacity = 0;
+    reserve_vec(budget, &mut output, &mut capacity, 1)?;
+    budget.work(1)?;
+    budget.nodes(1)?;
+    output.push(module);
+    let mut tables = [ModuleTables::default()];
+    let storage = [TableStorage::default()];
+    publish(budget, &mut tables, &storage, output)?;
+    assert!(storage[0].settled());
+    Ok(tables.into_iter().next().unwrap())
+}
+
+#[test]
+fn writeback_facts_count_scalar_parameters_and_restore_only_the_resolved_prefix() {
+    for partial in [false, true] {
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let output = published_writeback_fixture(&budget, partial).unwrap();
+        let plans = &output.writeback_drops;
+        let call = plans.keys().next().unwrap().0;
+        let slots = |ordinal| {
+            plans[&(call, ordinal)]
+                .iter()
+                .map(|drop| drop.slot)
+                .collect::<Vec<_>>()
+        };
+        if partial {
+            assert_eq!(slots(0), [1, 0]);
+            assert_eq!(plans[&(call, 0)][0].moved, [vec![0], vec![1], vec![2]]);
+            assert_eq!(plans[&(call, 1)][0].moved, [vec![0], vec![1]]);
+            assert_eq!(plans[&(call, 2)][0].moved, [vec![1]]);
+        } else {
+            assert_eq!(slots(0), [0]);
+            assert_eq!(slots(1), [0]);
+        }
+        assert_eq!(slots(2), [1, 0]);
+        assert_eq!(slots(3), [2, 1, 0]);
+        assert_eq!(plans.len(), 4);
+    }
+}
+
+#[test]
+fn writeback_fact_ownership_stops_at_every_admission_and_poll() {
+    let measured = CompilerControl::new(CompilerProfile::default());
+    published_writeback_fixture(&measured, true).unwrap();
+    let usage = measured.usage();
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = limited(work, storage, usage.diagnostics);
+        assert_eq!(published_writeback_fixture(&budget, true).is_ok(), success);
+    }
+    let admissions = AdmissionBudget::new(None);
+    published_writeback_fixture(&admissions, true).unwrap();
+    for index in 1..=admissions.seen.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((index, stop)));
+            assert_injected_stop(stop, || {
+                published_writeback_fixture(&budget, true).map(|_| ())
+            });
+        }
+    }
+    let polls = PollBudget::new();
+    published_writeback_fixture(&polls, true).unwrap();
+    for index in 1..=polls.polls.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = PollBudget::new();
+            budget.stop_at(index, stop);
+            assert_injected_stop(stop, || {
+                published_writeback_fixture(&budget, true).map(|_| ())
+            });
+        }
+    }
+}
+
+#[test]
+fn writeback_map_conflict_keeps_every_prepared_module_unpublished() {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let first = writeback_fixture(&budget, false).unwrap();
+    let second = writeback_fixture(&budget, true).unwrap();
+    let conflict = *second.writeback_drops.values.keys().next().unwrap();
+    let mut output = owned_vec(&budget).unwrap();
+    let mut capacity = 0;
+    reserve_vec(&budget, &mut output, &mut capacity, 2).unwrap();
+    output.push(first);
+    output.push(second);
+    let mut tables = [ModuleTables::default(), ModuleTables::default()];
+    tables[1].writeback_drops.insert(conflict, Vec::new());
+    let before = snapshots(&tables);
+    let storage = [TableStorage::default(), TableStorage::default()];
+    assert_eq!(
+        publish(&budget, &mut tables, &storage, output),
+        Err(CompilerError::Invalidated)
+    );
+    assert_eq!(snapshots(&tables), before);
+    assert!(storage.iter().all(TableStorage::settled));
+}
+
+#[test]
+fn checked_writeback_facts_exclude_a_transferred_resource_temporary() {
+    let source = r#"
+resource Marker { value: Int }
+fn close(value: Marker) {
+    match value { Marker(value: _) => {} }
+}
+fn transfer(supplied: Marker, first: inout Marker, count: inout Int, second: inout Marker) {}
+fn main() {
+    var first = Marker(value: 1)
+    var second = Marker(value: 2)
+    var count = 0
+    transfer(Marker(value: 3), second: &second, count: &count, first: &first)
+}
+"#;
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    assert!(
+        !checked
+            .module_tables()
+            .iter()
+            .flat_map(|table| &table.diagnostics)
+            .any(|diagnostic| diagnostic.severity == Severity::Error),
+        "{:?}",
+        checked.module_tables()
+    );
+    let tables = &checked.module_tables()[0];
+    let call = tables
+        .call_res
+        .iter()
+        .find_map(|(expr, resolution)| match resolution.target {
+            CallTarget::Fn(id) if checked.world.fn_info(id).name == "transfer" => Some(*expr),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        tables.writeback_drops[&(call, 0)].is_empty(),
+        "plans={:?}, names={:?}, temps={:?}",
+        tables.writeback_drops,
+        tables.name_res,
+        tables.linear_temps
+    );
+    assert_eq!(tables.writeback_drops[&(call, 1)].len(), 1);
+    assert_eq!(
+        tables.writeback_drops[&(call, 1)],
+        tables.writeback_drops[&(call, 2)]
+    );
+}
+
+#[test]
+fn copy_resource_fields_retain_complete_original_owners_at_failed_delivery() {
+    for destination in ["holder.n", "bag.values[0].n"] {
+        let source = format!(
+            r#"
+resource Marker {{ value: Int }}
+resource Holder {{ n: Int, marker: Marker }}
+struct Bag {{ values: List<Holder>, keep: Marker }}
+fn close(value: Marker) {{ match value {{ Marker(value: _) => {{}} }} }}
+fn close(value: Holder) {{ match value {{ Holder(n: _, marker: marker) => close(marker) }} }}
+fn update(value: inout Int) {{}}
+fn main() {{
+    var holder = Holder(n: 1, marker: Marker(value: 1))
+    var bag = Bag(values: [Holder(n: 2, marker: Marker(value: 2))], keep: Marker(value: 3))
+    update(&{destination})
+}}
+"#
+        );
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let tables = &checked.module_tables()[0];
+        assert!(
+            !tables
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.severity == Severity::Error),
+            "{:?}",
+            tables.diagnostics
+        );
+        let call = tables
+            .call_res
+            .iter()
+            .find_map(|(expr, resolution)| match resolution.target {
+                CallTarget::Fn(id) if checked.world.fn_info(id).name == "update" => Some(*expr),
+                _ => None,
+            })
+            .unwrap();
+        let drops = &tables.writeback_drops[&(call, 0)];
+        assert_eq!(drops.len(), 2);
+        let name = if destination.starts_with("holder") {
+            "Holder"
+        } else {
+            "Bag"
+        };
+        let destination_drop = drops.iter().find(|drop| matches!(&drop.ty, Ty::Struct(id, _) if checked.world.struct_info(*id).name == name)).unwrap();
+        assert!(destination_drop.moved.is_empty());
+        assert_eq!(
+            tables.call_res[&call].inout_sources,
+            [crate::check::InoutSource {
+                param: 0,
+                mode: crate::check::InoutMode::Copy,
+                ty: Ty::Int,
+            }]
+        );
+        assert!(
+            drops
+                .iter()
+                .filter(|drop| !std::ptr::eq(*drop, destination_drop))
+                .all(|drop| drop.moved.is_empty())
+        );
+    }
+}
+
+#[test]
+fn forwarded_parameters_preserve_untouched_and_restored_frame_owners() {
+    for partial in [false, true] {
+        let parameter = if partial { "Pair" } else { "Marker" };
+        let destination = if partial { "x.first" } else { "x" };
+        let initializer = if partial {
+            "Pair(first: Marker(value: 1), second: Marker(value: 2))"
+        } else {
+            "Marker(value: 1)"
+        };
+        let source = format!(
+            r#"
+resource Marker {{ value: Int }}
+struct Pair {{ first: Marker, second: Marker }}
+fn close(value: Marker) {{ match value {{ Marker(value: _) => {{}} }} }}
+fn nested(first: inout Marker, count: inout Int) {{}}
+fn outer(x: inout {parameter}, y: inout Marker) {{
+    var count = 0
+    nested(count: &count, first: &{destination})
+    var values = [1]
+    values.push(2)
+}}
+fn main() {{
+    var x = {initializer}
+    var y = Marker(value: 3)
+    outer(&x, &y)
+}}
+"#
+        );
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let tables = &checked.module_tables()[0];
+        assert!(
+            !tables
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.severity == Severity::Error),
+            "{:?}",
+            tables.diagnostics
+        );
+        let call = tables
+            .call_res
+            .iter()
+            .find_map(|(expr, resolution)| match resolution.target {
+                CallTarget::Fn(id) if checked.world.fn_info(id).name == "nested" => Some(*expr),
+                _ => None,
+            })
+            .unwrap();
+        let before = &tables.writeback_drops[&(call, 0)];
+        let after = &tables.writeback_drops[&(call, 1)];
+        let builtin = tables
+            .call_res
+            .iter()
+            .find_map(|(expr, resolution)| {
+                matches!(resolution.target, CallTarget::Builtin(id) if checked.world.builtin(id).kind == crate::check::world::Builtin::ListPush)
+                .then_some(*expr)
+            })
+            .unwrap();
+        let builtin_drops = &tables.writeback_drops[&(builtin, 0)];
+        assert_eq!(
+            builtin_drops
+                .iter()
+                .map(|drop| drop.slot)
+                .collect::<Vec<_>>(),
+            [1, 0]
+        );
+        assert!(builtin_drops.iter().all(|drop| drop.moved.is_empty()));
+        assert_eq!(
+            after.iter().map(|drop| drop.slot).collect::<Vec<_>>(),
+            [1, 0]
+        );
+        assert!(after.iter().all(|drop| drop.moved.is_empty()));
+        if partial {
+            assert_eq!(
+                before.iter().map(|drop| drop.slot).collect::<Vec<_>>(),
+                [1, 0]
+            );
+            assert_eq!(before[1].moved, [vec![0]]);
+        } else {
+            assert_eq!(before.iter().map(|drop| drop.slot).collect::<Vec<_>>(), [1]);
+        }
+    }
+}
+
+#[test]
+fn closures_reject_linear_capture_roots_and_allow_copy_roots() {
+    let prefix =
+        "resource Token { n: Int }\nfn close(token: Token) { match token { Token(n: _) => {} } }\n";
+    for (source, refused) in [
+        (format!("{prefix}fn main() {{\nlet token = Token(n: 1)\nlet _ = [0].map(fn(x: Int) -> Int {{ token.n + x }})\n}}\n"), true),
+        (format!("{prefix}struct Pair {{ token: Token }}\nfn main() {{\nlet pair = Pair(token: Token(n: 1))\nlet _ = [0].map(fn(x: Int) -> Int {{ pair.token.n + x }})\n}}\n"), true),
+        (format!("{prefix}fn outer(token: inout Token) {{\nlet _ = [0].map(fn(x: Int) -> Int {{ token.n + x }})\n}}\nfn main() {{}}\n"), true),
+        (format!("{prefix}fn main() {{\nlet token = Token(n: 1)\nlet _ = [0].map(fn(x: Int) -> Int {{ [0].map(fn(y: Int) -> Int {{ token.n + x + y }})[0] }})\n}}\n"), true),
+        (format!("{prefix}fn main() {{\nlet token = Token(n: 1)\nlet _ = [0].map(fn(x: Int) -> Int {{ token.n + token.n + x }})\n}}\n"), true),
+        (format!("{prefix}fn main() {{\nlet token = Token(n: 1)\nlet _ = [0].map(fn(x: Int) -> Int {{ close(token)\nx }})\n}}\n"), true),
+        ("fn sample<T: Eq>(value: T) {\nlet _ = [0].map(fn(x: Int) -> Bool { value == value })\n}\nfn main() { sample(7) }\n".into(), true),
+        ("fn sample<T: Eq + Copy>(value: T) {\nlet _ = [0].map(fn(x: Int) -> Bool { value == value })\n}\nfn main() { sample(7) }\n".into(), false),
+        ("fn main() {\nvar count = 0\nlet _ = [0].map(fn(x: Int) -> Int { count += x\ncount })\n}\n".into(), false),
+    ] {
+        let module = crate::project::analyze_source("main", "main.wzi", source.clone()).unwrap();
+        assert!(module.syntax_diagnostics().is_empty(), "{source}");
+        let modules = crate::project::with_prelude(vec![module]).unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let captured = checked.module_tables()[0].diagnostics.iter()
+            .filter(|diagnostic| diagnostic.code == "resource-captured").count();
+        assert_eq!(captured, usize::from(refused), "{source}: {:?}", checked.module_tables()[0].diagnostics);
+        assert!(checked.module_tables()[0].diagnostics.iter().all(|diagnostic|
+            diagnostic.severity != Severity::Error || diagnostic.code == "resource-captured"),
+            "{source}: {:?}", checked.module_tables()[0].diagnostics);
+        if !refused {
+            assert!(!checked.has_errors(), "{:?}", checked.module_tables()[0].diagnostics);
+        }
+        let fresh_module = crate::project::analyze_source("main", "main.wzi", source).unwrap();
+        let fresh_modules = crate::project::with_prelude(vec![fresh_module]).unwrap();
+        let fresh = crate::project::check_modules(&fresh_modules, 0).unwrap();
+        assert_eq!(LinearSnapshot::of(&checked.module_tables()[0]), LinearSnapshot::of(&fresh.module_tables()[0]));
+    }
+}
+
+#[test]
+fn capture_rejection_observes_exact_limits_and_every_stop() {
+    let source = "resource Token { n: Int }\nfn close(token: Token) { match token { Token(n: _) => {} } }\nfn main() {\nlet token = Token(n: 1)\nlet _ = [0].map(fn(x: Int) -> Int { token.n + x })\n}\n";
+    let module = crate::project::analyze_source("main", "main.wzi", source.into()).unwrap();
+    assert!(module.syntax_diagnostics().is_empty());
+    let modules = crate::project::with_prelude(vec![module]).unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    let function = FnId(
+        checked
+            .world
+            .fns
+            .iter()
+            .position(|info| info.name == "main")
+            .unwrap() as u32,
+    );
+    let body = checked.world.fn_info(function).body;
+    let before = LinearSnapshot::of(&checked.module_tables[0]);
+    let exercise = |budget: &dyn Budget| {
+        let mut output = ModuleOutput::new(budget)?;
+        let mut walk = Walk::new(
+            budget,
+            &checked.world,
+            modules[0].ast(),
+            &checked.module_tables[0],
+            &mut output,
+        )?;
+        walk.enter_fn(function)?;
+        let flow = walk.expr(body)?;
+        walk.leave_block(flow, modules[0].ast().expr(body).span, Some(body))?;
+        walk.finish()?;
+        assert_eq!(
+            output
+                .diagnostics
+                .as_slice()
+                .iter()
+                .filter(|diagnostic| diagnostic.code == "resource-captured")
+                .count(),
+            1
+        );
+        retire::finish(budget, output, Ok(()))
+    };
+    let measured = CompilerControl::new(CompilerProfile::default());
+    exercise(&measured).unwrap();
+    let usage = measured.usage();
+    let exact = limited(usage.work, usage.storage, usage.diagnostics);
+    exercise(&exact).unwrap();
+    assert_eq!(exact.usage(), usage);
+    for budget in [
+        limited(usage.work - 1, usage.storage, usage.diagnostics),
+        limited(usage.work, usage.storage - 1, usage.diagnostics),
+        limited(usage.work, usage.storage, usage.diagnostics - 1),
+    ] {
+        assert!(matches!(
+            exercise(&budget),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
+    }
+    let admissions = AdmissionBudget::new(None);
+    exercise(&admissions).unwrap();
+    for at in 1..=admissions.seen.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((at, stop)));
+            assert_injected_stop(stop, || exercise(&budget));
+            assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
+        }
+    }
+    let polls = PollBudget::new();
+    exercise(&polls).unwrap();
+    for at in 1..=polls.polls.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = PollBudget::new();
+            budget.stop_at(at, stop);
+            assert_injected_stop(stop, || exercise(&budget));
+            assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
+        }
+    }
+}
+
+#[test]
+fn spawn_capture_admission_preserves_task_diagnostics() {
+    let prefix =
+        "resource Token { n: Int }\nfn close(token: Token) { match token { Token(n: _) => {} } }\n";
+    for expression in [
+        "close(token)",
+        "token.n",
+        "[0].map(fn(x: Int) -> Int { token.n + x })",
+    ] {
+        let source = format!(
+            "{prefix}fn main() {{\nscope {{\nlet token = Token(n: 1)\nlet _ = spawn {expression}\n}}\n}}\n"
+        );
+        let module = crate::project::analyze_source("main", "main.wzi", source.clone()).unwrap();
+        assert!(module.syntax_diagnostics().is_empty(), "{source}");
+        let modules = crate::project::with_prelude(vec![module]).unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let errors: Vec<_> = checked.module_tables()[0]
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        assert_eq!(errors[0].code, "resource-captured");
+        assert_eq!(
+            errors[0].message,
+            "a spawned task cannot take a linear value with it"
+        );
+    }
+}
+
+#[test]
+fn capture_admission_keeps_unrelated_diagnostics() {
+    let module = crate::project::analyze_source(
+        "main",
+        "main.wzi",
+        "fn main() {\nlet _: Bool = 1\n}\n".into(),
+    )
+    .unwrap();
+    assert!(module.syntax_diagnostics().is_empty());
+    let modules = crate::project::with_prelude(vec![module]).unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    let errors: Vec<_> = checked.module_tables()[0]
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "type-mismatch");
+    let malformed =
+        crate::project::analyze_source("main", "main.wzi", "fn main( {".into()).unwrap();
+    assert!(!malformed.syntax_diagnostics().is_empty());
 }

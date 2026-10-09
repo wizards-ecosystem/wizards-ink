@@ -34,15 +34,12 @@ impl DatabaseModules {
             .ok_or_else(|| control.stop_error(control.budget_error()))?;
         request.reserve_vec(&mut self.files, &mut self.capacity, required)?;
         control.charge_work(1)?;
-        let module = self.db.with_database(|db| {
-            project::module_input(request, db, name, path, source, is_prelude)
-        })?;
+        let db = self.db.database();
+        let module = project::module_input(request, db, name, path, source, is_prelude)?;
         self.files.push(module);
-        self.db.with_database(|db| {
-            request
-                .analyze_in(db, module, &self.role)?
-                .copy_with_meter(control)
-        })
+        request
+            .analyze_in(db, module, &self.role)?
+            .copy_with_meter(control)
     }
 }
 
@@ -332,6 +329,91 @@ impl Session {
         Self::assemble(request, role, modules, entry, false)
     }
 
+    pub(super) fn with_candidate<T, E: From<CompilerError>>(
+        &self,
+        request: &CompilerRequest,
+        role: &AnalysisRole,
+        entry: usize,
+        mut changed: impl FnMut(usize, &ModuleData) -> Result<Option<(String, String, String)>, E>,
+        ask: impl FnOnce(ProgramView<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let meter = request.control();
+        let previous = self.versions.published(meter)?;
+        meter.work(1)?;
+        if !Arc::ptr_eq(&self.checked, &previous.checked)
+            || self.modules.len() != previous.modules.len()
+            || self.modules.len() != self.module_files.len()
+        {
+            return Err(request.fail(CompilerError::Invalidated).into());
+        }
+        for (public, admitted) in self.modules.iter().zip(&previous.modules) {
+            meter.work(1)?;
+            if !text_eq(meter, &public.name, &admitted.name)?
+                || !text_eq(meter, &public.path, &admitted.path)?
+                || !super::positions::snapshot_text_eq(meter, &public.source, &admitted.source)?
+                || !Arc::ptr_eq(&public.lexed, &admitted.lexed)
+                || !Arc::ptr_eq(&public.parsed, &admitted.parsed)
+                || !Arc::ptr_eq(&public.lowered, &admitted.lowered)
+                || public.is_prelude() != admitted.is_prelude()
+            {
+                return Err(request.fail(CompilerError::Invalidated).into());
+            }
+        }
+        self.db.with_database(|db| {
+            let mut files = Vec::new();
+            let mut capacity = 0;
+            request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
+            let result = (|| {
+                for (index, module) in self.modules.iter().enumerate() {
+                    meter.work(1)?;
+                    let file = match changed(index, module)? {
+                        Some((name, path, source)) => {
+                            let file = project::module_input(
+                                request,
+                                db,
+                                &name,
+                                &path,
+                                source,
+                                module.is_prelude(),
+                            )?;
+                            crate::compiler_control::materialize::retire_owned_text(meter, name)?;
+                            crate::compiler_control::materialize::retire_owned_text(meter, path)?;
+                            file
+                        }
+                        None => self.module_files[index],
+                    };
+                    request.push_vec(&mut files, &mut capacity, file)?;
+                }
+                let program = Program::new(request, db, &files, entry)?;
+                let (pair, version) =
+                    request.checked_program_reusing_in(db, program, role, Some(&previous))?;
+                let versions = Versions::new(meter, db, version)?;
+                let result = ask(ProgramView::new(&pair.modules, &pair.checked));
+                if let Some(inference) = &pair.inference {
+                    inference.prepare_retirement(meter)?;
+                }
+                meter.work(5)?;
+                drop((pair, versions));
+                result
+            })();
+            let result = crate::compiler_control::materialize::finish_owned(
+                meter,
+                files,
+                result,
+                |meter, files| {
+                    crate::compiler_control::materialize::retire_collection(
+                        meter,
+                        files.iter(),
+                        capacity != 0,
+                        |meter, _| meter.work(1),
+                    )
+                },
+            );
+            meter.work(2)?;
+            result
+        })
+    }
+
     pub(super) fn assemble(
         request: &CompilerRequest,
         role: AnalysisRole,
@@ -367,21 +449,11 @@ impl Session {
         } = inputs;
         let control = request.control();
         request.work(1)?;
-        let mut slots = Vec::new();
-        let mut slots_capacity = 0;
-        request.reserve_vec(&mut slots, &mut slots_capacity, module_files.len())?;
-        for file in &module_files {
-            control.charge_storage(LOGICAL_NODE_BYTES)?;
-            control.charge_work(1)?;
-            slots.push(InputSlots::new(*file));
-        }
         control.charge_work(1)?;
-        let (program, pair) = db.with_database(|database| {
-            let program = Program::new(request, database, module_files, entry)?;
-            request
-                .checked_program_in(database, program, &role)
-                .map(|pair| (program, pair))
-        })?;
+        let database = db.database();
+        let program = Program::new(request, database, &module_files, entry)?;
+        let (pair, version) = request.checked_program_in(database, program, &role)?;
+        let versions = Versions::new(control, database, version)?;
         let modules = project::copy_modules(request, &pair.modules)?;
         control.charge_storage(LOGICAL_SLOT_BYTES)?;
         control.charge_work(1)?;
@@ -397,13 +469,15 @@ impl Session {
         control.charge_storage(2 * LOGICAL_NODE_BYTES + LOGICAL_SLOT_BYTES)?;
         control.charge_work(2)?;
         request.poll()?;
+        let indices = positions::module_indices(request.control(), &modules, &[], &checked)?;
         Ok(Session {
             modules,
             checked,
             entry,
             db,
-            program: InputSlots::new(program),
-            module_files: slots,
+            module_files,
+            indices,
+            versions,
             revisions,
             complete_project,
             role,

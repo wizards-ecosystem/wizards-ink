@@ -1,0 +1,15 @@
+fn main() uses io {
+    var xs: List<Int> = []
+    for i in 0..6 {
+        xs.push(i + 1)
+    }
+    let n = xs.len()
+    var total = 0
+    for i in 0..200000 {
+        let j = i % 8
+        if j < n {
+            total += xs[j]
+        }
+    }
+    print("{total}")
+}

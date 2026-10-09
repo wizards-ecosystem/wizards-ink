@@ -1,10 +1,8 @@
 use super::*;
 use crate::check::traits::Trait;
-use crate::check::transaction::TransferredVec;
 use crate::check::types::materialize::Controlled;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerUsage};
-use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
 fn control(work: u64, storage: u64) -> CompilerControl {
@@ -26,19 +24,36 @@ fn name(text: &str, start: u32) -> ast::Name {
     }
 }
 
+fn ty(module: &mut ast::Module, kind: ast::TypeRefKind, span: Span) -> ast::TypeId {
+    let id = ast::TypeId(module.types.len() as u32);
+    module.types.push(ast::TypeRef { kind, span });
+    id
+}
+
+fn path(module: &mut ast::Module, text: &str, start: u32) -> ast::TypeId {
+    let kind = ast::TypeRefKind::Path {
+        segments: vec![name(text, start)],
+        args: Vec::new(),
+    };
+    ty(module, kind, Span::new(start, start))
+}
+
+fn param(module: &mut ast::Module, bounds: &[(&str, u32)]) -> ast::GenericParam {
+    ast::GenericParam {
+        name: name("T", 0),
+        bounds: bounds
+            .iter()
+            .map(|(text, start)| path(module, text, *start))
+            .collect(),
+    }
+}
+
 fn resolve_controlled(
     budget: &dyn Budget,
+    module: &ast::Module,
     params: &[ast::GenericParam],
-) -> Result<(Vec<TraitSet>, TransferredVec<Diagnostic>), CompilerError> {
-    let meter = Controlled(budget);
-    let mut diagnostics = meter.diagnostic_staging()?;
-    match resolve_bounds_with(&meter, params, &mut diagnostics) {
-        Ok(bounds) => Ok((bounds, diagnostics)),
-        Err(error) => match diagnostics.finish().finish_in(budget, Err(error)) {
-            Ok(()) => unreachable!("failed bound resolution cannot retire successfully"),
-            Err(error) => Err(error),
-        },
-    }
+) -> Result<Vec<TraitSet>, CompilerError> {
+    resolve_bounds_with(&Controlled(budget), module, params)
 }
 
 #[test]
@@ -77,37 +92,26 @@ fn declaration_keys_pay_before_text_copy_or_numeric_conversion() {
 
 #[test]
 fn generic_bound_resolution_owns_output_scratch_and_closed_members() {
+    let mut module = ast::Module::default();
+    let unbounded = vec![param(&mut module, &[])];
+    let ordered = vec![param(&mut module, &[("Ord", 3)])];
     for (params, expected, work, storage) in [
-        (Vec::new(), Vec::new(), 3, 64),
+        (Vec::new(), Vec::new(), 2, 64),
+        (unbounded, vec![TraitSet::new()], 9, 224),
         (
-            vec![ast::GenericParam {
-                name: name("T", 0),
-                bounds: Vec::new(),
-            }],
-            vec![TraitSet::new()],
-            10,
-            224,
-        ),
-        (
-            vec![ast::GenericParam {
-                name: name("T", 0),
-                bounds: vec![name("Ord", 3)],
-            }],
+            ordered,
             vec![TraitSet::from([Trait::Eq, Trait::Ord])],
-            34,
+            33,
             448,
         ),
     ] {
         let budget = control(work, storage);
-        let mut diagnostics = Vec::new();
-        let (actual, staged) = resolve_controlled(&budget, &params).unwrap();
+        let actual = resolve_controlled(&budget, &module, &params).unwrap();
         assert_eq!(actual, expected);
         assert_eq!(
-            ordinary(resolve_bounds_with(&Ordinary, &params, &mut diagnostics)),
+            ordinary(resolve_bounds_with(&Ordinary, &module, &params)),
             expected
         );
-        assert!(diagnostics.is_empty());
-        assert!(staged.as_slice().is_empty());
         assert_eq!(
             budget.usage(),
             CompilerUsage {
@@ -116,41 +120,50 @@ fn generic_bound_resolution_owns_output_scratch_and_closed_members() {
                 ..CompilerUsage::default()
             }
         );
-        let _ = staged.finish().finish_in(&budget, Ok(()));
         for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
             assert!(matches!(
-                resolve_controlled(&control(work, storage), &params),
+                resolve_controlled(&control(work, storage), &module, &params),
                 Err(CompilerError::BudgetExceeded { .. })
             ));
         }
     }
 }
 
+/// A bound that names no derived trait, with a path or arguments or under
+/// another name, is an interface bound that signature lowering reads once
+/// imports resolve; a bound the parser already refused says nothing more.
 #[test]
-fn rejected_bound_keeps_diagnostic_order_and_later_valid_bounds() {
+fn bounds_other_than_derived_traits_are_left_to_signature_lowering() {
+    let mut module = ast::Module::default();
+    let int = path(&mut module, "Int", 13);
+    let iterator = ty(
+        &mut module,
+        ast::TypeRefKind::Path {
+            segments: vec![name("Iterator", 4)],
+            args: vec![int],
+        },
+        Span::new(4, 17),
+    );
+    let qualified = ty(
+        &mut module,
+        ast::TypeRefKind::Path {
+            segments: vec![name("shapes", 20), name("Describe", 27)],
+            args: Vec::new(),
+        },
+        Span::new(20, 35),
+    );
+    let missing = ty(&mut module, ast::TypeRefKind::Missing, Span::new(38, 38));
+    let ord = path(&mut module, "Ord", 40);
+    let describe = path(&mut module, "Describe", 45);
     let params = [ast::GenericParam {
         name: name("T", 0),
-        bounds: vec![name("Missing", 3), name("Ord", 12), name("Other", 18)],
+        bounds: vec![iterator, qualified, missing, ord, describe],
     }];
     let budget = control(1024, 4096);
-    let (actual, diagnostics) = resolve_controlled(&budget, &params).unwrap();
+    let actual = resolve_controlled(&budget, &module, &params).unwrap();
     assert_eq!(actual, [TraitSet::from([Trait::Eq, Trait::Ord])]);
-    assert_eq!(diagnostics.as_slice().len(), 2);
-    assert_eq!(diagnostics.as_slice()[0].span, Span::new(3, 3));
-    assert_eq!(diagnostics.as_slice()[1].span, Span::new(18, 18));
     assert_eq!(
-        diagnostics.as_slice()[0].message,
-        "no trait `Missing`: v0.2 derives Show, Eq, Ord, Hash, and Data structurally"
-    );
-    let mut ordinary_diagnostics = Vec::new();
-    assert_eq!(
-        ordinary(resolve_bounds_with(
-            &Ordinary,
-            &params,
-            &mut ordinary_diagnostics
-        )),
+        ordinary(resolve_bounds_with(&Ordinary, &module, &params)),
         actual
     );
-    assert_eq!(diagnostics.as_slice(), ordinary_diagnostics);
-    diagnostics.finish().finish_in(&budget, Ok(())).unwrap();
 }

@@ -52,7 +52,7 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Result<Outcome, CompilerEr
     Ok(result)
 }
 
-fn merge_with_request(
+pub(crate) fn merge_with_request(
     request: &CompilerRequest,
     db: &RootDatabase,
     base: &str,

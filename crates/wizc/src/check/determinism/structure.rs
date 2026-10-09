@@ -14,10 +14,11 @@ pub(super) enum BoundType<'a> {
 }
 
 impl<'a> Checker<'a, '_> {
-    pub(super) fn place(
+    pub(super) fn assignment_place(
         &mut self,
         module: ModuleId,
         mut expr: ExprId,
+        value: &mut ValueId,
     ) -> Result<Option<(EnvPlace, PathId)>, CompilerError> {
         let mut path = None;
         loop {
@@ -58,7 +59,27 @@ impl<'a> Checker<'a, '_> {
                                 path,
                             )?;
                         }
-                        Some(IndexKind::ListSlice) | None => return Ok(None),
+                        Some(IndexKind::ListSlice) => {
+                            match self.workspace.path_first(path) {
+                                Some(Projection::Element(_)) => {
+                                    path = self.workspace.path_tail(path);
+                                }
+                                None => {
+                                    *value = self.workspace.value_projected(
+                                        self.budget,
+                                        *value,
+                                        Projection::Element(IndexKey::Any),
+                                    )?;
+                                }
+                                _ => return Ok(None),
+                            }
+                            path = self.workspace.path_prepend(
+                                self.budget,
+                                Projection::Element(IndexKey::Any),
+                                path,
+                            )?;
+                        }
+                        None => return Ok(None),
                     }
                     expr = base;
                 }

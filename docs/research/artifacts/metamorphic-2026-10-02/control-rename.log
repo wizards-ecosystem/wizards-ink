@@ -1,0 +1,1807 @@
+=== phase unchanged, from control-rename-unchanged.log, sha256 8ec2b3757b6531b3a500f1353d75ba06847f0c29758b0e3e54b224c5d95a9357
+control rename, phase unchanged, head a7203763039300cd420a2f9a3d5afef4d548756e
+copy C:\Users\isaac\Documents\wizards-ecosystem\language\wizards-ink.worktrees\oracles\target\controls\rename\unchanged-copy
+target C:\Users\isaac\Documents\wizards-ecosystem\language\wizards-ink.worktrees\oracles\target\controls\rename\unchanged-build
+files touched 6656
+transform.rs sha256 401f27e4aac740d711182fd3b836bf1adcaff6219f246db7c7022d85bdb615be
+$ cargo test -v -p wizc --locked --test metamorphic -- renaming_a_bound_name_changes_nothing --exact
+   Compiling wizc v0.0.1 (C:\Users\isaac\Documents\wizards-ecosystem\language\wizards-ink.worktrees\oracles\target\controls\rename\unchanged-copy\crates\wizc)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 08s
+     Running `C:\Users\isaac\Documents\wizards-ecosystem\language\wizards-ink.worktrees\oracles\target\controls\rename\unchanged-build\debug\deps\metamorphic-f57c14700ab4ea7a.exe renaming_a_bound_name_changes_nothing --exact`
+running 1 test
+test renaming_a_bound_name_changes_nothing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 33.39s
+exit 0 after 102.6 s
+sha256 c9c7c576c50946a1ad83df0c3f944310fb377a9aa2f8e2b52f858f6448dc0d6a metamorphic-f57c14700ab4ea7a.exe
+
+=== phase wrong, from control-rename-wrong.log, sha256 ab2f4d553ae0f794be037b8b35c75aec97c72de342386b1d8fc75114553ad742
+control rename, phase wrong, head a7203763039300cd420a2f9a3d5afef4d548756e
+copy C:\Users\isaac\Documents\wizards-ecosystem\language\wizards-ink.worktrees\oracles\target\controls\rename\wrong-copy
+target C:\Users\isaac\Documents\wizards-ecosystem\language\wizards-ink.worktrees\oracles\target\controls\rename\wrong-build
+files touched 6656
+transform.rs sha256 53c39fa7d6f9edd0d0cc5f5071fbab5647205ec26c18b597b19ecacf89767536
+$ cargo test -v -p wizc --locked --test metamorphic -- renaming_a_bound_name_changes_nothing --exact
+   Compiling wizc v0.0.1 (C:\Users\isaac\Documents\wizards-ecosystem\language\wizards-ink.worktrees\oracles\target\controls\rename\wrong-copy\crates\wizc)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 11s
+     Running `C:\Users\isaac\Documents\wizards-ecosystem\language\wizards-ink.worktrees\oracles\target\controls\rename\wrong-build\debug\deps\metamorphic-f57c14700ab4ea7a.exe renaming_a_bound_name_changes_nothing --exact`
+running 1 test
+test renaming_a_bound_name_changes_nothing ... FAILED
+
+failures:
+
+---- renaming_a_bound_name_changes_nothing stdout ----
+
+thread '<unnamed>' (29792) panicked at crates\wizc\tests\metamorphic\mod.rs:134:13:
+seed 233, case 0: Rename changed what a program does
+--- original
+struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+    Two(Int, String)
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn label(p: P) -> String {
+    "{p.a}:{p.b}"
+}
+
+fn apply(n: Int, f: fn(Int) -> Int) -> Int {
+    f(n)
+}
+
+fn bump(x: inout Int, by: Int) {
+    x += by
+}
+
+struct Pair {
+    left: Pair?
+    right: Pair?
+    weight: Int
+}
+
+enum Node {
+    Leaf
+    Tip(Int)
+    Branch(Node, Node)
+}
+
+struct Holder {
+    node: Node
+    spare: Node?
+    count: Int?
+}
+
+struct Box<T> {
+    item: T
+}
+
+struct Duo {
+    first: Int
+    second: Int
+}
+
+fn number(n: Int) -> Int? {
+    if n % 2 == 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth <= 0 {
+        Pair(left: None, right: None, weight: depth)
+    } else if depth > 3 {
+        tree(3)
+    } else if depth % 2 == 0 {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 2)), weight: depth)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: None, weight: depth)
+    }
+}
+
+fn boxed(p: Pair) -> Pair? {
+    Some(p)
+}
+
+fn depth_of(p: Pair?) -> Int {
+    match p {
+        Some(inner) => {
+            let left = depth_of(inner.left)
+            let right = depth_of(inner.right)
+            if left > right { left + 1 } else { right + 1 }
+        }
+        None => 0
+    }
+}
+
+fn weigh(p: Pair) -> Int {
+    let below = match p.left {
+        Some(child) => weigh(child)
+        None => 0
+    }
+    if p.right != None { below + p.weight } else { below - p.weight }
+}
+
+fn node(depth: Int) -> Node {
+    if depth <= 0 {
+        Node.Tip(depth)
+    } else if depth > 3 {
+        node(3)
+    } else if depth == 1 {
+        Node.Branch(node(0), Node.Leaf)
+    } else {
+        Node.Branch(node(depth - 1), Node.Tip(depth))
+    }
+}
+
+fn size(n: Node) -> Int {
+    match n {
+        Leaf => 0
+        Tip(v) => v
+        Branch(a, b) => size(a) + size(b) + 1
+    }
+}
+
+fn hold(depth: Int) -> Holder {
+    if depth <= 0 {
+        Holder(node: Node.Leaf, spare: None, count: None)
+    } else {
+        Holder(node: node(depth), spare: Some(node(depth - 1)), count: number(depth))
+    }
+}
+
+fn unbox<T>(b: Box<T>) -> T {
+    b.item
+}
+
+fn rebox<T>(b: Box<T>) -> Box<T> {
+    Box(item: b.item)
+}
+
+fn main() uses io {
+    var v0 = 0
+    for i0 in 0..0 {
+        let w0 = number(1)
+        v0 += i0
+    }
+    var v1 = 0
+    for i1 in 0..3 {
+        let w1 = match (boxed(tree(1))) { Some(q2) => tree(0), None => tree(3) }
+        v1 += (w1).weight + v0
+    }
+    if (v0 > 100) {
+        print("<{(v1).twice()}>")
+    } else {
+        print("<{(v1 + 1)}>")
+    }
+}
+--- rewritten
+struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+    Two(Int, String)
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn label(p: P) -> String {
+    "{p.a}:{p.b}"
+}
+
+fn apply(n: Int, f: fn(Int) -> Int) -> Int {
+    f(n)
+}
+
+fn bump(x: inout Int, by: Int) {
+    x += by
+}
+
+struct Pair {
+    left: Pair?
+    right: Pair?
+    weight: Int
+}
+
+enum Node {
+    Leaf
+    Tip(Int)
+    Branch(Node, Node)
+}
+
+struct Holder {
+    node: Node
+    spare: Node?
+    count: Int?
+}
+
+struct Box<T> {
+    item: T
+}
+
+struct Duo {
+    first: Int
+    second: Int
+}
+
+fn number(n: Int) -> Int? {
+    if n % 2 == 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth <= 0 {
+        Pair(left: None, right: None, weight: depth)
+    } else if depth > 3 {
+        tree(3)
+    } else if depth % 2 == 0 {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 2)), weight: depth)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: None, weight: depth)
+    }
+}
+
+fn boxed(p: Pair) -> Pair? {
+    Some(p)
+}
+
+fn depth_of(p: Pair?) -> Int {
+    match p {
+        Some(inner) => {
+            let left = depth_of(inner.left)
+            let right = depth_of(inner.right)
+            if left > right { left + 1 } else { right + 1 }
+        }
+        None => 0
+    }
+}
+
+fn weigh(p: Pair) -> Int {
+    let below = match p.left {
+        Some(child) => weigh(child)
+        None => 0
+    }
+    if p.right != None { below + p.weight } else { below - p.weight }
+}
+
+fn node(depth: Int) -> Node {
+    if depth <= 0 {
+        Node.Tip(depth)
+    } else if depth > 3 {
+        node(3)
+    } else if depth == 1 {
+        Node.Branch(node(0), Node.Leaf)
+    } else {
+        Node.Branch(node(depth - 1), Node.Tip(depth))
+    }
+}
+
+fn size(n: Node) -> Int {
+    match n {
+        Leaf => 0
+        Tip(v) => v
+        Branch(a, b) => size(a) + size(b) + 1
+    }
+}
+
+fn hold(depth: Int) -> Holder {
+    if depth <= 0 {
+        Holder(node: Node.Leaf, spare: None, count: None)
+    } else {
+        Holder(node: node(depth), spare: Some(node(depth - 1)), count: number(depth))
+    }
+}
+
+fn unbox<T>(b: Box<T>) -> T {
+    b.item
+}
+
+fn rebox<T>(b: Box<T>) -> Box<T> {
+    Box(item: b.item)
+}
+
+fn main() uses io {
+    var i1 = 0
+    for i0 in 0..0 {
+        let w0 = number(1)
+        i1 += i0
+    }
+    var v1 = 0
+    for i1 in 0..3 {
+        let w1 = match (boxed(tree(1))) { Some(q2) => tree(0), None => tree(3) }
+        v1 += (w1).weight + i1
+    }
+    if (i1 > 100) {
+        print("<{(v1).twice()}>")
+    } else {
+        print("<{(v1 + 1)}>")
+    }
+}
+before: Ok((("<1>\n", ""), ("<1>\n", "")))
+after:  Ok((("<4>\n", ""), ("<4>\n", "")))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (26792) panicked at crates\wizc\tests\metamorphic\mod.rs:134:13:
+seed 3, case 2: Rename changed what a program does
+--- original
+struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+    Two(Int, String)
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn label(p: P) -> String {
+    "{p.a}:{p.b}"
+}
+
+fn apply(n: Int, f: fn(Int) -> Int) -> Int {
+    f(n)
+}
+
+fn bump(x: inout Int, by: Int) {
+    x += by
+}
+
+struct Pair {
+    left: Pair?
+    right: Pair?
+    weight: Int
+}
+
+enum Node {
+    Leaf
+    Tip(Int)
+    Branch(Node, Node)
+}
+
+struct Holder {
+    node: Node
+    spare: Node?
+    count: Int?
+}
+
+struct Box<T> {
+    item: T
+}
+
+struct Duo {
+    first: Int
+    second: Int
+}
+
+fn number(n: Int) -> Int? {
+    if n % 2 == 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth <= 0 {
+        Pair(left: None, right: None, weight: depth)
+    } else if depth > 3 {
+        tree(3)
+    } else if depth % 2 == 0 {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 2)), weight: depth)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: None, weight: depth)
+    }
+}
+
+fn boxed(p: Pair) -> Pair? {
+    Some(p)
+}
+
+fn depth_of(p: Pair?) -> Int {
+    match p {
+        Some(inner) => {
+            let left = depth_of(inner.left)
+            let right = depth_of(inner.right)
+            if left > right { left + 1 } else { right + 1 }
+        }
+        None => 0
+    }
+}
+
+fn weigh(p: Pair) -> Int {
+    let below = match p.left {
+        Some(child) => weigh(child)
+        None => 0
+    }
+    if p.right != None { below + p.weight } else { below - p.weight }
+}
+
+fn node(depth: Int) -> Node {
+    if depth <= 0 {
+        Node.Tip(depth)
+    } else if depth > 3 {
+        node(3)
+    } else if depth == 1 {
+        Node.Branch(node(0), Node.Leaf)
+    } else {
+        Node.Branch(node(depth - 1), Node.Tip(depth))
+    }
+}
+
+fn size(n: Node) -> Int {
+    match n {
+        Leaf => 0
+        Tip(v) => v
+        Branch(a, b) => size(a) + size(b) + 1
+    }
+}
+
+fn hold(depth: Int) -> Holder {
+    if depth <= 0 {
+        Holder(node: Node.Leaf, spare: None, count: None)
+    } else {
+        Holder(node: node(depth), spare: Some(node(depth - 1)), count: number(depth))
+    }
+}
+
+fn unbox<T>(b: Box<T>) -> T {
+    b.item
+}
+
+fn rebox<T>(b: Box<T>) -> Box<T> {
+    Box(item: b.item)
+}
+
+fn main() uses io {
+    var v0 = match E.Zero { E.Zero => 9223372036854775807, E.One(x) => x, E.Two(x, _) => x }
+    bump(&v0, -9223372036854775808)
+    print("{tree(match (boxed(tree(0))) { Some(q1) => v0, None => match (hold(3)) { Holder(node: Branch(Tip(q1), _), ..) => 9223372036854775807, Holder(count: Some(q1), ..) => q1, _ => 7 } })}")
+}
+--- rewritten
+struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+    Two(Int, String)
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn label(p: P) -> String {
+    "{p.a}:{p.b}"
+}
+
+fn apply(n: Int, f: fn(Int) -> Int) -> Int {
+    f(n)
+}
+
+fn bump(x: inout Int, by: Int) {
+    x += by
+}
+
+struct Pair {
+    left: Pair?
+    right: Pair?
+    weight: Int
+}
+
+enum Node {
+    Leaf
+    Tip(Int)
+    Branch(Node, Node)
+}
+
+struct Holder {
+    node: Node
+    spare: Node?
+    count: Int?
+}
+
+struct Box<T> {
+    item: T
+}
+
+struct Duo {
+    first: Int
+    second: Int
+}
+
+fn number(n: Int) -> Int? {
+    if n % 2 == 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth <= 0 {
+        Pair(left: None, right: None, weight: depth)
+    } else if depth > 3 {
+        tree(3)
+    } else if depth % 2 == 0 {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 2)), weight: depth)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: None, weight: depth)
+    }
+}
+
+fn boxed(p: Pair) -> Pair? {
+    Some(p)
+}
+
+fn depth_of(p: Pair?) -> Int {
+    match p {
+        Some(inner) => {
+            let left = depth_of(inner.left)
+            let right = depth_of(inner.right)
+            if left > right { left + 1 } else { right + 1 }
+        }
+        None => 0
+    }
+}
+
+fn weigh(p: Pair) -> Int {
+    let below = match p.left {
+        Some(child) => weigh(child)
+        None => 0
+    }
+    if p.right != None { below + p.weight } else { below - p.weight }
+}
+
+fn node(depth: Int) -> Node {
+    if depth <= 0 {
+        Node.Tip(depth)
+    } else if depth > 3 {
+        node(3)
+    } else if depth == 1 {
+        Node.Branch(node(0), Node.Leaf)
+    } else {
+        Node.Branch(node(depth - 1), Node.Tip(depth))
+    }
+}
+
+fn size(n: Node) -> Int {
+    match n {
+        Leaf => 0
+        Tip(v) => v
+        Branch(a, b) => size(a) + size(b) + 1
+    }
+}
+
+fn hold(depth: Int) -> Holder {
+    if depth <= 0 {
+        Holder(node: Node.Leaf, spare: None, count: None)
+    } else {
+        Holder(node: node(depth), spare: Some(node(depth - 1)), count: number(depth))
+    }
+}
+
+fn unbox<T>(b: Box<T>) -> T {
+    b.item
+}
+
+fn rebox<T>(b: Box<T>) -> Box<T> {
+    Box(item: b.item)
+}
+
+fn main() uses io {
+    var q1 = match E.Zero { E.Zero => 9223372036854775807, E.One(x) => x, E.Two(x, _) => x }
+    bump(&q1, -9223372036854775808)
+    print("{tree(match (boxed(tree(0))) { Some(q1) => q1, None => match (hold(3)) { Holder(node: Branch(Tip(q1), _), ..) => 9223372036854775807, Holder(count: Some(q1), ..) => q1, _ => 7 } })}")
+}
+before: Ok((("Pair(left: None, right: None, weight: -1)\n", ""), ("Pair(left: None, right: None, weight: -1)\n", "")))
+after:  Err("does not check: [Diagnostic { code: \"type-mismatch\", severity: Error, span: Span { start: 2420, end: 2422 }, message: \"this expression has type Pair, but Int is required here\", labels: [], fixits: [] }, Diagnostic { code: \"type-mismatch\", severity: Error, span: Span { start: 2432, end: 2554 }, message: \"this arm has type Int, but Pair is required here\", labels: [], fixits: [] }, Diagnostic { code: \"type-mismatch\", severity: Error, span: Span { start: 2383, end: 2556 }, message: \"this expression has type Pair, but Int is required here\", labels: [], fixits: [] }]")
+
+thread '<unnamed>' (29592) panicked at crates\wizc\tests\metamorphic\mod.rs:134:13:
+seed 55, case 10: Rename changed what a program does
+--- original
+struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+    Two(Int, String)
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn label(p: P) -> String {
+    "{p.a}:{p.b}"
+}
+
+fn apply(n: Int, f: fn(Int) -> Int) -> Int {
+    f(n)
+}
+
+fn bump(x: inout Int, by: Int) {
+    x += by
+}
+
+struct Pair {
+    left: Pair?
+    right: Pair?
+    weight: Int
+}
+
+enum Node {
+    Leaf
+    Tip(Int)
+    Branch(Node, Node)
+}
+
+struct Holder {
+    node: Node
+    spare: Node?
+    count: Int?
+}
+
+struct Box<T> {
+    item: T
+}
+
+struct Duo {
+    first: Int
+    second: Int
+}
+
+fn number(n: Int) -> Int? {
+    if n % 2 == 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth <= 0 {
+        Pair(left: None, right: None, weight: depth)
+    } else if depth > 3 {
+        tree(3)
+    } else if depth % 2 == 0 {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 2)), weight: depth)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: None, weight: depth)
+    }
+}
+
+fn boxed(p: Pair) -> Pair? {
+    Some(p)
+}
+
+fn depth_of(p: Pair?) -> Int {
+    match p {
+        Some(inner) => {
+            let left = depth_of(inner.left)
+            let right = depth_of(inner.right)
+            if left > right { left + 1 } else { right + 1 }
+        }
+        None => 0
+    }
+}
+
+fn weigh(p: Pair) -> Int {
+    let below = match p.left {
+        Some(child) => weigh(child)
+        None => 0
+    }
+    if p.right != None { below + p.weight } else { below - p.weight }
+}
+
+fn node(depth: Int) -> Node {
+    if depth <= 0 {
+        Node.Tip(depth)
+    } else if depth > 3 {
+        node(3)
+    } else if depth == 1 {
+        Node.Branch(node(0), Node.Leaf)
+    } else {
+        Node.Branch(node(depth - 1), Node.Tip(depth))
+    }
+}
+
+fn size(n: Node) -> Int {
+    match n {
+        Leaf => 0
+        Tip(v) => v
+        Branch(a, b) => size(a) + size(b) + 1
+    }
+}
+
+fn hold(depth: Int) -> Holder {
+    if depth <= 0 {
+        Holder(node: Node.Leaf, spare: None, count: None)
+    } else {
+        Holder(node: node(depth), spare: Some(node(depth - 1)), count: number(depth))
+    }
+}
+
+fn unbox<T>(b: Box<T>) -> T {
+    b.item
+}
+
+fn rebox<T>(b: Box<T>) -> Box<T> {
+    Box(item: b.item)
+}
+
+fn f0(p: Int) -> Int {
+    let l = Box(item: tree(3))
+    var t = p
+    for i in 0..0 {
+        t += ((Box(item: 2)).item / match Some(Some(Some(i))) { Some(Some(Some(q3))) => -3, _ => i })
+    }
+    t
+}
+
+fn main() uses io {
+    var v0 = (1 + -3)
+    bump(&v0, (Duo(first: 2, second: 0)).second)
+    print("{f0(match (number(2)) { Some(q2) => v0, None => (v0 - 1) })}")
+}
+--- rewritten
+struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+    Two(Int, String)
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn label(p: P) -> String {
+    "{p.a}:{p.b}"
+}
+
+fn apply(n: Int, f: fn(Int) -> Int) -> Int {
+    f(n)
+}
+
+fn bump(x: inout Int, by: Int) {
+    x += by
+}
+
+struct Pair {
+    left: Pair?
+    right: Pair?
+    weight: Int
+}
+
+enum Node {
+    Leaf
+    Tip(Int)
+    Branch(Node, Node)
+}
+
+struct Holder {
+    node: Node
+    spare: Node?
+    count: Int?
+}
+
+struct Box<T> {
+    item: T
+}
+
+struct Duo {
+    first: Int
+    second: Int
+}
+
+fn number(n: Int) -> Int? {
+    if n % 2 == 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth <= 0 {
+        Pair(left: None, right: None, weight: depth)
+    } else if depth > 3 {
+        tree(3)
+    } else if depth % 2 == 0 {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 2)), weight: depth)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: None, weight: depth)
+    }
+}
+
+fn boxed(p: Pair) -> Pair? {
+    Some(p)
+}
+
+fn depth_of(p: Pair?) -> Int {
+    match p {
+        Some(inner) => {
+            let left = depth_of(inner.left)
+            let right = depth_of(inner.right)
+            if left > right { left + 1 } else { right + 1 }
+        }
+        None => 0
+    }
+}
+
+fn weigh(p: Pair) -> Int {
+    let below = match p.left {
+        Some(child) => weigh(child)
+        None => 0
+    }
+    if p.right != None { below + p.weight } else { below - p.weight }
+}
+
+fn node(depth: Int) -> Node {
+    if depth <= 0 {
+        Node.Tip(depth)
+    } else if depth > 3 {
+        node(3)
+    } else if depth == 1 {
+        Node.Branch(node(0), Node.Leaf)
+    } else {
+        Node.Branch(node(depth - 1), Node.Tip(depth))
+    }
+}
+
+fn size(n: Node) -> Int {
+    match n {
+        Leaf => 0
+        Tip(v) => v
+        Branch(a, b) => size(a) + size(b) + 1
+    }
+}
+
+fn hold(depth: Int) -> Holder {
+    if depth <= 0 {
+        Holder(node: Node.Leaf, spare: None, count: None)
+    } else {
+        Holder(node: node(depth), spare: Some(node(depth - 1)), count: number(depth))
+    }
+}
+
+fn unbox<T>(b: Box<T>) -> T {
+    b.item
+}
+
+fn rebox<T>(b: Box<T>) -> Box<T> {
+    Box(item: b.item)
+}
+
+fn f0(p: Int) -> Int {
+    let l = Box(item: tree(3))
+    var t = p
+    for i in 0..0 {
+        t += ((Box(item: 2)).item / match Some(Some(Some(i))) { Some(Some(Some(q3))) => -3, _ => i })
+    }
+    t
+}
+
+fn main() uses io {
+    var q2 = (1 + -3)
+    bump(&q2, (Duo(first: 2, second: 0)).second)
+    print("{f0(match (number(2)) { Some(q2) => q2, None => (q2 - 1) })}")
+}
+before: Ok((("-2\n", ""), ("-2\n", "")))
+after:  Ok((("2\n", ""), ("2\n", "")))
+
+thread '<unnamed>' (30576) panicked at crates\wizc\tests\metamorphic\mod.rs:134:13:
+seed 34, case 26: Rename changed what a program does
+--- original
+struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+    Two(Int, String)
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn label(p: P) -> String {
+    "{p.a}:{p.b}"
+}
+
+fn apply(n: Int, f: fn(Int) -> Int) -> Int {
+    f(n)
+}
+
+fn bump(x: inout Int, by: Int) {
+    x += by
+}
+
+struct Pair {
+    left: Pair?
+    right: Pair?
+    weight: Int
+}
+
+enum Node {
+    Leaf
+    Tip(Int)
+    Branch(Node, Node)
+}
+
+struct Holder {
+    node: Node
+    spare: Node?
+    count: Int?
+}
+
+struct Box<T> {
+    item: T
+}
+
+struct Duo {
+    first: Int
+    second: Int
+}
+
+fn number(n: Int) -> Int? {
+    if n % 2 == 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth <= 0 {
+        Pair(left: None, right: None, weight: depth)
+    } else if depth > 3 {
+        tree(3)
+    } else if depth % 2 == 0 {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 2)), weight: depth)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: None, weight: depth)
+    }
+}
+
+fn boxed(p: Pair) -> Pair? {
+    Some(p)
+}
+
+fn depth_of(p: Pair?) -> Int {
+    match p {
+        Some(inner) => {
+            let left = depth_of(inner.left)
+            let right = depth_of(inner.right)
+            if left > right { left + 1 } else { right + 1 }
+        }
+        None => 0
+    }
+}
+
+fn weigh(p: Pair) -> Int {
+    let below = match p.left {
+        Some(child) => weigh(child)
+        None => 0
+    }
+    if p.right != None { below + p.weight } else { below - p.weight }
+}
+
+fn node(depth: Int) -> Node {
+    if depth <= 0 {
+        Node.Tip(depth)
+    } else if depth > 3 {
+        node(3)
+    } else if depth == 1 {
+        Node.Branch(node(0), Node.Leaf)
+    } else {
+        Node.Branch(node(depth - 1), Node.Tip(depth))
+    }
+}
+
+fn size(n: Node) -> Int {
+    match n {
+        Leaf => 0
+        Tip(v) => v
+        Branch(a, b) => size(a) + size(b) + 1
+    }
+}
+
+fn hold(depth: Int) -> Holder {
+    if depth <= 0 {
+        Holder(node: Node.Leaf, spare: None, count: None)
+    } else {
+        Holder(node: node(depth), spare: Some(node(depth - 1)), count: number(depth))
+    }
+}
+
+fn unbox<T>(b: Box<T>) -> T {
+    b.item
+}
+
+fn rebox<T>(b: Box<T>) -> Box<T> {
+    Box(item: b.item)
+}
+
+fn main() uses io {
+    var v4 = 0
+    for _ in 0..1 {
+        v4 += (9223372036854775807 + -9223372036854775808)
+    }
+    print("{P(a: apply((tree(3)).weight, fn(n) { n + v4 }), b: "<{v4}>")}")
+}
+--- rewritten
+struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+    Two(Int, String)
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn label(p: P) -> String {
+    "{p.a}:{p.b}"
+}
+
+fn apply(n: Int, f: fn(Int) -> Int) -> Int {
+    f(n)
+}
+
+fn bump(x: inout Int, by: Int) {
+    x += by
+}
+
+struct Pair {
+    left: Pair?
+    right: Pair?
+    weight: Int
+}
+
+enum Node {
+    Leaf
+    Tip(Int)
+    Branch(Node, Node)
+}
+
+struct Holder {
+    node: Node
+    spare: Node?
+    count: Int?
+}
+
+struct Box<T> {
+    item: T
+}
+
+struct Duo {
+    first: Int
+    second: Int
+}
+
+fn number(n: Int) -> Int? {
+    if n % 2 == 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth <= 0 {
+        Pair(left: None, right: None, weight: depth)
+    } else if depth > 3 {
+        tree(3)
+    } else if depth % 2 == 0 {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 2)), weight: depth)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: None, weight: depth)
+    }
+}
+
+fn boxed(p: Pair) -> Pair? {
+    Some(p)
+}
+
+fn depth_of(p: Pair?) -> Int {
+    match p {
+        Some(inner) => {
+            let left = depth_of(inner.left)
+            let right = depth_of(inner.right)
+            if left > right { left + 1 } else { right + 1 }
+        }
+        None => 0
+    }
+}
+
+fn weigh(p: Pair) -> Int {
+    let below = match p.left {
+        Some(child) => weigh(child)
+        None => 0
+    }
+    if p.right != None { below + p.weight } else { below - p.weight }
+}
+
+fn node(depth: Int) -> Node {
+    if depth <= 0 {
+        Node.Tip(depth)
+    } else if depth > 3 {
+        node(3)
+    } else if depth == 1 {
+        Node.Branch(node(0), Node.Leaf)
+    } else {
+        Node.Branch(node(depth - 1), Node.Tip(depth))
+    }
+}
+
+fn size(n: Node) -> Int {
+    match n {
+        Leaf => 0
+        Tip(v) => v
+        Branch(a, b) => size(a) + size(b) + 1
+    }
+}
+
+fn hold(depth: Int) -> Holder {
+    if depth <= 0 {
+        Holder(node: Node.Leaf, spare: None, count: None)
+    } else {
+        Holder(node: node(depth), spare: Some(node(depth - 1)), count: number(depth))
+    }
+}
+
+fn unbox<T>(b: Box<T>) -> T {
+    b.item
+}
+
+fn rebox<T>(b: Box<T>) -> Box<T> {
+    Box(item: b.item)
+}
+
+fn main() uses io {
+    var n = 0
+    for _ in 0..1 {
+        n += (9223372036854775807 + -9223372036854775808)
+    }
+    print("{P(a: apply((tree(3)).weight, fn(n) { n + n }), b: "<{n}>")}")
+}
+before: Ok((("P(a: 2, b: \"<-1>\")\n", ""), ("P(a: 2, b: \"<-1>\")\n", "")))
+after:  Ok((("P(a: 6, b: \"<-1>\")\n", ""), ("P(a: 6, b: \"<-1>\")\n", "")))
+
+thread '<unnamed>' (27956) panicked at crates\wizc\tests\metamorphic\mod.rs:134:13:
+seed 144, case 51: Rename changed what a program does
+--- original
+struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+    Two(Int, String)
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn label(p: P) -> String {
+    "{p.a}:{p.b}"
+}
+
+fn apply(n: Int, f: fn(Int) -> Int) -> Int {
+    f(n)
+}
+
+fn bump(x: inout Int, by: Int) {
+    x += by
+}
+
+struct Pair {
+    left: Pair?
+    right: Pair?
+    weight: Int
+}
+
+enum Node {
+    Leaf
+    Tip(Int)
+    Branch(Node, Node)
+}
+
+struct Holder {
+    node: Node
+    spare: Node?
+    count: Int?
+}
+
+struct Box<T> {
+    item: T
+}
+
+struct Duo {
+    first: Int
+    second: Int
+}
+
+fn number(n: Int) -> Int? {
+    if n % 2 == 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth <= 0 {
+        Pair(left: None, right: None, weight: depth)
+    } else if depth > 3 {
+        tree(3)
+    } else if depth % 2 == 0 {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 2)), weight: depth)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: None, weight: depth)
+    }
+}
+
+fn boxed(p: Pair) -> Pair? {
+    Some(p)
+}
+
+fn depth_of(p: Pair?) -> Int {
+    match p {
+        Some(inner) => {
+            let left = depth_of(inner.left)
+            let right = depth_of(inner.right)
+            if left > right { left + 1 } else { right + 1 }
+        }
+        None => 0
+    }
+}
+
+fn weigh(p: Pair) -> Int {
+    let below = match p.left {
+        Some(child) => weigh(child)
+        None => 0
+    }
+    if p.right != None { below + p.weight } else { below - p.weight }
+}
+
+fn node(depth: Int) -> Node {
+    if depth <= 0 {
+        Node.Tip(depth)
+    } else if depth > 3 {
+        node(3)
+    } else if depth == 1 {
+        Node.Branch(node(0), Node.Leaf)
+    } else {
+        Node.Branch(node(depth - 1), Node.Tip(depth))
+    }
+}
+
+fn size(n: Node) -> Int {
+    match n {
+        Leaf => 0
+        Tip(v) => v
+        Branch(a, b) => size(a) + size(b) + 1
+    }
+}
+
+fn hold(depth: Int) -> Holder {
+    if depth <= 0 {
+        Holder(node: Node.Leaf, spare: None, count: None)
+    } else {
+        Holder(node: node(depth), spare: Some(node(depth - 1)), count: number(depth))
+    }
+}
+
+fn unbox<T>(b: Box<T>) -> T {
+    b.item
+}
+
+fn rebox<T>(b: Box<T>) -> Box<T> {
+    Box(item: b.item)
+}
+
+fn main() uses io {
+    var v0 = apply(2, fn(n) { n + -9223372036854775808 })
+    bump(&v0, P(a: 1, b: "p").a)
+    var v1 = 0
+    for i1 in 0..0 {
+        let w1 = Box(item: 2)
+        v1 += (w1).item + i1
+    }
+    var v2 = 0
+    for i2 in 0..3 {
+        let w2 = Node.Tip(i2)
+        v2 += match ((tree(2)).right) { Some(q4) => v0, None => match Some(Some(Some(v1))) { Some(Some(Some(q4))) => v0, _ => 100 } }
+    }
+    print("{-0.0}")
+}
+--- rewritten
+struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+    Two(Int, String)
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn label(p: P) -> String {
+    "{p.a}:{p.b}"
+}
+
+fn apply(n: Int, f: fn(Int) -> Int) -> Int {
+    f(n)
+}
+
+fn bump(x: inout Int, by: Int) {
+    x += by
+}
+
+struct Pair {
+    left: Pair?
+    right: Pair?
+    weight: Int
+}
+
+enum Node {
+    Leaf
+    Tip(Int)
+    Branch(Node, Node)
+}
+
+struct Holder {
+    node: Node
+    spare: Node?
+    count: Int?
+}
+
+struct Box<T> {
+    item: T
+}
+
+struct Duo {
+    first: Int
+    second: Int
+}
+
+fn number(n: Int) -> Int? {
+    if n % 2 == 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth <= 0 {
+        Pair(left: None, right: None, weight: depth)
+    } else if depth > 3 {
+        tree(3)
+    } else if depth % 2 == 0 {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 2)), weight: depth)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: None, weight: depth)
+    }
+}
+
+fn boxed(p: Pair) -> Pair? {
+    Some(p)
+}
+
+fn depth_of(p: Pair?) -> Int {
+    match p {
+        Some(inner) => {
+            let left = depth_of(inner.left)
+            let right = depth_of(inner.right)
+            if left > right { left + 1 } else { right + 1 }
+        }
+        None => 0
+    }
+}
+
+fn weigh(p: Pair) -> Int {
+    let below = match p.left {
+        Some(child) => weigh(child)
+        None => 0
+    }
+    if p.right != None { below + p.weight } else { below - p.weight }
+}
+
+fn node(depth: Int) -> Node {
+    if depth <= 0 {
+        Node.Tip(depth)
+    } else if depth > 3 {
+        node(3)
+    } else if depth == 1 {
+        Node.Branch(node(0), Node.Leaf)
+    } else {
+        Node.Branch(node(depth - 1), Node.Tip(depth))
+    }
+}
+
+fn size(n: Node) -> Int {
+    match n {
+        Leaf => 0
+        Tip(v) => v
+        Branch(a, b) => size(a) + size(b) + 1
+    }
+}
+
+fn hold(depth: Int) -> Holder {
+    if depth <= 0 {
+        Holder(node: Node.Leaf, spare: None, count: None)
+    } else {
+        Holder(node: node(depth), spare: Some(node(depth - 1)), count: number(depth))
+    }
+}
+
+fn unbox<T>(b: Box<T>) -> T {
+    b.item
+}
+
+fn rebox<T>(b: Box<T>) -> Box<T> {
+    Box(item: b.item)
+}
+
+fn main() uses io {
+    var i2 = apply(2, fn(n) { n + -9223372036854775808 })
+    bump(&i2, P(a: 1, b: "p").a)
+    var v1 = 0
+    for i1 in 0..0 {
+        let w1 = Box(item: 2)
+        v1 += (w1).item + i1
+    }
+    var v2 = 0
+    for i2 in 0..3 {
+        let w2 = Node.Tip(i2)
+        v2 += match ((tree(2)).right) { Some(q4) => i2, None => match Some(Some(Some(v1))) { Some(Some(Some(q4))) => i2, _ => 100 } }
+    }
+    print("{-0.0}")
+}
+before: Ok((("", "panic: Int overflow in `+`\n  --> main.wzi:145:9\n  in main at main.wzi:134:1\n"), ("", "panic: Int overflow in `+`\n  --> main.wzi:145:9\n  in main at main.wzi:134:1\n")))
+after:  Ok((("-0.0\n", ""), ("-0.0\n", "")))
+
+thread 'renaming_a_bound_name_changes_nothing' (11024) panicked at crates\wizc\tests\support\generated.rs:1452:34:
+seed 3, case 2: Rename changed what a program does
+--- original
+struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+    Two(Int, String)
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn label(p: P) -> String {
+    "{p.a}:{p.b}"
+}
+
+fn apply(n: Int, f: fn(Int) -> Int) -> Int {
+    f(n)
+}
+
+fn bump(x: inout Int, by: Int) {
+    x += by
+}
+
+struct Pair {
+    left: Pair?
+    right: Pair?
+    weight: Int
+}
+
+enum Node {
+    Leaf
+    Tip(Int)
+    Branch(Node, Node)
+}
+
+struct Holder {
+    node: Node
+    spare: Node?
+    count: Int?
+}
+
+struct Box<T> {
+    item: T
+}
+
+struct Duo {
+    first: Int
+    second: Int
+}
+
+fn number(n: Int) -> Int? {
+    if n % 2 == 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth <= 0 {
+        Pair(left: None, right: None, weight: depth)
+    } else if depth > 3 {
+        tree(3)
+    } else if depth % 2 == 0 {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 2)), weight: depth)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: None, weight: depth)
+    }
+}
+
+fn boxed(p: Pair) -> Pair? {
+    Some(p)
+}
+
+fn depth_of(p: Pair?) -> Int {
+    match p {
+        Some(inner) => {
+            let left = depth_of(inner.left)
+            let right = depth_of(inner.right)
+            if left > right { left + 1 } else { right + 1 }
+        }
+        None => 0
+    }
+}
+
+fn weigh(p: Pair) -> Int {
+    let below = match p.left {
+        Some(child) => weigh(child)
+        None => 0
+    }
+    if p.right != None { below + p.weight } else { below - p.weight }
+}
+
+fn node(depth: Int) -> Node {
+    if depth <= 0 {
+        Node.Tip(depth)
+    } else if depth > 3 {
+        node(3)
+    } else if depth == 1 {
+        Node.Branch(node(0), Node.Leaf)
+    } else {
+        Node.Branch(node(depth - 1), Node.Tip(depth))
+    }
+}
+
+fn size(n: Node) -> Int {
+    match n {
+        Leaf => 0
+        Tip(v) => v
+        Branch(a, b) => size(a) + size(b) + 1
+    }
+}
+
+fn hold(depth: Int) -> Holder {
+    if depth <= 0 {
+        Holder(node: Node.Leaf, spare: None, count: None)
+    } else {
+        Holder(node: node(depth), spare: Some(node(depth - 1)), count: number(depth))
+    }
+}
+
+fn unbox<T>(b: Box<T>) -> T {
+    b.item
+}
+
+fn rebox<T>(b: Box<T>) -> Box<T> {
+    Box(item: b.item)
+}
+
+fn main() uses io {
+    var v0 = match E.Zero { E.Zero => 9223372036854775807, E.One(x) => x, E.Two(x, _) => x }
+    bump(&v0, -9223372036854775808)
+    print("{tree(match (boxed(tree(0))) { Some(q1) => v0, None => match (hold(3)) { Holder(node: Branch(Tip(q1), _), ..) => 9223372036854775807, Holder(count: Some(q1), ..) => q1, _ => 7 } })}")
+}
+--- rewritten
+struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+    Two(Int, String)
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn label(p: P) -> String {
+    "{p.a}:{p.b}"
+}
+
+fn apply(n: Int, f: fn(Int) -> Int) -> Int {
+    f(n)
+}
+
+fn bump(x: inout Int, by: Int) {
+    x += by
+}
+
+struct Pair {
+    left: Pair?
+    right: Pair?
+    weight: Int
+}
+
+enum Node {
+    Leaf
+    Tip(Int)
+    Branch(Node, Node)
+}
+
+struct Holder {
+    node: Node
+    spare: Node?
+    count: Int?
+}
+
+struct Box<T> {
+    item: T
+}
+
+struct Duo {
+    first: Int
+    second: Int
+}
+
+fn number(n: Int) -> Int? {
+    if n % 2 == 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth <= 0 {
+        Pair(left: None, right: None, weight: depth)
+    } else if depth > 3 {
+        tree(3)
+    } else if depth % 2 == 0 {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 2)), weight: depth)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: None, weight: depth)
+    }
+}
+
+fn boxed(p: Pair) -> Pair? {
+    Some(p)
+}
+
+fn depth_of(p: Pair?) -> Int {
+    match p {
+        Some(inner) => {
+            let left = depth_of(inner.left)
+            let right = depth_of(inner.right)
+            if left > right { left + 1 } else { right + 1 }
+        }
+        None => 0
+    }
+}
+
+fn weigh(p: Pair) -> Int {
+    let below = match p.left {
+        Some(child) => weigh(child)
+        None => 0
+    }
+    if p.right != None { below + p.weight } else { below - p.weight }
+}
+
+fn node(depth: Int) -> Node {
+    if depth <= 0 {
+        Node.Tip(depth)
+    } else if depth > 3 {
+        node(3)
+    } else if depth == 1 {
+        Node.Branch(node(0), Node.Leaf)
+    } else {
+        Node.Branch(node(depth - 1), Node.Tip(depth))
+    }
+}
+
+fn size(n: Node) -> Int {
+    match n {
+        Leaf => 0
+        Tip(v) => v
+        Branch(a, b) => size(a) + size(b) + 1
+    }
+}
+
+fn hold(depth: Int) -> Holder {
+    if depth <= 0 {
+        Holder(node: Node.Leaf, spare: None, count: None)
+    } else {
+        Holder(node: node(depth), spare: Some(node(depth - 1)), count: number(depth))
+    }
+}
+
+fn unbox<T>(b: Box<T>) -> T {
+    b.item
+}
+
+fn rebox<T>(b: Box<T>) -> Box<T> {
+    Box(item: b.item)
+}
+
+fn main() uses io {
+    var q1 = match E.Zero { E.Zero => 9223372036854775807, E.One(x) => x, E.Two(x, _) => x }
+    bump(&q1, -9223372036854775808)
+    print("{tree(match (boxed(tree(0))) { Some(q1) => q1, None => match (hold(3)) { Holder(node: Branch(Tip(q1), _), ..) => 9223372036854775807, Holder(count: Some(q1), ..) => q1, _ => 7 } })}")
+}
+before: Ok((("Pair(left: None, right: None, weight: -1)\n", ""), ("Pair(left: None, right: None, weight: -1)\n", "")))
+after:  Err("does not check: [Diagnostic { code: \"type-mismatch\", severity: Error, span: Span { start: 2420, end: 2422 }, message: \"this expression has type Pair, but Int is required here\", labels: [], fixits: [] }, Diagnostic { code: \"type-mismatch\", severity: Error, span: Span { start: 2432, end: 2554 }, message: \"this arm has type Int, but Pair is required here\", labels: [], fixits: [] }, Diagnostic { code: \"type-mismatch\", severity: Error, span: Span { start: 2383, end: 2556 }, message: \"this expression has type Pair, but Int is required here\", labels: [], fixits: [] }]")
+
+
+failures:
+    renaming_a_bound_name_changes_nothing
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 31.25s
+error: test failed, to rerun pass `-p wizc --test metamorphic`
+exit 101 after 103.2 s
+sha256 89d6c0baba1d3187ad0b3c8db8067d2793862795d093550b5038e473275e829f metamorphic-f57c14700ab4ea7a.exe

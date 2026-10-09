@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 impl<'a> Compiler<'a> {
     pub(super) fn stmt(&mut self, stmt: ast::Stmt) {
@@ -11,7 +12,11 @@ impl<'a> Compiler<'a> {
                 this.abandon(span);
             }),
             ast::StmtKind::Assign { target, op, value } => self.assign(target, op, value, span),
-            ast::StmtKind::Expr(expr) => self.after_temp(expr, move |this, _| this.abandon(span)),
+            ast::StmtKind::Expr(expr) => {
+                self.after_temp(expr, move |this, result| {
+                    this.complete_expr(expr, result, span, true)
+                });
+            }
             ast::StmtKind::Loop(loop_kind) => self.loop_stmt(loop_kind, span),
             ast::StmtKind::Assert { cond, message } => self.assertion(cond, message, span),
         }
@@ -28,10 +33,10 @@ impl<'a> Compiler<'a> {
             let start = self.temps(4);
             let lead = self.program.intern_string("assertion failed: ");
             self.emit(Op::Str(start, lead), span);
-            self.after_expr(lhs, start + 1, move |this| {
+            self.after_read_expr(lhs, start + 1, move |this| {
                 let middle = this.program.intern_string(&format!(" {} ", op.spelling()));
                 this.emit(Op::Str(start + 2, middle), span);
-                this.after_expr(rhs, start + 3, move |this| {
+                this.after_read_expr(rhs, start + 3, move |this| {
                     let reg = this.temp();
                     let compare = match op {
                         BinOp::Eq => Op::Eq(reg, start + 1, start + 3),
@@ -77,17 +82,11 @@ impl<'a> Compiler<'a> {
 
     fn assign(&mut self, target: ExprId, op: Option<BinOp>, value: ExprId, span: Span) {
         let module = self.module();
+        let source_mode = self.source_mode(value);
         if let ExprKind::Tuple(targets) = self.ast(module).expr(target).kind.clone() {
             self.after_temp(value, move |this, source| {
-                let clear_mark = this.mark();
-                let stale = this.temp();
                 let targets = this.flatten_tuple_targets(&targets);
-                let aliases: Vec<_> = targets.iter().map(|(target, _)| *target).collect();
-                this.defer(move |this| {
-                    this.release(clear_mark);
-                    this.tuple_assign(targets.into_iter(), source);
-                });
-                this.clear_tuple_target_aliases(aliases.into_iter(), stale, span);
+                this.tuple_assign(targets.into_iter(), source, value, span);
             });
             return;
         }
@@ -97,19 +96,41 @@ impl<'a> Compiler<'a> {
                 let direct = this.program.paths[path as usize].is_empty();
                 let finish = move |this: &mut Self, new| {
                     if direct {
-                        this.emit(Op::Store(root, new), span);
+                        this.emit(
+                            Op::Store(Place { root, path: 0 }, Operand::local(new, source_mode)),
+                            span,
+                        );
                     } else {
-                        this.emit(Op::WritePath(root, path, new), span);
+                        this.emit(
+                            Op::WritePath(Place { root, path }, Operand::local(new, source_mode)),
+                            span,
+                        );
                     }
                 };
                 if let Some(op) = op {
                     let current = this.temp();
                     if direct {
-                        this.emit(Op::Load(current, root), span);
+                        this.emit(
+                            Op::Load(
+                                current,
+                                Operand {
+                                    place: Place { root, path: 0 },
+                                    mode: OperandMode::Copy,
+                                },
+                            ),
+                            span,
+                        );
                     } else {
-                        let base = this.temp();
-                        this.emit(Op::Load(base, root), span);
-                        this.emit(Op::ReadPlace(current, base, path), span);
+                        this.emit(
+                            Op::Load(
+                                current,
+                                Operand {
+                                    place: Place { root, path },
+                                    mode: OperandMode::Copy,
+                                },
+                            ),
+                            span,
+                        );
                     }
                     this.after_temp(value, move |this, rhs| {
                         let dst = this.temp();
@@ -138,17 +159,40 @@ impl<'a> Compiler<'a> {
         );
     }
 
-    fn tuple_assign(&mut self, mut targets: std::vec::IntoIter<(ExprId, Vec<Proj>)>, source: Reg) {
+    fn tuple_assign(
+        &mut self,
+        mut targets: std::vec::IntoIter<(ExprId, Vec<Proj>)>,
+        source: Reg,
+        value: ExprId,
+        completion: Span,
+    ) {
         if let Some((target, source_path)) = targets.next() {
             self.place_of(
                 target,
                 Box::new(move |this, (root, path)| {
-                    let source_path = this.program.intern_path(source_path);
+                    let mut ty = &this.tables(this.module()).expr_tys[&value];
+                    for projection in &source_path {
+                        let (Ty::Tuple(parts), Proj::Field(field)) = (ty, projection) else {
+                            unreachable!("checked tuple assignment source path")
+                        };
+                        ty = &parts[*field as usize];
+                    }
+                    let ownership = this.ownership_class(
+                        this.module(),
+                        ty,
+                        &this.frames.last().expect("assignment body").param_bounds,
+                    );
+                    let source_path = this.intern_path(source_path);
                     let span = this.ast(this.module()).expr(target).span;
-                    this.emit(Op::TupleWrite(root, path, source, source_path), span);
-                    this.tuple_assign(targets, source);
+                    this.emit(
+                        Op::TupleWrite(root, path, source, source_path, ownership),
+                        span,
+                    );
+                    this.tuple_assign(targets, source, value, completion);
                 }),
             );
+        } else {
+            self.abandon(completion);
         }
     }
 }

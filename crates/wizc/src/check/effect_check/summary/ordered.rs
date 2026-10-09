@@ -267,7 +267,6 @@ macro_rules! controlled {
 }
 
 controlled!(u32, scalar_compare);
-controlled!(usize, scalar_compare);
 controlled!(FnId, scalar_compare);
 controlled!(CaptureOrigin, origin_compare);
 

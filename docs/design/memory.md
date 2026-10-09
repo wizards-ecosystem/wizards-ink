@@ -139,8 +139,16 @@ value-semantic copies to reclamation accounting, are a decision point in
 ## Implementation checkpoint
 
 The VM now stores recursive payloads behind raw `Heap<T>` nodes with a count word, runtime
-type tag, and immortal sentinel. WIR-M inserts explicit duplicates, conservative borrows,
-last-use transfers, and CFG-edge releases. Borrow inference today is that pass: liveness
+type tag, and immortal sentinel. WIR-M records Copy, Borrow and Move operands for
+selected places. Lowering emits source-required Linear moves; the ownership pass
+strengthens eligible copies to last-use transfers, borrows stable projections and
+places releases on control-flow edges. Independent bytecode validation of live
+owners, moved paths, vacancies and call-delivery state is `implemented` before and
+after that pass. Reviewed source controls and corrected corpus, codec, runtime-counter
+and measured-cost results are `tested` in
+[the WIR-M record](../research/wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence).
+Pointwise classes remain trusted typed facts, and ordered cleanup is tested separately.
+Borrow inference today remains that pass: liveness
 turns a last use into a transfer, parameters, closure cells, borrowed roots and
 unwind-owned slots are protected, and a projection borrows a stable local base through a
 conservative scan that stops at control flow and redefinition. Inferring an owner's
@@ -203,8 +211,13 @@ coverage, clean source revision, toolchain and artifact identities, and every ra
 measurement. Recursive aggregate storage belongs to one native state at a time: a
 continuation suspended by a scheduler yield stays resident in its state, arena included,
 until it resumes; a native spawn does not suspend its parent; and every other native
-entry starts a fresh arena. A yielding native continuation therefore keeps one
-append-only arena for its whole life. The compiled program reuses one ownership-released
+entry starts a fresh arena. Before a resident continuation resumes compiled code, it
+synchronizes appended fields and clears its arena if no exported aggregate shares it and
+no owned or borrowed tree remains in its current, outer, staged or pending-result windows.
+The clear keeps the field buffer's capacity; a live tree prevents reclamation. These
+ownership checks and reuse are `tested` by the host-built continuation tests and the
+VM/native agreement fixtures in the [native cost record](../research/native-cost-2026-09-27.md#resident-arena-reclamation-2026-10-07).
+The compiled program reuses one ownership-released
 high-water field buffer, and a native closure task that finishes in its first chunk hands
 its state to the body's next task when the state holds nothing that can outlive the task:
 no call, no object, no started task, and a tree arena no aggregate shares and that holds

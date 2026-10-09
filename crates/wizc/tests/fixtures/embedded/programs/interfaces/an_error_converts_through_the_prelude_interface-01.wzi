@@ -1,0 +1,68 @@
+enum ConfigError {
+    Missing(String)
+}
+
+enum ParseFailure {
+    NotNumeric(String)
+}
+
+enum AppError {
+    Config(ConfigError)
+    Usage(String)
+}
+
+conform ConfigError to ConvertsTo<AppError> {
+    fn convert(error: ConfigError) -> AppError {
+        AppError.Config(error)
+    }
+}
+
+conform ParseFailure to ConvertsTo<AppError> {
+    fn convert(error: ParseFailure) -> AppError {
+        match error {
+            ParseFailure.NotNumeric(text) => AppError.Usage("`{text}` is not a number")
+        }
+    }
+}
+
+// The conversion is an ordinary call through the bound.
+fn lift<T, E: ConvertsTo<AppError>>(result: Result<T, E>) -> Result<T, AppError> {
+    match result {
+        Ok(value) => Ok(value)
+        Err(error) => Err(error.convert())
+    }
+}
+
+fn load(name: String) -> Result<Int, ConfigError> {
+    if name == "port" {
+        return Ok(8080)
+    }
+    Err(ConfigError.Missing(name))
+}
+
+fn parse(text: String) -> Result<Int, ParseFailure> {
+    match text.parse_int() {
+        Ok(n) => Ok(n)
+        Err(_) => Err(ParseFailure.NotNumeric(text))
+    }
+}
+
+fn start(port: String, workers: String) -> Result<Int, AppError> {
+    let port = try lift(load(port))
+    let workers = try lift(parse(workers))
+    Ok(port + workers)
+}
+
+fn explain(result: Result<Int, AppError>) -> String {
+    match result {
+        Ok(total) => "started {total}"
+        Err(AppError.Config(ConfigError.Missing(name))) => "missing setting `{name}`"
+        Err(AppError.Usage(message)) => message
+    }
+}
+
+fn main() uses io {
+    print(explain(start("port", "4")))
+    print(explain(start("host", "4")))
+    print(explain(start("port", "four")))
+}

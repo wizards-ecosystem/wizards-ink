@@ -1,11 +1,20 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Root};
 
 impl<'a> Compiler<'a> {
     pub(super) fn expr_inner(&mut self, expr: ExprId, dst: Reg) {
         let module = self.module();
         let ty = self.tables(module).expr_tys.get(&expr);
-        let resource = ty.is_some_and(|ty| self.holds_resource(ty));
-        self.note_resource(dst, resource);
+        let ownership = ty
+            .map(|ty| {
+                self.ownership_class(
+                    module,
+                    ty,
+                    &self.frames.last().expect("an expression body").param_bounds,
+                )
+            })
+            .unwrap_or(OwnershipClass::None);
+        self.note_ownership(dst, ownership);
         let span = self.ast(module).expr(expr).span;
         let kind = self.ast(module).expr(expr).kind.clone();
         match kind {
@@ -25,12 +34,32 @@ impl<'a> Compiler<'a> {
                 if self.tables(module).name_res.contains_key(&expr) {
                     return self.resolved_name(expr, dst, span);
                 }
+                if !optional && self.binding_place(expr) {
+                    let mode = self.source_mode(expr);
+                    self.place_of(
+                        expr,
+                        Box::new(move |this, (root, path)| {
+                            this.emit(
+                                Op::Load(
+                                    dst,
+                                    Operand {
+                                        place: Place { root, path },
+                                        mode,
+                                    },
+                                ),
+                                span,
+                            );
+                            this.complete_expr(expr, dst, span, false);
+                        }),
+                    );
+                    return;
+                }
                 let mark = self.mark();
-                self.after_temp(base, move |this, base_reg| {
+                self.after_read(base, move |this, base_reg| {
                     let index = this.tables(module).field_res[&expr];
                     if !optional {
-                        this.emit(Op::Project(dst, base_reg, index), span);
-                        this.abandon(span);
+                        this.emit_field(dst, base_reg, OperandMode::Copy, index, span);
+                        this.complete_expr(expr, dst, span, false);
                         this.release(mark);
                         return;
                     }
@@ -39,8 +68,10 @@ impl<'a> Compiler<'a> {
                     let is_some = this.temp();
                     this.emit(Op::IsVariant(is_some, base_reg, option, 0), span);
                     let to_none = this.emit(Op::JumpIfFalse(is_some, 0), span);
-                    this.emit(Op::Project(base_reg, base_reg, 0), span);
-                    this.emit(Op::Project(dst, base_reg, index), span);
+                    let payload = this.temp();
+                    this.copy_ownership(payload, base_reg);
+                    this.emit_field(payload, base_reg, OperandMode::Borrow, 0, span);
+                    this.emit_field(dst, payload, OperandMode::Copy, index, span);
                     this.rewrap_optional(expr, dst, span);
                     let to_end = this.emit(Op::Jump(0), span);
                     let none_at = this.here();
@@ -48,7 +79,7 @@ impl<'a> Compiler<'a> {
                     this.emit(Op::None(dst), span);
                     let end = this.here();
                     this.patch(to_end, end);
-                    this.abandon(span);
+                    this.complete_expr(expr, dst, span, false);
                     this.release(mark);
                 });
             }
@@ -82,16 +113,59 @@ impl<'a> Compiler<'a> {
                 };
                 self.call(expr, receiver, args, false, dst, span);
             }
-            ExprKind::Index { .. } => {
+            ExprKind::Index { base, index }
+                if self.tables(module).linear_exprs.contains_key(&expr) =>
+            {
                 let mark = self.mark();
-                self.path_of(
-                    expr,
-                    Box::new(move |this, (base, projs)| {
-                        let path = this.program.intern_path(projs);
-                        this.emit(Op::ReadPath(dst, base, path), span);
+                self.after_temp(base, move |this, base| {
+                    this.after_temp(index, move |this, index| {
+                        let path = this.intern_path(vec![Proj::Slice(index)]);
+                        this.emit(
+                            Op::ReadPath(
+                                dst,
+                                Operand {
+                                    place: Place {
+                                        root: Root::Local(base),
+                                        path,
+                                    },
+                                    mode: OperandMode::Move,
+                                },
+                            ),
+                            span,
+                        );
+                        this.complete_expr(expr, dst, span, false);
                         this.release(mark);
-                    }),
-                );
+                    });
+                });
+            }
+            ExprKind::Index { base, index } => {
+                let mark = self.mark();
+                let kind = self.tables(module).index_kind[&expr];
+                self.after_read(base, move |this, base| {
+                    this.after_temp(index, move |this, index| {
+                        let projection = match kind {
+                            IndexKind::ListIndex => Proj::Index(index),
+                            IndexKind::MapKey => Proj::Key(index),
+                            IndexKind::ListSlice => Proj::Slice(index),
+                        };
+                        let path = this.intern_path(vec![projection]);
+                        this.emit(
+                            Op::ReadPath(
+                                dst,
+                                Operand {
+                                    place: Place {
+                                        root: Root::Local(base),
+                                        path,
+                                    },
+                                    mode: OperandMode::Copy,
+                                },
+                            ),
+                            span,
+                        );
+                        this.complete_expr(expr, dst, span, false);
+                        this.release(mark);
+                    });
+                });
             }
             ExprKind::Range {
                 start,
@@ -157,7 +231,7 @@ impl<'a> Compiler<'a> {
                 });
             }
             ExprKind::Block(block) => {
-                self.defer(move |this| this.abandon(span));
+                self.defer(move |this| this.complete_expr(expr, dst, span, false));
                 match block.tail {
                     Some(tail) => self.schedule_expr(tail, dst),
                     None => self.defer(move |this| {
@@ -173,6 +247,31 @@ impl<'a> Compiler<'a> {
                 let info = self.tables(module).closures.get(&expr);
                 let escaping = info.map(|c| c.escaping).unwrap_or(false);
                 let capture_cells = info.map(|c| c.capture_cells.clone()).unwrap_or_default();
+                let declarations = info
+                    .into_iter()
+                    .flat_map(|info| {
+                        info.captures.iter().enumerate().map(|(index, source)| {
+                            let frame = self.frames.last().expect("closure in a frame");
+                            let ownership = match *source {
+                                crate::check::CaptureSource::Local(slot) => {
+                                    frame.slot_ownership[slot as usize]
+                                }
+                                crate::check::CaptureSource::Capture(index) => {
+                                    frame.captures[index as usize].ownership
+                                }
+                            };
+                            CaptureDecl {
+                                storage: if !escaping || capture_cells.contains(&(index as u32)) {
+                                    CaptureStorage::Cell
+                                } else {
+                                    CaptureStorage::Snapshot
+                                },
+                                ownership,
+                            }
+                        })
+                    })
+                    .collect();
+                self.program.bodies[body.0 as usize].captures = declarations;
                 let sources: Vec<CaptureSrc> = info
                     .map(|c| c.captures.clone())
                     .unwrap_or_default()
@@ -185,22 +284,25 @@ impl<'a> Compiler<'a> {
                         let boxed = capture_cells.contains(&(index as u32));
                         match (source, escaping, boxed) {
                             (crate::check::CaptureSource::Local(slot), false, _) => {
-                                CaptureSrc::LocalShared(*slot)
+                                CaptureSrc::Shared(Root::Local(*slot))
                             }
                             (crate::check::CaptureSource::Local(slot), true, true) => {
-                                CaptureSrc::LocalBoxed(*slot)
+                                CaptureSrc::Boxed(Root::Local(*slot))
                             }
                             (crate::check::CaptureSource::Local(slot), true, false) => {
-                                CaptureSrc::LocalCopy(*slot)
+                                CaptureSrc::Snapshot(Operand::local(*slot, OperandMode::Copy))
                             }
                             (crate::check::CaptureSource::Capture(outer), false, _) => {
-                                CaptureSrc::CaptureShared(*outer)
+                                CaptureSrc::Shared(Root::Capture(*outer))
                             }
                             (crate::check::CaptureSource::Capture(outer), true, true) => {
-                                CaptureSrc::CaptureBoxed(*outer)
+                                CaptureSrc::Boxed(Root::Capture(*outer))
                             }
                             (crate::check::CaptureSource::Capture(outer), true, false) => {
-                                CaptureSrc::CaptureCopy(*outer)
+                                CaptureSrc::Snapshot(Operand::new(
+                                    Root::Capture(*outer),
+                                    OperandMode::Copy,
+                                ))
                             }
                         }
                     })
@@ -273,7 +375,30 @@ impl<'a> Compiler<'a> {
                     this.emit(Op::Return(value), span);
                     let ok_at = this.here();
                     this.patch(skip, ok_at);
-                    this.emit(Op::Project(dst, value, 0), span);
+                    let moved = this.tables(module).linear_exprs.contains_key(&expr);
+                    this.emit_field(
+                        dst,
+                        value,
+                        if moved {
+                            OperandMode::Move
+                        } else {
+                            OperandMode::Copy
+                        },
+                        0,
+                        span,
+                    );
+                    if this.tables(module).linear_exprs.contains_key(&inner) {
+                        let plan = this.intern_plan(CleanupPlan {
+                            vacancies: Vec::new(),
+                            entries: vec![CleanupDrop {
+                                slot: value,
+                                moved: if moved { vec![vec![0]] } else { Vec::new() },
+                            }],
+                            kind: PlanKind::Scope,
+                        });
+                        let scratch = this.temp();
+                        this.emit(Op::Cleanup(scratch, plan), span);
+                    }
                     this.release(mark);
                 });
             }

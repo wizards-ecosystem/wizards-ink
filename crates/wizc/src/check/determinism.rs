@@ -43,6 +43,19 @@ pub(super) fn check(
     table_storage: &[TableStorage],
     effects: &EffectAnalysis,
 ) -> Result<(), CompilerError> {
+    check_reusing(budget, world, modules, tables, table_storage, effects, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::check) fn check_reusing(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &mut [ModuleTables],
+    table_storage: &[TableStorage],
+    effects: &EffectAnalysis,
+    mut pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
+) -> Result<(), CompilerError> {
     let outputs = Outputs::new(budget, tables.len())?;
     let mut workspace = match Workspace::new(budget) {
         Ok(workspace) => workspace,
@@ -50,8 +63,15 @@ pub(super) fn check(
     };
     let mut outputs = outputs;
     let result = (|| {
-        ChannelShapes::solve(budget, world, &mut workspace)?;
-        deterministic_reach(budget, world, modules, tables, &mut workspace)?;
+        ChannelShapes::solve(budget, world, &mut workspace, pass.as_deref_mut())?;
+        deterministic_reach(
+            budget,
+            world,
+            modules,
+            tables,
+            &mut workspace,
+            pass.as_deref_mut(),
+        )?;
         let mut checker = Checker {
             budget,
             world,
@@ -60,8 +80,11 @@ pub(super) fn check(
             effects,
             workspace: &mut workspace,
             outputs: &mut outputs,
+            reads: None,
+            recorded: None,
+            bindings: pass.as_deref().map(|pass| pass.bindings),
         };
-        checker.scan()
+        checker.scan_reusing(pass)
     })();
     match retire::finish(budget, workspace, result) {
         Ok(()) => outputs.publish(budget, tables, table_storage),
@@ -162,6 +185,23 @@ impl Outputs {
                 .finish_in(budget, Err(budget.stop_error(CompilerError::Invalidated)));
         };
         output.diagnostics.push(budget, diagnostic)
+    }
+
+    fn extend(
+        &mut self,
+        budget: &dyn Budget,
+        result: BodyDiagnostics,
+    ) -> Result<(), CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        let BodyDiagnostics { diagnostics, reads } = result;
+        retire::finish(budget, reads, Ok(()))?;
+        budget.work(1)?;
+        for (module, diagnostic) in diagnostics.finish().into_inner() {
+            budget.work(3)?;
+            self.push(budget, module, retire::Transferred::from_owned(diagnostic))?;
+        }
+        Ok(())
     }
 
     fn reject(self, budget: &dyn Budget, mut error: CompilerError) -> CompilerError {
@@ -328,6 +368,9 @@ struct Checker<'a, 'work> {
     effects: &'a EffectAnalysis,
     workspace: &'work mut Workspace<'a>,
     outputs: &'work mut Outputs,
+    reads: Option<DeterminismReads>,
+    recorded: Option<TransferredVec<(ModuleId, Diagnostic)>>,
+    bindings: Option<&'a crate::check::definitions::rebind::Bindings>,
 }
 
 impl<'a> Checker<'a, '_> {
@@ -339,44 +382,127 @@ impl<'a> Checker<'a, '_> {
         &self.tables[module.0 as usize - world::STD_MODULES]
     }
 
+    #[cfg(test)]
     fn scan(&mut self) -> Result<(), CompilerError> {
+        self.scan_reusing(None)
+    }
+
+    fn scan_reusing(
+        &mut self,
+        mut pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
+    ) -> Result<(), CompilerError> {
         for index in 0..self.world.fns.len() {
             self.budget.work(1)?;
             self.budget.poll()?;
             let id = FnId(u32::try_from(index).map_err(|_| self.budget.overflow_error())?);
-            let info = self.world.fn_info(id);
-            let mut env = None;
-            for param in &info.params {
-                self.budget.work(1)?;
-                let site = Site::new(info.module, self.ast(info.module).pat(param.pattern).span);
-                let value = self.external_value(&param.ty, site)?;
-                env = self.bind_pattern(info.module, param.pattern, value, env, 0)?;
-            }
-            let start = self.workspace.begin_types();
-            for generic in 0..info.generics {
-                self.budget.work(1)?;
-                let permit = RetirementPermit::new(self.budget, 1)?;
-                let ty = permit.create(|| Ty::Param(generic)).into_inner();
-                self.workspace.push_type(self.budget, ty)?;
-            }
-            let args = self.workspace.finish_types(self.budget, start)?;
-            let type_args = self.workspace.type_stack_push(self.budget, None, args)?;
-            let mut state = WalkState::scan(type_args);
-            let owner = Owner::Scope(Site::new(info.module, info.span));
-            self.walk_expr(info.module, info.body, &mut env, owner, &mut state)?;
+            self.scan_definition(crate::check::linear::Definition::Function(id), &mut pass)?;
         }
-        for info in &self.world.tests {
+        for index in 0..self.world.tests.len() {
             self.budget.work(1)?;
             self.budget.poll()?;
-            let type_args = self
-                .workspace
-                .type_stack_push(self.budget, None, Segment::EMPTY)?;
-            let mut env = None;
-            let mut state = WalkState::scan(type_args);
-            let owner = Owner::Scope(Site::new(info.module, info.span));
-            self.walk_expr(info.module, info.body, &mut env, owner, &mut state)?;
+            self.scan_definition(crate::check::linear::Definition::Test(index), &mut pass)?;
         }
         self.budget.poll()
+    }
+
+    fn scan_definition(
+        &mut self,
+        definition: crate::check::linear::Definition,
+        pass: &mut Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
+    ) -> Result<(), CompilerError> {
+        if let Some(pass) = pass.as_deref_mut() {
+            if let Some(result) =
+                pass.diagnostics_load(self.budget, definition, self.effects, |id| {
+                    self.workspace.reaches(id)
+                })?
+            {
+                return self.outputs.extend(self.budget, result);
+            }
+            pass.diagnostics_execute();
+            self.reads = Some(DeterminismReads::new(self.budget)?);
+            self.recorded = Some(TransferredVec::new(self.budget)?);
+        }
+
+        match definition {
+            crate::check::linear::Definition::Function(id) => self.scan_function(id)?,
+            crate::check::linear::Definition::Test(index) => self.scan_test(index)?,
+        }
+        if let Some(pass) = pass.as_deref_mut() {
+            let reads = self
+                .reads
+                .take()
+                .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+            let diagnostics = self
+                .recorded
+                .take()
+                .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+            let result = BodyDiagnostics::new(self.budget, diagnostics, reads)?;
+            let result = pass.diagnostics_store(self.budget, definition, self.effects, result)?;
+            retire::finish(self.budget, result, Ok(()))?;
+        }
+        Ok(())
+    }
+
+    fn scan_function(&mut self, id: FnId) -> Result<(), CompilerError> {
+        let info = self.world.fn_info(id);
+        let mut env = None;
+        for param in &info.params {
+            self.budget.work(1)?;
+            let site = Site::new(info.module, self.ast(info.module).pat(param.pattern).span);
+            let value = self.external_value(&param.ty, site)?;
+            env = self.bind_pattern(info.module, param.pattern, value, env, 0)?;
+        }
+        let start = self.workspace.begin_types();
+        for generic in 0..info.generics {
+            self.budget.work(1)?;
+            let permit = RetirementPermit::new(self.budget, 1)?;
+            let ty = permit.create(|| Ty::Param(generic)).into_inner();
+            self.workspace.push_type(self.budget, ty)?;
+        }
+        let args = self.workspace.finish_types(self.budget, start)?;
+        let type_args = self.workspace.type_stack_push(self.budget, None, args)?;
+        let mut state = WalkState::scan(type_args);
+        let owner = Owner::Scope(Site::new(info.module, info.span));
+        self.walk_expr(info.module, info.body, &mut env, owner, &mut state)?;
+        Ok(())
+    }
+
+    fn scan_test(&mut self, index: usize) -> Result<(), CompilerError> {
+        let info = &self.world.tests[index];
+        let type_args = self
+            .workspace
+            .type_stack_push(self.budget, None, Segment::EMPTY)?;
+        let mut env = None;
+        let mut state = WalkState::scan(type_args);
+        let owner = Owner::Scope(Site::new(info.module, info.span));
+        self.walk_expr(info.module, info.body, &mut env, owner, &mut state)?;
+        Ok(())
+    }
+
+    fn read_body(&mut self, id: FnId) -> Result<(), CompilerError> {
+        if let Some(reads) = &mut self.reads {
+            reads.bodies.insert_in(self.budget, id)?;
+        }
+        Ok(())
+    }
+
+    fn read_summary(&mut self, id: FnId) -> Result<(), CompilerError> {
+        if let Some(reads) = &mut self.reads {
+            reads.effects.insert_in(self.budget, id)?;
+        }
+        Ok(())
+    }
+
+    fn read_reach(&mut self, id: FnId) -> Result<bool, CompilerError> {
+        let value = self.workspace.reaches(id);
+        if let Some(reads) = &mut self.reads {
+            if value {
+                reads.reach_true.insert_in(self.budget, id)?;
+            } else {
+                reads.reach_false.insert_in(self.budget, id)?;
+            }
+        }
+        Ok(value)
     }
 
     fn push_diagnostic(
@@ -384,6 +510,24 @@ impl<'a> Checker<'a, '_> {
         module: ModuleId,
         diagnostic: retire::Transferred<Diagnostic>,
     ) -> Result<(), CompilerError> {
+        if let Some(recorded) = &mut self.recorded {
+            let bindings = self
+                .bindings
+                .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+            let rebind = crate::check::definitions::rebind::Rebinding {
+                budget: self.budget,
+                bindings,
+                module: module.0 as usize,
+                observer: None,
+            };
+            self.budget.nodes(2)?;
+            let record = retire::prepare_transfer_with(self.budget, 2)?;
+            let copied = rebind.diagnostic_transferred(diagnostic.as_ref())?;
+            recorded.push(
+                self.budget,
+                record.create(|| (module, copied.into_inner()))?,
+            )?;
+        }
         self.outputs.push(self.budget, module, diagnostic)
     }
 
@@ -866,10 +1010,10 @@ impl<'a> Checker<'a, '_> {
         &mut self,
         module: ModuleId,
         expr: ExprId,
-        value: ValueId,
+        mut value: ValueId,
         env: &mut EnvId,
     ) -> Result<bool, CompilerError> {
-        let Some((root, path)) = self.place(module, expr)? else {
+        let Some((root, path)) = self.assignment_place(module, expr, &mut value)? else {
             return Ok(false);
         };
         let base = match root {
@@ -1169,180 +1313,367 @@ impl fmt::Display for ChannelName<'_> {
     }
 }
 
+pub(in crate::check) struct DeterminismReads {
+    pub(in crate::check) bodies: crate::check::effect_check::OrderedSet<FnId>,
+    pub(in crate::check) effects: crate::check::effect_check::OrderedSet<FnId>,
+    pub(in crate::check) reach_true: crate::check::effect_check::OrderedSet<FnId>,
+    pub(in crate::check) reach_false: crate::check::effect_check::OrderedSet<FnId>,
+}
+
+impl DeterminismReads {
+    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        budget.nodes(1)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let bodies = crate::check::effect_check::OrderedSet::new_in(budget)?;
+        let effects = crate::check::effect_check::OrderedSet::new_in(budget)?;
+        let reach_true = crate::check::effect_check::OrderedSet::new_in(budget)?;
+        let reach_false = crate::check::effect_check::OrderedSet::new_in(budget)?;
+        Ok(owner
+            .create(|| Self {
+                bodies,
+                effects,
+                reach_true,
+                reach_false,
+            })
+            .into_inner())
+    }
+
+    fn rebound(
+        &self,
+        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
+    ) -> Result<Self, CompilerError> {
+        let mut copied = Self::new(rebind.budget)?;
+        for (source, target) in [
+            (&self.bodies, &mut copied.bodies),
+            (&self.effects, &mut copied.effects),
+            (&self.reach_true, &mut copied.reach_true),
+            (&self.reach_false, &mut copied.reach_false),
+        ] {
+            for id in source.iter() {
+                rebind.budget.work(1)?;
+                target.insert_in(rebind.budget, rebind.function_id(*id)?)?;
+            }
+        }
+        rebind.budget.poll()?;
+        Ok(copied)
+    }
+}
+
+impl Retirement for DeterminismReads {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(
+            budget,
+            [
+                &self.bodies,
+                &self.effects,
+                &self.reach_true,
+                &self.reach_false,
+            ],
+        )
+    }
+}
+
+pub(in crate::check) struct BodyDiagnostics {
+    pub(in crate::check) diagnostics: TransferredVec<(ModuleId, Diagnostic)>,
+    pub(in crate::check) reads: DeterminismReads,
+}
+
+impl BodyDiagnostics {
+    fn new(
+        budget: &dyn Budget,
+        diagnostics: TransferredVec<(ModuleId, Diagnostic)>,
+        reads: DeterminismReads,
+    ) -> Result<Self, CompilerError> {
+        budget.nodes(1)?;
+        Ok(RetirementPermit::new(budget, 1)?
+            .create(|| Self { diagnostics, reads })
+            .into_inner())
+    }
+    pub(in crate::check) fn rebound(
+        &self,
+        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
+    ) -> Result<Self, CompilerError> {
+        let reads = self.reads.rebound(rebind)?;
+        let mut diagnostics = TransferredVec::new(rebind.budget)?;
+        for (module, diagnostic) in self.diagnostics.as_slice() {
+            rebind.budget.work(1)?;
+            rebind.budget.nodes(2)?;
+            let record = retire::prepare_transfer_with(rebind.budget, 2)?;
+            let local = crate::check::definitions::rebind::Rebinding {
+                budget: rebind.budget,
+                bindings: rebind.bindings,
+                module: module.0 as usize,
+                observer: rebind.observer,
+            };
+            let copied = local.diagnostic_transferred(diagnostic)?;
+            let module = local.module_id(*module)?;
+            diagnostics.push(
+                rebind.budget,
+                record.create(|| (module, copied.into_inner()))?,
+            )?;
+        }
+        Self::new(rebind.budget, diagnostics, reads)
+    }
+}
+
+impl Retirement for BodyDiagnostics {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.diagnostics as &dyn Retirement, &self.reads])
+    }
+}
+
+pub(in crate::check) struct ReachResult {
+    pub(in crate::check) local: bool,
+    pub(in crate::check) calls: crate::check::effect_check::OrderedSet<FnId>,
+}
+
+impl ReachResult {
+    pub(in crate::check) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        budget.nodes(2)?;
+        let owner = RetirementPermit::new(budget, 2)?;
+        let calls = crate::check::effect_check::OrderedSet::new_in(budget)?;
+        Ok(owner
+            .create(|| Self {
+                local: false,
+                calls,
+            })
+            .into_inner())
+    }
+
+    pub(in crate::check) fn rebound(
+        &self,
+        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
+    ) -> Result<Self, CompilerError> {
+        let mut result = Self::new(rebind.budget)?;
+        result.local = self.local;
+        for callee in self.calls.iter() {
+            rebind.budget.work(1)?;
+            result
+                .calls
+                .insert_in(rebind.budget, rebind.function_id(*callee)?)?;
+        }
+        rebind.budget.poll()?;
+        Ok(result)
+    }
+}
+
+impl Retirement for ReachResult {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.local as &dyn Retirement, &self.calls])
+    }
+}
+
 fn deterministic_reach(
     budget: &dyn Budget,
     world: &World,
     modules: &[(String, &ast::Module)],
     tables: &[ModuleTables],
     workspace: &mut Workspace<'_>,
+    mut pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
 ) -> Result<(), CompilerError> {
     workspace.reach_init(budget, world.fns.len())?;
     for (caller, info) in world.fns.iter().enumerate() {
         budget.work(1)?;
-        workspace.reach_push(budget, info.module, info.body)?;
-        while let Some((module, expr)) = workspace.reach_pop(budget)? {
-            budget.work(1)?;
-            let module_index = (module.0 as usize)
-                .checked_sub(world::STD_MODULES)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-            let ast = modules
-                .get(module_index)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
-                .1;
-            let found = tables
-                .get(module_index)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-            match &ast.expr(expr).kind {
-                ExprKind::Closure { body, .. } => {
-                    workspace.reach_push(budget, module, *body)?;
-                }
-                ExprKind::Block(block) => {
-                    if let Some(tail) = block.tail {
-                        workspace.reach_push(budget, module, tail)?;
-                    }
-                    for stmt in block.stmts.iter().rev() {
-                        budget.work(1)?;
-                        match &stmt.kind {
-                            StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } => {
-                                workspace.reach_push(budget, module, *value)?;
-                            }
-                            StmtKind::Expr(expr) => {
-                                workspace.reach_push(budget, module, *expr)?;
-                            }
-                            StmtKind::Loop(loop_) => match loop_ {
-                                ast::LoopKind::Iter { iterable, body, .. } => {
-                                    workspace.reach_push(budget, module, *body)?;
-                                    workspace.reach_push(budget, module, *iterable)?;
-                                }
-                                ast::LoopKind::While { condition, body } => {
-                                    workspace.reach_push(budget, module, *body)?;
-                                    workspace.reach_push(budget, module, *condition)?;
-                                }
-                                ast::LoopKind::Infinite { body } => {
-                                    workspace.reach_push(budget, module, *body)?;
-                                }
-                            },
-                            StmtKind::Assert { cond, message } => {
-                                if let Some(message) = message {
-                                    workspace.reach_push(budget, module, *message)?;
-                                }
-                                workspace.reach_push(budget, module, *cond)?;
-                            }
-                        }
-                    }
-                }
-                ExprKind::Str(parts) => {
-                    for part in parts.iter().rev() {
-                        budget.work(1)?;
-                        if let ast::StrPart::Hole { expr, .. } = part {
-                            workspace.reach_push(budget, module, *expr)?;
-                        }
-                    }
-                }
-                ExprKind::Field { base, .. }
-                | ExprKind::Unary { operand: base, .. }
-                | ExprKind::Try(base)
-                | ExprKind::Spawn(base) => {
-                    workspace.reach_push(budget, module, *base)?;
-                }
-                ExprKind::Scope {
-                    body,
-                    deterministic,
-                } => {
-                    if *deterministic {
-                        workspace.reach_mark(budget, caller)?;
-                    }
-                    workspace.reach_push(budget, module, *body)?;
-                }
-                ExprKind::Return(value) => {
-                    if let Some(value) = value {
-                        workspace.reach_push(budget, module, *value)?;
-                    }
-                }
-                ExprKind::MethodCall { base, args, .. } => {
-                    budget.lookup(4)?;
-                    if let Some(call) = found.call_res.get(&expr)
-                        && let CallTarget::Fn(id) = call.target
-                    {
-                        workspace.reach_edge(budget, caller, id)?;
-                    }
-                    for arg in args.iter().rev() {
-                        budget.work(1)?;
-                        workspace.reach_push(budget, module, arg.value)?;
-                    }
-                    workspace.reach_push(budget, module, *base)?;
-                }
-                ExprKind::Call { callee, args, .. } => {
-                    budget.lookup(4)?;
-                    if let Some(call) = found.call_res.get(&expr)
-                        && let CallTarget::Fn(id) = call.target
-                    {
-                        workspace.reach_edge(budget, caller, id)?;
-                    }
-                    for arg in args.iter().rev() {
-                        budget.work(1)?;
-                        workspace.reach_push(budget, module, arg.value)?;
-                    }
-                    workspace.reach_push(budget, module, *callee)?;
-                }
-                ExprKind::Index { base, index } => {
-                    workspace.reach_push(budget, module, *index)?;
-                    workspace.reach_push(budget, module, *base)?;
-                }
-                ExprKind::Range { start, end, .. }
-                | ExprKind::Binary {
-                    lhs: start,
-                    rhs: end,
-                    ..
-                } => {
-                    workspace.reach_push(budget, module, *end)?;
-                    workspace.reach_push(budget, module, *start)?;
-                }
-                ExprKind::If {
-                    cond,
-                    then_branch,
-                    else_branch,
-                } => {
-                    if let Some(other) = else_branch {
-                        workspace.reach_push(budget, module, *other)?;
-                    }
-                    workspace.reach_push(budget, module, *then_branch)?;
-                    workspace.reach_push(budget, module, *cond)?;
-                }
-                ExprKind::Match { scrutinee, arms } => {
-                    for arm in arms.iter().rev() {
-                        budget.work(1)?;
-                        workspace.reach_push(budget, module, arm.body)?;
-                        if let Some(guard) = arm.guard {
-                            workspace.reach_push(budget, module, guard)?;
-                        }
-                    }
-                    workspace.reach_push(budget, module, *scrutinee)?;
-                }
-                ExprKind::List(items) | ExprKind::Tuple(items) => {
-                    for item in items.iter().rev() {
-                        budget.work(1)?;
-                        workspace.reach_push(budget, module, *item)?;
-                    }
-                }
-                ExprKind::MapLit(entries) => {
-                    for (key, value) in entries.iter().rev() {
-                        budget.work(1)?;
-                        workspace.reach_push(budget, module, *value)?;
-                        workspace.reach_push(budget, module, *key)?;
-                    }
-                }
-                ExprKind::Missing
-                | ExprKind::Hole
-                | ExprKind::Break
-                | ExprKind::Continue
-                | ExprKind::Int(_)
-                | ExprKind::Float(_)
-                | ExprKind::Bool(_)
-                | ExprKind::Name(_) => {}
-            }
+        let mut collect =
+            || collect_reach(budget, modules, tables, workspace, info.module, info.body);
+        let result = match &mut pass {
+            Some(pass) => pass.body(budget, linear_definition(caller, budget)?, collect)?,
+            None => collect()?,
+        };
+        if result.local {
+            workspace.reach_mark(budget, caller)?;
         }
-        budget.poll()?;
+        for callee in result.calls.iter() {
+            budget.work(1)?;
+            workspace.reach_edge(budget, caller, *callee)?;
+        }
+        retire::finish(budget, result, Ok(()))?;
     }
     workspace.propagate_reach(budget)
+}
+
+fn linear_definition(
+    index: usize,
+    budget: &dyn Budget,
+) -> Result<crate::check::linear::Definition, CompilerError> {
+    Ok(crate::check::linear::Definition::Function(FnId(
+        u32::try_from(index).map_err(|_| budget.overflow_error())?,
+    )))
+}
+
+fn collect_reach(
+    budget: &dyn Budget,
+    modules: &[(String, &ast::Module)],
+    tables: &[ModuleTables],
+    workspace: &mut Workspace<'_>,
+    module: ModuleId,
+    body: ExprId,
+) -> Result<ReachResult, CompilerError> {
+    let mut result = ReachResult::new(budget)?;
+    workspace.reach_push(budget, module, body)?;
+    while let Some((module, expr)) = workspace.reach_pop(budget)? {
+        budget.work(1)?;
+        let module_index = (module.0 as usize)
+            .checked_sub(world::STD_MODULES)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let ast = modules
+            .get(module_index)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
+            .1;
+        let found = tables
+            .get(module_index)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        match &ast.expr(expr).kind {
+            ExprKind::Closure { body, .. } => {
+                workspace.reach_push(budget, module, *body)?;
+            }
+            ExprKind::Block(block) => {
+                if let Some(tail) = block.tail {
+                    workspace.reach_push(budget, module, tail)?;
+                }
+                for stmt in block.stmts.iter().rev() {
+                    budget.work(1)?;
+                    match &stmt.kind {
+                        StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } => {
+                            workspace.reach_push(budget, module, *value)?;
+                        }
+                        StmtKind::Expr(expr) => {
+                            workspace.reach_push(budget, module, *expr)?;
+                        }
+                        StmtKind::Loop(loop_) => match loop_ {
+                            ast::LoopKind::Iter { iterable, body, .. } => {
+                                workspace.reach_push(budget, module, *body)?;
+                                workspace.reach_push(budget, module, *iterable)?;
+                            }
+                            ast::LoopKind::While { condition, body } => {
+                                workspace.reach_push(budget, module, *body)?;
+                                workspace.reach_push(budget, module, *condition)?;
+                            }
+                            ast::LoopKind::Infinite { body } => {
+                                workspace.reach_push(budget, module, *body)?;
+                            }
+                        },
+                        StmtKind::Assert { cond, message } => {
+                            if let Some(message) = message {
+                                workspace.reach_push(budget, module, *message)?;
+                            }
+                            workspace.reach_push(budget, module, *cond)?;
+                        }
+                    }
+                }
+            }
+            ExprKind::Str(parts) => {
+                for part in parts.iter().rev() {
+                    budget.work(1)?;
+                    if let ast::StrPart::Hole { expr, .. } = part {
+                        workspace.reach_push(budget, module, *expr)?;
+                    }
+                }
+            }
+            ExprKind::Field { base, .. }
+            | ExprKind::Unary { operand: base, .. }
+            | ExprKind::Try(base)
+            | ExprKind::Spawn(base) => {
+                workspace.reach_push(budget, module, *base)?;
+            }
+            ExprKind::Scope {
+                body,
+                deterministic,
+            } => {
+                if *deterministic {
+                    budget.work(1)?;
+                    result.local = true;
+                }
+                workspace.reach_push(budget, module, *body)?;
+            }
+            ExprKind::Return(value) => {
+                if let Some(value) = value {
+                    workspace.reach_push(budget, module, *value)?;
+                }
+            }
+            ExprKind::MethodCall { base, args, .. } => {
+                budget.lookup(4)?;
+                if let Some(call) = found.call_res.get(&expr)
+                    && let CallTarget::Fn(id) = call.target
+                {
+                    result.calls.insert_in(budget, id)?;
+                }
+                for arg in args.iter().rev() {
+                    budget.work(1)?;
+                    workspace.reach_push(budget, module, arg.value)?;
+                }
+                workspace.reach_push(budget, module, *base)?;
+            }
+            ExprKind::Call { callee, args, .. } => {
+                budget.lookup(4)?;
+                if let Some(call) = found.call_res.get(&expr)
+                    && let CallTarget::Fn(id) = call.target
+                {
+                    result.calls.insert_in(budget, id)?;
+                }
+                for arg in args.iter().rev() {
+                    budget.work(1)?;
+                    workspace.reach_push(budget, module, arg.value)?;
+                }
+                workspace.reach_push(budget, module, *callee)?;
+            }
+            ExprKind::Index { base, index } => {
+                workspace.reach_push(budget, module, *index)?;
+                workspace.reach_push(budget, module, *base)?;
+            }
+            ExprKind::Range { start, end, .. }
+            | ExprKind::Binary {
+                lhs: start,
+                rhs: end,
+                ..
+            } => {
+                workspace.reach_push(budget, module, *end)?;
+                workspace.reach_push(budget, module, *start)?;
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                if let Some(other) = else_branch {
+                    workspace.reach_push(budget, module, *other)?;
+                }
+                workspace.reach_push(budget, module, *then_branch)?;
+                workspace.reach_push(budget, module, *cond)?;
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                for arm in arms.iter().rev() {
+                    budget.work(1)?;
+                    workspace.reach_push(budget, module, arm.body)?;
+                    if let Some(guard) = arm.guard {
+                        workspace.reach_push(budget, module, guard)?;
+                    }
+                }
+                workspace.reach_push(budget, module, *scrutinee)?;
+            }
+            ExprKind::List(items) | ExprKind::Tuple(items) => {
+                for item in items.iter().rev() {
+                    budget.work(1)?;
+                    workspace.reach_push(budget, module, *item)?;
+                }
+            }
+            ExprKind::MapLit(entries) => {
+                for (key, value) in entries.iter().rev() {
+                    budget.work(1)?;
+                    workspace.reach_push(budget, module, *value)?;
+                    workspace.reach_push(budget, module, *key)?;
+                }
+            }
+            ExprKind::Missing
+            | ExprKind::Hole
+            | ExprKind::Break
+            | ExprKind::Continue
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Name(_) => {}
+        }
+    }
+    budget.poll()?;
+    Ok(result)
 }

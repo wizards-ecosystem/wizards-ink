@@ -223,6 +223,7 @@ pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
                 .insert_call_res(
                     ExprId(0),
                     CallRes {
+                        inout_sources: Vec::new(),
                         target: CallTarget::Value,
                         args: vec![ArgSource::Given(0)],
                     },
@@ -292,6 +293,7 @@ pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
             checker
                 .push_call_type_args(ExprId(0), vec![Ty::Bool])
                 .unwrap();
+            checker.push_inout_type(ExprId(0), 0, Ty::Bool).unwrap();
         }
         5 => {
             checker
@@ -507,6 +509,7 @@ enum MemberStop {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MemberStopAt {
+    Charge(usize),
     Admission(usize),
     Poll(usize),
 }
@@ -514,6 +517,7 @@ enum MemberStopAt {
 struct MemberStopBudget {
     control: CompilerControl,
     target: Cell<Option<(MemberStopAt, MemberStop)>>,
+    charges: Cell<usize>,
     admissions: Cell<usize>,
     polls: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
@@ -525,6 +529,7 @@ impl MemberStopBudget {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target: Cell::new(None),
+            charges: Cell::new(0),
             admissions: Cell::new(0),
             polls: Cell::new(0),
             admitted: RefCell::new(Vec::new()),
@@ -534,6 +539,7 @@ impl MemberStopBudget {
 
     fn arm(&self, target: Option<(MemberStopAt, MemberStop)>) {
         self.target.set(target);
+        self.charges.set(0);
         self.admissions.set(0);
         self.polls.set(0);
         self.admitted.borrow_mut().clear();
@@ -549,7 +555,7 @@ impl MemberStopBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            MemberStop::Error => Err(CompilerError::Invalidated),
+            MemberStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
             MemberStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
@@ -561,7 +567,10 @@ impl MemberStopBudget {
 
 impl Budget for MemberStopBudget {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
+        self.control.charge(usage)?;
+        let charge = self.charges.get() + 1;
+        self.charges.set(charge);
+        self.stop(MemberStopAt::Charge(charge))
     }
 
     fn poll(&self) -> Result<(), CompilerError> {
@@ -662,10 +671,10 @@ fn body_publication_has_exact_resources_and_one_under_refusals() {
     let mut ast = ast::Module::default();
     let body = append_expr(&mut ast, ExprKind::Missing);
     for (work, storage, succeeds) in [
-        (19, 672, true),
-        (20, 673, true),
-        (18, 672, false),
-        (19, 671, false),
+        (20, 672, true),
+        (21, 673, true),
+        (19, 672, false),
+        (20, 671, false),
     ] {
         let budget = CompilerControl::new(
             CompilerLimits {
@@ -688,7 +697,7 @@ fn body_publication_has_exact_resources_and_one_under_refusals() {
             assert_eq!(
                 budget.usage(),
                 CompilerUsage {
-                    work: 19,
+                    work: 20,
                     storage: 672,
                     ..CompilerUsage::default()
                 }
@@ -826,7 +835,7 @@ fn member_fit_candidates_finish_match_and_mismatch_on_every_abnormal_exit() {
                 run_member_fit(&world, &ast, &storage, &trace, None, fit, compatible,),
                 Ok(compatible)
             );
-            assert_eq!(trace.admitted.borrow().first(), Some(&3));
+            assert_eq!(trace.admitted.borrow().first(), Some(&4));
             let targets = member_targets(trace.admissions.get(), trace.polls.get());
 
             for target in targets {
@@ -847,4 +856,378 @@ fn member_fit_candidates_finish_match_and_mismatch_on_every_abnormal_exit() {
             }
         }
     }
+}
+
+#[test]
+fn inout_sources_finalize_actual_places_in_parameter_order_and_lexical_bounds() {
+    let source = r#"
+resource Token { value: Int }
+fn close(value: Token) { match value { Token(value: _) => {} } }
+resource Vault { xs: List<Int> }
+fn close(value: Vault) { match value { Vault(xs: _) => {} } }
+fn mutate<T>(value: inout T) {}
+fn ordered(first: inout Int, second: inout Token, extra: Int = 3) {}
+fn generic_copy<T: Copy>(value: inout T) { mutate(&value) }
+fn generic_move<T>(value: inout T) { mutate(&value) }
+fn nested_copy<T: Copy>(value: T) {
+    let nested = fn(input: T) {
+        var own = input
+        mutate(&own)
+    }
+    nested(value)
+}
+fn nested_move<T>(value: T) {
+    let nested = fn(input: T) {
+        var own = input
+        mutate(&own)
+    }
+    nested(value)
+}
+fn main() {
+    var number = 1
+    var token = Token(value: 2)
+    ordered(second: &token, first: &number)
+    number.ordered(second: &token)
+    var late = []
+    mutate(&late)
+    late.push(1)
+    push(&late, 2)
+    mutate(&late[0])
+    var values = [1: 2]
+    mutate(&values[1])
+    var tokens = [Token(value: 4)]
+    mutate(&tokens)
+    var vault = Vault(xs: [1, 2])
+    mutate(&vault.xs)
+    mutate(&vault.xs[0..1])
+    vault.xs.push(3)
+    close(token)
+}
+"#;
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    for module in &modules {
+        assert!(
+            module.syntax_diagnostics().is_empty(),
+            "{:?}",
+            module.syntax_diagnostics()
+        );
+    }
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    assert!(
+        !checked.has_errors(),
+        "{:?}",
+        checked.module_tables()[0].diagnostics
+    );
+    let tables = &checked.module_tables()[0];
+    let mut observed = Vec::new();
+    for (expr, resolution) in &tables.call_res {
+        let span = modules[0].ast().expr(*expr).span;
+        let text = &source[span.start as usize..span.end as usize];
+        if !resolution.inout_sources.is_empty() {
+            observed.push((text, resolution.inout_sources.clone()));
+        }
+        if let ExprKind::Call { args, .. } = &modules[0].ast().expr(*expr).kind {
+            for arg in args.iter().filter(|arg| arg.is_ref) {
+                assert!(!tables.expr_tys.contains_key(&arg.value), "{text}");
+                assert!(!tables.linear_exprs.contains_key(&arg.value), "{text}");
+            }
+        }
+    }
+    let token = Ty::Struct(
+        StructId(
+            checked
+                .world
+                .structs
+                .iter()
+                .position(|info| info.name == "Token")
+                .unwrap() as u32,
+        ),
+        Vec::new(),
+    );
+    let copy = |param, ty| InoutSource {
+        param,
+        mode: InoutMode::Copy,
+        ty,
+    };
+    let moved = |param, ty| InoutSource {
+        param,
+        mode: InoutMode::Move,
+        ty,
+    };
+    assert!(
+        observed.contains(&(
+            "number.ordered(second: &token)",
+            vec![copy(0, Ty::Int), moved(1, token.clone())]
+        )),
+        "{observed:?}"
+    );
+    assert!(
+        observed.contains(&("push(&late, 2)", vec![copy(0, Ty::List(Box::new(Ty::Int)))])),
+        "{observed:?}"
+    );
+    assert_eq!(
+        observed
+            .iter()
+            .filter(|(text, sources)| *text == "mutate(&own)"
+                && *sources == vec![copy(0, Ty::Param(0))])
+            .count(),
+        1,
+        "{observed:?}"
+    );
+    assert_eq!(
+        observed
+            .iter()
+            .filter(|(text, sources)| *text == "mutate(&own)"
+                && *sources == vec![moved(0, Ty::Param(0))])
+            .count(),
+        1,
+        "{observed:?}"
+    );
+    assert!(
+        observed.contains(&(
+            "ordered(second: &token, first: &number)",
+            vec![copy(0, Ty::Int), moved(1, token.clone())]
+        )),
+        "{observed:?}"
+    );
+    assert!(
+        observed.contains(&("mutate(&late)", vec![copy(0, Ty::List(Box::new(Ty::Int)))])),
+        "{observed:?}"
+    );
+    assert!(
+        observed.contains(&("mutate(&late[0])", vec![copy(0, Ty::Int)])),
+        "{observed:?}"
+    );
+    assert_eq!(
+        observed
+            .iter()
+            .filter(|(text, sources)| *text == "mutate(&value)"
+                && *sources == vec![copy(0, Ty::Param(0))])
+            .count(),
+        1,
+        "{observed:?}"
+    );
+    assert_eq!(
+        observed
+            .iter()
+            .filter(|(text, sources)| *text == "mutate(&value)"
+                && *sources == vec![moved(0, Ty::Param(0))])
+            .count(),
+        1,
+        "{observed:?}"
+    );
+    assert!(
+        observed.contains(&("late.push(1)", vec![copy(0, Ty::List(Box::new(Ty::Int)))])),
+        "{observed:?}"
+    );
+    assert!(
+        observed.contains(&("mutate(&values[1])", vec![copy(0, Ty::Int)])),
+        "{observed:?}"
+    );
+    assert!(
+        observed.contains(&("mutate(&tokens)", vec![moved(0, Ty::List(Box::new(token)))])),
+        "{observed:?}"
+    );
+    for call in [
+        "mutate(&vault.xs)",
+        "mutate(&vault.xs[0..1])",
+        "vault.xs.push(3)",
+    ] {
+        assert!(
+            observed.contains(&(call, vec![copy(0, Ty::List(Box::new(Ty::Int)))])),
+            "{observed:?}"
+        );
+    }
+}
+
+fn source_fact_transaction(
+    budget: &MemberStopBudget,
+    target: Option<(MemberStopAt, MemberStop)>,
+    source_ty: &Ty,
+) -> (CheckResult<()>, bool) {
+    use crate::check::transaction::copy::BeforeImage;
+    let world = World::new();
+    let ast = ast::Module::default();
+    let storage = TableStorage::default();
+    let mut checker = body_checker(budget, &world, &ast, &storage);
+    checker.param_bounds = vec![TraitSet::from([Trait::Copy])];
+    checker
+        .insert_call_res(
+            ExprId(0),
+            CallRes {
+                target: CallTarget::Value,
+                args: vec![ArgSource::Given(0)],
+                inout_sources: Vec::new(),
+            },
+        )
+        .unwrap();
+    let mut transaction = InferenceTxn::new(&mut checker, true).unwrap();
+    budget.arm(target);
+    let result = catch_unwind(AssertUnwindSafe(|| -> CheckResult<()> {
+        transaction.push_inout_type(ExprId(0), 0, source_ty.copy_in(budget)?)?;
+        let pending = transaction.inout_types[0].copy_in(budget)?;
+        transaction.publish_inout_source(pending)?;
+        assert_eq!(
+            transaction.tables.call_res[&ExprId(0)].inout_sources,
+            [InoutSource {
+                param: 0,
+                mode: InoutMode::Copy,
+                ty: source_ty.clone(),
+            }]
+        );
+        transaction.rollback()
+    }));
+    drop(transaction);
+    checker.assert_settled();
+    assert!(checker.inout_types.is_empty());
+    assert!(checker.tables.call_res[&ExprId(0)].inout_sources.is_empty());
+    assert!(checker.tables.expr_tys.is_empty());
+    assert!(checker.tables.linear_exprs.is_empty());
+    match result {
+        Ok(result) => (result, false),
+        Err(_) => (Ok(()), true),
+    }
+}
+
+#[test]
+fn inout_source_staging_and_publication_rollback_at_every_stop() {
+    for source_ty in [
+        Ty::Param(0),
+        Ty::Tuple(vec![Ty::List(Box::new(Ty::Param(0))), Ty::Int]),
+    ] {
+        let trace = MemberStopBudget::new();
+        assert_eq!(
+            source_fact_transaction(&trace, None, &source_ty),
+            (Ok(()), false)
+        );
+        let targets = (1..=trace.charges.get())
+            .map(MemberStopAt::Charge)
+            .chain(member_targets(trace.admissions.get(), trace.polls.get()))
+            .collect::<Vec<_>>();
+        assert!(targets.len() > 30);
+        for target in targets {
+            for stop in [MemberStop::Error, MemberStop::Cancel, MemberStop::Panic] {
+                let budget = MemberStopBudget::new();
+                let (result, panicked) =
+                    source_fact_transaction(&budget, Some((target, stop)), &source_ty);
+                match stop {
+                    MemberStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
+                    MemberStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
+                    MemberStop::Panic => assert!(panicked),
+                }
+                assert_eq!(budget.control.usage(), budget.usage_at_stop.get().unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn inout_source_transaction_has_exact_and_one_under_resource_limits() {
+    for source_ty in [
+        Ty::Param(0),
+        Ty::Tuple(vec![Ty::List(Box::new(Ty::Param(0))), Ty::Int]),
+    ] {
+        let trace = MemberStopBudget::new();
+        assert_eq!(
+            source_fact_transaction(&trace, None, &source_ty),
+            (Ok(()), false)
+        );
+        let measured = trace.control.usage();
+        for (work, storage, succeeds) in [
+            (measured.work, measured.storage, true),
+            (measured.work - 1, measured.storage, false),
+            (measured.work, measured.storage - 1, false),
+        ] {
+            let mut budget = MemberStopBudget::new();
+            budget.control = CompilerControl::new(
+                CompilerLimits {
+                    work,
+                    storage,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            let (result, panicked) = source_fact_transaction(&budget, None, &source_ty);
+            assert!(!panicked);
+            if succeeds {
+                result.unwrap();
+                assert_eq!(budget.control.usage(), measured);
+            } else {
+                assert!(
+                    matches!(result, Err(CompilerError::BudgetExceeded { .. })),
+                    "{result:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn invalid_inout_arguments_remain_normal_source_diagnostics() {
+    for (call, code) in [
+        ("plain(&number)", "ref-not-inout"),
+        ("mutating(number)", "inout-needs-ref"),
+        ("mutating()", "missing-arg"),
+    ] {
+        let source = format!(
+            "fn plain(value: Int) {{}}\nfn mutating(value: inout Int) {{}}\nfn main() {{\n var number = 1\n {call}\n}}"
+        );
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        for module in &modules {
+            assert!(
+                module.syntax_diagnostics().is_empty(),
+                "{:?}",
+                module.syntax_diagnostics()
+            );
+        }
+        let checked = crate::project::check_modules(&modules, 0)
+            .expect("source errors remain diagnostic answers");
+        assert!(checked.has_errors());
+        assert!(
+            checked.module_tables()[0]
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == code),
+            "{call}: {:?}",
+            checked.module_tables()[0].diagnostics
+        );
+    }
+}
+
+#[test]
+fn ordinary_failure_after_inout_fact_publication_restores_the_original_call() {
+    use crate::check::transaction::copy::BeforeImage;
+    let world = World::new();
+    let ast = ast::Module::default();
+    let storage = TableStorage::default();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut checker = body_checker(&budget, &world, &ast, &storage);
+    checker
+        .insert_call_res(
+            ExprId(0),
+            CallRes {
+                target: CallTarget::Value,
+                args: vec![ArgSource::Given(0)],
+                inout_sources: Vec::new(),
+            },
+        )
+        .unwrap();
+    let result = (|| -> CheckResult<()> {
+        let mut transaction = InferenceTxn::new(&mut checker, true)?;
+        transaction.push_inout_type(ExprId(0), 0, materialize::int_type(&budget)?)?;
+        let pending = transaction.inout_types[0].copy_in(&budget)?;
+        transaction.publish_inout_source(pending)?;
+        Err(CompilerError::Invalidated)
+    })();
+    assert_eq!(result, Err(CompilerError::Invalidated));
+    checker.assert_settled();
+    assert!(checker.inout_types.is_empty());
+    assert!(checker.tables.call_res[&ExprId(0)].inout_sources.is_empty());
 }

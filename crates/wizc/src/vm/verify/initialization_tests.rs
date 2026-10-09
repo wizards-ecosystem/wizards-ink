@@ -1,4 +1,6 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use crate::ast::{ClosureId, ItemId};
 use crate::check::types::{FnId, ModuleId};
 use crate::span::Span;
@@ -11,14 +13,30 @@ fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
         module: ModuleId(0),
         span: Span::new(0, 0),
         site: None,
-        params,
+        params: vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            params as usize
+        ],
+        captures: Vec::new(),
         registers,
         scalar: vec![false; registers as usize],
         scalar_types: vec![None; registers as usize],
         scalar_results: vec![None; code.len()],
+        result_ownership: code
+            .iter()
+            .map(|op| {
+                if op.assigned_reg().is_some() && !matches!(op, Op::Store(..)) {
+                    crate::vm::code::OwnershipClass::Counted
+                } else {
+                    crate::vm::code::OwnershipClass::None
+                }
+            })
+            .collect(),
         result_scalar: None,
-        resource_masks: vec![Vec::new()],
-        resource_states: vec![0; code.len()],
+
         unwind: vec![0; code.len()],
         reuse_capacity: 0,
         cells: Vec::new(),
@@ -50,6 +68,18 @@ fn refuses(program: &Program, pc: u32) {
     );
 }
 
+fn initialized_storage_has_no_payload(program: &Program, pc: u32) {
+    assert_eq!(initialization::verify(program), Ok(()));
+    assert_eq!(
+        check(program),
+        Err(ExecutionError::InvalidBytecode {
+            body: Some(0),
+            pc: Some(pc),
+            invariant: "ownership reads an available place",
+        })
+    );
+}
+
 #[test]
 fn branch_join_requires_initialization_on_every_incoming_path() {
     let mut program = program(
@@ -65,6 +95,13 @@ fn branch_join_requires_initialization_on_every_incoming_path() {
     );
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[3] = Op::Jump(4);
+    program.bodies[0].result_ownership[3] = if program.bodies[0].code[3].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[3], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 4);
 }
 
@@ -74,7 +111,16 @@ fn backward_edge_can_remove_an_entry_initialization_fact() {
         2,
         1,
         vec![
-            Op::Dup(1, 0),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Unit(0),
             Op::JumpIfTrue(1, 0),
             Op::Return(1),
@@ -82,14 +128,47 @@ fn backward_edge_can_remove_an_entry_initialization_fact() {
     );
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[1] = Op::Release(0);
+    program.bodies[0].result_ownership[1] = if program.bodies[0].code[1].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[1], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0);
 }
 
 #[test]
 fn unreachable_reads_still_require_structurally_valid_operands() {
-    let mut program = program(2, 0, vec![Op::Unit(0), Op::Return(0), Op::Dup(0, 1)]);
+    let mut program = program(
+        2,
+        0,
+        vec![
+            Op::Unit(0),
+            Op::Return(0),
+            Op::Assign(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+        ],
+    );
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].code[2] = Op::Dup(0, 2);
+    program.bodies[0].code[2] = Op::Assign(
+        0,
+        Operand {
+            place: Place {
+                root: Root::Local(2),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        },
+    );
     assert_eq!(
         check(&program),
         Err(ExecutionError::InvalidBytecode {
@@ -103,19 +182,83 @@ fn unreachable_reads_still_require_structurally_valid_operands() {
 #[test]
 fn moves_consume_plain_sources_and_allow_self_moves_and_reinitialization() {
     assert_eq!(
-        check(&program(2, 1, vec![Op::Move(1, 0), Op::Return(1)])),
+        check(&program(
+            2,
+            1,
+            vec![
+                Op::Assign(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0
+                        },
+                        mode: OperandMode::Move
+                    }
+                ),
+                Op::Return(1)
+            ]
+        )),
         Ok(())
     );
-    refuses(&program(2, 1, vec![Op::Move(1, 0), Op::Return(0)]), 1);
+    refuses(
+        &program(
+            2,
+            1,
+            vec![
+                Op::Assign(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
+                Op::Return(0),
+            ],
+        ),
+        1,
+    );
     assert_eq!(
-        check(&program(1, 1, vec![Op::Move(0, 0), Op::Return(0)])),
+        check(&program(
+            1,
+            1,
+            vec![
+                Op::Assign(
+                    0,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0
+                        },
+                        mode: OperandMode::Move
+                    }
+                ),
+                Op::Return(0)
+            ]
+        )),
         Ok(())
     );
     assert_eq!(
         check(&program(
             2,
             1,
-            vec![Op::Move(1, 0), Op::Unit(0), Op::Return(0)]
+            vec![
+                Op::Assign(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0
+                        },
+                        mode: OperandMode::Move
+                    }
+                ),
+                Op::Unit(0),
+                Op::Return(0)
+            ]
         )),
         Ok(())
     );
@@ -140,6 +283,13 @@ fn entry_initializes_parameters_without_initializing_other_cell_slots() {
     program.bodies[0].cells = vec![0, 1];
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[0] = Op::Return(1);
+    program.bodies[0].result_ownership[0] = if program.bodies[0].code[0].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[0], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0);
 }
 
@@ -149,16 +299,54 @@ fn root_stores_create_cells_but_register_assignments_do_not() {
         3,
         1,
         vec![
-            Op::Store(Root::Local(1), 0),
-            Op::Move(2, 1),
+            Op::Store(
+                Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Release(1),
             Op::Return(1),
         ],
     );
     initialized.bodies[0].cells = vec![1];
-    assert_eq!(check(&initialized), Ok(()));
+    initialized_storage_has_no_payload(&initialized, 3);
 
-    let mut plain = program(2, 0, vec![Op::Unit(0), Op::Move(1, 0), Op::Return(0)]);
+    let mut plain = program(
+        2,
+        0,
+        vec![
+            Op::Unit(0),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Return(0),
+        ],
+    );
     plain.bodies[0].cells = vec![0];
     refuses(&plain, 2);
 }
@@ -170,16 +358,56 @@ fn a_join_preserves_a_cell_only_when_every_incoming_path_created_it() {
         1,
         vec![
             Op::JumpIfFalse(0, 3),
-            Op::Store(Root::Local(1), 0),
+            Op::Store(
+                Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Jump(4),
-            Op::Store(Root::Local(1), 0),
-            Op::Move(2, 1),
+            Op::Store(
+                Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Return(1),
         ],
     );
     program.bodies[0].cells = vec![1];
-    assert_eq!(check(&program), Ok(()));
+    initialized_storage_has_no_payload(&program, 5);
     program.bodies[0].code[3] = Op::Unit(1);
+    program.bodies[0].result_ownership[3] = if program.bodies[0].code[3].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[3], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 5);
 }
 
@@ -191,13 +419,38 @@ fn initialization_bits_distinguish_registers_across_machine_words() {
         vec![
             Op::Unit(64),
             Op::Unit(129),
-            Op::Move(1, 64),
-            Op::Dup(0, 129),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(64),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Assign(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Local(129),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(1),
         ],
     );
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[4] = Op::Return(64);
+    program.bodies[0].result_ownership[4] = if program.bodies[0].code[4].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[4], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 4);
 }
 
@@ -229,16 +482,24 @@ fn inout_program(code: Vec<Op>) -> Program {
         }
     }
     program.cleanups.push(CleanupPlan {
+        vacancies: Vec::new(),
         entries: Vec::new(),
         kind: PlanKind::PendingCall { resume: 0 },
     });
     program.bodies.push(body(2, 2, vec![Op::Return(0)]));
+    program.bodies[1].params[0].mode = crate::vm::code::ParamMode::Inout;
     program.fns.push(BodyId(1));
     program.paths.push(Vec::new());
     program.writebacks.push(vec![Writeback {
         param: 0,
-        root: Root::Local(0),
-        path: 0,
+        ownership: crate::vm::code::OwnershipClass::Counted,
+        source: crate::vm::code::Operand {
+            place: crate::vm::code::Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: crate::vm::code::Mode::Move,
+        },
         span: Span::new(0, 0),
         return_plan: 0,
     }]);
@@ -269,13 +530,32 @@ fn direct_call_writeback_parameters_remain_initialized_at_body_exit() {
             Op::Call(3, Callee::Fn(FnId(1)), 1, 2, 1),
             Op::Return(3),
         ]);
-        let mut code = vec![Op::Dup(2, 0)];
+        let mut code = vec![Op::Assign(
+            2,
+            Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: OperandMode::Copy,
+            },
+        )];
         if explicit_return {
             code.push(Op::Return(2));
         }
         program.bodies[1] = body(3, 2, code);
+        program.bodies[1].params[0].mode = crate::vm::code::ParamMode::Inout;
         assert_eq!(check(&program), Ok(()));
-        program.bodies[1].code[0] = Op::Move(2, 0);
+        program.bodies[1].code[0] = Op::Assign(
+            2,
+            Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        );
         assert!(matches!(
             check(&program),
             Err(ExecutionError::InvalidBytecode {
@@ -294,10 +574,17 @@ fn a_writeback_parameter_cannot_name_multiple_destinations() {
         Op::Call(3, Callee::Fn(FnId(1)), 1, 2, 1),
         Op::Return(3),
     ]);
+    program.bodies[1].params[1].mode = crate::vm::code::ParamMode::Inout;
     program.writebacks[1].push(Writeback {
         param: 1,
-        root: Root::Local(3),
-        path: 0,
+        ownership: crate::vm::code::OwnershipClass::Counted,
+        source: crate::vm::code::Operand {
+            place: crate::vm::code::Place {
+                root: Root::Local(3),
+                path: 0,
+            },
+            mode: crate::vm::code::Mode::Move,
+        },
         span: Span::new(0, 0),
         return_plan: 0,
     });
@@ -316,6 +603,7 @@ fn a_writeback_parameter_cannot_name_multiple_destinations() {
 fn cleanup_program(params: u32, code: Vec<Op>) -> Program {
     let mut program = program(2, params, code);
     program.cleanups.push(CleanupPlan {
+        vacancies: Vec::new(),
         entries: vec![CleanupDrop {
             slot: 0,
             moved: Vec::new(),
@@ -349,14 +637,20 @@ fn cleanup_consumes_plain_owners_and_retains_created_cells() {
     let mut program = cleanup_program(1, vec![Op::Cleanup(1, 1), Op::Return(0)]);
     refuses(&program, 1);
     program.bodies[0].cells = vec![0];
-    assert_eq!(check(&program), Ok(()));
+    initialized_storage_has_no_payload(&program, 1);
 }
 
 #[test]
 fn empty_cleanup_preserves_the_scratch_initialization_state() {
     let mut initialized = program(1, 1, vec![Op::Cleanup(0, 0), Op::Return(0)]);
     assert_eq!(check(&initialized), Ok(()));
-    initialized.bodies[0].params = 0;
+    initialized.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        0
+    ];
     refuses(&initialized, 1);
 }
 
@@ -364,7 +658,13 @@ fn empty_cleanup_preserves_the_scratch_initialization_state() {
 fn advancing_an_iterator_reads_its_cursor_before_writing_it() {
     let mut program = program(2, 2, vec![Op::IterAdvance(1, 0), Op::Return(1)]);
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].params = 1;
+    program.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
     refuses(&program, 0);
 }
 
@@ -374,12 +674,43 @@ fn consuming_an_iterator_element_keeps_the_collection_slot_initialized() {
         check(&program(
             3,
             2,
-            vec![Op::IterTake(2, 0, 1), Op::IterLen(2, 0), Op::Return(2)]
+            vec![
+                Op::IterElem(
+                    2,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0
+                        },
+                        mode: OperandMode::Move
+                    },
+                    1
+                ),
+                Op::IterLen(2, 0),
+                Op::Return(2)
+            ]
         )),
         Ok(())
     );
     refuses(
-        &program(3, 1, vec![Op::IterTake(2, 0, 1), Op::Return(2)]),
+        &program(
+            3,
+            1,
+            vec![
+                Op::IterElem(
+                    2,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                    1,
+                ),
+                Op::Return(2),
+            ],
+        ),
         0,
     );
 }
@@ -387,10 +718,32 @@ fn consuming_an_iterator_element_keeps_the_collection_slot_initialized() {
 #[test]
 fn projected_reads_require_every_dynamic_path_operand() {
     for projection in [Proj::Index(1), Proj::Key(1), Proj::Slice(1)] {
-        let mut program = program(3, 2, vec![Op::ReadPath(2, 0, 0), Op::Return(2)]);
+        let mut program = program(
+            3,
+            2,
+            vec![
+                Op::ReadPath(
+                    2,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 1,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
+                Op::Return(2),
+            ],
+        );
         program.paths.push(vec![projection]);
         assert_eq!(check(&program), Ok(()));
-        program.bodies[0].params = 1;
+        program.bodies[0].params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            1
+        ];
         refuses(&program, 0);
     }
 }
@@ -400,10 +753,34 @@ fn empty_place_checks_do_not_read_the_root_but_place_writes_do() {
     let mut program = program(2, 0, vec![Op::CheckPlace(Root::Local(0), 0), Op::Unit(1)]);
     program.paths.push(Vec::new());
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].code[0] = Op::WritePath(Root::Local(0), 0, 1);
-    program.bodies[0].params = 2;
+    program.bodies[0].code[0] = Op::WritePath(
+        Place {
+            root: Root::Local(0),
+            path: 0,
+        },
+        Operand {
+            place: Place {
+                root: Root::Local(1),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        },
+    );
+    program.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        2
+    ];
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].params = 0;
+    program.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        0
+    ];
     refuses(&program, 0);
 }
 
@@ -413,33 +790,101 @@ fn taking_a_place_retains_the_initialized_whole_slot() {
         2,
         1,
         vec![
-            Op::TakePlace(1, Root::Local(0), 0),
-            Op::Project(1, 0, 1),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 2,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(1),
         ],
     );
     program.paths.push(vec![Proj::Field(0)]);
+    program.paths.push(vec![Proj::Field(1)]);
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].params = 0;
+    program.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        0
+    ];
     refuses(&program, 0);
 }
 
 #[test]
 fn consuming_projection_operands_cannot_be_read_later_in_the_instruction() {
-    let mut read = program(2, 1, vec![Op::TakeReadPath(1, 0, 0), Op::Return(1)]);
+    let mut read = program(
+        2,
+        1,
+        vec![
+            Op::ReadPath(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Return(1),
+        ],
+    );
     read.paths.push(vec![Proj::Index(0)]);
     refuses(&read, 0);
 
     let mut write = program(
         2,
         2,
-        vec![Op::TakeWritePath(Root::Local(0), 0, 1), Op::Return(0)],
+        vec![
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 1,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Return(0),
+        ],
     );
     write.paths.push(vec![Proj::Index(1)]);
     refuses(&write, 0);
-    write.paths[0].clear();
+    write.paths[1].clear();
     assert_eq!(check(&write), Ok(()));
-    write.bodies[0].code[0] = Op::TakeWritePath(Root::Local(1), 0, 1);
+    write.bodies[0].code[0] = Op::WritePath(
+        Place {
+            root: Root::Local(1),
+            path: 0,
+        },
+        Operand {
+            place: Place {
+                root: Root::Local(1),
+                path: 0,
+            },
+            mode: OperandMode::Move,
+        },
+    );
     refuses(&write, 0);
 }
 
@@ -448,12 +893,40 @@ fn place_writes_take_the_root_before_reading_dynamic_path_operands() {
     let mut program = program(
         2,
         2,
-        vec![Op::WritePath(Root::Local(0), 0, 1), Op::Return(0)],
+        vec![
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 1,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::Return(0),
+        ],
     );
     program.paths.push(vec![Proj::Index(0)]);
     refuses(&program, 0);
     program.paths.push(Vec::new());
-    program.bodies[0].code[0] = Op::TupleWrite(Root::Local(0), 0, 1, 1);
+    program.bodies[0].code[0] = Op::TupleWrite(
+        Root::Local(0),
+        1,
+        1,
+        2,
+        crate::vm::code::OwnershipClass::Counted,
+    );
+    program.bodies[0].result_ownership[0] = if program.bodies[0].code[0].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[0], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0);
 }
 
@@ -462,6 +935,19 @@ fn closure_program(captures: Vec<CaptureSrc>, result: Reg) -> Program {
     let site = ClosureId::new(ItemId::Main, 0);
     let mut closure = body(1, 0, vec![Op::Unit(0), Op::Return(0)]);
     closure.site = Some((ModuleId(0), site));
+    closure.captures = captures
+        .iter()
+        .map(|source| crate::vm::code::CaptureDecl {
+            storage: match source {
+                CaptureSrc::Shared(Root::Local(_))
+                | CaptureSrc::Boxed(Root::Local(_))
+                | CaptureSrc::Shared(Root::Capture(_))
+                | CaptureSrc::Boxed(Root::Capture(_)) => crate::vm::code::CaptureStorage::Cell,
+                _ => crate::vm::code::CaptureStorage::Snapshot,
+            },
+            ownership: crate::vm::code::OwnershipClass::Counted,
+        })
+        .collect();
     program.bodies.push(closure);
     program.closure_bodies.insert((0, site), BodyId(1));
     program.captures.push(captures);
@@ -470,27 +956,79 @@ fn closure_program(captures: Vec<CaptureSrc>, result: Reg) -> Program {
 
 #[test]
 fn closure_capture_sources_are_read_and_moves_are_consumed_in_order() {
-    for capture in [CaptureSrc::LocalCopy(0), CaptureSrc::LocalBoxed(0)] {
+    for capture in [
+        CaptureSrc::Snapshot(Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        }),
+        CaptureSrc::Boxed(Root::Local(0)),
+    ] {
         let mut program = closure_program(vec![capture], 0);
         assert_eq!(check(&program), Ok(()));
-        program.bodies[0].params = 0;
+        program.bodies[0].params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            0
+        ];
         refuses(&program, 0);
     }
     assert_eq!(
-        check(&closure_program(vec![CaptureSrc::LocalMove(0)], 1)),
+        check(&closure_program(
+            vec![CaptureSrc::Snapshot(Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0
+                },
+                mode: OperandMode::Move
+            })],
+            1
+        )),
         Ok(())
     );
-    refuses(&closure_program(vec![CaptureSrc::LocalMove(0)], 0), 1);
     refuses(
-        &closure_program(vec![CaptureSrc::LocalMove(0), CaptureSrc::LocalCopy(0)], 1),
+        &closure_program(
+            vec![CaptureSrc::Snapshot(Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            })],
+            0,
+        ),
+        1,
+    );
+    refuses(
+        &closure_program(
+            vec![
+                CaptureSrc::Snapshot(Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                }),
+                CaptureSrc::Snapshot(Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                }),
+            ],
+            1,
+        ),
         0,
     );
 }
 
 fn with_empty_path(registers: u32, params: u32, code: Vec<Op>) -> Program {
-    let mut program = program(registers, params, code);
-    program.paths.push(Vec::new());
-    program
+    program(registers, params, code)
 }
 
 #[test]
@@ -499,35 +1037,128 @@ fn taking_a_projection_from_a_borrow_preserves_its_source_slot() {
         4,
         1,
         vec![
-            Op::Borrow(1, Root::Local(0)),
-            Op::TakeReadPath(2, 1, 0),
-            Op::Dup(3, 1),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            Op::ReadPath(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Assign(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(3),
         ],
     );
-    assert_eq!(check(&program), Ok(()));
+    initialized_storage_has_no_payload(&program, 2);
 }
 
 #[test]
 fn slot_transfers_preserve_borrow_tags_and_consume_the_source() {
     for transfer in [
-        Op::Move(2, 1),
-        Op::TakeLoad(2, Root::Local(1)),
-        Op::TakeStore(Root::Local(2), 1),
+        Op::Assign(
+            2,
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
+        Op::Load(
+            2,
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
+        Op::Store(
+            Place {
+                root: Root::Local(2),
+                path: 0,
+            },
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
     ] {
         let mut program = with_empty_path(
             4,
             1,
             vec![
-                Op::Borrow(1, Root::Local(0)),
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 transfer,
-                Op::TakeReadPath(3, 2, 0),
-                Op::Dup(3, 2),
+                Op::ReadPath(
+                    3,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(2),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
+                Op::Assign(
+                    3,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(2),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Return(3),
             ],
         );
-        assert_eq!(check(&program), Ok(()));
-        program.bodies[0].code[3] = Op::Dup(3, 1);
+        initialized_storage_has_no_payload(&program, 3);
+        program.bodies[0].code[3] = Op::Assign(
+            3,
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                mode: OperandMode::Copy,
+            },
+        );
         refuses(&program, 3);
     }
 }
@@ -535,23 +1166,89 @@ fn slot_transfers_preserve_borrow_tags_and_consume_the_source() {
 #[test]
 fn copied_borrows_materialize_while_the_original_borrow_stays_initialized() {
     for copy in [
-        Op::Dup(2, 1),
-        Op::Load(2, Root::Local(1)),
-        Op::Store(Root::Local(2), 1),
+        Op::Assign(
+            2,
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                mode: OperandMode::Copy,
+            },
+        ),
+        Op::Load(
+            2,
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                mode: OperandMode::Copy,
+            },
+        ),
+        Op::Store(
+            Place {
+                root: Root::Local(2),
+                path: 0,
+            },
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                mode: OperandMode::Copy,
+            },
+        ),
     ] {
         let mut program = with_empty_path(
             4,
             1,
             vec![
-                Op::Borrow(1, Root::Local(0)),
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 copy,
-                Op::TakeReadPath(3, 2, 0),
-                Op::Dup(3, 1),
+                Op::ReadPath(
+                    3,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(2),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
+                Op::Assign(
+                    3,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(1),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Return(3),
             ],
         );
         assert_eq!(check(&program), Ok(()));
-        program.bodies[0].code[3] = Op::Dup(3, 2);
+        program.bodies[0].code[3] = Op::Assign(
+            3,
+            Operand {
+                place: Place {
+                    root: Root::Local(2),
+                    path: 0,
+                },
+                mode: OperandMode::Copy,
+            },
+        );
         refuses(&program, 3);
     }
 }
@@ -563,16 +1260,59 @@ fn a_join_preserves_a_borrow_only_when_every_incoming_path_has_one() {
         1,
         vec![
             Op::JumpIfFalse(0, 3),
-            Op::Borrow(1, Root::Local(0)),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             Op::Jump(4),
-            Op::Borrow(1, Root::Local(0)),
-            Op::TakeReadPath(2, 1, 0),
-            Op::Dup(2, 1),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            Op::ReadPath(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(2),
         ],
     );
-    assert_eq!(check(&program), Ok(()));
+    initialized_storage_has_no_payload(&program, 5);
     program.bodies[0].code[3] = Op::Unit(1);
+    program.bodies[0].result_ownership[3] = if program.bodies[0].code[3].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[3], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 5);
 }
 
@@ -586,16 +1326,65 @@ fn a_possible_cell_materializes_a_borrow_before_a_slot_transfer() {
             Op::Unit(1),
             Op::Jump(4),
             Op::Unit(1),
-            Op::Borrow(1, Root::Local(0)),
-            Op::Move(2, 1),
-            Op::TakeReadPath(3, 2, 0),
-            Op::Dup(3, 2),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::ReadPath(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Assign(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(3),
         ],
     );
     program.bodies[0].cells = vec![1];
-    assert_eq!(check(&program), Ok(()));
-    program.bodies[0].code[1] = Op::Store(Root::Local(1), 0);
+    initialized_storage_has_no_payload(&program, 7);
+    program.bodies[0].code[1] = Op::Store(
+        Place {
+            root: Root::Local(1),
+            path: 0,
+        },
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        },
+    );
+    program.bodies[0].result_ownership[1] = crate::vm::code::OwnershipClass::None;
     refuses(&program, 7);
 }
 
@@ -606,9 +1395,27 @@ fn overwriting_a_borrow_clears_its_old_slot_tag() {
             3,
             1,
             vec![
-                Op::Borrow(1, Root::Local(0)),
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 overwrite,
-                Op::TakeReadPath(2, 1, 0),
+                Op::ReadPath(
+                    2,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(1),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
                 Op::Return(1),
             ],
         );
@@ -622,9 +1429,33 @@ fn tuple_write_materializes_its_borrowed_source() {
         4,
         2,
         vec![
-            Op::Borrow(2, Root::Local(1)),
-            Op::TupleWrite(Root::Local(0), 0, 2, 1),
-            Op::TakeReadPath(3, 2, 0),
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            Op::TupleWrite(
+                Root::Local(0),
+                0,
+                2,
+                1,
+                crate::vm::code::OwnershipClass::Counted,
+            ),
+            Op::ReadPath(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Return(2),
         ],
     );
@@ -638,15 +1469,42 @@ fn possible_cleanup_calls_clear_a_borrowed_scratch_tag() {
         4,
         3,
         vec![
-            Op::Borrow(1, Root::Local(2)),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             Op::Cleanup(1, 1),
-            Op::TakeReadPath(3, 1, 0),
-            Op::Dup(3, 1),
+            Op::ReadPath(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Assign(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(3),
         ],
     );
     program.cleanups.push(CleanupPlan::EMPTY_SCOPE);
-    assert_eq!(check(&program), Ok(()));
+    initialized_storage_has_no_payload(&program, 3);
     program.cleanups[1].entries.push(CleanupDrop {
         slot: 0,
         moved: Vec::new(),

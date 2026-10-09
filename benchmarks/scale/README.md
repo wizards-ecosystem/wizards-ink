@@ -1,10 +1,10 @@
 # Compiler scale measurement
 
-This directory measures how the query compiler behaves as a project grows, the
-evidence [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
-asks for. It is a measurement, not a gate: no threshold here fails a build. The thresholds
-the roadmap row is judged against are published below; the row is declared held by the
-owner, not by a passing run.
+This directory measures compiler latency, query work, process resident memory and
+concurrent clients as projects grow, the evidence
+[G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) asks for.
+The runner reports every published threshold miss; it does not declare a roadmap row
+held. The owner makes that declaration from retained evidence.
 
 ## Thresholds
 
@@ -24,15 +24,27 @@ retained; no bound is published for either until a first record exists.
 
 ## What runs
 
-`crates/wizc/examples/scale_bench.rs` writes a synthetic project to a scratch directory
-and opens it through the public `Session` API, the same path `wzi`, the language
-server and the MCP service use. The project is one entry module importing `n` library
-modules; every library module holds seventy groups of a struct, its constructor and two
-functions, each group calling the one before it, so the call graph is deep inside a
-module and wide across modules. Sizes are named in lines; the generator rounds up to
-whole modules.
+`crates/wizc/examples/scale_bench.rs` writes a scratch project and opens it through the
+public `Session` API. Four shapes keep their outcomes separate:
 
-Each run reports one sample of:
+| Shape | Source |
+| --- | --- |
+| `regular` | The historical generator: an entry imports every library; each library holds seventy groups of a struct, constructor and two functions, with calls to the preceding group. Requested sizes round up to whole libraries. |
+| `irregular` | The regular declarations plus uneven, wide imports of earlier libraries and mutually recursive function pairs. Module imports remain acyclic; recursion belongs to definitions inside the admitted module graph. |
+| `holes` | The regular declarations plus one typed `???` function per library. These are checked and queried; guest code never executes. |
+| `selfhost` | An unchanged copy of the real `generated/selfhost` rehearsal. Its source determines its size; requested generated line counts do not resize it. |
+
+The record includes actual source lines, bytes and file count. Source files and scratch
+projects remain available for hashing and inspection. The generated edit changes the
+first numeric literal in `step0` from `0` to `1`; this is a one-token implementation
+change with an unchanged signature. The historical runner inserted `+ 0` at the same
+site. The rehearsal changes one string literal in `samples.all` instead.
+The exported-type edit changes the first record's `label` field from `String` to
+`Bool` and updates its constructor argument, keeping the program well typed so every
+semantic phase runs. An earlier `id: Int` to `Float` edit stopped after its type error
+and therefore could not supply channel-shape change evidence.
+
+Each run reports the following operations and their outcomes:
 
 | Field | Operation |
 | --- | --- |
@@ -44,35 +56,104 @@ Each run reports one sample of:
 | `format_ns` | formatting one library module |
 | `rename_ns` | a project-wide rename of one function |
 | `cancellation` | opening the project again on a thread and withdrawing the request 25 ms in: whether the cancellation was signalled, how the open ended, and the time from the signal to its answer |
+| `holes` | querying all typed holes, including the expected holes in the `holes` shape |
+| `repeated_edits` | distinct implementation sources, raw outcomes and latencies, plus nearest-rank p50/p95/p99; failures remain raw samples and are excluded from successful latency distributions |
+| `exported_type`, `semantic_summary`, `recursive_component`, `import_graph` | separate generated edit classes with their diagnostics, revisions, real query deltas and compiler usage; recursive-component edits apply to `irregular` |
+| `candidate_cancelled`, `candidate_budget-refused`, `candidate_discarded` | candidates cancelled before work, refused with zero work allowance, or checked and discarded; source and revision preservation remain explicit |
+| `concurrent_clients` | actual client threads sending bounded requests to one published session owner; queue, service, submission/backpressure and end-to-end times remain separate |
 
-`*_checks` fields count the check queries the database ran for the edit, from
-`Session::query_counts`. A cold open that the declared compiler limits refuse reports
-the refusal under `cold_open` instead of the later fields, because a limit that stops a
-size the gate targets is itself a finding.
+`*_checks` and per-operation `query_counts` come from `Session::query_counts`: actual
+lex, parse, lower, analyze and whole-program check executions in ordinary operations;
+these legacy counters exclude speculative candidate work. A program-cache hit can
+still consume source validation and retirement work, so each edit also records its
+published compiler request's cumulative work/storage usage and revision. At the initial
+harness checkpoint, definition-level inference reuse and global-summary identities were
+unavailable. The current harness consumes actual cumulative inference, linearity, effect,
+reach, contextual determinism and nominal channel-shape execution/reuse counts,
+including speculative and discarded preparation work. Effect and channel-shape
+iterations and component solves remain distinct actual counters. It
+compares opaque immutable result identities around edits, matching each owner at most
+once within its module, name and declaration kind; overloaded declarations cannot reuse
+one match twice. Optional absent owners are counted separately from changed owners.
+Identity snapshots have their own request usage and elapsed
+times, outside the edit latency, and are released before resident-memory observations.
+Channel-shape snapshots query actual struct and enum result owners separately from
+body results, with their own controlled requests. Both tiers refuse missing phase
+evidence. For each body-analysis phase, the known
+implementation edit must execute real work, reuse unchanged
+results, retain at least one actual owner and replace at least one body owner. Channel
+shapes instead require zero executions and complete owner retention for this numeric
+body edit; the separate exported-type edit must execute shape analysis and replace a
+real shape owner. Effect component solves must be positive and cannot exceed actual
+iterations for the changed function. No synthetic body count
+substitutes for actual result ownership. Snapshot collection and comparison finish before
+later resident-memory observations; their retained Arcs are released there.
+
+Editor projections retain private source-coordinate and expression/pattern interval
+indices. Before reading semantic facts they validate every public module's full source,
+metadata and phase identities once for that immutable borrowed projection. Stale public
+snapshots return `compiler-invalidated`. This source consistency scan remains part of
+the measured cost. Repeated internal immutable input admissions share retained canonical
+handles only within their exact request; collision fallback still compares full values.
+Completion and rename prepare isolated semantic candidates on the published session's
+database, preserving unchanged module handles and its published active/spare state.
+
+Every measured operation now uses an explicit published-default `CompilerRequest` and
+its publication gate. The historical convenience methods used internal unbounded
+requests for some queries. This changes accounting overhead, so a comparison with the
+September record is not an isolated checker-regression measurement. The edit's
+`compiler_usage` covers candidate preparation and publication; its timed subsequent
+diagnostics query has a separate real request, recorded as `outcome.compiler_usage`.
+
+`Session` is currently not `Sync`. Concurrent clients therefore share one owner through
+a bounded channel; compiler queries execute serially on that owner. This measures actual
+shared-session queueing and response latency, not parallel compiler analysis. Each
+client has its own identifier and response channel; closed channels and worker panics
+are explicit outcomes. The submission-completed handshake separates channel backpressure
+from the subsequent queue interval. No shared-state lock spans a compiler query.
+
+A refused cold open, diagnostic error, missing answer, process failure or timeout never
+becomes a passing latency. Later operations are absent when opening does not admit the
+project. Edit-class diagnostics remain beside their cost. Only successful operations
+with actual answers enter the strict regular-shape
+Tier A/B assessment; cancellation must actually return `compiler-cancelled`.
+Tier B also refuses a missing resident-memory sample or an incomplete, duplicated or
+unsuccessful client response set. The known completion site must return the expected
+type and candidates; the known rename target must return actual edits.
 
 ## Running
 
 ```powershell
 ./benchmarks/scale/run.ps1
-./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out benchmarks/scale/gate-2026-09-06.json
+./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out C:/scratch/scale-qualified.json
+./benchmarks/scale/run.ps1 -Lines 1000 -Shapes regular,irregular,holes,selfhost -Repeats 2 -Clients 2 -Out C:/scratch/scale-smoke.json
 ```
 
-The runner builds the example in the release profile, runs each size once, and records
-the commit, tree state, toolchain, host and every sample. Retained records live beside
-this file as `gate-<date>.json`; [RESULTS.md](RESULTS.md) reads them.
+The runner builds release with three jobs by default, runs each requested generated
+size for each shape, and runs the fixed rehearsal once. `-TargetDir`, `-Jobs`,
+`-TimeoutSeconds`, `-Repeats` and `-Clients` are validated and consumed; unsupported
+options are rejected. The Rust example also accepts a historical positional line count
+or `--lines`, plus `--shape`, `--repeats`, `--clients` and `--repository`. Repeats must be
+1–1000 and clients 1–64. `--repository` supplies the real rehearsal's source root.
 
-## What it does not measure
+Every record retains the command, release binary hash, compiler-input hashes before and
+after, commit, dirty state, declared profile, accounting version, toolchain, host and
+raw stdout/stderr hashes. The runner refuses to overwrite a retained report or its
+artifact directory. It preserves timeout and process-failure records. A 20 ms process
+poll records both the operating system's reported peak working set and the largest
+observed current working set; the measurement covers the whole compiler/session/client
+process, and polling can miss a short-lived peak. This is resident memory, separate from
+the compiler's cumulative logical-storage allowance.
 
-Peak resident memory, concurrent clients and latency under load are not measured yet;
-the roadmap row lists them. One sample per size on one machine says nothing about
-variance, and the synthetic shape is regular in a way real code is not.
+## Qualification limits
 
-Planned coverage under G-028, retained as measurements with no threshold until a first
-record exists: an irregular project shape beside the regular one (the self-hosting
-rehearsal as a real multi-module program, and a generated shape with wide fan-in and
-mutually recursive modules); peak resident memory beside the compiler's logical-storage
-accounting, which is a cumulative allowance and not resident memory; concurrent clients
-on one session; and a latency distribution over repeated edits rather than one sample.
-The `*_checks` counters above are what the row's invalidation acceptance reads, so a
-record of the decomposed checker reports, per edit class, how many bodies were
-re-checked beside how long the edit took.
+The runner does not establish a quiet host. Bounded smoke runs while other work compiles
+validate the measurement path; their timings do not establish a regression or a Tier A
+pass. The coordinator retains separate pre-change and final integrated release
+artifacts and schedules qualification on a quiet host. Raw samples from one machine do
+not establish a general latency distribution. The
+[final integrated matrix](RESULTS.md#2026-10-09-final-integrated-compiler-matrix)
+meets Tier A and retains the wider workload, repeat, client and memory observations;
+Tier B's edit, completion and rename misses remain explicit. Semantic reuse counts and
+opaque identities come from the integrated checker API; the compiler's independent
+semantic and rollback controls are separate evidence from this latency harness.

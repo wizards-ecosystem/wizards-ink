@@ -51,11 +51,11 @@ fn cursor_fixture<'s, 'meter, 'db>(
 fn empty_parse_has_a_fixed_exclusive_bill_and_never_returns_a_partial_tree() {
     let lexed = crate::syntax::lex("").unwrap();
     let expected = CompilerUsage {
-        work: 13,
+        work: 12,
         storage: 10 * 64 + 5 * 4 * 8,
         ..CompilerUsage::default()
     };
-    for limits in [limits(13, 800), limits(14, 801)] {
+    for limits in [limits(12, 800), limits(13, 801)] {
         let (result, usage) =
             with_test_meter(limits, "", |meter, _| parse_with_meter("", &lexed, meter));
         let parsed = result.unwrap();
@@ -68,7 +68,7 @@ fn empty_parse_has_a_fixed_exclusive_bill_and_never_returns_a_partial_tree() {
         assert_eq!(parsed.tree.nodes[0].span, Span::new(0, 0));
         assert_eq!(parsed.tree.nodes[0].children, [Child::Token(0)]);
     }
-    for limits in [limits(12, 800), limits(13, 799)] {
+    for limits in [limits(11, 800), limits(12, 799)] {
         let (result, _) =
             with_test_meter(limits, "", |meter, _| parse_with_meter("", &lexed, meter));
         assert_eq!(result.unwrap_err(), budget(limits));
@@ -159,19 +159,19 @@ fn the_tree_pass_is_charged_and_observes_cancellation() {
             Event::Close,
         ]
     };
-    let (result, usage) = with_test_meter(limits(7, 384), "", |meter, _| {
+    let (result, usage) = with_test_meter(limits(6, 384), "", |meter, _| {
         build_tree(&lexed, &mut events(), meter)
     });
     assert_eq!(result.unwrap().nodes.len(), 1);
-    assert_eq!(usage.work, 7);
+    assert_eq!(usage.work, 6);
     assert_eq!(usage.storage, 384);
-    let limited = limits(6, 384);
+    let limited = limits(5, 384);
     let (result, _) = with_test_meter(limited, "", |meter, _| {
         build_tree(&lexed, &mut events(), meter)
     });
     assert_eq!(result.unwrap_err(), budget(limited));
 
-    let (result, usage) = with_test_meter(limits(7, 384), "", |meter, control| {
+    let (result, usage) = with_test_meter(limits(6, 384), "", |meter, control| {
         assert!(control.cancel_handle().cancel());
         build_tree(&lexed, &mut events(), meter)
     });
@@ -273,4 +273,168 @@ fn metered_fixits_preserve_the_answer_and_diagnostic_refusal_is_typed() {
         parse_with_meter(source, &lexed, meter)
     });
     assert_eq!(result.unwrap_err(), budget(limited));
+}
+
+fn old_span(lexed: &Lexed, nodes: &[Node], children: &[Child]) -> Span {
+    let mut start = u32::MAX;
+    let mut end = 0;
+    for child in children {
+        let span = match child {
+            Child::Token(index) => {
+                let token = lexed.tokens[*index as usize];
+                if is_trivia(token.kind) || token.kind == T::Eof {
+                    continue;
+                }
+                token.span
+            }
+            Child::Node(id) => {
+                let span = nodes[id.0 as usize].span;
+                if span.is_empty() {
+                    continue;
+                }
+                span
+            }
+        };
+        start = start.min(span.start);
+        end = end.max(span.end);
+    }
+    if start != u32::MAX {
+        return Span::new(start, end);
+    }
+    let at = children
+        .first()
+        .map(|child| match child {
+            Child::Token(index) => lexed.tokens[*index as usize].span.start,
+            Child::Node(id) => nodes[id.0 as usize].span.start,
+        })
+        .unwrap_or(0);
+    Span::new(at, at)
+}
+
+#[test]
+fn accumulated_spans_match_the_old_scan_for_real_recovered_and_wrapped_trees() {
+    for source in [
+        "",
+        "  // trivia\n",
+        "fn f() { a.b.c + (1 * 2) }",
+        "fn f() { f(1, @) }",
+        "fn f() { let x = ; x }",
+        "fn f() { \"value {x.a}\" }",
+        "fn f( {",
+        "fn f() {}\n // tail",
+    ] {
+        let lexed = crate::syntax::lex(source).unwrap();
+        let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, _| {
+            parse_with_meter(source, &lexed, meter)
+        });
+        let parsed = result.unwrap();
+        for node in &parsed.tree.nodes {
+            assert_eq!(
+                node.span,
+                old_span(&lexed, &parsed.tree.nodes, &node.children),
+                "{source:?}: {:?}",
+                node.kind
+            );
+        }
+    }
+}
+
+#[test]
+fn accumulator_refusal_and_cancellation_leave_the_child_unattached() {
+    for cancelled in [false, true] {
+        let (result, _) = with_test_meter(limits(1, 96), "", |meter, control| {
+            let mut frame = TreeFrame {
+                kind: Module,
+                children: Vec::new(),
+                child_capacity: 0,
+                extent: Span::new(u32::MAX, 0),
+                first_start: None,
+            };
+            if cancelled {
+                assert!(control.cancel_handle().cancel());
+            }
+            let result = frame.push(Child::Token(0), Span::new(7, 9), true, meter);
+            assert!(frame.children.is_empty());
+            assert_eq!(frame.extent, Span::new(u32::MAX, 0));
+            assert_eq!(frame.first_start, None);
+            result
+        });
+        assert_eq!(
+            result.unwrap_err(),
+            if cancelled {
+                CompilerError::Cancelled
+            } else {
+                budget(limits(1, 96))
+            }
+        );
+    }
+}
+
+#[test]
+fn scalar_extent_preserves_empty_tokens_nodes_and_max_sentinel() {
+    use crate::syntax::token::Token;
+    let mut lexed = crate::syntax::lex("").unwrap().as_ref().clone();
+    lexed.tokens = vec![
+        Token {
+            kind: T::Whitespace,
+            span: Span::new(3, 8),
+        },
+        Token {
+            kind: T::Ident,
+            span: Span::new(10, 10),
+        },
+        Token {
+            kind: T::Eof,
+            span: Span::new(20, 20),
+        },
+        Token {
+            kind: T::Ident,
+            span: Span::new(u32::MAX, u32::MAX),
+        },
+    ];
+    let nodes = vec![Node {
+        kind: ErrorTree,
+        span: Span::new(7, 7),
+        children: Vec::new(),
+    }];
+    let cases = [
+        vec![],
+        vec![Child::Token(0), Child::Token(2)],
+        vec![Child::Node(NodeId(0)), Child::Token(2)],
+        vec![Child::Token(0), Child::Token(1)],
+        vec![Child::Token(0), Child::Token(3)],
+    ];
+    for children in cases {
+        let (result, _) = with_test_meter(CompilerLimits::V1, "", |meter, _| {
+            let mut frame = TreeFrame {
+                kind: Module,
+                children: Vec::new(),
+                child_capacity: 0,
+                extent: Span::new(u32::MAX, 0),
+                first_start: None,
+            };
+            for child in &children {
+                let (span, significant) = match child {
+                    Child::Token(index) => {
+                        let token = lexed.tokens[*index as usize];
+                        (token.span, !is_trivia(token.kind) && token.kind != T::Eof)
+                    }
+                    Child::Node(id) => {
+                        let span = nodes[id.0 as usize].span;
+                        (span, !span.is_empty())
+                    }
+                };
+                frame.push(*child, span, significant, meter)?;
+            }
+            let actual = if frame.extent.start == u32::MAX {
+                let at = frame.first_start.unwrap_or(0);
+                Span::new(at, at)
+            } else {
+                frame.extent
+            };
+            assert_eq!(actual, old_span(&lexed, &nodes, &children));
+            Ok(())
+        });
+        result.unwrap();
+    }
 }

@@ -1,0 +1,123 @@
+// Interfaces: a type meets one only where a `conform` says so, and a call through a
+// bound reaches the conforming type's ordinary function.
+
+interface Describe {
+    fn describe(value: Self) -> String
+}
+
+interface Iterator<Item> {
+    fn next(items: inout Self) -> Item?
+}
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+struct Pair<T> {
+    first: T
+    second: T
+}
+
+struct Countdown {
+    from: Int
+}
+
+conform Point to Describe {
+    fn describe(point: Point) -> String {
+        "({point.x}, {point.y})"
+    }
+}
+
+// A built-in type conforms to an interface this program declares.
+conform Int to Describe {
+    fn describe(n: Int) -> String {
+        "#{n}"
+    }
+}
+
+// A pair describes itself when its elements do.
+conform Pair<T: Describe> to Describe {
+    fn describe(pair: Pair<T>) -> String {
+        "<{pair.first.describe()} {pair.second.describe()}>"
+    }
+}
+
+conform Countdown to Iterator<Int> {
+    fn next(counter: inout Countdown) -> Int? {
+        if counter.from == 0 {
+            return None
+        }
+        counter.from -= 1
+        Some(counter.from + 1)
+    }
+}
+
+// A function with a bound is called, not passed: a closure makes the call.
+fn describe_all<T: Describe>(values: List<T>) -> String {
+    values.map(fn(value) { value.describe() }).join(", ")
+}
+
+// `next` takes the iterator `inout`, so the caller's countdown advances.
+fn total<I: Iterator<Int>>(items: inout I) -> Int {
+    var sum = 0
+    loop {
+        match items.next() {
+            Some(n) => {
+                sum += n
+            }
+            None => break
+        }
+    }
+    sum
+}
+
+enum ParseFailure {
+    NotNumeric(String)
+}
+
+enum AppError {
+    Usage(String)
+}
+
+// The prelude's conversion interface; `try` does not convert through it yet.
+conform ParseFailure to ConvertsTo<AppError> {
+    fn convert(error: ParseFailure) -> AppError {
+        match error {
+            ParseFailure.NotNumeric(text) => AppError.Usage("`{text}` is not a number")
+        }
+    }
+}
+
+fn parse(text: String) -> Result<Int, ParseFailure> {
+    match text.parse_int() {
+        Ok(n) => Ok(n)
+        Err(_) => Err(ParseFailure.NotNumeric(text))
+    }
+}
+
+fn lift<T, E: ConvertsTo<AppError>>(result: Result<T, E>) -> Result<T, AppError> {
+    match result {
+        Ok(value) => Ok(value)
+        Err(error) => Err(error.convert())
+    }
+}
+
+fn main() uses io {
+    print(Point(x: 1, y: 2).describe())
+    print(describe_all([Pair(first: 1, second: 2), Pair(first: 3, second: 4)]))
+
+    var counter = Countdown(from: 3)
+    print("total {total(&counter)}, left {counter.from}")
+
+    match lift(parse("four")) {
+        Ok(n) => print("parsed {n}")
+        Err(AppError.Usage(message)) => print(message)
+    }
+}
+
+test "a pair of points describes both" {
+    let pair = Pair(first: Point(x: 1, y: 2), second: Point(x: 3, y: 4))
+    assert pair.describe() == "<(1, 2) (3, 4)>"
+    assert describe(7) == "#7"
+}

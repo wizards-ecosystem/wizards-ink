@@ -148,6 +148,57 @@ fn binding_pattern(ast: &mut ast::Module, name: &str) -> PatId {
 }
 
 #[test]
+fn body_inference_retains_shared_terms_until_final_tables() {
+    let module = crate::project::analyze_source(
+        "main",
+        "main.wzi",
+        "fn main() {\nlet a = (1, 2)\nlet b = (a, a)\nlet c = (b, b)\nlet _ = c\n}".to_owned(),
+    )
+    .unwrap();
+    assert!(module.syntax_diagnostics().is_empty());
+    let checked =
+        crate::check::check_program(&[("main".to_owned(), &module.lowered.module)], 0).unwrap();
+    assert!(!checked.has_errors());
+    let root = checked
+        .world
+        .fns
+        .iter()
+        .find(|info| info.name == "main")
+        .unwrap()
+        .body;
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let storage = TableStorage::default();
+    let mut checker = Checker::new(
+        &budget,
+        &checked.world,
+        checked.entry,
+        &module.lowered.module,
+        &checked.const_tys,
+        ModuleTables::default(),
+        &storage,
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    checker.push_body(root, Ty::unit(), false).unwrap();
+    checker.infer_expr(root, None).unwrap();
+    assert_eq!(checker.u.shared_term_count(), 4);
+    assert!(
+        checker
+            .expr_tys
+            .iter()
+            .all(|(_, ty)| !matches!(ty, Ty::Tuple(_) | Ty::List(_)))
+    );
+    assert!(checker.expr_tys.iter().any(|(_, ty)| {
+        let shallow = checker.shallow(ty).unwrap();
+        matches!(&shallow, Ty::Tuple(children) if matches!(&children[..], [Ty::Var(a), Ty::Var(b)] if a == b))
+    }));
+    checker.pop_body().unwrap();
+    let tables = checker.finish().unwrap();
+    assert_eq!(tables, *checked.tables(checked.entry));
+}
+
+#[test]
 fn deep_nominal_constructors_and_payload_patterns_use_continuations() {
     std::thread::spawn(|| {
         let module = crate::project::analyze_source(
@@ -264,7 +315,7 @@ fn deep_nominal_constructors_and_payload_patterns_use_continuations() {
         .unwrap();
         checker.push_body(root, Ty::unit(), false).unwrap();
         let ty = checker.infer_expr(root, None).unwrap();
-        assert!(matches!(ty, Ty::Enum(..)));
+        assert!(matches!(checker.shallow(&ty).unwrap(), Ty::Enum(..)));
         assert_eq!(checker.tables.call_res.len(), 16_384);
         checker.bind_pattern(pattern, &ty, None).unwrap();
         assert_eq!(checker.tables.pat_res.len(), 16_385);

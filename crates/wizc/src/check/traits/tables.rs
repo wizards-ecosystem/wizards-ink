@@ -79,18 +79,46 @@ impl TableCache {
         Ok(cache)
     }
 
-    pub(in crate::check) fn prepare_drop<M: Materializer>(
-        &mut self,
-        meter: &M,
-    ) -> Result<(), M::Error> {
+    pub(in crate::check) fn prepare_drop<M: Producer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(1)?;
         self.opaque_owners.prepare_drop(meter)?;
         meter.work(1)?;
-        self.memo
-            .get_mut()
-            .expect("trait table memo")
-            .prepare_drop(meter)?;
-        meter.poll()
+        let domains = meter.add(self.opaque_owners.len(), 1)?;
+        let mut maximum = 0;
+        if self.settled {
+            for _ in ALL {
+                maximum = meter.add(maximum, domains)?;
+            }
+        }
+        meter.nodes(1)?;
+        meter.prepay_retirement(1)?;
+        let mut snapshot = Vec::new();
+        let mut capacity = 0;
+        meter.grow(&mut snapshot, &mut capacity, maximum)?;
+        for _ in 0..maximum {
+            meter.nodes(1)?;
+            meter.prepay_retirement(7)?;
+        }
+        meter.work(maximum)?;
+        meter.poll()?;
+        {
+            let memo = self.memo.lock().expect("trait table memo");
+            assert!(memo.tables.len() <= maximum, "trait memo key domain");
+            for (key, table) in &memo.tables {
+                snapshot.push((*key, Arc::clone(table)));
+            }
+        }
+        let outcome = (|| {
+            Memo::prepare_entries_drop(snapshot.iter().map(|(key, table)| (key, table)), meter)?;
+            meter.work(1)?;
+            for (key, _) in &snapshot {
+                meter.work(Memo::entry_retirement_work(key))?;
+                meter.work(2)?;
+            }
+            meter.poll()
+        })();
+        drop(snapshot);
+        outcome
     }
 
     pub(in crate::check) fn entries(&self) -> usize {
@@ -301,9 +329,12 @@ impl Memo {
         1 + Self::key_retirement_work(key.1.is_some())
     }
 
-    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+    fn prepare_entries_drop<'a, M: Materializer>(
+        entries: impl Iterator<Item = (&'a (Trait, Option<ModuleId>), &'a Arc<Table>)>,
+        meter: &M,
+    ) -> Result<(), M::Error> {
         meter.work(2)?;
-        for (key, table) in &self.tables {
+        for (key, table) in entries {
             meter.work(Self::entry_retirement_work(key))?;
             meter.work(2)?;
             table.prepare_drop(meter)?;
@@ -747,19 +778,107 @@ mod tests {
         assert_exact(4, 64, |control| {
             let meter = Controlled(control);
             let memo = Memo::new(0, &meter)?;
-            memo.prepare_drop(&meter)
+            Memo::prepare_entries_drop(memo.tables.iter(), &meter)
         });
-        assert_exact(12, 192, |control| {
+        assert_exact(14, 256, |control| {
             let meter = Controlled(control);
-            let mut cache = TableCache::unsettled(&meter)?;
+            let cache = TableCache::unsettled(&meter)?;
             cache.prepare_drop(&meter)
         });
-        assert_exact(12, 240, |control| {
+        assert_exact(62, 736, |control| {
             let meter = Controlled(control);
             let owners = OpaqueOwners::new(&meter)?;
-            let mut cache = TableCache::settled(owners, &meter)?;
+            let cache = TableCache::settled(owners, &meter)?;
             cache.prepare_drop(&meter)
         });
+    }
+
+    #[test]
+    fn immutable_retirement_callbacks_run_outside_the_memo_lock() {
+        struct Unlocked<'a> {
+            cache: &'a TableCache,
+            control: CompilerControl,
+        }
+        impl Budget for Unlocked<'_> {
+            fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+                assert!(self.cache.memo.try_lock().is_ok());
+                self.control.charge(usage)
+            }
+            fn poll(&self) -> Result<(), CompilerError> {
+                assert!(self.cache.memo.try_lock().is_ok());
+                self.control.poll()
+            }
+            fn stop_error(&self, error: CompilerError) -> CompilerError {
+                assert!(self.cache.memo.try_lock().is_ok());
+                self.control.stop_error(error)
+            }
+            fn overflow_error(&self) -> CompilerError {
+                assert!(self.cache.memo.try_lock().is_ok());
+                self.control.overflow_error()
+            }
+        }
+        let cache = settled_for(Some(ModuleId(7)));
+        ordinary(cache.publish(
+            (Trait::Show, Some(ModuleId(7))),
+            empty_table(Trait::Show, ModuleId(7)),
+            &Ordinary,
+        ));
+        let budget = Unlocked {
+            cache: &cache,
+            control: CompilerControl::new(CompilerProfile::default()),
+        };
+        cache.prepare_drop(&Controlled(&budget)).unwrap();
+        assert_eq!(cache.entries(), 1);
+    }
+
+    #[test]
+    fn immutable_retirement_preserves_memo_poison_failure() {
+        let cache = settled();
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _memo = cache.memo.lock().unwrap();
+            panic!("poison trait memo");
+        }));
+        assert!(poisoned.is_err());
+        let retirement = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            cache.prepare_drop(&Ordinary)
+        }));
+        assert!(retirement.is_err());
+    }
+
+    #[test]
+    fn immutable_retirement_snapshot_preserves_published_tables_at_every_stop() {
+        let cache = settled();
+        let key = (Trait::Show, None);
+        let table =
+            ordinary(cache.publish(key, empty_table(Trait::Show, ModuleId(u32::MAX)), &Ordinary));
+        let success = AdmissionBudget::new(None);
+        cache.prepare_drop(&Controlled(&success)).unwrap();
+        let admissions = success.admitted.borrow().clone();
+        assert_eq!(admissions, [1, 7, 7, 7, 7, 7, 7]);
+        let usage = success.control.usage();
+        assert_exact(usage.work, usage.storage, |control| {
+            cache.prepare_drop(&Controlled(control))
+        });
+        for stop in STOPS {
+            for target in 1..=admissions.len() {
+                let budget = AdmissionBudget::new(Some((target, stop)));
+                assert_stop(stop, || cache.prepare_drop(&Controlled(&budget)));
+                budget.assert_stopped(&admissions[..target]);
+                assert!(Arc::ptr_eq(&table, &published(&cache, &key).unwrap()));
+                assert_eq!(cache.entries(), 1);
+            }
+        }
+        let count = PollBudget::new(usize::MAX, Stop::Error);
+        cache.prepare_drop(&Controlled(&count)).unwrap();
+        for stop in STOPS {
+            for target in 1..=count.seen.get() {
+                let budget = PollBudget::new(target, stop);
+                assert_stop(stop, || cache.prepare_drop(&Controlled(&budget)));
+                budget.assert_stopped();
+                assert!(Arc::ptr_eq(&table, &published(&cache, &key).unwrap()));
+                assert_eq!(cache.entries(), 1);
+            }
+        }
     }
 
     #[test]

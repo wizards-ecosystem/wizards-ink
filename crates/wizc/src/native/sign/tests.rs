@@ -1,4 +1,6 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use crate::check::types::FnId;
 use crate::native::dataflow::tests::round_robin;
 use crate::native::tests::program;
@@ -9,11 +11,20 @@ fn scalar_results(code: &[Op]) -> Vec<Option<ScalarType>> {
     code.iter()
         .map(|op| match op {
             Op::Int(..)
-            | Op::Dup(..)
-            | Op::Move(..)
-            | Op::Load(..)
-            | Op::Borrow(..)
-            | Op::TakeLoad(..)
+            | Op::Assign(
+                _,
+                Operand {
+                    mode: OperandMode::Copy | OperandMode::Move,
+                    ..
+                },
+            )
+            | Op::Load(
+                _,
+                Operand {
+                    mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+                    ..
+                },
+            )
             | Op::AddInt(..)
             | Op::SubInt(..)
             | Op::MulInt(..)
@@ -45,7 +56,13 @@ fn scalar_results(code: &[Op]) -> Vec<Option<ScalarType>> {
 fn integer_program(code: Vec<Op>, registers: u32, params: u32, bools: &[Reg]) -> Program {
     let mut program = program(code, registers);
     let body = &mut program.bodies[0];
-    body.params = params;
+    body.params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::None
+        };
+        params as usize
+    ];
     for &reg in bools {
         body.scalar_types[reg as usize] = Some(ScalarType::Bool);
     }
@@ -58,8 +75,14 @@ fn integer_program(code: Vec<Op>, registers: u32, params: u32, bools: &[Reg]) ->
 fn writeback(root: Reg, path: u32) -> Vec<Writeback> {
     vec![Writeback {
         param: 0,
-        root: Root::Local(root),
-        path,
+        ownership: crate::vm::code::OwnershipClass::None,
+        source: crate::vm::code::Operand {
+            place: crate::vm::code::Place {
+                root: Root::Local(root),
+                path,
+            },
+            mode: crate::vm::code::Mode::Move,
+        },
         span: Span::new(0, 0),
         return_plan: 0,
     }]
@@ -79,7 +102,16 @@ fn loop_review() -> Program {
             Op::Int(5, 2),
             Op::JumpIfIntGe(4, 5, 13),
             Op::JumpIfFalse(0, 8),
-            Op::Dup(1, 2),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Jump(9),
             Op::AddIntImm(2, 1, 1),
             Op::RemIntImm(3, 1, 8),
@@ -118,7 +150,13 @@ fn a_negative_literal_on_the_other_branch_is_refused() {
 #[test]
 fn an_uninitialized_incoming_parameter_is_refused() {
     let mut program = loop_review();
-    program.bodies[0].params = 3;
+    program.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        3
+    ];
     program.bodies[0].code[1] = Op::Int(3, 0);
     let facts = facts(&program);
     assert!(!facts.nonnegative_at(9, 1));
@@ -178,13 +216,82 @@ fn every_copy_form_carries_the_bound_and_a_parameter_carries_none() {
     let mut code = vec![Op::Int(0, 5)];
     for reg in 1..=DEPTH {
         code.push(match reg % 7 {
-            0 => Op::Dup(reg, reg - 1),
-            1 => Op::Move(reg, reg - 1),
-            2 => Op::Load(reg, Root::Local(reg - 1)),
-            3 => Op::Borrow(reg, Root::Local(reg - 1)),
-            4 => Op::TakeLoad(reg, Root::Local(reg - 1)),
-            5 => Op::Store(Root::Local(reg), reg - 1),
-            _ => Op::TakeStore(Root::Local(reg), reg - 1),
+            0 => Op::Assign(
+                reg,
+                Operand {
+                    place: Place {
+                        root: Root::Local(reg - 1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            1 => Op::Assign(
+                reg,
+                Operand {
+                    place: Place {
+                        root: Root::Local(reg - 1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            2 => Op::Load(
+                reg,
+                Operand {
+                    place: Place {
+                        root: Root::Local(reg - 1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            3 => Op::Load(
+                reg,
+                Operand {
+                    place: Place {
+                        root: Root::Local(reg - 1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            4 => Op::Load(
+                reg,
+                Operand {
+                    place: Place {
+                        root: Root::Local(reg - 1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            5 => Op::Store(
+                Place {
+                    root: Root::Local(reg),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(reg - 1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            _ => Op::Store(
+                Place {
+                    root: Root::Local(reg),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(reg - 1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
         });
     }
     let before = code.len();
@@ -195,12 +302,39 @@ fn every_copy_form_carries_the_bound_and_a_parameter_carries_none() {
     assert_eq!(chain.upper_bound_at(before, DEPTH), Some(5));
     assert_eq!(chain.sweeps, 1);
 
-    let mut code = vec![Op::Borrow(1, Root::Local(0))];
+    let mut code = vec![Op::Load(
+        1,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Borrow,
+        },
+    )];
     for reg in 2..=DEPTH {
         code.push(if reg % 2 == 0 {
-            Op::Dup(reg, reg - 1)
+            Op::Assign(
+                reg,
+                Operand {
+                    place: Place {
+                        root: Root::Local(reg - 1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            )
         } else {
-            Op::Move(reg, reg - 1)
+            Op::Assign(
+                reg,
+                Operand {
+                    place: Place {
+                        root: Root::Local(reg - 1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            )
         });
     }
     let before = code.len();
@@ -216,7 +350,16 @@ fn a_join_takes_the_larger_bound_and_loses_it_to_any_unknown_predecessor() {
     let mut program = integer_program(
         vec![
             Op::Int(0, 2),
-            Op::Dup(1, 0),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Bool(3, true),
             Op::JumpIfTrue(3, 6),
             Op::AddIntImm(2, 1, 1),
@@ -316,16 +459,43 @@ fn call_arguments_are_consumed() {
 }
 
 #[test]
-fn tuple_writes_and_taken_places_kill_their_roots() {
+fn tuple_writes_kill_places_and_whole_moves_preserve_scalar_facts() {
     let mut program = integer_program(
         vec![
             Op::Int(0, 5),
             Op::Int(1, 5),
-            Op::TupleWrite(Root::Local(0), 0, 1, 0),
+            Op::TupleWrite(
+                Root::Local(0),
+                0,
+                1,
+                0,
+                crate::vm::code::OwnershipClass::Counted,
+            ),
             Op::Int(2, 5),
-            Op::TakePlace(3, Root::Local(2), 0),
+            Op::Load(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Int(4, 5),
-            Op::WritePath(Root::Local(4), 0, 3),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(4),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(3),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(3),
         ],
         5,
@@ -337,7 +507,7 @@ fn tuple_writes_and_taken_places_kill_their_roots() {
     assert!(!facts.nonnegative_at(3, 0));
     assert!(!facts.nonnegative_at(3, 1));
     assert!(!facts.nonnegative_at(5, 2));
-    assert!(!facts.nonnegative_at(5, 3));
+    assert_eq!(facts.upper_bound_at(5, 3), Some(5));
     assert!(!facts.nonnegative_at(7, 4));
 }
 
@@ -359,6 +529,7 @@ fn cleanup_and_release_kill_their_slots() {
     program.cleanups = vec![
         CleanupPlan::EMPTY_SCOPE,
         CleanupPlan {
+            vacancies: Vec::new(),
             entries: vec![CleanupDrop {
                 slot: 0,
                 moved: Vec::new(),
@@ -412,7 +583,16 @@ fn cells_are_never_proven() {
     let mut program = integer_program(
         vec![
             Op::Int(0, 5),
-            Op::Dup(1, 0),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::RemIntImm(2, 0, 8),
             Op::Return(2),
         ],
@@ -431,9 +611,39 @@ fn taken_sources_lose_their_facts() {
     let program = integer_program(
         vec![
             Op::Int(0, 5),
-            Op::Move(1, 0),
-            Op::TakeLoad(2, Root::Local(1)),
-            Op::TakeStore(Root::Local(3), 2),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Store(
+                Place {
+                    root: Root::Local(3),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Return(3),
         ],
         4,
@@ -629,8 +839,26 @@ impl Generator<'_> {
         let immediate = self.rng.pick(&IMMEDIATES);
         let op = match self.rng.below(19) {
             0 => Op::Int(dst, value),
-            1 => Op::Dup(dst, a),
-            2 => Op::Move(dst, a),
+            1 => Op::Assign(
+                dst,
+                Operand {
+                    place: Place {
+                        root: Root::Local(a),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            2 => Op::Assign(
+                dst,
+                Operand {
+                    place: Place {
+                        root: Root::Local(a),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             3 => Op::AddInt(dst, a, b),
             4 => Op::SubInt(dst, a, b),
             5 => Op::MulInt(dst, a, b),
@@ -641,11 +869,62 @@ impl Generator<'_> {
             10 => Op::RemIntImm(dst, a, immediate),
             11 => Op::NegInt(dst, a),
             12 => Op::Release(dst),
-            13 => Op::Load(dst, Root::Local(a)),
-            14 => Op::Store(Root::Local(dst), a),
-            15 => Op::TakeLoad(dst, Root::Local(a)),
-            16 => Op::TakeStore(Root::Local(dst), a),
-            17 => Op::Borrow(dst, Root::Local(a)),
+            13 => Op::Load(
+                dst,
+                Operand {
+                    place: Place {
+                        root: Root::Local(a),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            14 => Op::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(a),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            15 => Op::Load(
+                dst,
+                Operand {
+                    place: Place {
+                        root: Root::Local(a),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            16 => Op::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(a),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            17 => Op::Load(
+                dst,
+                Operand {
+                    place: Place {
+                        root: Root::Local(a),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             _ => return self.call(dst),
         };
         self.code.push(op);
@@ -700,7 +979,16 @@ impl Generator<'_> {
         self.code.push(Op::Int(index, start));
         if self.rng.below(4) == 0 {
             let from = self.int();
-            self.code.push(Op::Dup(limit, from));
+            self.code.push(Op::Assign(
+                limit,
+                Operand {
+                    place: Place {
+                        root: Root::Local(from),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ));
         } else {
             let end = self.rng.below(5) as i64;
             self.code.push(Op::Int(limit, end));
@@ -923,13 +1211,78 @@ fn step(op: Op, machine: &mut Machine) -> Result<Option<(Reg, Reg, u32, u32)>, E
     match op {
         Op::Int(dst, value) => regs[dst as usize] = Slot::Int(value),
         Op::Bool(dst, value) => regs[dst as usize] = Slot::Bool(value),
-        Op::Dup(dst, src)
-        | Op::Load(dst, Root::Local(src))
-        | Op::Borrow(dst, Root::Local(src))
-        | Op::Store(Root::Local(dst), src) => regs[dst as usize] = read(regs, src)?,
-        Op::Move(dst, src)
-        | Op::TakeLoad(dst, Root::Local(src))
-        | Op::TakeStore(Root::Local(dst), src) => {
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        )
+        | Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => regs[dst as usize] = read(regs, src)?,
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => {
             let value = read(regs, src)?;
             regs[src as usize] = Slot::Uninit;
             regs[dst as usize] = value;
@@ -1059,7 +1412,7 @@ fn explore(checks: &Checks<'_>, initial: Machine, tally: &mut Tally) {
                 Ok(Some((dst, _, _, writebacks))) => {
                     let mut written = vec![dst];
                     for writeback in &checks.program.writebacks[writebacks as usize] {
-                        if let Root::Local(root) = writeback.root {
+                        if let Root::Local(root) = writeback.source.place.root {
                             written.push(root);
                         }
                     }
@@ -1177,7 +1530,19 @@ fn step_of(program: &Program) -> usize {
 fn a_range_guard_licenses_the_step_of_an_untouched_loop() {
     let program = counting_loop(vec![Op::AddIntImm(2, 0, 1), Op::Int(1, 5)]);
     assert!(!guards(&program).step_fits(step_of(&program), 0));
-    let program = counting_loop(vec![Op::AddIntImm(2, 0, 1), Op::Dup(2, 1)]);
+    let program = counting_loop(vec![
+        Op::AddIntImm(2, 0, 1),
+        Op::Assign(
+            2,
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                mode: OperandMode::Copy,
+            },
+        ),
+    ]);
     let guards = guards(&program);
     assert!(guards.step_fits(step_of(&program), 0));
     assert!(!guards.step_fits(step_of(&program), 1));
@@ -1191,8 +1556,26 @@ fn range_guards_die_when_the_index_or_limit_is_written_in_the_body() {
     for body in [
         vec![Op::AddIntImm(0, 0, 1)],
         vec![Op::Int(1, 7)],
-        vec![Op::Move(2, 0)],
-        vec![Op::TakeLoad(2, Root::Local(1))],
+        vec![Op::Assign(
+            2,
+            Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        )],
+        vec![Op::Load(
+            2,
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        )],
         vec![Op::Release(1)],
         vec![Op::Call(2, Callee::Fn(FnId(0)), 3, 0, 1)],
         vec![Op::Call(2, Callee::Fn(FnId(0)), 3, 0, 2)],
@@ -1419,6 +1802,7 @@ fn native(program: &Program) -> NativeProgram {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn dominics_overflow_example_traps_at_the_addition() {
     let program = integer_program(
         vec![
@@ -1444,6 +1828,7 @@ fn dominics_overflow_example_traps_at_the_addition() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn an_unguarded_increment_traps_where_the_vm_does() {
     let program = integer_program(
         vec![Op::Int(0, i64::MAX), Op::IncrementInt(0, 2), Op::Return(0)],
@@ -1463,6 +1848,7 @@ fn an_unguarded_increment_traps_where_the_vm_does() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_guarded_increment_keeps_the_unchecked_step_up_to_the_largest_int() {
     let program = integer_program(
         vec![
@@ -1505,6 +1891,7 @@ fn a_guarded_increment_keeps_the_unchecked_step_up_to_the_largest_int() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn the_loop_review_program_returns_its_negative_variant_natively() {
     assert_eq!(
         native(&loop_review()).run_scalar(BodyId(0), &[NativeValue::Bool(false)]),
@@ -1519,6 +1906,7 @@ fn the_loop_review_program_returns_its_negative_variant_natively() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn an_inout_writeback_followed_by_a_remainder_agrees_between_the_vm_and_native() {
     let (checked, program) = compile(
         "fn negate(x: inout Int) {

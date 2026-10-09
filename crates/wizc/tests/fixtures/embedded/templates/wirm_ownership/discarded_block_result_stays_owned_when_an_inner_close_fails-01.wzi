@@ -1,0 +1,15 @@
+
+resource Token {{ n: Int }}
+fn close(token: Token) uses io {{
+ match token {{ Token(n: n) => {{
+  print("closed {{n}}")
+  if {fail} && n == 1 {{ let _ = 1 / 0 }}
+ }} }}
+}}
+fn main() uses io {{
+ let outer = Token(n: 3)
+ let _ = {{
+  let inner = Token(n: 1)
+  Token(n: 2)
+ }}
+}}

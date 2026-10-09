@@ -1,0 +1,20 @@
+resource Counter {
+    n: Int
+}
+
+fn close(c: Counter) uses io {
+    match c {
+        Counter(n: n) => print("closed {n}")
+    }
+}
+
+fn fail(n: inout Int) {
+    n += 1
+    let zero = 0
+    let bad = 1 / zero
+}
+
+fn main() uses io {
+    var c = Counter(n: 1)
+    fail(&c.n)
+}

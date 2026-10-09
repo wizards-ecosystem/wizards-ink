@@ -25,8 +25,8 @@ final-tree run the 2026-09-27 entry said was owed.
 | list/map churn | 1.813087 ms | 1.903003 ms | 0.953× | pass | 1.282× |
 
 The machine and toolchains are the 2026-09-27 entry's. Every guest counter equals the
-2026-09-27 record's, row by row, so the stack-bounds fix changed no memory behavior these
-workloads observe.
+2026-09-27 record's, row by row, so nothing between `eabd06d` and `bd730d6` changed a guest
+counter these workloads observe.
 
 ## Source-bound run, 2026-09-27 (schema 3)
 
@@ -64,8 +64,10 @@ accounting ADR-0140 changed, and `green_fanout`'s `peak_pooled` of 39 against 40
 
 A quiet interleaved wall-clock run in the same session put `eabd06d` at `12e1564`'s cost on
 every row except `green_fanout`, 15% above; the native-cost record carries that gap as a
-follow-on item. The final tree, with the stack-bounds fix, ran its own quiet gate on 2026-09-28 (the entry
-above).
+follow-on item. The final tree, with the stack-bounds fix, still owes one quiet gate run
+of its own.
+
+On 2026-10-01: that run was made on 2026-09-28, and it is the entry above.
 
 ## Refused run, 2026-09-22 (no record)
 

@@ -21,6 +21,17 @@ impl<'a> Walk<'a> {
             if let ExprKind::Name(name) =
                 materialize::copy_expr_kind(checker.budget, &checker.ast.expr(callee).kind)?
             {
+                // A requirement of a bound in scope is a candidate for a call
+                // with an argument it could dispatch on, nearest when that
+                // argument is the bounded parameter: the overload path asks
+                // once it is known.
+                if !checker.const_mode
+                    && checker.requirement_called(&name, &args)?
+                    && !checker.binds_local(&name)?
+                {
+                    walk.overload(expr, name, args, None, span)?;
+                    return Ok(());
+                }
                 match checker.resolve_call_name(&name)? {
                     Resolved::Value(NameRes::Fn(id), _) => {
                         if checker.const_mode {
@@ -137,7 +148,7 @@ impl<'a> Walk<'a> {
                     }
                     let count = args.len().min(params.len());
                     walk.next(move |checker, walk| {
-                        checker.insert_call_res(expr, CallRes { target: CallTarget::Value, args: materialize::given_args(checker.budget, count)? })?;
+                        checker.insert_call_res(expr, CallRes { inout_sources: checker.empty_inout_sources()?, target: CallTarget::Value, args: materialize::given_args(checker.budget, count)? })?;
                         walk.result(ret)?;
 
 Ok(())

@@ -2,17 +2,23 @@
 
 mod borrows;
 mod initialization;
+mod ownership;
 mod places;
 
 #[cfg(test)]
 mod borrow_tests;
 #[cfg(test)]
+mod ownership_tests;
+#[cfg(test)]
 mod place_tests;
+
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 use crate::interp::ExecutionError;
 
 use super::code::{
-    Body, BodyId, Callee, CaptureSrc, CleanupPlan, Op, PlanKind, Program, Proj, Reg, Root,
+    Body, BodyId, Callee, CaptureSrc, CaptureStorage, CleanupPlan, Op, ParamMode, PlanKind,
+    Program, Proj, Reg, Root,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -59,6 +65,44 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
         program.cleanups.first() == Some(&CleanupPlan::EMPTY_SCOPE),
         "plan entry zero is the empty scope plan",
     )?;
+    site.require(
+        program.paths.first().is_some_and(Vec::is_empty),
+        "path entry zero is empty",
+    )?;
+    site.require(
+        u32::try_from(program.dictionary_calls.len()).is_ok(),
+        "dictionary declaration indices fit the bytecode representation",
+    )?;
+    for declaration in &program.dictionary_calls {
+        let &body = site.get(
+            &program.fns,
+            declaration.function.0,
+            "a dictionary declaration names an existing function",
+        )?;
+        let target = site.get(
+            &program.bodies,
+            body.0,
+            "a dictionary target names an existing body",
+        )?;
+        site.require(
+            declaration.params.len() == target.params.len(),
+            "a dictionary declaration supplies its target's total arity",
+        )?;
+        site.require(
+            declaration
+                .params
+                .iter()
+                .zip(&target.params)
+                .all(|(erased, concrete)| erased.mode == concrete.mode),
+            "dictionary parameter modes match the target",
+        )?;
+    }
+    for builtin in &program.builtins {
+        site.require(
+            builtin.first_inout == crate::check::world::builtin_first_inout(builtin.kind),
+            "a builtin declaration matches its canonical parameter mode",
+        )?;
+    }
     for body in program
         .fns
         .iter()
@@ -73,7 +117,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
             pc: None,
         }
         .require(
-            program.bodies[body.0 as usize].params == 0,
+            program.bodies[body.0 as usize].params.is_empty(),
             "a constant or test body takes no arguments",
         )?;
     }
@@ -88,7 +132,6 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
             "a closure map agrees with its body's site",
         )?;
     }
-    let mut captures = Vec::with_capacity(program.bodies.len());
     for (index, body) in program.bodies.iter().enumerate() {
         let mut verifier = BodyVerifier {
             program,
@@ -97,7 +140,6 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
                 body: Some(index as u32),
                 pc: None,
             },
-            captures: std::cell::Cell::new(0),
         };
         verifier.metadata()?;
         for (pc, &op) in body.code.iter().enumerate() {
@@ -105,24 +147,9 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
             verifier.instruction_plan(body.unwind[pc], op)?;
             verifier.op(op)?;
         }
-        captures.push(verifier.captures.get());
-    }
-    for (index, body) in program.bodies.iter().enumerate() {
-        for (pc, &op) in body.code.iter().enumerate() {
-            if let Op::Closure(_, target, window) = op {
-                Site {
-                    body: Some(index as u32),
-                    pc: Some(pc as u32),
-                }
-                .require(
-                    program.captures[window as usize].len() as u64
-                        >= u64::from(captures[target.0 as usize]),
-                    "a closure capture window covers every capture its body uses",
-                )?;
-            }
-        }
     }
     initialization::verify(program)?;
+    ownership::verify(program)?;
     Ok(())
 }
 
@@ -130,14 +157,13 @@ struct BodyVerifier<'a> {
     program: &'a Program,
     body: &'a Body,
     site: Site,
-    captures: std::cell::Cell<u32>,
 }
 
 impl BodyVerifier<'_> {
     fn metadata(&self) -> Result<(), ExecutionError> {
         let body = self.body;
         self.site.require(
-            body.params <= body.registers,
+            body.param_count() <= body.registers,
             "parameters fit the register frame",
         )?;
         self.site.require(
@@ -152,28 +178,29 @@ impl BodyVerifier<'_> {
         self.site.require(
             body.code.len() == body.spans.len()
                 && body.code.len() == body.scalar_results.len()
-                && body.code.len() == body.resource_states.len(),
+                && body.code.len() == body.result_ownership.len(),
             "instruction metadata aligns with code",
         )?;
         self.site.require(
             body.code.len() == body.unwind.len(),
             "instruction plans align with code",
         )?;
-        for mask in &body.resource_masks {
-            self.site.require(
-                mask.len() <= body.registers as usize,
-                "resource masks fit the frame",
-            )?;
-        }
-        for (pc, &state) in body.resource_states.iter().enumerate() {
+        for (pc, (&class, scalar)) in body
+            .result_ownership
+            .iter()
+            .zip(&body.scalar_results)
+            .enumerate()
+        {
             Site {
                 pc: Some(pc as u32),
                 ..self.site
             }
-            .get(
-                &body.resource_masks,
-                state,
-                "a resource state names an existing mask",
+            .require(
+                (scalar.is_none()
+                    && body.code[pc].assigned_reg().is_some()
+                    && !matches!(body.code[pc], Op::Store(..)))
+                    || class == super::code::OwnershipClass::None,
+                "non-results and scalar results have no ownership",
             )?;
         }
         for &cell in &body.cells {
@@ -206,6 +233,13 @@ impl BodyVerifier<'_> {
 
     fn plan(&self, index: u32, invariant: &'static str) -> Result<&CleanupPlan, ExecutionError> {
         let plan = self.site.get(&self.program.cleanups, index, invariant)?;
+        for vacancy in &plan.vacancies {
+            self.root(vacancy.root)?;
+            self.site.require(
+                matches!(self.path(vacancy.path)?.last(), Some(Proj::Index(_))),
+                "a vacancy names a selected list element",
+            )?;
+        }
         for drop in &plan.entries {
             self.site.require(
                 drop.slot < self.body.registers,
@@ -260,16 +294,15 @@ impl BodyVerifier<'_> {
     fn root(&self, root: Root) -> Result<(), ExecutionError> {
         match root {
             Root::Local(reg) => self.reg(reg),
-            Root::Capture(index) => {
-                self.capture(index);
-                Ok(())
-            }
+            Root::Capture(index) => self.capture(index),
         }
     }
 
-    fn capture(&self, index: u32) {
-        self.captures
-            .set(self.captures.get().max(index.saturating_add(1)));
+    fn capture(&self, index: u32) -> Result<(), ExecutionError> {
+        self.site.require(
+            (index as usize) < self.body.captures.len(),
+            "a capture root lies within its declared arity",
+        )
     }
 
     fn path(&self, index: u32) -> Result<&[Proj], ExecutionError> {
@@ -303,6 +336,10 @@ impl BodyVerifier<'_> {
     }
 
     fn op(&self, op: Op) -> Result<(), ExecutionError> {
+        self.site.require(
+            op.operand_domain(),
+            "an instruction uses its declared operand domain",
+        )?;
         match op {
             Op::Int(dst, _)
             | Op::Float(dst, _)
@@ -348,21 +385,91 @@ impl BodyVerifier<'_> {
                     "a constant index names an existing constant",
                 )?;
             }
-            Op::Load(dst, root) | Op::Borrow(dst, root) | Op::TakeLoad(dst, root) => {
+            Op::Decompose(
+                dst,
+                Operand {
+                    place: Place { root, path: 0 },
+                    mode: OperandMode::Move,
+                },
+                declaration,
+            ) => {
+                self.reg(dst)?;
+                self.root(root)?;
+                let declaration = self.site.get(
+                    &self.program.decompositions,
+                    declaration,
+                    "a decomposition names an existing declaration",
+                )?;
+                self.site.require(
+                    self.body.result_ownership[self.site.pc.expect("an instruction") as usize]
+                        == declaration.product(),
+                    "a decomposition result agrees with its field product",
+                )?;
+            }
+            Op::Load(
+                dst,
+                Operand {
+                    place: Place { root, path },
+                    mode,
+                },
+            ) if path != 0 => {
+                self.reg(dst)?;
+                self.root(root)?;
+                self.path(path)?;
+                self.site.require(
+                    mode != OperandMode::Borrow || matches!(root, Root::Local(_)),
+                    "projected borrows name local places",
+                )?;
+            }
+            Op::Load(
+                dst,
+                Operand {
+                    place: Place { root, path: 0 },
+                    mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+                },
+            ) => {
                 self.reg(dst)?;
                 self.root(root)?;
             }
-            Op::Store(root, src) | Op::TakeStore(root, src) => {
+            Op::Store(
+                Place { root, path: 0 },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 self.root(root)?;
                 self.reg(src)?;
             }
-            Op::Dup(dst, src)
-            | Op::Move(dst, src)
+            Op::Assign(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            )
             | Op::NegInt(dst, src)
             | Op::NegFloat(dst, src)
             | Op::Not(dst, src)
-            | Op::Some(dst, src)
-            | Op::TakeSome(dst, src)
+            | Op::Some(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            )
             | Op::IterLen(dst, src)
             | Op::IterAdvance(dst, src)
             | Op::Spawn(dst, src)
@@ -371,8 +478,6 @@ impl BodyVerifier<'_> {
             | Op::MulIntImm(dst, src, _)
             | Op::DivIntImm(dst, src, _)
             | Op::RemIntImm(dst, src, _)
-            | Op::Project(dst, src, _)
-            | Op::TakeProject(dst, src, _)
             | Op::IsVariant(dst, src, _, _) => self.regs(&[dst, src])?,
             Op::AddInt(dst, a, b)
             | Op::SubInt(dst, a, b)
@@ -390,8 +495,18 @@ impl BodyVerifier<'_> {
             | Op::Le(dst, a, b)
             | Op::Gt(dst, a, b)
             | Op::Ge(dst, a, b)
-            | Op::IterElem(dst, a, b)
-            | Op::IterTake(dst, a, b) => self.regs(&[dst, a, b])?,
+            | Op::IterElem(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(a),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+                b,
+            ) => self.regs(&[dst, a, b])?,
             Op::Jump(target) => self.target(target)?,
             Op::JumpIfFalse(reg, target)
             | Op::JumpIfTrue(reg, target)
@@ -437,31 +552,139 @@ impl BodyVerifier<'_> {
                     index,
                     "a capture index names an existing capture list",
                 )?;
-                for &capture in captures {
+                self.site.require(
+                    captures.len() >= body.captures.len(),
+                    "a closure capture window covers every capture its body uses",
+                )?;
+                self.site.require(
+                    captures.len() == body.captures.len(),
+                    "a closure capture list agrees with its body's declared arity",
+                )?;
+                for (&capture, declaration) in captures.iter().zip(&body.captures) {
+                    self.site.require(
+                        match capture {
+                            CaptureSrc::Snapshot(source) => {
+                                source.empty()
+                                    && matches!(source.mode, OperandMode::Copy | OperandMode::Move)
+                            }
+                            CaptureSrc::Shared(_) | CaptureSrc::Boxed(_) => true,
+                        },
+                        "a snapshot uses an empty place and copy or move mode",
+                    )?;
+                    let storage = match capture {
+                        CaptureSrc::Shared(Root::Local(_))
+                        | CaptureSrc::Boxed(Root::Local(_))
+                        | CaptureSrc::Shared(Root::Capture(_))
+                        | CaptureSrc::Boxed(Root::Capture(_)) => CaptureStorage::Cell,
+                        CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(_),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy,
+                        })
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(_),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        })
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Capture(_),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy,
+                        })
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Capture(_),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        }) => CaptureStorage::Snapshot,
+                        CaptureSrc::Snapshot(_) => unreachable!("validated snapshot operand"),
+                    };
+                    self.site.require(
+                        storage == declaration.storage,
+                        "a closure capture source agrees with its declared storage",
+                    )?;
                     match capture {
-                        CaptureSrc::LocalShared(reg)
-                        | CaptureSrc::LocalBoxed(reg)
-                        | CaptureSrc::LocalCopy(reg)
-                        | CaptureSrc::LocalMove(reg) => self.reg(reg)?,
-                        CaptureSrc::CaptureShared(index)
-                        | CaptureSrc::CaptureBoxed(index)
-                        | CaptureSrc::CaptureCopy(index)
-                        | CaptureSrc::CaptureMove(index) => self.capture(index),
+                        CaptureSrc::Shared(Root::Local(reg))
+                        | CaptureSrc::Boxed(Root::Local(reg))
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(reg),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy,
+                        })
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(reg),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        }) => self.reg(reg)?,
+                        CaptureSrc::Shared(Root::Capture(index))
+                        | CaptureSrc::Boxed(Root::Capture(index))
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Capture(index),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy,
+                        })
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Capture(index),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        }) => self.capture(index)?,
+                        CaptureSrc::Snapshot(_) => unreachable!("validated snapshot operand"),
                     }
                 }
             }
-            Op::ReadPath(dst, src, path)
-            | Op::TakeReadPath(dst, src, path)
-            | Op::ReadPlace(dst, src, path) => {
+            Op::ReadPath(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 self.regs(&[dst, src])?;
                 self.path(path)?;
             }
-            Op::WritePath(root, path, src) | Op::TakeWritePath(root, path, src) => {
+            Op::WritePath(
+                Place { root, path },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 self.root(root)?;
                 self.reg(src)?;
                 self.path(path)?;
             }
-            Op::TupleWrite(root, path, src, source_path) => {
+            Op::TupleWrite(root, path, src, source_path, _) => {
                 self.root(root)?;
                 self.reg(src)?;
                 self.path(path)?;
@@ -476,11 +699,6 @@ impl BodyVerifier<'_> {
                 self.root(root)?;
                 self.path(path)?;
             }
-            Op::TakePlace(dst, root, path) => {
-                self.reg(dst)?;
-                self.root(root)?;
-                self.path(path)?;
-            }
             Op::Call(dst, callee, start, count, index) => {
                 self.reg(dst)?;
                 self.window(start, count)?;
@@ -492,8 +710,19 @@ impl BodyVerifier<'_> {
                             "a call names an existing function",
                         )?;
                         self.site.require(
-                            self.body(body)?.params == count,
+                            self.body(body)?.param_count() == count,
                             "a named call supplies every parameter",
+                        )?;
+                    }
+                    Callee::Dictionary(index) => {
+                        let declaration = self.site.get(
+                            &self.program.dictionary_calls,
+                            index,
+                            "a dictionary call names an existing declaration",
+                        )?;
+                        self.site.require(
+                            declaration.params.len() == count as usize,
+                            "a dictionary call supplies every erased parameter",
                         )?;
                     }
                     Callee::Builtin(id) => {
@@ -511,6 +740,34 @@ impl BodyVerifier<'_> {
                     index,
                     "a writeback index names an existing plan",
                 )?;
+                let expected: Vec<u32> = match callee {
+                    Callee::Fn(id) => self
+                        .program
+                        .body(self.program.fns[id.0 as usize])
+                        .params
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, param)| {
+                            (param.mode == ParamMode::Inout).then_some(index as u32)
+                        })
+                        .collect(),
+                    Callee::Dictionary(index) => self.program.dictionary_calls[index as usize]
+                        .params
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, param)| {
+                            (param.mode == ParamMode::Inout).then_some(index as u32)
+                        })
+                        .collect(),
+                    Callee::Builtin(id) => {
+                        if self.program.builtins[id.0 as usize].first_inout {
+                            vec![0]
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    Callee::Value(_) | Callee::Struct(_) | Callee::Variant(_, _) => Vec::new(),
+                };
                 let mut parameters = std::collections::HashSet::new();
                 for writeback in writebacks {
                     self.site.require(
@@ -521,19 +778,46 @@ impl BodyVerifier<'_> {
                         parameters.insert(writeback.param),
                         "a writeback parameter has one destination",
                     )?;
-                    self.root(writeback.root)?;
-                    self.path(writeback.path)?;
+                    self.site.require(
+                        matches!(writeback.source.mode, OperandMode::Copy | OperandMode::Move),
+                        "an inout seating operand transfers a copied or moved value",
+                    )?;
+                    self.root(writeback.source.place.root)?;
+                    self.path(writeback.source.place.path)?;
                     self.scope_plan(
                         writeback.return_plan,
                         "a return plan names an existing plan",
                         "a return plan is a scope plan",
                     )?;
                 }
+                self.site.require(
+                    parameters.len() == expected.len()
+                        && expected.iter().all(|param| parameters.contains(param)),
+                    "a call's writeback set equals its callee's inout declarations",
+                )?;
+                if matches!(callee, Callee::Dictionary(_)) {
+                    self.site.require(
+                        writebacks
+                            .iter()
+                            .map(|entry| entry.param)
+                            .eq(expected.iter().copied()),
+                        "dictionary writebacks follow erased parameter order",
+                    )?;
+                }
+                if matches!(
+                    callee,
+                    Callee::Value(_) | Callee::Struct(_) | Callee::Variant(_, _)
+                ) {
+                    self.site.require(
+                        index == 0,
+                        "an indirect or constructor call uses the empty writeback entry",
+                    )?;
+                }
             }
             Op::CallDefault(dst, body) => {
                 self.reg(dst)?;
                 self.site.require(
-                    self.body(body)?.params == 0,
+                    self.body(body)?.params.is_empty(),
                     "a default body has no parameters",
                 )?;
             }
@@ -546,6 +830,14 @@ impl BodyVerifier<'_> {
                 )?;
             }
             Op::ScopeEnter | Op::ScopeExit => {}
+            Op::Assign(..)
+            | Op::Load(..)
+            | Op::Store(..)
+            | Op::WritePath(..)
+            | Op::Decompose(..)
+            | Op::ReadPath(..)
+            | Op::Some(..)
+            | Op::IterElem(..) => unreachable!("verified operand domain"),
         }
         Ok(())
     }

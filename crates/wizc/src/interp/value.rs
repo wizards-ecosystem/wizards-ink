@@ -221,6 +221,14 @@ impl WzList {
         value
     }
 
+    pub(crate) fn remove(&mut self, index: usize) -> Value {
+        assert!(index < self.len);
+        self.detach_visible_if_shared();
+        let value = self.storage.make_mut().remove(self.start + index);
+        self.len -= 1;
+        value
+    }
+
     pub(crate) fn sort_by(&mut self, compare: impl FnMut(&Value, &Value) -> Ordering) {
         self.as_mut_slice().sort_by(compare);
     }
@@ -461,7 +469,212 @@ pub(crate) fn float_binary(op: BinOp, a: f64, b: f64) -> Result<f64, &'static st
     })
 }
 
+#[derive(Clone)]
+pub(crate) enum ValueProjection {
+    Field(usize),
+    Index(usize),
+    Key(MapKey),
+    Slice(usize, usize),
+}
+
 impl Value {
+    fn selected_ref(&self, path: &[ValueProjection]) -> Option<&Value> {
+        let mut value = self;
+        for projection in path {
+            value = match (projection, value) {
+                (
+                    ValueProjection::Field(index),
+                    Value::Struct { fields, .. }
+                    | Value::Tuple(fields)
+                    | Value::Enum {
+                        payload: fields, ..
+                    },
+                ) => fields.get(*index)?,
+                (
+                    ValueProjection::Field(index) | ValueProjection::Index(index),
+                    Value::List(items),
+                ) => items.get(*index)?,
+                (ValueProjection::Key(key), Value::Map(map)) => map.get(key)?,
+                _ => return None,
+            };
+        }
+        Some(value)
+    }
+
+    fn selected_window(
+        &self,
+        path: &[ValueProjection],
+    ) -> Option<(&Value, Option<(usize, usize)>)> {
+        let mut value = self;
+        let mut window = None;
+        for projection in path {
+            match (projection, &value) {
+                (ValueProjection::Slice(start, end), Value::List(items)) => {
+                    let (offset, limit) = window.unwrap_or((0, items.len()));
+                    if start > end || *end > limit - offset {
+                        return None;
+                    }
+                    window = Some((offset + start, offset + end));
+                }
+                (
+                    ValueProjection::Index(index) | ValueProjection::Field(index),
+                    Value::List(items),
+                ) => {
+                    let (offset, limit) = window.unwrap_or((0, items.len()));
+                    if *index >= limit - offset {
+                        return None;
+                    }
+                    value = items.get(offset + index)?;
+                    window = None;
+                }
+                _ if window.is_none() => {
+                    value = value.selected_ref(std::slice::from_ref(projection))?
+                }
+                _ => return None,
+            }
+        }
+        Some((value, window))
+    }
+
+    pub(crate) fn has_selected(&self, path: &[ValueProjection]) -> bool {
+        self.selected_window(path).is_some()
+    }
+
+    pub(crate) fn selected_list_len(&self, path: &[ValueProjection]) -> Option<usize> {
+        let (Value::List(items), window) = self.selected_window(path)? else {
+            return None;
+        };
+        Some(window.map_or(items.len(), |(start, end)| end - start))
+    }
+
+    pub(crate) fn copy_selected(&self, path: &[ValueProjection]) -> Option<Value> {
+        let (value, window) = self.selected_window(path)?;
+        match (value, window) {
+            (Value::List(items), Some((start, end))) => Some(Value::List(items.slice(start, end))),
+            (value, None) => Some(value.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn remove_selected_vacancy(&mut self, path: &[ValueProjection]) -> bool {
+        let mut value = self;
+        let mut window = None;
+        for (at, projection) in path.iter().enumerate() {
+            match projection {
+                ValueProjection::Slice(start, end) => {
+                    let Value::List(items) = value else {
+                        return false;
+                    };
+                    let (offset, limit) = window.unwrap_or((0, items.len()));
+                    if start > end || *end > limit - offset {
+                        return false;
+                    }
+                    window = Some((offset + start, offset + end));
+                }
+                ValueProjection::Index(index) => {
+                    let Value::List(items) = value else {
+                        return false;
+                    };
+                    let (offset, limit) = window.unwrap_or((0, items.len()));
+                    if *index >= limit - offset {
+                        return false;
+                    }
+                    if at + 1 == path.len() {
+                        if !matches!(items.as_slice()[offset + index], Value::Unit) {
+                            return false;
+                        }
+                        drop(items.remove(offset + index));
+                        return true;
+                    }
+                    value = &mut items.as_mut_slice()[offset + index];
+                    window = None;
+                }
+                ValueProjection::Field(index) => {
+                    if window.is_some() {
+                        return false;
+                    }
+                    let fields = match value {
+                        Value::Struct { fields, .. }
+                        | Value::Tuple(fields)
+                        | Value::Enum {
+                            payload: fields, ..
+                        } => fields,
+                        _ => return false,
+                    };
+                    let Some(selected) = fields.make_mut().get_mut(*index) else {
+                        return false;
+                    };
+                    value = selected;
+                }
+                ValueProjection::Key(key) => {
+                    if window.is_some() {
+                        return false;
+                    }
+                    let Value::Map(map) = value else {
+                        return false;
+                    };
+                    let Some(selected) = map.make_mut().get_mut(key) else {
+                        return false;
+                    };
+                    value = selected;
+                }
+            }
+        }
+        false
+    }
+
+    fn field_path_ref(&self, fields: &[u32]) -> Option<&Value> {
+        let mut value = self;
+        for field in fields {
+            value = match value {
+                Value::Struct { fields, .. } | Value::Tuple(fields) => {
+                    fields.get(*field as usize)?
+                }
+                Value::Enum { payload, .. } => payload.get(*field as usize)?,
+                Value::List(items) => items.get(*field as usize)?,
+                _ => return None,
+            };
+        }
+        Some(value)
+    }
+
+    pub(crate) fn copy_fields(&self, fields: &[u32]) -> Option<Value> {
+        self.field_path_ref(fields).cloned()
+    }
+
+    pub(crate) fn take_fields(&mut self, path: &[u32]) -> Option<Value> {
+        self.field_path_ref(path)?;
+        let mut value = self;
+        let mut remaining = path;
+        while let Some((first, rest)) = remaining.split_first() {
+            value = match value {
+                Value::Struct { fields, .. }
+                | Value::Tuple(fields)
+                | Value::Enum {
+                    payload: fields, ..
+                } => {
+                    if !fields.is_unique() {
+                        return fields.get(*first as usize)?.copy_fields(rest);
+                    }
+                    fields.make_mut().get_mut(*first as usize)?
+                }
+                Value::List(items) => items.as_mut_slice().get_mut(*first as usize)?,
+                _ => return None,
+            };
+            remaining = rest;
+        }
+        Some(std::mem::replace(value, Value::unit()))
+    }
+
+    pub(crate) fn decompose(self, nominal: StructId, arity: usize) -> Result<Value, Value> {
+        match self {
+            Value::Struct { id, fields } if id == nominal && fields.len() == arity => {
+                Ok(Value::Tuple(fields))
+            }
+            other => Err(other),
+        }
+    }
+
     pub fn unit() -> Value {
         Value::Unit
     }
@@ -654,6 +867,22 @@ pub(crate) fn slice_list(
     Ok(Value::List(items.slice(start, end)))
 }
 
+pub(crate) fn take_list_slice(
+    value: &mut Value,
+    range: &Value,
+    range_id: StructId,
+) -> Result<Value, String> {
+    let Value::List(items) = value else {
+        unreachable!("list slice base type survived checking")
+    };
+    let (start, end) = range_slice_bounds(range, range_id, items.len())?;
+    let selected = items.as_mut_slice()[start..end]
+        .iter_mut()
+        .map(|value| std::mem::replace(value, Value::unit()))
+        .collect();
+    Ok(Value::List(WzList::new(selected)))
+}
+
 pub(crate) fn slice_string(text: &str, range: &Value, range_id: StructId) -> Result<Value, String> {
     let request = slice_request(range, range_id);
     let Some((start, end)) = request.requested_bounds() else {
@@ -742,6 +971,13 @@ pub enum Capture {
 }
 
 impl Capture {
+    pub(crate) fn take(&mut self) -> Value {
+        match self {
+            Capture::Cell(cell) => std::mem::replace(&mut *cell.borrow_mut(), Value::unit()),
+            Capture::Snapshot(value) => std::mem::replace(value, Value::unit()),
+        }
+    }
+
     pub fn read(&self) -> Value {
         match self {
             Capture::Cell(cell) => cell.borrow().clone(),
@@ -997,6 +1233,7 @@ pub(crate) fn take_iter_element(value: &mut Value, at: usize) -> Value {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn take_field(value: Value, at: usize) -> Value {
     fn from_values(values: Heap<Vec<Value>>, at: usize) -> Value {
         match values.try_unwrap() {
@@ -2703,5 +2940,275 @@ mod tests {
         // And an exponent rather than three hundred digits.
         assert_eq!(render_float(1e300), "1e300");
         assert_eq!(render_float(5e-324), "5e-324");
+    }
+}
+
+#[cfg(test)]
+mod vacancy_tests {
+    use super::*;
+
+    #[test]
+    fn composed_vacancy_windows_mutate_the_unique_backing_in_place() {
+        let list = WzList::new(vec![
+            Value::Unit,
+            Value::Int(1),
+            Value::Unit,
+            Value::Int(3),
+            Value::Unit,
+            Value::Int(5),
+        ]);
+        let allocation = list.storage.as_ptr();
+        let mut root = Value::Tuple(Heap::new(vec![Value::List(list)]));
+        let path = [
+            ValueProjection::Field(0),
+            ValueProjection::Slice(1, 5),
+            ValueProjection::Slice(1, 3),
+        ];
+        assert_eq!(root.selected_list_len(&path), Some(2));
+        let mut selected = path.to_vec();
+        selected.push(ValueProjection::Index(0));
+        assert!(root.remove_selected_vacancy(&selected));
+        let Value::Tuple(fields) = &root else {
+            unreachable!()
+        };
+        let Value::List(list) = &fields[0] else {
+            unreachable!()
+        };
+        assert_eq!(allocation, list.storage.as_ptr());
+        assert!(matches!(
+            list.as_slice(),
+            [
+                Value::Unit,
+                Value::Int(1),
+                Value::Int(3),
+                Value::Unit,
+                Value::Int(5)
+            ]
+        ));
+        assert!(!root.remove_selected_vacancy(&selected));
+    }
+
+    #[test]
+    fn removing_an_exact_vacancy_preserves_real_units_and_slice_storage() {
+        let whole = WzList::new(vec![
+            Value::Int(9),
+            Value::Unit,
+            Value::Unit,
+            Value::Int(2),
+            Value::Int(8),
+        ]);
+        let mut selected = whole.slice(1, 4);
+        assert!(matches!(selected.remove(1), Value::Unit));
+        assert!(matches!(selected.as_slice(), [Value::Unit, Value::Int(2)]));
+        assert!(matches!(
+            whole.as_slice(),
+            [
+                Value::Int(9),
+                Value::Unit,
+                Value::Unit,
+                Value::Int(2),
+                Value::Int(8)
+            ]
+        ));
+
+        let mut unique = whole;
+        unique.start = 1;
+        unique.len = 3;
+        let allocation = unique.storage.as_ptr();
+        assert!(matches!(unique.remove(1), Value::Unit));
+        assert_eq!(allocation, unique.storage.as_ptr());
+        assert_eq!(unique.start, 1);
+        assert!(matches!(
+            unique.storage.as_slice(),
+            [Value::Int(9), Value::Unit, Value::Int(2), Value::Int(8)]
+        ));
+        assert!(matches!(unique.as_slice(), [Value::Unit, Value::Int(2)]));
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    #[test]
+    fn capture_moves_empty_the_payload_and_copy_reads_preserve_it() {
+        let cell = Heap::new(RefCell::new(Value::Int(7)));
+        let mut captures = [
+            Capture::Cell(cell.clone()),
+            Capture::Snapshot(Value::Int(9)),
+        ];
+        for (capture, expected) in captures.iter_mut().zip([7, 9]) {
+            assert!(matches!(capture.read(), Value::Int(value) if value == expected));
+            assert!(matches!(capture.take(), Value::Int(value) if value == expected));
+            assert!(matches!(capture.read(), Value::Unit));
+        }
+        assert!(matches!(*cell.borrow(), Value::Unit));
+        *cell.borrow_mut() = Value::Int(11);
+        assert!(matches!(captures[0].read(), Value::Int(11)));
+    }
+}
+
+#[cfg(test)]
+mod field_path_tests {
+    use super::*;
+
+    fn old_take(value: &mut Value, path: &[u32]) -> Option<Value> {
+        let Some((first, rest)) = path.split_first() else {
+            return Some(std::mem::replace(value, Value::unit()));
+        };
+        match value {
+            Value::Struct { fields, .. }
+            | Value::Tuple(fields)
+            | Value::Enum {
+                payload: fields, ..
+            } => {
+                if fields.is_unique() {
+                    old_take(fields.make_mut().get_mut(*first as usize)?, rest)
+                } else {
+                    fields.get(*first as usize)?.copy_fields(rest)
+                }
+            }
+            Value::List(items) => old_take(items.as_mut_slice().get_mut(*first as usize)?, rest),
+            _ => None,
+        }
+    }
+
+    fn nested() -> Value {
+        Value::Tuple(Heap::new(vec![
+            Value::List(WzList::new(vec![
+                Value::Enum {
+                    id: crate::check::types::EnumId(7),
+                    variant: 0,
+                    payload: Heap::new(vec![
+                        Value::Struct {
+                            id: crate::check::types::StructId(8),
+                            fields: Heap::new(vec![Value::Int(23), Value::Int(24)]),
+                        },
+                        Value::Int(25),
+                    ]),
+                },
+                Value::Int(26),
+            ])),
+            Value::Int(27),
+        ]))
+    }
+
+    #[test]
+    fn iterative_field_take_preserves_the_recursive_unique_and_shared_results() {
+        for path in [vec![], vec![0], vec![0, 0], vec![0, 0, 0], vec![0, 0, 0, 0]] {
+            for shared in [false, true] {
+                let mut old = nested();
+                let mut new = nested();
+                let old_alias = shared.then(|| old.clone());
+                let new_alias = shared.then(|| new.clone());
+                assert_eq!(
+                    format!("{:?}", old_take(&mut old, &path)),
+                    format!("{:?}", new.take_fields(&path))
+                );
+                assert_eq!(format!("{old:?}"), format!("{new:?}"));
+                assert_eq!(format!("{old_alias:?}"), format!("{new_alias:?}"));
+            }
+        }
+        let mut value = nested();
+        let selected = value.copy_fields(&[0, 0, 0, 0]);
+        assert!(matches!(selected, Some(Value::Int(23))));
+        assert!(matches!(
+            value.take_fields(&[0, 0, 0, 0]),
+            Some(Value::Int(23))
+        ));
+        assert!(matches!(
+            value.copy_fields(&[0, 0, 0, 0]),
+            Some(Value::Unit)
+        ));
+        assert!(matches!(
+            value.copy_fields(&[0, 0, 0, 1]),
+            Some(Value::Int(24))
+        ));
+    }
+
+    #[test]
+    fn shared_inner_list_detaches_before_the_shared_aggregate_suffix_is_copied() {
+        fn list_in(value: &Value) -> &WzList {
+            let Value::Tuple(fields) = value else {
+                unreachable!()
+            };
+            let Value::List(list) = &fields[0] else {
+                unreachable!()
+            };
+            list
+        }
+        let mut old = nested();
+        let mut new = nested();
+        let old_alias = list_in(&old).clone();
+        let new_alias = list_in(&new).clone();
+        let old_allocation = list_in(&old).storage.as_ptr();
+        let new_allocation = list_in(&new).storage.as_ptr();
+        assert!(!list_in(&new).storage.is_unique());
+        let path = [0, 0, 0, 0];
+        assert_eq!(
+            format!("{:?}", old_take(&mut old, &path)),
+            format!("{:?}", new.take_fields(&path))
+        );
+        assert_eq!(format!("{old:?}"), format!("{new:?}"));
+        assert_eq!(format!("{old_alias:?}"), format!("{new_alias:?}"));
+        assert_ne!(list_in(&old).storage.as_ptr(), old_allocation);
+        assert_ne!(list_in(&new).storage.as_ptr(), new_allocation);
+        assert_eq!(old_alias.storage.as_ptr(), old_allocation);
+        assert_eq!(new_alias.storage.as_ptr(), new_allocation);
+        assert!(matches!(new.copy_fields(&path), Some(Value::Int(23))));
+    }
+
+    #[test]
+    fn invalid_field_take_does_not_detach_shared_list_or_transfer_a_prefix() {
+        for path in [[0, 7].as_slice(), &[0, 0, 0, 9], &[0, 0, 0, 0, 0]] {
+            let mut value = nested();
+            let Value::Tuple(fields) = &value else {
+                unreachable!()
+            };
+            let Value::List(list) = &fields[0] else {
+                unreachable!()
+            };
+            let list_alias = list.clone();
+            let allocation = list.storage.as_ptr();
+            let before = format!("{value:?}");
+            for _ in 0..2 {
+                assert!(value.take_fields(path).is_none());
+                assert_eq!(format!("{value:?}"), before);
+                let Value::Tuple(fields) = &value else {
+                    unreachable!()
+                };
+                let Value::List(list) = &fields[0] else {
+                    unreachable!()
+                };
+                assert_eq!(list.storage.as_ptr(), allocation);
+                assert!(!list.storage.is_unique());
+            }
+            assert_eq!(list_alias.storage.as_ptr(), allocation);
+        }
+    }
+
+    #[test]
+    fn long_field_paths_transfer_on_a_small_stack_without_recursive_descent() {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(|| {
+                let mut value = Value::Int(31);
+                for _ in 0..4096 {
+                    value = Value::Tuple(Heap::new(vec![value]));
+                }
+                let path = vec![0; 4096];
+                assert!(matches!(value.copy_fields(&path), Some(Value::Int(31))));
+                assert!(matches!(value.take_fields(&path), Some(Value::Int(31))));
+                loop {
+                    let Value::Tuple(mut fields) = value else {
+                        break;
+                    };
+                    value = fields.make_mut().pop().expect("one nested field");
+                }
+                assert!(matches!(value, Value::Unit));
+            })
+            .expect("small-stack thread")
+            .join()
+            .expect("iterative traversal");
     }
 }

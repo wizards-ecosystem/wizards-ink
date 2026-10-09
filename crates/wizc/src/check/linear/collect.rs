@@ -73,46 +73,27 @@ struct BodyContext<'a, 'b> {
 
 pub(super) fn allocate_temps(
     budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &[ModuleTables],
-    output: &mut [ModuleOutput],
+    ast: &ast::Module,
+    tables: &ModuleTables,
+    module: ModuleId,
+    roots: impl IntoIterator<Item = ExprId>,
+    output: &mut ModuleOutput,
 ) -> Result<()> {
     let mut bodies = Pending::new(budget)?;
-    for info in &world.fns {
+    for body in roots {
         budget.work(1)?;
         bodies.push(budget, || BodyTask {
-            module: info.module,
-            key: info.body,
-            body: info.body,
-        })?;
-        for param in &info.params {
-            budget.work(1)?;
-            if let Some(default) = param.default {
-                bodies.push(budget, || BodyTask {
-                    module: info.module,
-                    key: default,
-                    body: default,
-                })?;
-            }
-        }
-    }
-    for info in &world.tests {
-        budget.work(1)?;
-        bodies.push(budget, || BodyTask {
-            module: info.module,
-            key: info.body,
-            body: info.body,
+            module,
+            key: body,
+            body,
         })?;
     }
 
     while let Some(BodyTask { module, key, body }) = bodies.pop(budget)? {
-        let table = table_index(budget, module, tables.len())?;
-        let ast = module_ast(budget, modules, module)?;
         let mut context = BodyContext {
             ast,
-            tables: &tables[table],
-            output: &mut output[table],
+            tables,
+            output,
             bodies: &mut bodies,
             module,
         };

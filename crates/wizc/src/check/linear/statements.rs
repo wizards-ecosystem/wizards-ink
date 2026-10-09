@@ -20,9 +20,15 @@ impl<'a> Walk<'a> {
                     value: *value,
                     span: stmt.span,
                 })?;
+                let source = if matches!(self.expr_kind(*target)?, ExprKind::Tuple(_)) {
+                    Some((*value, Path::new(self.budget)?))
+                } else {
+                    None
+                };
                 work.push(|| Frame::AssignTarget {
                     target: *target,
                     gives_linear,
+                    source,
                 })?;
                 work.push(|| Frame::Expr(*value, Use::Value))?;
             }
@@ -50,20 +56,39 @@ impl<'a> Walk<'a> {
         &mut self,
         target: ExprId,
         gives_linear: bool,
+        source: Option<(ExprId, Path)>,
         work: &mut Work<'a>,
     ) -> Result<()> {
+        self.check_comparison_mutation(target)?;
         let span = self.expr_span(target)?;
         if let Some((root, path)) = self.place(target)? {
             if let PlaceRoot::Local(slot) = root {
+                if source.is_some() {
+                    self.record_unwind(span)?;
+                }
                 let result = if gives_linear {
                     self.restore_path(slot, path.as_slice(), span)
                 } else {
                     self.read_path(slot, path.as_slice(), span)
                 };
-                return path.finish(self.budget).and(result);
+                path.finish(self.budget).and(result)?;
+                return self.move_assignment_source(source, span);
             }
             path.finish(self.budget)?;
         }
+        let tuple = matches!(self.expr_kind(target)?, ExprKind::Tuple(_));
+        let source = if !tuple {
+            if let Some((value, path)) = source {
+                work.push(|| Frame::AssignDelivered {
+                    target,
+                    value,
+                    path,
+                })?;
+            }
+            None
+        } else {
+            source
+        };
         match self.expr_kind(target)? {
             ExprKind::Field { base, .. } => {
                 if gives_linear {
@@ -89,14 +114,33 @@ impl<'a> Walk<'a> {
                 work.push(|| Frame::Expr(*base, Use::Borrow))?;
             }
             ExprKind::Tuple(targets) => {
-                for target in targets.iter().rev() {
+                for (index, target) in targets.iter().enumerate().rev() {
                     self.budget.work(1)?;
                     self.budget.lookup(4)?;
                     let gives_linear = self.tables.linear_exprs.contains_key(target);
+                    let child_source = match &source {
+                        Some((value, path)) => {
+                            let mut child = Path::new(self.budget)?;
+                            for component in path.as_slice() {
+                                self.budget.work(1)?;
+                                child.push(self.budget, *component)?;
+                            }
+                            child.push(
+                                self.budget,
+                                u32::try_from(index).map_err(|_| self.budget.overflow_error())?,
+                            )?;
+                            Some((*value, child))
+                        }
+                        None => None,
+                    };
                     work.push(|| Frame::AssignTarget {
                         target: *target,
                         gives_linear,
+                        source: child_source,
                     })?;
+                }
+                if let Some((_, path)) = source {
+                    path.finish(self.budget)?;
                 }
             }
             _ => {}

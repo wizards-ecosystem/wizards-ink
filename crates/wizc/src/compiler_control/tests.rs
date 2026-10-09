@@ -1,28 +1,6 @@
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::{Arc, Barrier};
 
 use super::*;
-
-type LockProbe = Arc<dyn Fn() -> bool + Send + Sync>;
-
-struct CallbackDropProbe {
-    control: CompilerControl,
-    signal: Arc<Mutex<Option<LockProbe>>>,
-    observed: Arc<Mutex<Vec<(bool, bool)>>>,
-}
-
-impl Drop for CallbackDropProbe {
-    fn drop(&mut self) {
-        let operation_available = self.control.operation_lock_is_available();
-        let signal_available = match self.signal.lock().unwrap().as_ref() {
-            Some(probe) => probe(),
-            None => true,
-        };
-        self.observed
-            .lock()
-            .unwrap()
-            .push((operation_available, signal_available));
-    }
-}
 
 fn control(limits: CompilerLimits) -> CompilerControl {
     CompilerControl::new(limits.validate().unwrap())
@@ -375,6 +353,68 @@ fn stop_and_publication_have_one_winner() {
 }
 
 #[test]
+fn racing_stops_keep_one_error_and_the_publication_gate() {
+    for _ in 0..64 {
+        let limits = CompilerLimits {
+            work: 0,
+            ..CompilerLimits::default()
+        };
+        let operation = control(limits);
+        let barrier = Arc::new(Barrier::new(5));
+        let publishing = operation.clone();
+        let start = Arc::clone(&barrier);
+        let publisher = std::thread::spawn(move || {
+            start.wait();
+            publishing.try_publish()
+        });
+        let cancel = operation.cancel_handle();
+        let start = Arc::clone(&barrier);
+        let canceller = std::thread::spawn(move || {
+            start.wait();
+            cancel.cancel()
+        });
+        let failing = operation.clone();
+        let start = Arc::clone(&barrier);
+        let failure = std::thread::spawn(move || {
+            start.wait();
+            failing.stop(CompilerError::AllocationFailed)
+        });
+        let charging = operation.clone();
+        let start = Arc::clone(&barrier);
+        let charge = std::thread::spawn(move || {
+            start.wait();
+            charging.charge_work(1)
+        });
+        barrier.wait();
+        let publication = publisher.join().unwrap();
+        let cancelled = canceller.join().unwrap();
+        let failed = failure.join().unwrap();
+        let charged = charge.join().unwrap();
+        match publication {
+            Ok(()) => {
+                assert!(!cancelled && !failed);
+                assert_eq!(charged, Err(CompilerError::Invalidated));
+                assert_eq!(operation.stop_reason(), None);
+                assert_eq!(operation.poll(), Ok(()));
+            }
+            Err(error) => {
+                assert_eq!(operation.stop_reason(), Some(error.clone()));
+                assert_eq!(operation.poll(), Err(error.clone()));
+                assert_eq!(charged, Err(error.clone()));
+                assert_eq!(
+                    usize::from(cancelled)
+                        + usize::from(failed)
+                        + usize::from(error == budget(limits)),
+                    1
+                );
+                assert_eq!(operation.try_publish(), Err(error));
+            }
+        }
+        assert_eq!(operation.usage(), CompilerUsage::default());
+    }
+}
+
+#[test]
 fn a_load_stop_keeps_owned_public_errors_independent() {
     let control = control(CompilerLimits::default());
     let expected = CompilerError::Load(crate::project::LoadError {
@@ -392,38 +432,7 @@ fn a_load_stop_keeps_owned_public_errors_independent() {
 
     assert_eq!(control.stop_reason(), Some(expected.clone()));
     assert_eq!(control.poll(), Err(expected.clone()));
-    assert_eq!(control.try_publish(), Err(expected.clone()));
-    match control.register_signal(|| {}) {
-        Err(error) => assert_eq!(error, expected),
-        Ok(_) => panic!("a stopped operation accepted a signal"),
-    }
-}
-
-#[test]
-fn signal_observes_sticky_reason_and_a_dropped_lease_cannot_wake_a_new_operation() {
-    let observed = Arc::new(Mutex::new(Vec::new()));
-    let first = control(CompilerLimits::default());
-    let first_handle = first.cancel_handle();
-    let values = Arc::clone(&observed);
-    let reason = first.clone();
-    let registration = first
-        .register_signal(move || values.lock().unwrap().push(reason.stop_reason()))
-        .unwrap();
-    drop(registration);
-    let second = control(CompilerLimits::default());
-    let values = Arc::clone(&observed);
-    let reason = second.clone();
-    let _registration = second
-        .register_signal(move || values.lock().unwrap().push(reason.stop_reason()))
-        .unwrap();
-    assert!(first_handle.cancel());
-    assert!(observed.lock().unwrap().is_empty());
-    assert!(second.cancel_handle().cancel());
-    assert_eq!(*observed.lock().unwrap(), [Some(CompilerError::Cancelled)]);
-    assert!(!second.stop(CompilerError::Invalidated));
-    assert_eq!(observed.lock().unwrap().len(), 1);
-    drop(first);
-    assert!(!first_handle.cancel());
+    assert_eq!(control.try_publish(), Err(expected));
 }
 
 #[test]
@@ -448,222 +457,94 @@ fn typed_control_errors_render_distinctly_without_source_diagnostics() {
 }
 
 #[test]
-fn dropping_a_registration_waits_for_an_inflight_signal() {
-    let order = Arc::new(Mutex::new(Vec::new()));
-    let control = control(CompilerLimits::default());
-    let entered = Arc::new(Barrier::new(2));
-    let release = Arc::new(Barrier::new(2));
-    let registration = {
-        let order = Arc::clone(&order);
-        let entered = Arc::clone(&entered);
-        let release = Arc::clone(&release);
-        control
-            .register_signal(move || {
-                entered.wait();
-                release.wait();
-                order.lock().unwrap().push("callback returned");
-            })
-            .unwrap()
-    };
-    let handle = control.cancel_handle();
-    let firing = std::thread::spawn(move || assert!(handle.cancel()));
-    entered.wait();
-    let retiring = {
-        let order = Arc::clone(&order);
-        std::thread::spawn(move || {
-            drop(registration);
-            order.lock().unwrap().push("registration retired");
-        })
-    };
-    release.wait();
-    retiring.join().unwrap();
-    firing.join().unwrap();
-
-    assert_eq!(
-        *order.lock().unwrap(),
-        ["callback returned", "registration retired"]
-    );
-}
-
-#[test]
-fn a_retired_signal_cannot_reach_the_next_operation() {
-    for _ in 0..64 {
-        let observed = Arc::new(Mutex::new(Vec::new()));
-        let first = control(CompilerLimits::default());
-        let handle = first.cancel_handle();
-        let registration = {
-            let observed = Arc::clone(&observed);
-            first
-                .register_signal(move || observed.lock().unwrap().push("first"))
-                .unwrap()
-        };
-        let start = Arc::new(Barrier::new(2));
-        let racing = {
-            let start = Arc::clone(&start);
-            std::thread::spawn(move || {
-                start.wait();
-                handle.cancel()
-            })
-        };
-        start.wait();
-        drop(registration);
-        racing.join().unwrap();
-
-        let second = control(CompilerLimits::default());
-        let observed_second = Arc::clone(&observed);
-        let _registration = second
-            .register_signal(move || observed_second.lock().unwrap().push("second"))
-            .unwrap();
-        assert!(second.cancel_handle().cancel());
-
-        let observed = observed.lock().unwrap();
-        assert_eq!(observed.last(), Some(&"second"));
-        assert_eq!(observed.iter().filter(|name| **name == "second").count(), 1);
+fn scalar_admissions_match_full_usage_for_limits_stops_and_publication() {
+    for work_limit in [0, 1, 5, CompilerLimits::V1.work] {
+        for storage_limit in [0, 1, 5, CompilerLimits::V1.storage] {
+            for state in 0..4 {
+                let limits = CompilerLimits {
+                    work: work_limit,
+                    storage: storage_limit,
+                    ..CompilerLimits::V1
+                };
+                let scalar = control(limits);
+                let full = control(limits);
+                let initial = CompilerUsage {
+                    operation_source_bytes: 1,
+                    modules: 1,
+                    import_edges: 1,
+                    program_targets: 1,
+                    diagnostics: 1,
+                    answer_bytes: 1,
+                    ..CompilerUsage::default()
+                };
+                assert_eq!(scalar.charge(initial), full.charge(initial));
+                for value in [&scalar, &full] {
+                    match state {
+                        0 => {}
+                        1 => {
+                            value.cancel_handle().cancel();
+                        }
+                        2 => {
+                            value.stop(CompilerError::AllocationFailed);
+                        }
+                        3 => {
+                            value.try_publish().unwrap();
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                for (work, storage) in
+                    [(0, 0), (1, 0), (0, 1), (3, 4), (u64::MAX, u64::MAX), (0, 0)]
+                {
+                    assert_eq!(
+                        scalar.charge_work(work),
+                        full.charge(CompilerUsage {
+                            work,
+                            ..CompilerUsage::default()
+                        })
+                    );
+                    assert_eq!(scalar.usage(), full.usage());
+                    assert_eq!(
+                        scalar.charge_storage(storage),
+                        full.charge(CompilerUsage {
+                            storage,
+                            ..CompilerUsage::default()
+                        })
+                    );
+                    assert_eq!(scalar.usage(), full.usage());
+                    assert_eq!(scalar.poll(), full.poll());
+                }
+            }
+        }
     }
 }
 
 #[test]
-fn cancellation_callback_may_observe_stop_reason_without_deadlock() {
-    let control = control(CompilerLimits::default());
-    let observed = Arc::new(Mutex::new(Vec::new()));
-    let registration = {
-        let observed = Arc::clone(&observed);
-        let control = control.clone();
-        control
-            .clone()
-            .register_signal(move || {
-                observed.lock().unwrap().push(control.stop_reason());
-                assert!(control.poll().is_err());
-                assert!(!control.cancel_handle().cancel());
-            })
-            .unwrap()
-    };
-    assert!(control.cancel_handle().cancel());
-    drop(registration);
-
-    assert_eq!(*observed.lock().unwrap(), [Some(CompilerError::Cancelled)]);
-}
-
-#[test]
-fn rejected_and_registered_callbacks_are_destroyed_without_control_locks() {
-    let rejected = control(CompilerLimits::default());
-    assert!(rejected.cancel_handle().cancel());
-    let rejected_observed = Arc::new(Mutex::new(Vec::new()));
-    let rejected_probe = CallbackDropProbe {
-        control: rejected.clone(),
-        signal: Arc::new(Mutex::new(None)),
-        observed: Arc::clone(&rejected_observed),
-    };
-    assert!(matches!(
-        rejected.register_signal(move || {
-            let _ = &rejected_probe;
-        }),
-        Err(CompilerError::Cancelled)
-    ));
-    assert_eq!(*rejected_observed.lock().unwrap(), [(true, true)]);
-
-    let running = control(CompilerLimits::default());
-    let signal_probe = Arc::new(Mutex::new(None));
-    let registered_observed = Arc::new(Mutex::new(Vec::new()));
-    let registered_probe = CallbackDropProbe {
-        control: running.clone(),
-        signal: Arc::clone(&signal_probe),
-        observed: Arc::clone(&registered_observed),
-    };
-    let registration = running
-        .register_signal(move || {
-            let _ = &registered_probe;
-        })
-        .unwrap();
-    *signal_probe.lock().unwrap() = Some(registration.signal_lock_probe());
-    drop(registration);
-
-    assert_eq!(*registered_observed.lock().unwrap(), [(true, true)]);
-    let _next = running.register_signal(|| {}).unwrap();
-}
-
-/// The interleaving `a_retired_signal_cannot_reach_the_next_operation` races
-/// for, held still: the cancel is in flight, retirement starts, and retirement
-/// must complete after the callback returns and before anything else registers.
-#[test]
-fn retirement_during_an_inflight_signal_waits_for_the_callback_then_frees_the_slot() {
-    let order = Arc::new(Mutex::new(Vec::new()));
-    let first = control(CompilerLimits::default());
-    let entered = Arc::new(Barrier::new(2));
-    let release = Arc::new(Barrier::new(2));
-    let registration = {
-        let order = Arc::clone(&order);
-        let entered = Arc::clone(&entered);
-        let release = Arc::clone(&release);
-        first
-            .register_signal(move || {
-                entered.wait();
-                release.wait();
-                order.lock().unwrap().push("first callback returned");
-            })
-            .unwrap()
-    };
-    let handle = first.cancel_handle();
-    let firing = std::thread::spawn(move || handle.cancel());
-    entered.wait();
-
-    let retired = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let retiring = {
-        let order = Arc::clone(&order);
-        let retired = Arc::clone(&retired);
-        std::thread::spawn(move || {
-            drop(registration);
-            retired.store(true, std::sync::atomic::Ordering::SeqCst);
-            order.lock().unwrap().push("registration retired");
-        })
-    };
-    // Exactly what is blocked: the retirement, while the callback is in flight.
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    assert!(!retired.load(std::sync::atomic::Ordering::SeqCst));
-    assert!(matches!(
-        first.register_signal(|| {}),
-        Err(CompilerError::Cancelled)
-    ));
-
-    release.wait();
-    retiring.join().unwrap();
-    assert!(firing.join().unwrap());
-    assert_eq!(
-        *order.lock().unwrap(),
-        ["first callback returned", "registration retired"]
-    );
-
-    let second = control(CompilerLimits::default());
-    let second_handle = second.cancel_handle();
-    let observed = Arc::new(Mutex::new(Vec::new()));
-    let _registration = {
-        let observed = Arc::clone(&observed);
-        second
-            .register_signal(move || observed.lock().unwrap().push("second"))
-            .unwrap()
-    };
-    assert!(
-        !first.cancel_handle().cancel(),
-        "the first operation is already stopped"
-    );
-    assert_eq!(second.poll(), Ok(()));
-    assert!(second_handle.cancel());
-    assert_eq!(*observed.lock().unwrap(), ["second"]);
-    assert_eq!(order.lock().unwrap().len(), 2);
-}
-
-/// The panic message this prints is the expected output of the test; a
-/// process-global panic hook is not installed to hide it, because a hook
-/// swapped around one thread reaches every other test in the process.
-#[test]
-fn a_panicking_callback_still_retires_its_registration() {
-    let control = control(CompilerLimits::default());
-    let registration = control.register_signal(|| panic!("callback")).unwrap();
-    let handle = control.cancel_handle();
-    let firing = std::thread::spawn(move || handle.cancel());
-    assert!(firing.join().is_err());
-
-    drop(registration);
-    assert_eq!(control.stop_reason(), Some(CompilerError::Cancelled));
-    assert!(control.register_signal(|| {}).is_err());
+fn scalar_work_and_storage_overflow_independently_match_full_admission() {
+    for storage in [false, true] {
+        let scalar = control(CompilerLimits::V1);
+        let full = control(CompilerLimits::V1);
+        for amount in [1, u64::MAX, 0] {
+            let left = if storage {
+                scalar.charge_storage(amount)
+            } else {
+                scalar.charge_work(amount)
+            };
+            let right = full.charge(if storage {
+                CompilerUsage {
+                    storage: amount,
+                    ..CompilerUsage::default()
+                }
+            } else {
+                CompilerUsage {
+                    work: amount,
+                    ..CompilerUsage::default()
+                }
+            });
+            assert_eq!(left, right);
+            assert_eq!(left.is_ok(), amount == 1);
+            assert_eq!(scalar.usage(), full.usage());
+            assert_eq!(scalar.poll(), full.poll());
+        }
+    }
 }

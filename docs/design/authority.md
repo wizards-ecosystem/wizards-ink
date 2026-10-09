@@ -23,6 +23,12 @@ opaque representation boundaries, the unified production/simulation/replay drive
 capability-taking standard-library operations are unbuilt; the v0.3 capability runtime is
 not yet complete.
 
+The [capability-runtime threat model](../research/capability-runtime-threat-model-2026-10-07.md)
+and [paired fixture contracts](../research/capability-runtime-adversarial-fixtures-2026-10-07.md)
+map twenty threats to their enforcers and limits. Current launch, data-boundary and cleanup
+controls are `tested`; target confinement, delegation, revocation and foreign boundaries
+remain `specified` or explicit trust obligations.
+
 Each layer has one job. The [authority study](../research/authority.md) records the
 object-capability and capture-checking research behind their composition:
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::code::Root;
 
 #[test]
 fn defaults_and_named_arguments_keep_source_acquisition_order() {
@@ -93,7 +94,7 @@ fn defaults_and_named_arguments_keep_source_acquisition_order() {
     );
     for (_, _, default) in defaults {
         let body = program.body(default);
-        assert_eq!(body.params, 0);
+        assert_eq!(body.param_count(), 0);
         assert!(body.registers > 0);
     }
     for param in &checked.world.fn_info(target).params[2..] {
@@ -127,7 +128,6 @@ fn inout_arguments_stay_in_their_source_places_until_call() {
         .iter()
         .find(|body| body.name == "main")
         .unwrap();
-    assert!(!body.code.iter().any(|op| matches!(op, Op::TakePlace(..))));
     let (pc, start, writeback) = body
         .code
         .iter()
@@ -143,9 +143,12 @@ fn inout_arguments_stay_in_their_source_places_until_call() {
         .unwrap();
     let writebacks = &program.writebacks[writeback as usize];
     assert_eq!(writebacks.len(), 1);
-    let Root::Local(borrowed) = writebacks[0].root else {
+    let Root::Local(borrowed) = writebacks[0].source.place.root else {
         panic!("local owner")
     };
+    assert!(!body.code[..pc].iter().any(|op| matches!(op,
+        Op::Load(_, Operand { place: Place { root: Root::Local(source), .. }, mode: OperandMode::Move }) if *source == borrowed
+    )));
     assert_eq!(writebacks[0].param, 1);
     let plan = &program.cleanups[body.unwind[pc] as usize];
     assert!(matches!(plan.kind, PlanKind::PendingCall { .. }));
@@ -154,4 +157,198 @@ fn inout_arguments_stay_in_their_source_places_until_call() {
     assert_eq!(plan[0].slot, start);
     assert_eq!(plan[1].slot, borrowed);
     assert!(!plan.iter().any(|drop| drop.slot == start + 1));
+}
+
+#[test]
+fn exhausted_consuming_cursor_has_an_explicit_residue_disposition() {
+    let source = r#"
+resource Token { n: Int }
+fn close(token: Token) uses io { match token { Token(n: n) => print("closed {n}") } }
+fn main() uses io { for token in [Token(n: 1), Token(n: 2)] { close(token) } }
+"#;
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = compile(&checked, &units).unwrap();
+    let body = program
+        .bodies
+        .iter()
+        .find(|body| body.name == "main")
+        .unwrap();
+    let (take, collection) = body
+        .code
+        .iter()
+        .enumerate()
+        .find_map(|(pc, op)| match op {
+            Op::IterElem(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(collection),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+                _,
+            ) => Some((pc, *collection)),
+            _ => None,
+        })
+        .expect("consuming cursor");
+    assert!(
+        body.code[take + 1..].iter().any(|op| match op {
+            Op::Cleanup(_, plan) => program.cleanups[*plan as usize]
+                .entries
+                .iter()
+                .any(|drop| drop.slot == collection),
+            _ => false,
+        }),
+        "cursor {collection} has no normal residue disposition: {body:#?}"
+    );
+}
+
+#[test]
+fn whole_transfers_preserve_the_pointwise_source_class() {
+    let source = r#"fn main() uses io {
+ let values = [1, 2]
+ print("{values}")
+}"#;
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = compile(&checked, &units).unwrap();
+    for body in &program.bodies {
+        let flow = crate::vm::memory::OwnershipFlow::new(&program, body);
+        flow.walk(&program, body, |pc, classes| {
+            if let Op::Assign(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(source),
+                            path: 0,
+                        },
+                    ..
+                },
+            )
+            | Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(source),
+                            path: 0,
+                        },
+                    ..
+                },
+            ) = body.code[pc]
+            {
+                assert_eq!(
+                    body.result_ownership[pc], classes[source as usize],
+                    "{} pc{pc}",
+                    body.name
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn structured_parameter_prologue_preserves_preoperation_owners() {
+    let source = r#"
+resource Token { n: Int }
+fn close(token: Token) uses io { match token { Token(n: n) => print("closed {n}") } }
+fn consume((left, right): (Token, Token)) uses io {
+ close(left)
+ close(right)
+}
+fn main() uses io { consume((Token(n: 1), Token(n: 2))) }
+"#;
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = compile(&checked, &units).unwrap();
+    let body = program
+        .bodies
+        .iter()
+        .find(|body| body.name == "consume")
+        .unwrap();
+    let classes =
+        crate::vm::memory::OwnershipFlow::new(&program, body).state_before(&program, body, 1);
+    let plan = &program.cleanups[body.unwind[1] as usize];
+    for (reg, class) in classes.iter().enumerate() {
+        if *class == OwnershipClass::Linear {
+            assert!(
+                plan.entries.iter().any(|drop| drop.slot == reg as u32),
+                "prologue pc1 omits owner {reg}; plan={plan:?}; body={body:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tuple_delivery_records_actual_selected_classes_under_lexical_bounds() {
+    let source = r#"
+resource Token { n: Int }
+fn close(token: Token) uses io { match token { Token(n: n) => print("closed {n}") } }
+fn assign<T>(value: T) uses io {
+ var index = 0
+ var text = ""
+ var payload = value
+ let moved = payload
+ (index, text, payload) = (1, "hello", moved)
+ let _ = payload
+ print("{index} {text}")
+}
+fn copy_assign<T: Copy>(value: T) {
+ var index = 0
+ var text = ""
+ var payload = value
+ (index, text, payload) = (1, "hello", value)
+}
+fn main() uses io { assign(Token(n: 1))
+ copy_assign("value") }
+"#;
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = compile(&checked, &units).unwrap();
+    for (name, last) in [
+        ("assign", OwnershipClass::Linear),
+        ("copy_assign", OwnershipClass::Counted),
+    ] {
+        let body = program
+            .bodies
+            .iter()
+            .find(|body| body.name == name)
+            .unwrap();
+        let classes: Vec<_> = body
+            .code
+            .iter()
+            .filter_map(|op| match op {
+                Op::TupleWrite(_, _, _, _, class) => Some(*class),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            classes,
+            [OwnershipClass::None, OwnershipClass::Counted, last]
+        );
+    }
 }

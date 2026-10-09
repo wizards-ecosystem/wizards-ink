@@ -4,6 +4,9 @@
 //! program runs there, not on a harness worker. Only 192 KiB of the main
 //! thread's stack is left when the program starts, so the direct calls must
 //! stop at the thread's own low bound; the compile runs first, with more stack.
+//! The recursion is the one `native_direct_calls.rs` runs on 1 MiB threads; here
+//! too `deep` is entered natively, some of its calls are direct, and the stack
+//! floor, not the register windows alone, ends them.
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {
@@ -22,7 +25,7 @@ fn main() {
     let low = main_stack_low().expect("the platform reports the main thread's stack");
 
     let source = include_str!(
-        "fixtures/embedded/programs/native_main_thread/deep_direct_recursion_on_the_process_main_thread_matches_the_vm-01.wzi"
+        "fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi"
     );
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_string()).expect("analyzes"),
@@ -33,6 +36,15 @@ fn main() {
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
     let program = wizc::vm::compile(&checked, &units).expect("program compiles");
     let native = NativeProgram::compile(&program).expect("program lowers natively");
+    let deep = program
+        .bodies()
+        .iter()
+        .position(|body| body.name == "deep")
+        .expect("the fixture's recursion");
+    if !native.supports_region(wizc::vm::code::BodyId(deep as u32), 0) {
+        eprintln!("deep is not entered natively");
+        std::process::exit(1);
+    }
     let main = checked.main_fn().expect("program main");
     let run = |native: Option<&NativeProgram>| {
         let mut stdout = Vec::new();
@@ -66,11 +78,19 @@ fn main() {
     let vm = run(None);
     let mut natively = None;
     below(low + 192 * 1024, &mut || {
-        natively = Some(run(Some(&native)))
+        wizc::native::reset_transitions();
+        natively = Some((run(Some(&native)), wizc::native::transitions()))
     });
-    let natively = natively.expect("the native run was made");
+    let (natively, transitions) = natively.expect("the native run was made");
     if natively != vm || vm != ("90841751000\n".to_string(), None) {
         eprintln!("native on the main thread: {natively:?}\nvm: {vm:?}");
+        std::process::exit(1);
+    }
+    // The 256 register windows alone make at most one call exit per 256 calls:
+    // three for 600. More exits than that are the stack floor's, and fewer exits
+    // than the 600 calls mean some were direct.
+    if transitions.call_exits <= 600_u64.div_ceil(256) || transitions.call_exits >= 600 {
+        eprintln!("the stack floor did not end the direct calls: {transitions:?}");
         std::process::exit(1);
     }
     println!(

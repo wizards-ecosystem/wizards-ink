@@ -465,3 +465,632 @@ The dumps themselves, about 70 MB for each of five runs, were not copied.
 - The handback's assignments to nested native frames are not observable with today's native
   tier.
 - The tree walker keeps its span-keyed lookup, per ADR-0147.
+
+
+## 2026-10-07: ownership declarations, migration step 2
+
+The step-2 candidate is based on `fb0b88ce786eef913ebc4f3632a9373f9614c7bc`.
+Bodies now declare each parameter's passing mode and ownership class, and each
+capture's storage and ownership class. Lowering obtains classes from the immutable
+checked types and bounds; hidden dictionary parameters and captures participate in
+the same declarations. Every existing opcode and cleanup-plan entry remains in its
+previous representation. This checkpoint does not correct the return-plan contents
+or writeback ordering reserved for the later delivery-state checkpoint.
+
+Structural verification uses declared capture arity and storage, checks the exact
+callee inout writeback set, requires entry zero for indirect/constructor writebacks,
+and checks inout initialization at return without requiring a caller. REPL candidates
+compare retained declarations before publication. Successful item-only submissions
+publish the compatible registry; rejected, cancelled, limited, or panicking candidates
+preserve it. Snapshot construction admits storage and abnormal retirement before
+allocation, and prepares normal retirement of both old and candidate registries
+before runtime publication. Inventory preparation encloses its module and prelude
+phases in one database use, with release controls for success, error, cancellation,
+and panic.
+
+Builtin failed writeback now selects its declared return plan before delivery cleanup.
+The new control invokes real `ListPush` after the host invalidates its already-transferred
+indexed destination. The ordinary declared plan closes the caller's held resource;
+substituting empty scope entry zero omits that close, proving plan selection by an
+observable trace. Normal delivery prints `after delivery` and closes the held resource.
+This control preserves the existing plan-content law rather than implementing the
+later delivery-state correction.
+
+Review found that a program could change its builtin mode declaration independently
+of the checker-owned signature. The integrated validator checks every builtin
+declaration against the canonical checker mode, including unused entries. A control
+admits `ListPush` as `inout` and `Print` as by-value, refuses each after its mode is
+flipped, and admits each after restoration. Steps 3 through 5 remain required:
+unified operands, source moves and pointwise ownership, then independent move-path
+disposition and cleanup validation.
+
+The candidate's full library run passed 1,848 tests. After the final declaration-retirement
+accounting and missing-site controls changed, the focused REPL/verifier filter passed
+179 tests. Formatting and all-target Clippy passed. The documentation checks passed:
+claims (1), Core law (4), law (17), links (2), program (8), records (10), and thesis (8).
+The integration owner runs the merge checkpoint and retains the source-bound corpus
+bytecode, portable bytes, memory counters and cost baseline before step 3. These unit
+and documentation results do not substitute for that checkpoint.
+
+## 2026-10-07: nominal resource ancestors
+
+The checker now rejects a separate linear transfer through any enclosing declared
+resource, including an `inout` argument or receiver. This enforces the existing
+[resource leaf rule](../spec/12-resources.md): an ordinary wrapper around a resource
+does not make that resource's linear fields independently transferable. The selected
+whole resource remains legal, as do partial moves through ordinary aggregates, `Copy`
+field access, and consuming patterns.
+
+Inference extends its existing iterative place-type traversal to record strict
+resource ancestors. It substitutes generic field types and uses the function's bounds
+to classify the selected value. The linearity pass reads its already resolved types
+for by-value transfers. Neither path evaluates the place again or creates another
+linear expression owner. The traversal admits its owned path storage and retirement
+before construction; controls interrupt every charge and poll with a work limit,
+cancellation, or panic and verify complete inference rollback, including diagnostics.
+Source controls cover explicit, named and method calls, a consuming collection builtin,
+generic `Copy` bounds, nested ordinary wrappers and indexed resource ancestors.
+
+This checker correction does not change runtime seating or writeback cleanup. The
+later source-move and delivery stages must still preserve the original `Copy` field
+inside its resource when an `inout` call fails, and subtract only actual ownership
+transfers from failed-writeback plans. Step 3's representation comparison remains
+bound to its earlier source revision; it cannot absorb this semantic change into its
+equivalence claim.
+
+## 2026-10-07: explicit operands, migration step 3
+
+The representation checkpoint starts at completed step 2,
+`2ed75b275cb8e7344e740628ac27cea442326488`. A place contains a local or capture
+root and a path-pool index. An operand adds `Copy`, `Move`, or `Borrow`. Assignment,
+load, store, path write, projection, path read, optional construction, and iteration
+each use one instruction family; snapshot captures use the same operand.
+Assignment remains distinct from load because only load follows a cell. Projection
+and path read retain their explicit field/path arguments and existing whole-base
+consumption behavior. Source partial moves and residue disposition belong to step 4.
+
+Lowering reserves path zero as empty after emission. When the original first entry
+is not empty, it inserts one leading empty entry and shifts every existing path
+reference, including writebacks. Original entries, duplicate empties, unused entries,
+and their order remain intact. The source-bound inverse removes only this proved
+insertion. Structural verification rejects nonempty operand bases and modes or roots
+outside each instruction's existing domain before initialization and place analysis.
+The optimizer expresses its existing eligible strengthening through operand modes;
+cleanup plans, resource masks, and writeback order retain step-2 semantics.
+
+The external inverse has independently reviewed synthetic refusal controls for
+unsupported modes, roots, nonempty bases, and pool domains. Changes to unused pool
+entries or aligned metadata remain differences after normalization. Forward translation
+of 714 retained successful primary corpus dumps followed by inversion reproduced
+each original exactly, including three with a nonzero first empty entry. This tests
+the serializer, not the candidate compiler; candidate corpus equality requires its
+separate source-bound compilation and comparison.
+
+
+The writing/commit evidence is composite: the verifier, memory and native filter
+completed 299 passing tests and identified one hand-built native fixture whose
+old dynamic path index zero needed translation to one. After that fixture-only
+correction, it and the new snapshot refusal control passed together. The remaining
+artifact and VM filter passed 39 tests. Documentation checks passed 50 tests across
+claims, Core law, law, links, program, records and thesis. This does not replace the
+candidate corpus comparison, measurements, independent review or full step-3 merge
+checkpoint. Those results bind their separately retained candidate revision.
+## 2026-10-07: canonical inout source facts
+
+Each resolved call now records its `inout_sources`: parameter identities and `Copy`
+or `Move` source modes in resolved parameter order. The vector is empty for calls
+without inout parameters. `Copy` retains the original place during the call; `Move`
+transfers its value. Defaults and ordinary value arguments add no entries.
+
+Inference stages the actual place type and caller's lexical generic bounds in its
+transactional append state. It resolves and classifies that type after constraints
+settle, including constraints discovered after the call. Staging does not insert a
+reference argument into `expr_tys` or `linear_exprs`: those maps would create a false
+owned temporary. Place classification evaluates no value or index expression.
+The pending types, bound snapshots and published call facts participate in controlled
+copy, admission, retirement and rollback.
+
+The linear writeback producer subtracts only `Move` destinations, restores only their
+successful prefix and counts every inout parameter in failed-delivery ordinals.
+`Copy` fields inside declared resources therefore leave complete original owners in
+caller cleanup. Checked calls require an exact ordered source-fact set; inconsistent
+facts fail with compiler invalidation. Existing source errors remain diagnostics:
+the pipeline runs linear analysis only after name and type checking succeeds.
+
+Source controls cover reordered arguments, defaults, UFCS and direct builtins,
+map and list places, late collection inference and generic bounds inside nested
+closures. Separate controls retain ordinary invalid-argument diagnostics and verify
+that reference places create no expression owners. Transaction controls interrupt
+staging, copying, publication and settlement at every measured charge, retirement
+admission and poll with error, cancellation or panic, preserving the original call
+and freezing usage after a sticky stop. Exact and one-under work and storage limits
+exercise the same transaction; ordinary failure after publication rolls it back too.
+
+This is a checker producer checkpoint. VM and tree-walker seating, delivery-plan
+consumption and independent WIR-M validation still require the subsequent source-move
+and failed-delivery stages. It does not repair runtime behavior by itself or change
+step 3's earlier representation-only comparison.
+
+## 2026-10-07: step-3 corpus and paired measurements
+
+The representation candidate `f7e8da330f7e07dd7481d5d9b53cc8ac0ed10e77`
+(tree `73fcb46859161ca1f5225b71ec00e868045840fe`) reproduces all 1,505
+retained step-2 corpus outcomes: 868 compiled programs, 546 checker refusals,
+87 syntax refusals, two existing project compile errors and two duplicate-module
+loader refusals. The corpus includes the 1,201 primary entries, 145 actual
+helper-assembled contexts, 141 additional surface fixtures and 18 project contexts.
+All 868 complete compiled Programs invert exactly to the step-2 baseline, including
+unused and duplicate pools, captures, writebacks, cleanups and aligned metadata.
+Portable v1 bytes and refusals agree. Normalization removes only the recorded Arc
+identity, unordered closure-map presentation and the reviewed operand translation,
+using each pristine program's empty-path facts. This is `tested` representation
+equivalence; the later nominal-ancestor and inout-source corrections are excluded
+from this comparison.
+
+Cost measurements use the same 1,201 primary entries on both sides. Instrumented
+candidate outcomes, complete Programs and portable bytes also match the pristine
+candidate directly, without the operand inverse. Each stage has 1,241 timed compile
+invocations because portable artifact building recompiles successful inputs.
+
+Static size totals also agree exactly. Each successfully compiled corpus entry
+contributes its complete Program once, including builtin and default bodies.
+Cleanup plans count interned pool records; drop entries count their contents.
+
+| Compiled scope | Bodies | Instructions | Cleanup plans | Drop entries | Writeback groups / entries |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 714 primary Programs | 6,124 | 178,886 | 11,035 | 17,684 | 5,266 / 4,558 |
+| All 868 Programs | 7,572 | 211,975 | 13,768 | 21,976 | 6,376 / 5,518 |
+
+The retained `corpus-baseline/step3-static-totals.json` records the per-artifact
+counts and verified hashes, SHA-256
+`24ec5e30a02ad560cda2d349f41d452d045f0ec7e52f82cbf7ddc07e3e328953`.
+Aggregation reads the original artifacts and does not rerun either compiler.
+
+| Stage | Step-2 total ms | Step-3 total ms | Step-2 median microseconds | Step-3 median microseconds |
+| --- | ---: | ---: | ---: | ---: |
+| Lowering | 1601.719 | 1347.364 | 819.5 | 681.3 |
+| First validator | 315.594 | 256.757 | 216.7 | 185.4 |
+| Ownership pass | 2593.739 | 2280.868 | 694.5 | 560.5 |
+| Second validator | 327.021 | 251.533 | 219.3 | 174.9 |
+
+These are timer-only instrumented debug builds under host contention, including
+probe overhead. They establish neither a release performance gate nor a speedup
+guarantee. All 21,706 simultaneous sampled validator-state records are equal. The
+largest payload snapshot contains 101 states, 641 containers, 607 cells and 20,668
+estimated payload bytes. This estimate excludes allocator and BTree-node overhead
+and intra-transfer or merge temporaries; empty-body and global-only programs have
+no samples. It is neither resident memory nor total peak validator memory.
+
+Seven committed memory workloads each ran in the VM and native backend, with
+instrumentation enabled and disabled. All 28 variants succeeded with empty stderr
+and equal outputs. Baseline and candidate static instruction counts, VM dispatch
+totals, guest memory counters, native transition fields and differential dispositions
+agree exactly; only the archive's literal source path differs. Untracked guest
+counters and VM dispatch totals are zero. An independent archive-plus-patch audit
+covers all 6,761 source files, including nested `target/tests.rs` files; the build
+target is outside the source archive.
+
+The task's retained `corpus-baseline/` records bind these results to their sources,
+drivers, instrumented patch and binaries:
+
+| Record | SHA-256 |
+| --- | --- |
+| Step-2 instrumentation results | `a7f00621bad5d6a9ee6c1040498ccabcfabdf9dad18568de49f4ad2ab1ba2be5` |
+| Step-3 instrumentation results | `fc4e088d3b4473e0f857764d564ebd8783480a5b8329bac1d2153546adec5e43` |
+| Paired measurements | `39ca48cab8236baa3f548888b840fb6fa9ead1be85f92a80f630ad709e4f33b9` |
+| Runtime comparison | `ed59668d6b99514464b8602a007b8f3758b09a99f4e40b08ae0766a4336bacde` |
+
+The step-2 merge checkpoint passed at `2ed75b275cb8e7344e740628ac27cea442326488`.
+Its original Rust results are retained; after Python 3.12 refused packaging controls
+that require the repository's pinned Python 3.13.7, only failed and unrun commands
+resumed under that pinned interpreter. The composite receipt is
+`wirm-step2-merge-composite.json`, SHA-256
+`6f155786bf6bad81b46e97029ec4e06d5754507a9751c7b552813b1dc0c9aed7`.
+The full step-3 merge checkpoint passed all nine commands at the frozen candidate:
+formatting, default and stack-profile all-target Clippy, WebAssembly Clippy, the full
+Rust suite, Python script tests, lane consistency, generated agent-reference checking
+and the site check. The site checked 45 files with zero diagnostics. The receipt is
+`wirm-step3-merge-check/manifest.json`, SHA-256
+`57a0e79a8dfe4f5b58e36c45ec915e07778a733c4fe2514f6eeabd6668282b49`.
+Source moves, pointwise classes and independent disposition and cleanup validation
+remain the next required stages.
+
+## 2026-10-07: Inserted instructions after successful return
+
+Independent ownership validation of the unchanged
+[resources fixture](../../examples/v0.2/resources.wzi) found a disagreement between
+ADR-0147's insertion rule and the caller state after successful return. Against the
+frozen step-4/5 producer patch `54cffc717a2f37e7660832d6eab872923c15c0cb0412e6accb91120e979b941e`,
+`combine` calls `record` at instruction 15 and then releases a counted value at
+instruction 16. The call restores the linear ledger `a` to register 2, but the inserted
+release inherits the call's empty resume plan. `handoff` has the same disagreement at
+instruction 15, with its restored ledger in register 1. The next original instruction
+already carries the plan for the restored caller state in both cases.
+
+This is a static rejection, not an observed runtime leak. The retained diagnostic is
+`validator-try-scratch-source-diagnosis.log`. The independent validator derives live
+owners from bytecode and refuses the missing ledger without an exception for the
+fixture. Later borrowed-slot and scratch-liveness corrections expose the same failure.
+
+[ADR-0152](../decisions/0152-inserted-instructions-use-continuation-ownership.md)
+specifies the correction at migration step 5: inserted instructions use their
+continuation target's plan. Dispatch resume plans, default evaluation and failed
+writeback delivery keep their existing meanings. Historical migration-step-1 identity
+measurements remain evidence of that step. The developmental controls below exercise
+runtime cleanup; the accepted corpus, portable output and memory gates remain pending.
+
+
+## 2026-10-07: source moves and physical cleanup boundaries in development
+
+The step-4 consumer now emits selected `Load` operands with explicit paths and
+modes. Parameter and capture declarations and aligned `result_ownership` facts
+replace register-wide resource masks. Selected `Writeback.ownership` and
+`TupleWrite` classes come from canonical checked types under the caller's lexical
+bounds. These classifications remain trusted typed facts under ADR0145's stated
+boundary; they are not independent source-type proofs.
+
+A consuming nominal pattern uses an explicit whole-source decomposition with a
+checked identity, arity and field-product declaration. Execution retags the existing
+field heap into a structural tuple. Partial structural roots remain conservatively
+Linear until canonical `Cleanup`, including a residue whose fields are all holes.
+An extractor transfers only its selected value. Mutating iteration claims the exact
+vacant index; abnormal cleanup removes that slot before an owning nominal close,
+without scanning for Unit values or copying a composed slice window.
+
+Sparse checker trap spans did not describe cancellation before every generated
+instruction. Lowering now derives physical owner availability and constant holes
+from entry declarations and emitted operations, retaining block-entry states and
+replaying each block. Canonical plans anchor disposal and lexical order; their
+omissions do not establish physical absence. Compiler-private acquisition events
+distinguish a new source result or binding from relocation into an argument seat.
+The derived instruction plans use the existing cleanup pool and unwind vector;
+there is no runtime owner table. The independent validator does not use this
+producer flow.
+
+`Cleanup`, calls and displaced-map cleanup have explicit before-transfer active
+plans and after-transfer resume plans. Call return plans describe each resolved
+writeback prefix, including scalar ordinals. Exact index vacancies follow the same
+transfer and restoration phases. Default bodies retain the caller's pending plan,
+as ADR0147 requires. An exhaustive match's source-impossible fallback is terminal
+instead of fabricating a Unit result that joins successful Linear arms.
+
+Developmental controls test parameter binding prefixes, cancellation before a
+binder after a call restores its `inout` owner, pending block results when internal
+close fails, native entry and handback, and terminal fallback cleanup. The fourteen
+plan controls pass, as do ten coupled source ownership controls, five argument
+borrowing controls and four displaced-map controls. A broad library run reported
+1,947 passing tests and seven failures; targeted corrections cover those failures,
+including the native scalar overflow regression caused by the old match fallback.
+These results are `tested` developmental evidence, not the completed step-4 gate.
+
+The immutable, unqualified producer snapshot is retained externally as
+`wirm-physical-flow-terminal-coupled.patch`, SHA-256
+`829790ef6731ce218a72d6a4d3700f651f45d8a8cb73abd52cb81b91f1180333`,
+with the complete tracked-source manifest SHA-256
+`52bd10a0e8a8c2947974549aa3e64f02d8a4bd9bde92b264596f8355b7a90222`.
+Independent source validation, portable fixture identity, full-corpus comparisons,
+cost and memory counters, the frozen step-4 merge gate and step-5 qualification
+remain required. No new held-row or public guarantee follows from this snapshot.
+
+
+### Inserted continuation boundaries
+
+The corrective ADR0152 integration makes an inserted straight-line `Release` use
+the next original instruction's pre-operation plan, and a split-edge instruction
+use its target's plan. This preserves restored `inout` destinations and a newly
+published result after a successful call. The actual call still uses its distinct
+post-transfer resume plan while delivery owns those values. No straight-line
+instruction is inserted without an original continuation.
+
+The memory module's seventeen controls pass. A runtime matrix reaches an actual
+inserted `Release` with three Linear owners: a fresh result, or a result beside a
+restored whole or partial `inout` destination. Both VM and native-enabled execution cover
+normal completion, close failure, cancellation at that boundary, and fuel yield
+followed by either resume or cancellation. Yield leaves the instruction and plan
+unchanged; cancellation closes each owner once and preserves suppressed failures.
+A separate control witnesses an eligible scalar native callee returning immediately
+before that release. Native transition counters require an actual region and exclude
+fallback or export during that return; both subsequent cancellation and fuel yield
+retain the caller's continuation plan and close its three owners once. This does not
+establish native eligibility for resource-returning signatures.
+The independently authored validator's forty-four controls also pass against the
+exact insertion source, including unchanged resource and prelude programs before
+and after optimization and a mutation restoring the obsolete post-call plan.
+These are developmental controls; corpus, memory, cost and full migration gates
+still qualify the eventual frozen revision.
+
+### Disposal and native terminal handback corrections
+
+An existing `Release` now counts as a consuming use as well as a register definition
+in optimizer liveness. Treating it only as a definition inserted a second disposal
+immediately before it in the accepted mutating-iteration program. The independent
+verifier rejects that duplicate; the producer correction preserves a single disposal.
+
+The independent cleanup oracle no longer reads a callback scratch register before
+cleanup. A close may initialize that register; an empty cleanup does not. Paired
+controls preserve this distinction without inventing an initialized result.
+
+Direct native calls can retain a terminal panic suffix that hands its frames back
+to the VM. Eligibility admits a terminal `Panic`, or a `Str` and a chain of local
+assignments ending in a panic of that message, with no other incoming edge along
+the chain. Unsupported instructions still hand back before execution. A verified
+scalar fixture replaces its literal panic builtin with the equivalent `Panic`
+instruction and witnesses one native export containing four recursive frames.
+The VM preserves the primary message and stack, and closes the caller's held
+resource once. The unchanged Tree schema and seven native memory workload
+assertions pass with this correction. These targeted controls are `tested`
+developmental evidence; the combined corpus, portable and migration gates remain
+required before this stage is complete.
+
+
+## 2026-10-08: Copy inout backing reuse correction
+
+Canonical Copy inout seating retained a second caller reference during every
+list mutation, including named forwarding, and restored quadratic COW in the
+unchanged 50,000-push acceptance tests. This is a runtime regression, rather
+than a change to the checked Copy fact.
+
+The walker strengthens physical seating to a transfer only for direct local
+storage with constant field projections whose root is absent from the canonical
+pre-call cleanup owners. Cells, captures and dynamic projections retain Copy
+seating. A frame records whether its exact module/body is the registered close
+function of its first parameter's nominal resource; close parameter zero is
+excluded because the checker deliberately omits that already-closing owner from
+pre-call cleanup. The VM's existing strengthening uses the same constant-field
+domain while preserving its class, cell, borrow and cleanup guards. Checked
+source modes, call ordering and the final all-destination preflight are unchanged.
+
+Targeted paired VM/walker controls cover ordinary whole and field forwarding,
+shared aliases, and nominal Copy fields on success, guest panic and secondary
+close failure. A runtime counter control observes zero COW for unique ordinary
+backing and actual detachment for shared aliases. Direct controls reject cells,
+captures, dynamic projections, Linear VM roots and the close-owner exception.
+These are developmental controls; final stage-four corpus, portable, cost and
+merge qualification remain separate requirements.
+
+## 2026-10-08: cleanup transfer evidence
+
+Cleanup transfer is tested where the VM hands the owner to its close function.
+The unchanged abandoned-Ledger memory fixture now supplies normal instruction
+and injected-unwind controls: before guest close executes, the caller is vacant,
+the close parameter has the original aggregate identity, and the transfer has
+added no retain. The same controls exercise deliberately staged Cell storage;
+this is a private runtime representation test, not admission of Linear captures.
+Paired direct and Cell helper controls show that an ordinary read instead adds
+one retain and leaves the source occupied.
+
+The original whole-program retain total came from the 2026-08-29 cleanup fix.
+Later explicit Linear source moves changed unrelated transfers: a successful
+`try` now moves its resource payload and cleans the wrapper residue. Clean
+`ac44534b` already reproduces six retains and one COW in the original fixture.
+Removing only its List push gives five retains and no COW. The nominal Linear
+Ledger must retain its complete Copy field during a possibly failing inout call,
+so that mutation can require COW. These observations identify why the historical
+ten-retain/no-COW proxy no longer isolates cleanup; they do not establish a new
+whole-program counter target. The fixture and its balanced reclamation, zero-live
+and unbudgeted-drain assertions remain unchanged. The seven-workload performance
+gate and final migration qualification remain required.
+
+An isolated read-for-take mutant of the actual VM helper fails all three new
+controls: ordinary dispatch observes an extra retain, injected unwind observes
+two, and the helper control observes one. The original helper bytes were restored
+before ordinary qualification. This mutation evidence isolates the historical
+regression without asserting an incidental whole-program retain count.
+
+## 2026-10-09: fresh projection results
+
+The corrected stage-4 pin `22f4fd77` passed the 1,505-input corpus comparison
+and all 59 portable byte comparisons, but its retained runtime comparison
+found 2,000 VM retains in `list_map_churn`, against 1,000 at both qualified
+earlier checkpoints. Native execution still recorded 1,000. This is a failed
+memory gate; concurrent compiler work makes its elapsed runtime unsuitable as
+latency evidence.
+
+The unchanged workload's map lookup moves its base into register 21, reads the
+key with a Copy `ReadPath`, then explicitly releases the base. The borrowed
+projection helper constructs an owned Option and previously cloned that fresh
+wrapper when the remaining path was empty. The earlier last-use
+`TakeReadPath` used the owning projection helper, which returned the wrapper
+directly. The new explicit base/residue boundary exposed one unnecessary
+wrapper retain per lookup, rather than a lost optimizer borrowing proof.
+
+The VM now returns a freshly constructed Option or slice directly at a
+terminal projection. It still copies a found map value and retains slice
+backing storage where value semantics require sharing. Nonempty projection
+tails, source aliases, and explicit base disposal are unchanged. Colocated
+controls check present and missing keys, terminal slices, composed projections,
+and failing composed projections with balanced temporary reclamation. Final
+workload counters, corpus, cost, and migration qualification must bind the
+subsequent integrated pin; this local correction does not qualify stage 4.
+
+
+## 2026-10-09: complete native field paths
+
+Native field selection now accepts complete constant-field paths in Copy, Borrow
+and Move modes. JIT-module-owned read-only indices keep path storage alive without
+path-sized regional stack slots. Value-owned iterative traversal validates the
+whole path before transfer and preserves shared suffix copies. Packed source
+metadata is synchronized before selection and sharing tags are refreshed after
+publication. A borrowed source cannot overwrite its own backing owner; the
+reverse destination case remains supported.
+
+The committed native correction `d99be97c` retains distinct V1 and V2 source evidence.
+Eleven focused controls cover modes, residues, deep paths, repeated fallback,
+dirty packed metadata and directional aliases. The V1 native agreement family
+passed all 17 tests, including the formerly failing nested constructor; the scoped
+library gate covers 259 tests. Two unchanged VM counter tests still fail and
+require separate correction. These results do not qualify the integrated stage.
+
+The failed `22f4fd77` runtime comparison above remains historical evidence; only
+a new source-bound integrated run can close it. Full corpus, portable roundtrip,
+seven-workload counters, cost and merge gates remain required before stage 4
+acceptance. Independent stage 5 and the [compiler scale qualification](compiler-owned-spine-2026-10-02.md#2026-10-09-dependency-discovery-selects-only-consumed-children)
+remain open.
+
+## 2026-10-09: native projection fallback uses the owning slot
+
+VM projection fallback moves the native representation at the actual owning slot into
+its guest representation before applying the existing projection resolver. Borrowed
+slots retain their owner indices; the helper follows both whole-value and selected-place
+borrow links. Whole-value empty validation remains lazy, and a stored selected-place
+prefix is composed before the empty-path check.
+
+The unchanged nested-aggregate fixture previously recorded two native retains and seven
+releases against one VM retain and six releases. The extra pair came from cloning the
+whole aggregate before copying its selected List. The selected List Copy still retains
+its backing once. A paired staged witness reached that operation before and after the
+correction. At `b59a645b`, the unchanged Tree and
+integer-map counter tests pass without fixture or expected-counter changes. Earlier
+failed runs remain retained.
+
+The controls preserve borrow chains and composed selected-place prefixes, keep their
+owner opaque during actual native import, and read the same selection after export.
+They cover present and missing map keys, source preservation after a failed composed
+projection, and balanced retirement of temporary payloads. A compact integer map
+exported by actual native execution is tested both uniquely owned and with a real
+alias: projection adds no retain; unique conversion adds no copy-on-write allocation;
+shared conversion makes the required copy while preserving the alias's contents.
+Both paths return live allocation counts to their captured initial baseline. Separate Guest Map controls
+preserve shared heap identity and the existing mutation behavior.
+
+Format, strict Clippy, 45 VM execution tests, and all 102 unchanged VM integration tests
+pass at that checkpoint. These are tested controls for the projection boundary. Full
+stage-4, stage-5, and compiler scale qualification remain open.
+
+## 2026-10-09: source-move qualification and validator adoption
+
+Migration step 4 is qualified at `85b0db6d`: the classified corpus, portable-v1
+identities, seven-workload counter comparison, paired costs and clean nine-command
+integration gate pass. The [oracle record](semantic-oracles-2026-09-05.md#2026-10-09-qualified-source-move-migration-costs)
+owns the new base/after cost table and its instrumentation limits. Earlier failed
+gates and corrective checkpoints remain historical evidence.
+
+The independent ownership validator is adopted for migration step 5. It derives
+live owners, moved paths, index vacancies and call-delivery state from explicit
+operands before and after optimization; it does not infer transfers from the
+cleanup plans it checks. Pointwise ownership classes remain trusted typed facts,
+and cleanup order remains separately tested by ordered runtime traces. Its
+focused source controls are `tested`: format, compiler checking and all 145 validator
+tests pass, including 53 independent ownership controls and real source Move-to-Copy,
+`combine` omission and stale post-call resume refusals. The source bytes were unchanged
+during those checks. Final integrated corpus, runtime, cost, remaining negative
+controls and full-gate qualification are still pending. Compiler scale remains a separate
+qualification in [the compiler record](compiler-owned-spine-2026-10-02.md).
+
+## 2026-10-09: corpus findings after validator adoption
+
+The complete 1,505-context corpus run at `d4d06386` failed. It compiled 845 contexts,
+against 868 at the qualified step-4 revision: 15 new ownership-class refusals, four
+cleanup-claim refusals and four disposal refusals. The 59 emitted portable artifacts
+retained their bytes, but that observation does not qualify the failed corpus run.
+The failed receipt and original sources remain retained.
+
+An 18-source regression table now inspects actual lowering and optimized programs.
+It exposed four producer or control-flow distinctions: whole capture loads must retain
+their declared classes; string and callable results must replace stale register hints;
+interpolation reads its inputs and therefore needs explicit disposal of conservative
+generic owners; and the canonical `exit` builtin has no normal continuation. A
+`CallDefault` keeps supplied arguments in its active pending plan while the default
+runs. Its caller has not reached the ordinary call's transfer/resume phase.
+
+Payload-free enum variants retain their typed ownership class. Forcing every
+`VariantRef` to counted made generic `Some` and `None` branches disagree at a join;
+the source correction preserves their common conservative linear class. At the
+subsequent dirty checkpoint, compiler checking and 151 focused verifier tests pass,
+including paired malformed controls. Fifteen compiler tests pass; the regression table
+still refuses ten interface sources and one invalid resource-capture source, each
+before and after optimization. These results are `tested` local controls, not final
+step-5 qualification.
+
+[ADR-0153](../decisions/0153-dictionary-calls-declare-their-erased-ownership-abi.md)
+specifies the explicit erased signature needed at interface dispatch. The separate
+capture finding is an admission bug under the existing
+[resource rule](../spec/12-resources.md): the delayed-place fixture captured a resource
+through `inout`, bypassing the old use-site check. Its correction must retain that exact
+source as a rejection fixture and preserve the delayed `note(&h, try maybe(b))` runtime
+control through a lawful named `inout` function. This is a changed source association,
+not evidence that the original source still compiles. Neither correction waives the
+original portable, runtime, cost or integration gates.
+
+The capture correction now checks a closure's declared captures at creation, before
+entering its body. It rejects the original resource-capturing source once, including
+captures used only through `inout`, while preserving the existing spawned-task
+diagnostic. The exact original bytes remain a negative fixture. The named-function
+counterpart passes the unchanged delayed-place output assertions. All 39 linearity
+tests pass, including budget refusal, cancellation and panic without partial publication.
+
+The regression table now includes three original composed resource contexts, for 21
+sources. One exposed the same non-returning distinction for the canonical `panic`
+builtin: its phantom normal continuation produced an ownership-class refusal before
+the program could run. Treating both `panic` and `exit` as terminating calls preserves
+their active cleanup obligations. All 152 verifier tests and the original cleanup-order
+runtime test pass; all three composed contexts validate before and after optimization.
+The table still refuses ten interface contexts in both phases. These source-bound
+results close the local capture and terminating-call findings; dictionary dispatch and
+final migration qualification remain pending.
+
+## 2026-10-09: erased dictionary call controls
+
+Dictionary calls now carry the single concrete target and canonical erased parameter
+declarations specified by [ADR-0153](../decisions/0153-dictionary-calls-declare-their-erased-ownership-abi.md).
+The producer substitutes the formal interface requirement in its lexical witness
+context, including closures and default bodies. It retains conservative caller
+ownership until transfer. The validator checks that declared boundary independently
+of the concrete body's parameter classes; ordinary direct-call compatibility stays
+strict. Native execution, VM dispatch, initialization, borrowing and bytecode views
+resolve the same target. Portable v1 refuses the explicit dictionary callee.
+
+All 21 sources in the retained regression table now validate before and after
+optimization. The real resource-conformance control also checks scalar, counted and
+nominal linear implementations through generic `inout` dispatch. Its compiler and
+runtime controls pass, including restored values, panic, a suppressed close failure,
+guest-depth refusal, and cancellation immediately before and after dictionary transfer
+on both applicable backends. Malformed declarations, linear copies and stale return
+plans remain refusals. These focused controls and strict Clippy are `tested`; the full
+1,505-context comparison, portable identities, seven-workload counters, measured
+declaration-pool costs and integration gate are still pending at the corrected source.
+
+Two existing writeback tests deliberately install an empty return plan while the caller
+still owns resources. They now require the independent validator's precise refusal
+before retaining their original private runtime fault-injection observations. A third
+case uses a distinct plan index with the same valid ownership claims, proving the
+runtime selects the declared return plan while preserving caller cleanup. The original
+normal controls and malformed-plan cleanup observations remain intact.
+
+The broader commit check exposed stale empty unwind plans in the independent
+ownership oracle's four generated cleanup cases. Their fixture metadata now names
+the raw parameters, then the acquired local owners, and an empty continuation after
+cleanup takes ownership. The oracle passes full validation before and after the
+ownership pass with its original instructions, independent expected values and
+reverse cleanup order unchanged. This is a `tested` fixture correction; the broader
+commit and final qualification gates remain pending.
+
+The subsequent integration run found that whole capture loads lost their checked
+scalar hints while acquiring the correct ownership class. This disabled native
+starts for child closures capturing an integer. Capture loads now preserve both
+facts. The compiler regression checks the scalar capture before and after ownership
+optimization, and all 35 unchanged concurrency tests pass, including native child
+starts, guest-depth refusal and bounded deferred cleanup. These are `tested` local
+controls; the corrected full commit gate and final migration qualification remain
+pending.
+
+## 2026-10-09: corrected stage-5 evidence
+
+The independent validator is `implemented` and its coupled source and bytecode
+controls are `tested` at `bfb8a059`. It derives live owners, moved paths, vacancies,
+call transfer and ordered delivery states from explicit operations before and after
+optimization. Pending defaults retain caller-owned arguments; each failed writeback
+plan describes its restored prefix. Inserted instructions use their continuation
+state. Dictionary declarations preserve the canonical erased formal signature and
+single target without relaxing ordinary direct calls. Pointwise classes remain
+trusted declarations, and cleanup order remains a separate ordered-trace expectation.
+
+The corrected corpus, portable codec, memory counters, declaration inventory and
+paired compiler costs are recorded in
+[the canonical semantic-oracle appendix](semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs).
+This final record closes the current migration handoffs above; their dated failed
+runs and prior pending checkpoints remain historical. Original capture refusals and
+lawful counterparts retain distinct source identities. The documented revision's
+integration outcome is recorded separately from the measured source pin. Neither
+the finite validator controls nor the passing differential claims a general theorem;
+wider semantic-oracle and native-translation work remains open.

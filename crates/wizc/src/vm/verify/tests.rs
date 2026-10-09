@@ -1,4 +1,6 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use crate::ast::{ClosureId, ItemId};
 use crate::check::types::{BuiltinId, ModuleId, StructId};
 use crate::check::world::Builtin;
@@ -13,14 +15,30 @@ fn program(code: Vec<Op>) -> Program {
             module: ModuleId(0),
             span: Span::new(0, 0),
             site: None,
-            params: 0,
+            params: vec![
+                crate::vm::code::ParamDecl {
+                    mode: crate::vm::code::ParamMode::ByValue,
+                    ownership: crate::vm::code::OwnershipClass::Counted
+                };
+                0
+            ],
+            captures: Vec::new(),
             registers: 1,
             scalar: vec![false],
             scalar_types: vec![None],
             scalar_results: vec![None; code.len()],
+            result_ownership: code
+                .iter()
+                .map(|op| {
+                    if op.assigned_reg().is_some() && !matches!(op, Op::Store(..)) {
+                        crate::vm::code::OwnershipClass::Counted
+                    } else {
+                        crate::vm::code::OwnershipClass::None
+                    }
+                })
+                .collect(),
             result_scalar: None,
-            resource_masks: vec![Vec::new()],
-            resource_states: vec![0; code.len()],
+
             unwind: vec![0; code.len()],
             reuse_capacity: 0,
             cells: Vec::new(),
@@ -77,7 +95,13 @@ fn constant_and_test_entries_cannot_assume_unsupplied_parameters() {
             program.tests.push(BodyId(0));
         }
         assert_eq!(verify_program(&program), Ok(()));
-        program.bodies[0].params = 1;
+        program.bodies[0].params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            1
+        ];
         program.bodies[0].code[0] = Op::Return(0);
         assert_eq!(
             verify_program(&program),
@@ -92,6 +116,7 @@ fn constant_and_test_entries_cannot_assume_unsupplied_parameters() {
 
 fn scope_plan(slot: Reg) -> CleanupPlan {
     CleanupPlan {
+        vacancies: Vec::new(),
         entries: vec![CleanupDrop {
             slot,
             moved: Vec::new(),
@@ -102,6 +127,7 @@ fn scope_plan(slot: Reg) -> CleanupPlan {
 
 fn pending_plan(resume: u32) -> CleanupPlan {
     CleanupPlan {
+        vacancies: Vec::new(),
         entries: Vec::new(),
         kind: PlanKind::PendingCall { resume },
     }
@@ -115,18 +141,33 @@ fn writeback_program() -> Program {
         Op::Return(1),
     ]);
     let body = &mut program.bodies[0];
-    body.params = 1;
+    body.params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
     body.registers = 2;
     body.scalar = vec![false; 2];
     body.scalar_types = vec![None; 2];
     body.unwind[0] = 1;
     program.cleanups.push(pending_plan(0));
-    program.builtins.push(Builtin::ListPush);
+    program.builtins.push(crate::vm::code::BuiltinDecl {
+        kind: Builtin::ListPush,
+        first_inout: true,
+    });
     program.paths.push(Vec::new());
     program.writebacks.push(vec![Writeback {
         param: 0,
-        root: Root::Local(0),
-        path: 0,
+        ownership: crate::vm::code::OwnershipClass::Counted,
+        source: crate::vm::code::Operand {
+            place: crate::vm::code::Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: crate::vm::code::Mode::Move,
+        },
         span: Span::new(0, 0),
         return_plan: 0,
     }]);
@@ -139,6 +180,28 @@ fn the_default_program_holds_both_entry_zero_invariants() {
     assert_eq!(program.writebacks, vec![Vec::new()]);
     assert_eq!(program.cleanups, vec![CleanupPlan::EMPTY_SCOPE]);
     assert_eq!(verify_program(&program), Ok(()));
+}
+
+#[test]
+fn builtin_modes_cannot_be_changed_by_program_metadata() {
+    for (kind, first_inout) in [(Builtin::ListPush, true), (Builtin::Print, false)] {
+        let mut program = program(vec![Op::Unit(0), Op::Return(0)]);
+        program
+            .builtins
+            .push(crate::vm::code::BuiltinDecl { kind, first_inout });
+        assert_eq!(verify_program(&program), Ok(()));
+        program.builtins[0].first_inout = !first_inout;
+        assert_eq!(
+            verify_program(&program),
+            Err(ExecutionError::InvalidBytecode {
+                body: None,
+                pc: None,
+                invariant: "a builtin declaration matches its canonical parameter mode",
+            })
+        );
+        program.builtins[0].first_inout = first_inout;
+        assert_eq!(verify_program(&program), Ok(()));
+    }
 }
 
 #[test]
@@ -304,7 +367,15 @@ fn refuses_misaligned_body_metadata_without_execution() {
     type Change = fn(&mut Body);
     let cases: &[(Change, &str, Option<u32>)] = &[
         (
-            |body| body.params = 2,
+            |body| {
+                body.params.resize(
+                    2,
+                    crate::vm::code::ParamDecl {
+                        mode: crate::vm::code::ParamMode::ByValue,
+                        ownership: crate::vm::code::OwnershipClass::Counted,
+                    },
+                )
+            },
             "parameters fit the register frame",
             None,
         ),
@@ -329,19 +400,14 @@ fn refuses_misaligned_body_metadata_without_execution() {
             None,
         ),
         (
-            |body| body.resource_states.clear(),
+            |body| body.result_ownership.clear(),
             "instruction metadata aligns with code",
             None,
         ),
         (
-            |body| body.resource_masks[0].resize(2, false),
-            "resource masks fit the frame",
-            None,
-        ),
-        (
-            |body| body.resource_states[0] = 1,
-            "a resource state names an existing mask",
-            Some(0),
+            |body| body.result_ownership[1] = crate::vm::code::OwnershipClass::Linear,
+            "non-results and scalar results have no ownership",
+            Some(1),
         ),
         (
             |body| body.cells.push(1),
@@ -462,10 +528,22 @@ fn existing_checked_programs_preserve_structural_contracts() {
         inherited_capture |= program.captures.iter().flatten().any(|capture| {
             matches!(
                 capture,
-                CaptureSrc::CaptureShared(_)
-                    | CaptureSrc::CaptureBoxed(_)
-                    | CaptureSrc::CaptureCopy(_)
-                    | CaptureSrc::CaptureMove(_)
+                CaptureSrc::Shared(Root::Capture(_))
+                    | CaptureSrc::Boxed(Root::Capture(_))
+                    | CaptureSrc::Snapshot(Operand {
+                        place: Place {
+                            root: Root::Capture(_),
+                            path: 0
+                        },
+                        mode: OperandMode::Copy
+                    })
+                    | CaptureSrc::Snapshot(Operand {
+                        place: Place {
+                            root: Root::Capture(_),
+                            path: 0
+                        },
+                        mode: OperandMode::Move
+                    })
             )
         });
         writeback |= program.writebacks.iter().any(|plan| !plan.is_empty());
@@ -499,4 +577,314 @@ fn invariant_error_reports_internal_context() {
         error.to_string(),
         "internal bytecode invariant failed in body 3 at instruction 7: instruction metadata aligns with code"
     );
+}
+
+#[test]
+fn declarations_reject_capture_arity_storage_and_missing_sites() {
+    let source = "fn main() {\n let n = 1\n let f = fn() -> Int { n }\n let x = f()\n}";
+    let mut missing_site = compile_source(source);
+    missing_site.closure_bodies.clear();
+    assert!(matches!(
+        verify(&missing_site),
+        Err(ExecutionError::InvalidBytecode {
+            invariant: "a closure body is registered at its site",
+            ..
+        })
+    ));
+    for storage in [false, true] {
+        let mut program = compile_source(source);
+        let closure = program
+            .bodies
+            .iter_mut()
+            .find(|body| body.site.is_some())
+            .unwrap();
+        assert_eq!(closure.captures.len(), 1);
+        if storage {
+            closure.captures[0].storage = crate::vm::code::CaptureStorage::Cell;
+        } else {
+            closure.captures.clear();
+        }
+        let error = verify(&program).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ExecutionError::InvalidBytecode {
+                    invariant: "a closure capture list agrees with its body's declared arity"
+                        | "a closure capture source agrees with its declared storage"
+                        | "a capture root lies within its declared arity",
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn inout_return_initialization_is_declared_without_any_caller() {
+    let mut program = program(vec![
+        Op::Assign(
+            1,
+            Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
+        Op::Return(1),
+    ]);
+    let body = &mut program.bodies[0];
+    body.registers = 2;
+    body.scalar.resize(2, false);
+    body.scalar_types.resize(2, None);
+    body.params.push(crate::vm::code::ParamDecl {
+        mode: crate::vm::code::ParamMode::Inout,
+        ownership: crate::vm::code::OwnershipClass::Counted,
+    });
+    assert_eq!(
+        verify(&program),
+        Err(ExecutionError::InvalidBytecode {
+            body: Some(0),
+            pc: Some(1),
+            invariant: "a register read is definitely initialized"
+        })
+    );
+    program.bodies[0].params[0].mode = crate::vm::code::ParamMode::ByValue;
+    assert_eq!(verify(&program), Ok(()));
+}
+
+#[test]
+fn direct_writebacks_equal_the_declared_inout_set() {
+    let source = "fn bump(x: inout Int) { x += 1 }\nfn main() {\n var x = 1\n bump(&x)\n}";
+    let mut program = compile_source(source);
+    let body = program
+        .bodies
+        .iter_mut()
+        .find(|body| body.name == "bump")
+        .unwrap();
+    assert_eq!(body.params[0].mode, crate::vm::code::ParamMode::Inout);
+    body.params[0].mode = crate::vm::code::ParamMode::ByValue;
+    assert!(matches!(
+        verify(&program),
+        Err(ExecutionError::InvalidBytecode {
+            invariant: "a call's writeback set equals its callee's inout declarations",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn operand_domains_accept_actual_places_and_reject_invalid_modes() {
+    let copy = Operand::local(0, OperandMode::Copy);
+    for valid in [Op::Assign(0, copy), Op::Some(0, copy), Op::Load(0, copy)] {
+        assert!(valid.operand_domain());
+    }
+    let borrowed = Operand::local(0, OperandMode::Borrow);
+    let projected = Operand {
+        place: Place {
+            root: Root::Local(0),
+            path: 1,
+        },
+        ..copy
+    };
+    assert!(Op::Load(0, projected).operand_domain());
+    let capture = Operand::new(Root::Capture(0), OperandMode::Copy);
+    for invalid in [
+        Op::Assign(0, borrowed),
+        Op::Some(0, borrowed),
+        Op::ReadPath(0, borrowed),
+        Op::IterElem(0, borrowed, 0),
+        Op::Assign(0, capture),
+        Op::Store(
+            Place {
+                root: Root::Local(0),
+                path: 1,
+            },
+            copy,
+        ),
+        Op::WritePath(
+            Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            borrowed,
+        ),
+    ] {
+        let mut candidate = program(vec![Op::Unit(0), invalid, Op::Return(0)]);
+        candidate.paths.push(vec![Proj::Field(0)]);
+        assert_eq!(
+            verify_program(&candidate),
+            Err(ExecutionError::InvalidBytecode {
+                body: Some(0),
+                pc: Some(1),
+                invariant: "an instruction uses its declared operand domain",
+            })
+        );
+    }
+}
+
+#[test]
+fn leading_empty_path_preserves_nonzero_empty_and_all_legacy_references() {
+    let source = Operand::local(0, OperandMode::Move);
+    let mut candidate = program(vec![
+        Op::ReadPath(0, source),
+        Op::Load(
+            0,
+            Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 1,
+                },
+                mode: OperandMode::Copy,
+            },
+        ),
+        Op::CheckPlace(Root::Local(0), 2),
+        Op::Load(
+            0,
+            Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
+        Op::WritePath(
+            Place {
+                root: Root::Local(0),
+                path: 2,
+            },
+            source,
+        ),
+        Op::TupleWrite(
+            Root::Local(0),
+            1,
+            0,
+            2,
+            crate::vm::code::OwnershipClass::Counted,
+        ),
+    ]);
+    candidate.paths = vec![vec![Proj::Field(2)], vec![], vec![]];
+    candidate.writebacks = vec![vec![Writeback {
+        param: 0,
+        ownership: crate::vm::code::OwnershipClass::Counted,
+        source: crate::vm::code::Operand {
+            place: crate::vm::code::Place {
+                root: Root::Local(0),
+                path: 2,
+            },
+            mode: crate::vm::code::Mode::Move,
+        },
+        span: Span::new(3, 7),
+        return_plan: 0,
+    }]];
+    let metadata = (
+        candidate.bodies[0].spans.clone(),
+        candidate.bodies[0].result_ownership.clone(),
+        candidate.bodies[0].unwind.clone(),
+    );
+    candidate.finish_places();
+    assert_eq!(
+        candidate.paths,
+        vec![vec![], vec![Proj::Field(2)], vec![], vec![]]
+    );
+    assert_eq!(
+        candidate.bodies[0].code,
+        vec![
+            Op::ReadPath(
+                0,
+                Operand {
+                    place: Place {
+                        path: 1,
+                        ..source.place
+                    },
+                    ..source
+                }
+            ),
+            Op::Load(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 2
+                    },
+                    mode: OperandMode::Copy
+                }
+            ),
+            Op::CheckPlace(Root::Local(0), 3),
+            Op::Load(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0
+                    },
+                    mode: OperandMode::Move
+                }
+            ),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 3
+                },
+                source
+            ),
+            Op::TupleWrite(
+                Root::Local(0),
+                2,
+                0,
+                3,
+                crate::vm::code::OwnershipClass::Counted
+            ),
+        ]
+    );
+    assert_eq!(candidate.writebacks[0][0].source.place.path, 3);
+    assert_eq!(candidate.writebacks[0][0].span, Span::new(3, 7));
+    assert_eq!(
+        (
+            candidate.bodies[0].spans.clone(),
+            candidate.bodies[0].result_ownership.clone(),
+            candidate.bodies[0].unwind.clone()
+        ),
+        metadata
+    );
+    let once = format!("{candidate:?}");
+    candidate.finish_places();
+    assert_eq!(format!("{candidate:?}"), once);
+}
+
+#[test]
+fn snapshots_refuse_borrow_and_nonempty_source_places() {
+    let source = "fn main() {\n let n = 1\n let f = fn() -> Int { n }\n let x = f()\n}";
+    let original = compile_source(source);
+    assert_eq!(verify(&original), Ok(()));
+    for nonempty in [false, true] {
+        let mut candidate = compile_source(source);
+        let capture = candidate
+            .captures
+            .iter_mut()
+            .flatten()
+            .find_map(|capture| {
+                if let CaptureSrc::Snapshot(operand) = capture {
+                    Some(operand)
+                } else {
+                    None
+                }
+            })
+            .expect("immutable captured value has snapshot storage");
+        if nonempty {
+            capture.place.path = 1;
+        } else {
+            capture.mode = OperandMode::Borrow;
+        }
+        assert!(matches!(
+            verify(&candidate),
+            Err(ExecutionError::InvalidBytecode {
+                invariant: "a snapshot uses an empty place and copy or move mode",
+                ..
+            })
+        ));
+    }
 }

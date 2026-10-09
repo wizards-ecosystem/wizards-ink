@@ -1282,3 +1282,22 @@ fn value_builtin_cleanup_preserves_primary_and_pending_result() {
         "{panic}"
     );
 }
+
+#[test]
+fn a_closure_cannot_capture_an_inout_resource() {
+    let source = include_str!(
+        "fixtures/embedded/programs/resources/a_closure_cannot_capture_an_inout_resource-01.wzi"
+    );
+    let module = project::analyze_source("main", "main.wzi", source.to_owned()).unwrap();
+    assert!(module.syntax_diagnostics().is_empty());
+    let modules = project::with_prelude(vec![module]).unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert_eq!(
+        checked.module_tables()[0]
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "resource-captured")
+            .count(),
+        1,
+    );
+}

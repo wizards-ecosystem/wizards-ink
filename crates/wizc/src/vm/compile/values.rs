@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::code::Mode as OperandMode;
 
 impl<'a> Compiler<'a> {
     pub(super) fn binary(&mut self, op: BinOp, lhs: ExprId, rhs: ExprId, dst: Reg, span: Span) {
@@ -18,15 +19,22 @@ impl<'a> Compiler<'a> {
             BinOp::OrElse => {
                 let option = self.checked.world.option;
                 let mark = self.mark();
+                let mode = self.source_mode(lhs);
                 self.after_temp(lhs, move |this, left| {
                     let is_some = this.temp();
                     this.emit(Op::IsVariant(is_some, left, option, 0), span);
                     let to_default = this.emit(Op::JumpIfFalse(is_some, 0), span);
-                    this.emit(Op::Project(dst, left, 0), span);
+                    this.emit_field(dst, left, mode, 0, span);
+                    if mode == OperandMode::Move {
+                        this.dispose_residue(left, vec![vec![0]], span);
+                    }
                     let jump_end = this.emit(Op::Jump(0), span);
                     let default_at = this.here();
                     this.patch(to_default, default_at);
                     this.after_expr(rhs, dst, move |this| {
+                        if mode == OperandMode::Move {
+                            this.dispose_residue(left, Vec::new(), span);
+                        }
                         let end = this.here();
                         this.patch(jump_end, end);
                         this.release(mark);
@@ -35,7 +43,7 @@ impl<'a> Compiler<'a> {
             }
             _ => {
                 let mark = self.mark();
-                self.after_temp(lhs, move |this, a| {
+                self.after_read(lhs, move |this, a| {
                     if !this.is_float(lhs)
                         && let ExprKind::Int(value) = this.ast(this.module()).expr(rhs).kind
                     {
@@ -53,7 +61,7 @@ impl<'a> Compiler<'a> {
                             return;
                         }
                     }
-                    this.after_temp(rhs, move |this, b| {
+                    this.after_read(rhs, move |this, b| {
                         let float = this.is_float(lhs);
                         let op = match (op, float) {
                             (BinOp::Add, false) => Op::AddInt(dst, a, b),
@@ -100,8 +108,21 @@ impl<'a> Compiler<'a> {
         let mark = self.mark();
         let start = self.temps(parts.len() as u32);
         let count = parts.len() as u32;
+        let owners: Vec<_> = parts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, part)| match part {
+                StrPart::Hole {
+                    expr, format: None, ..
+                } if self.source_mode(*expr) == OperandMode::Move => Some(start + index as u32),
+                _ => None,
+            })
+            .collect();
         self.defer(move |this| {
             this.emit(Op::Concat(dst, start, count), span);
+            for owner in owners.into_iter().rev() {
+                this.dispose_residue(owner, Vec::new(), span);
+            }
             this.release(mark);
         });
         for (index, part) in parts.into_iter().enumerate().rev() {
@@ -112,6 +133,18 @@ impl<'a> Compiler<'a> {
                     this.emit(Op::Str(reg, pool), span);
                 }
                 StrPart::Hole { expr, format, .. } => {
+                    if let Some(spec) = format
+                        && this.source_mode(expr) == OperandMode::Move
+                    {
+                        let mark = this.mark();
+                        this.after_temp(expr, move |this, value| {
+                            let index = this.program.intern_spec(spec);
+                            this.emit(Op::Format(reg, value, index), span);
+                            this.dispose_residue(value, Vec::new(), span);
+                            this.release(mark);
+                        });
+                        return;
+                    }
                     this.after_expr(expr, reg, move |this| {
                         if let Some(spec) = format {
                             let index = this.program.intern_spec(spec);
@@ -133,7 +166,12 @@ impl<'a> Compiler<'a> {
         mark: u32,
     ) {
         let Some(arm) = arms.next() else {
-            self.emit(Op::Unit(dst), span);
+            let message = self
+                .program
+                .intern_string("no matching arm survived exhaustive checking");
+            let failure = self.temp();
+            self.emit(Op::Str(failure, message), span);
+            self.emit(Op::Panic(failure), span);
             let end = self.here();
             for jump in ends {
                 self.patch(jump, end);
@@ -142,9 +180,12 @@ impl<'a> Compiler<'a> {
             return;
         };
         let mut fails = Vec::new();
-        self.initialize_wildcards(arm.pat, span);
-        self.pattern(arm.pat, value, &mut fails, span);
+        if arm.guard.is_some() {
+            self.initialize_wildcards(arm.pat, span);
+        }
+        self.pattern(arm.pat, value, &mut fails, span, arm.guard.is_some());
         let body = move |this: &mut Self, fails: Vec<usize>| {
+            this.bind(arm.pat, value, span);
             this.after_expr(arm.body, dst, move |this| {
                 if !matches!(
                     this.ast(this.module()).expr(arm.body).kind,

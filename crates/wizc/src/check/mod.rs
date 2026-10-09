@@ -1,4 +1,5 @@
 mod const_graph;
+mod definitions;
 mod determinism;
 pub mod effect_check;
 pub mod effects;
@@ -23,6 +24,8 @@ pub mod world;
 
 #[cfg(test)]
 mod binding_tests;
+#[cfg(test)]
+mod interfaces;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -51,7 +54,7 @@ pub struct MainEntry {
 /// A whole checked program: the entry module plus everything it imports.
 #[derive(Debug)]
 pub struct Checked {
-    pub(crate) world: World,
+    pub(crate) world: Arc<World>,
     pub(crate) module_tables: Vec<ModuleTables>,
     pub(crate) const_tys: Vec<Ty>,
     pub(crate) effects: effect_check::EffectAnalysis,
@@ -159,6 +162,10 @@ pub struct ModuleTables {
     pub(crate) storage_roots: HashMap<ast::ExprId, StorageRoot>,
     pub call_res: HashMap<ast::ExprId, CallRes>,
     pub call_type_args: HashMap<ast::ExprId, Vec<types::Ty>>,
+    /// For a call to a function with interface bounds, how the call's types
+    /// meet each bound, one after another: the dictionaries the call passes
+    /// are built from this.
+    pub dictionaries: HashMap<ast::ExprId, Vec<world::Evidence>>,
     pub field_res: HashMap<ast::ExprId, u32>,
     pub index_kind: HashMap<ast::ExprId, IndexKind>,
     pub pat_res: HashMap<ast::PatId, PatRes>,
@@ -184,6 +191,8 @@ pub struct ModuleTables {
     pub unwind_drops: linear::Drops,
     /// Caller ownership after explicit argument evaluation, before transfer.
     pub pre_call_drops: HashMap<ast::ExprId, Vec<linear::Drop>>,
+    /// Caller cleanup at each failed writeback in resolved parameter order.
+    pub writeback_drops: HashMap<(ast::ExprId, u32), Vec<linear::Drop>>,
     /// Every binding the module introduces, with the range it is visible
     /// over: what a query needs to answer "what is in scope here".
     pub bindings: Vec<Binding>,
@@ -242,9 +251,23 @@ pub enum NameRes {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CallRes {
+    pub inout_sources: Vec<InoutSource>,
     pub target: CallTarget,
     /// One entry per callee parameter, in parameter order.
     pub args: Vec<ArgSource>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InoutMode {
+    Copy,
+    Move,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct InoutSource {
+    pub param: u32,
+    pub mode: InoutMode,
+    pub ty: Ty,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -255,6 +278,14 @@ pub enum CallTarget {
     Variant(EnumId, u32),
     /// The callee expression evaluates to a function value.
     Value,
+    /// A requirement called through an interface bound of the enclosing
+    /// function, `bound` indexing its witnesses: the conforming type's
+    /// implementation is what runs.
+    Requirement {
+        interface: types::InterfaceId,
+        requirement: u32,
+        bound: u32,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -366,7 +397,7 @@ pub(crate) fn check_program_with_prelude(
     }
     let prelude_index = all.as_slice().len();
     all.push(budget, crate::project::PRELUDE, prelude)?;
-    let result = check_all(budget, all.as_slice(), entry, prelude_index);
+    let result = check_all(budget, all.as_slice(), entry, prelude_index, None);
     all.finish_checked(budget, result)
 }
 
@@ -376,7 +407,26 @@ pub(crate) fn check_loaded_program(
     entry: usize,
     prelude_index: usize,
 ) -> Result<PreparedChecked, CompilerError> {
-    check_all(budget, modules, entry, prelude_index)
+    check_all(budget, modules, entry, prelude_index, None)
+}
+
+pub use definitions::{
+    DeterminismResultIdentity, EffectResultIdentity, InferenceKind, InferenceResult,
+    InferenceResultIdentity, LinearityResultIdentity, ReachResultIdentity, ShapeKind, ShapeResult,
+    ShapeResultIdentity,
+};
+pub(crate) use definitions::{
+    InferenceArchive, InferenceCounters, InferenceRequest, WorldReuse, with_inference_sources,
+};
+
+pub(crate) fn check_loaded_program_recording(
+    budget: &dyn Budget,
+    modules: &[(String, &ast::Module)],
+    entry: usize,
+    prelude_index: usize,
+    inference: &mut InferenceRequest<'_>,
+) -> Result<PreparedChecked, CompilerError> {
+    check_all(budget, modules, entry, prelude_index, Some(inference))
 }
 
 fn check_all(
@@ -384,123 +434,159 @@ fn check_all(
     modules: &[(String, &ast::Module)],
     entry: usize,
     prelude_index: usize,
+    mut inference: Option<&mut InferenceRequest<'_>>,
 ) -> Result<PreparedChecked, CompilerError> {
     budget.work(1)?;
     if prelude_index >= modules.len() {
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
     let checked_producer = output::prepare_checked(budget)?;
-    let mut world = World::new_in(budget)?;
-    let mut tables = transaction::TransferredVec::new(budget)?;
-    let mut table_storage = transaction::TransferredVec::new(budget)?;
-    let mut ids = transaction::TransferredVec::new(budget)?;
+    let reused = match inference.as_ref().and_then(|v| v.previous_world.as_ref()) {
+        Some(previous) => previous.prepare(budget, entry, prelude_index)?,
+        None => None,
+    };
+    let (world, mut tables, table_storage, ids) = if let Some(world) = reused {
+        let mut tables = transaction::TransferredVec::new(budget)?;
+        let mut storage = transaction::TransferredVec::new(budget)?;
+        let mut ids = transaction::TransferredVec::new(budget)?;
+        for index in 0..modules.len() {
+            budget.work(1)?;
+            tables.push(budget, output::module_table(budget)?)?;
+            storage.push(budget, output::table_storage(budget)?)?;
+            let id =
+                u32::try_from(index + world::STD_MODULES).map_err(|_| budget.overflow_error())?;
+            ids.push(
+                budget,
+                output::module_id(output::prepare_module_id(budget)?, ModuleId(id))?,
+            )?;
+        }
+        (world, tables, storage, ids)
+    } else {
+        let mut world = World::new_in(budget)?;
+        let mut tables = transaction::TransferredVec::new(budget)?;
+        let mut table_storage = transaction::TransferredVec::new(budget)?;
+        let mut ids = transaction::TransferredVec::new(budget)?;
 
-    for (name, module) in modules {
+        for (name, module) in modules {
+            budget.work(1)?;
+            let staged_diags = naming::check_module(budget, module)?;
+            let mut table = output::module_table(budget)?;
+            let storage = output::table_storage(budget)?;
+            let id_producer = output::prepare_module_id(budget)?;
+            let id = world.register_module_after_naming_in(
+                budget,
+                name,
+                module,
+                &mut table.as_mut().diagnostics,
+                storage.as_ref(),
+                staged_diags,
+            )?;
+            let id = output::module_id(id_producer, id)?;
+            tables.push(budget, table)?;
+            table_storage.push(budget, storage)?;
+            ids.push(budget, id)?;
+        }
+        // Every module's bounds may name the prelude's interfaces, and signature
+        // lowering reads them before the prelude's functions are published.
+        world.prelude_module = Some(ids.as_slice()[prelude_index]);
+        let by_name = module_names::index(budget, modules, ids.as_slice())?;
+        for ((((_, module), id), table), storage) in modules
+            .iter()
+            .zip(ids.as_slice())
+            .zip(tables.as_mut_slice())
+            .zip(table_storage.as_slice())
+        {
+            world.resolve_imports_in(
+                budget,
+                *id,
+                module,
+                &by_name,
+                &mut table.diagnostics,
+                storage,
+            )?;
+        }
+        transaction::retire::finish(budget, by_name, Ok(()))?;
+
+        let mut signature_checks = transaction::retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut signature_checks, &mut 0, modules.len())?;
+        for ((((_, module), id), table), storage) in modules
+            .iter()
+            .zip(ids.as_slice())
+            .zip(tables.as_mut_slice())
+            .zip(table_storage.as_slice())
+        {
+            signature_checks.push(world.lower_signatures(
+                budget,
+                *id,
+                module,
+                &mut table.diagnostics,
+                storage,
+            )?);
+        }
+        world.refresh_resource_shapes_in(budget)?;
         budget.work(1)?;
-        let staged_diags = naming::check_module(budget, module)?;
-        let mut table = output::module_table(budget)?;
-        let storage = output::table_storage(budget)?;
-        let id_producer = output::prepare_module_id(budget)?;
-        let id = world.register_module_after_naming_in(
-            budget,
-            name,
-            module,
-            &mut table.as_mut().diagnostics,
-            storage.as_ref(),
-            staged_diags,
-        )?;
-        let id = output::module_id(id_producer, id)?;
-        tables.push(budget, table)?;
-        table_storage.push(budget, storage)?;
-        ids.push(budget, id)?;
-    }
-    let by_name = module_names::index(budget, modules, ids.as_slice())?;
-    for ((((_, module), id), table), storage) in modules
-        .iter()
-        .zip(ids.as_slice())
-        .zip(tables.as_mut_slice())
-        .zip(table_storage.as_slice())
-    {
-        world.resolve_imports_in(
-            budget,
-            *id,
-            module,
-            &by_name,
-            &mut table.diagnostics,
-            storage,
-        )?;
-    }
-    transaction::retire::finish(budget, by_name, Ok(()))?;
+        budget.poll()?;
+        for (((checks, module_id), table), storage) in signature_checks
+            .into_iter()
+            .zip(ids.as_slice())
+            .zip(tables.as_mut_slice())
+            .zip(table_storage.as_slice())
+        {
+            world.validate_signature_types_in(
+                budget,
+                *module_id,
+                checks,
+                &mut table.diagnostics,
+                storage,
+            )?;
+        }
+        for ((id, table), storage) in ids
+            .as_slice()
+            .iter()
+            .zip(tables.as_mut_slice())
+            .zip(table_storage.as_slice())
+        {
+            world.validate_opaque_copy_contracts_in(
+                budget,
+                *id,
+                &mut table.diagnostics,
+                storage,
+            )?;
+        }
+        // Whether two functions under one name can be told apart is a question
+        // about their first parameters, so it is asked once those exist.
+        for ((id, table), storage) in ids
+            .as_slice()
+            .iter()
+            .zip(tables.as_mut_slice())
+            .zip(table_storage.as_slice())
+        {
+            world.check_overloads_in(budget, *id, &mut table.diagnostics, storage)?;
+            world.check_public_signatures_in(budget, *id, &mut table.diagnostics, storage)?;
+            world.check_conformances_in(budget, *id, &mut table.diagnostics, storage)?;
+        }
 
-    let mut signature_checks = transaction::retire::admit(budget, 1, Vec::new)?;
-    reserve_vec(budget, &mut signature_checks, &mut 0, modules.len())?;
-    for ((((_, module), id), table), storage) in modules
-        .iter()
-        .zip(ids.as_slice())
-        .zip(tables.as_mut_slice())
-        .zip(table_storage.as_slice())
-    {
-        signature_checks.push(world.lower_signatures(
+        world.publish_prelude_in(budget, ids.as_slice()[prelude_index])?;
+
+        for ((id, table), storage) in ids
+            .as_slice()
+            .iter()
+            .zip(tables.as_mut_slice())
+            .zip(table_storage.as_slice())
+        {
+            world.resolve_resource_cleanups_in(budget, *id, &mut table.diagnostics, storage)?;
+        }
+        inhabited::check_tables_in(
             budget,
-            *id,
-            module,
-            &mut table.diagnostics,
-            storage,
-        )?);
-    }
-    world.refresh_resource_shapes_in(budget)?;
-    budget.work(1)?;
-    budget.poll()?;
-    for (((checks, module_id), table), storage) in signature_checks
-        .into_iter()
-        .zip(ids.as_slice())
-        .zip(tables.as_mut_slice())
-        .zip(table_storage.as_slice())
-    {
-        world.validate_signature_types_in(
-            budget,
-            *module_id,
-            checks,
-            &mut table.diagnostics,
-            storage,
+            &world,
+            tables.as_mut_slice(),
+            table_storage.as_slice(),
         )?;
-    }
-    for ((id, table), storage) in ids
-        .as_slice()
-        .iter()
-        .zip(tables.as_mut_slice())
-        .zip(table_storage.as_slice())
-    {
-        world.validate_opaque_copy_contracts_in(budget, *id, &mut table.diagnostics, storage)?;
-    }
-    // Whether two functions under one name can be told apart is a question
-    // about their first parameters, so it is asked once those exist.
-    for ((id, table), storage) in ids
-        .as_slice()
-        .iter()
-        .zip(tables.as_mut_slice())
-        .zip(table_storage.as_slice())
-    {
-        world.check_overloads_in(budget, *id, &mut table.diagnostics, storage)?;
-        world.check_public_signatures_in(budget, *id, &mut table.diagnostics, storage)?;
-    }
 
-    world.publish_prelude_in(budget, ids.as_slice()[prelude_index])?;
+        let world = output::freeze_world(budget, world)?;
 
-    for ((id, table), storage) in ids
-        .as_slice()
-        .iter()
-        .zip(tables.as_mut_slice())
-        .zip(table_storage.as_slice())
-    {
-        world.resolve_resource_cleanups_in(budget, *id, &mut table.diagnostics, storage)?;
-    }
-    inhabited::check_tables_in(
-        budget,
-        &world,
-        tables.as_mut_slice(),
-        table_storage.as_slice(),
-    )?;
+        (world, tables, table_storage, ids)
+    };
 
     let module_of = |id: ModuleId| -> &ast::Module {
         modules[id.0 as usize - crate::check::world::STD_MODULES].1
@@ -515,16 +601,56 @@ fn check_all(
         tables.as_mut_slice(),
         table_storage.as_slice(),
     )?;
+    let counters = inference.as_ref().map(|request| request.counters);
     let mut const_tys = output::const_types(budget, world.consts.len())?;
+    let mut catalog = inference
+        .as_ref()
+        .map(|request| {
+            definitions::outline::Catalog::create(
+                budget,
+                &world,
+                request.sources,
+                const_tys.as_ref(),
+            )
+        })
+        .transpose()?;
+    let coordinates = match (&catalog, &inference) {
+        (Some(catalog), Some(request)) => Some(definitions::components::Coordinates::create(
+            budget,
+            &world,
+            &catalog.keys,
+            request.sources,
+        )?),
+        _ => None,
+    };
+    let bindings = coordinates
+        .as_ref()
+        .map(|coordinates| {
+            definitions::components::Projection::identity_bindings(budget, &world, coordinates)
+        })
+        .transpose()?;
+    let mut pass = match (&catalog, &coordinates, &bindings, &inference) {
+        (Some(_), Some(coordinates), Some(bindings), Some(request)) => Some(
+            definitions::InferencePass::new(budget, &world, coordinates, bindings, request)?,
+        ),
+        _ => None,
+    };
     for id in &const_graph.order {
         let i = id.0 as usize;
         let info = &world.consts[i];
         let (module_id, value) = (info.module, info.value);
         let ast = module_of(module_id);
         let table = table_index(module_id);
-        let ty =
-            output::with_module_table(budget, &mut tables.as_mut_slice()[table], |previous| {
-                infer::check_const_body_in(
+        let check = |recorder: Option<&definitions::LookupRecorder>| {
+            definitions::BodyResult::check(budget, |previous, storage| {
+                if recorder.is_some()
+                    && let Some(counters) = counters
+                {
+                    counters
+                        .executions
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                infer::check_const_body_recording_in(
                     budget,
                     &world,
                     module_id,
@@ -533,10 +659,40 @@ fn check_all(
                     value,
                     const_tys.as_ref(),
                     previous,
-                    &mut table_storage.as_mut_slice()[table],
+                    storage,
+                    recorder,
                 )
-            })?;
+            })
+        };
+        let ty = match &mut pass {
+            Some(pass) => {
+                let catalog = catalog.as_ref().expect("inference catalog");
+                let ty = pass.typed_body(
+                    budget,
+                    catalog,
+                    &catalog.keys.constants[i],
+                    module_id.0 as usize,
+                    info.span,
+                    &mut tables.as_mut_slice()[table],
+                    &table_storage.as_slice()[table],
+                    |recorder| check(Some(recorder)).map(|(ty, body)| (Some(ty), body)),
+                )?;
+                ty.ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
+            }
+            None => {
+                let (ty, body) = check(None)?;
+                body.assemble(
+                    budget,
+                    &mut tables.as_mut_slice()[table],
+                    &table_storage.as_slice()[table],
+                )?;
+                ty
+            }
+        };
         output::replace_const_type(budget, &mut const_tys.as_mut()[i], ty)?;
+        if let Some(catalog) = &mut catalog {
+            catalog.update_constant(budget, &world, i, &const_tys.as_ref()[i])?;
+        }
         // A module-level binding lives forever and may be read repeatedly.
         if world.is_linear_in(budget, module_id, &const_tys.as_ref()[i], &[])? {
             budget.work(1)?;
@@ -555,38 +711,102 @@ fn check_all(
         let module_id = world.fns[i].module;
         let ast = module_of(module_id);
         let table = table_index(module_id);
-        output::with_module_table(budget, &mut tables.as_mut_slice()[table], |previous| {
-            infer::check_fn_body_in(
+        let check = |recorder: Option<&definitions::LookupRecorder>| {
+            definitions::BodyResult::check(budget, |previous, storage| {
+                if recorder.is_some()
+                    && let Some(counters) = counters
+                {
+                    counters
+                        .executions
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                infer::check_fn_body_recording_in(
+                    budget,
+                    &world,
+                    module_id,
+                    ast,
+                    FnId(i as u32),
+                    const_tys.as_ref(),
+                    previous,
+                    storage,
+                    recorder,
+                )
+                .map(|checked| ((), checked))
+            })
+            .map(|(_, body)| body)
+        };
+        match &mut pass {
+            Some(pass) => {
+                let catalog = catalog.as_ref().expect("inference catalog");
+                pass.body(
+                    budget,
+                    catalog,
+                    &catalog.keys.functions[i],
+                    module_id.0 as usize,
+                    world.fns[i].span,
+                    &mut tables.as_mut_slice()[table],
+                    &table_storage.as_slice()[table],
+                    |recorder| check(Some(recorder)),
+                )?
+            }
+            None => check(None)?.assemble(
                 budget,
-                &world,
-                module_id,
-                ast,
-                FnId(i as u32),
-                const_tys.as_ref(),
-                previous,
-                &mut table_storage.as_mut_slice()[table],
-            )
-            .map(|checked| ((), checked))
-        })?;
+                &mut tables.as_mut_slice()[table],
+                &table_storage.as_slice()[table],
+            )?,
+        }
     }
     for i in 0..world.tests.len() {
         let module_id = world.tests[i].module;
         let ast = module_of(module_id);
         let table = table_index(module_id);
-        output::with_module_table(budget, &mut tables.as_mut_slice()[table], |previous| {
-            infer::check_test_body_in(
+        let check = |recorder: Option<&definitions::LookupRecorder>| {
+            definitions::BodyResult::check(budget, |previous, storage| {
+                if recorder.is_some()
+                    && let Some(counters) = counters
+                {
+                    counters
+                        .executions
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                infer::check_test_body_recording_in(
+                    budget,
+                    &world,
+                    module_id,
+                    ast,
+                    i,
+                    const_tys.as_ref(),
+                    previous,
+                    storage,
+                    recorder,
+                )
+                .map(|checked| ((), checked))
+            })
+            .map(|(_, body)| body)
+        };
+        match &mut pass {
+            Some(pass) => {
+                let catalog = catalog.as_ref().expect("inference catalog");
+                pass.body(
+                    budget,
+                    catalog,
+                    &catalog.keys.tests[i],
+                    module_id.0 as usize,
+                    world.tests[i].span,
+                    &mut tables.as_mut_slice()[table],
+                    &table_storage.as_slice()[table],
+                    |recorder| check(Some(recorder)),
+                )?
+            }
+            None => check(None)?.assemble(
                 budget,
-                &world,
-                module_id,
-                ast,
-                i,
-                const_tys.as_ref(),
-                previous,
-                &mut table_storage.as_mut_slice()[table],
-            )
-            .map(|checked| ((), checked))
-        })?;
+                &mut tables.as_mut_slice()[table],
+                &table_storage.as_slice()[table],
+            )?,
+        }
     }
+
+    let mut archive = pass.map(definitions::InferencePass::finish);
 
     let id_count = ids.as_slice().len();
     let entry_index = if entry < id_count { entry } else { 0 };
@@ -617,13 +837,40 @@ fn check_all(
     // report effects nobody wrote. The gate is on *errors*: a warning must
     // never silently switch effect checking off.
     if sound(budget, tables.as_slice())? {
-        linear::check(
-            budget,
-            &world,
-            modules,
-            tables.as_mut_slice(),
-            table_storage.as_slice(),
-        )?;
+        match (
+            archive.as_mut(),
+            inference.as_ref(),
+            catalog.as_ref(),
+            coordinates.as_ref(),
+            bindings.as_ref(),
+        ) {
+            (Some(current), Some(request), Some(catalog), Some(coordinates), Some(bindings)) => {
+                let mut pass = definitions::globals::LinearityPass {
+                    world: &world,
+                    catalog,
+                    coordinates,
+                    bindings,
+                    current,
+                    previous: request.previous,
+                    counters: request.counters,
+                };
+                linear::check_reusing(
+                    budget,
+                    &world,
+                    modules,
+                    tables.as_mut_slice(),
+                    table_storage.as_slice(),
+                    Some(&mut pass),
+                )?;
+            }
+            _ => linear::check(
+                budget,
+                &world,
+                modules,
+                tables.as_mut_slice(),
+                table_storage.as_slice(),
+            )?,
+        }
     }
     // Effects are inferred whatever else went wrong. Skipping the analysis on
     // a program that does not check made `wzi effects` and `wzi capabilities`
@@ -636,25 +883,94 @@ fn check_all(
     // unknown, so anything past it is missing. `authority::unsoundness` says
     // so on any program whose errors are not merely about a clause.
     let report = sound(budget, tables.as_slice())?;
-    let effects = effect_check::check(
-        budget,
-        &world,
-        modules,
-        tables.as_mut_slice(),
-        table_storage.as_slice(),
+    let effects = match (
         report,
-    )?;
-    if report {
-        determinism::check(
+        archive.as_mut(),
+        inference.as_ref(),
+        catalog.as_ref(),
+        coordinates.as_ref(),
+        bindings.as_ref(),
+    ) {
+        (_, Some(current), Some(request), Some(catalog), Some(coordinates), Some(bindings)) => {
+            let mut pass = definitions::globals::EffectPass {
+                counters: request.counters,
+                world: &world,
+                catalog,
+                coordinates,
+                bindings,
+                current,
+                previous: request.previous,
+            };
+            effect_check::check_reusing(
+                budget,
+                &world,
+                modules,
+                tables.as_mut_slice(),
+                table_storage.as_slice(),
+                report,
+                Some(&mut pass),
+            )?
+        }
+        _ => effect_check::check(
             budget,
             &world,
             modules,
             tables.as_mut_slice(),
             table_storage.as_slice(),
-            &effects,
-        )?;
+            report,
+        )?,
+    };
+    if report {
+        match (
+            archive.as_mut(),
+            inference.as_ref(),
+            catalog.as_ref(),
+            coordinates.as_ref(),
+            bindings.as_ref(),
+        ) {
+            (Some(current), Some(request), Some(catalog), Some(coordinates), Some(bindings)) => {
+                let mut pass = definitions::globals::ReachPass {
+                    world: &world,
+                    catalog,
+                    coordinates,
+                    bindings,
+                    current,
+                    previous: request.previous,
+                    counters: request.counters,
+                };
+                determinism::check_reusing(
+                    budget,
+                    &world,
+                    modules,
+                    tables.as_mut_slice(),
+                    table_storage.as_slice(),
+                    &effects,
+                    Some(&mut pass),
+                )?;
+            }
+            _ => determinism::check(
+                budget,
+                &world,
+                modules,
+                tables.as_mut_slice(),
+                table_storage.as_slice(),
+                &effects,
+            )?,
+        }
     }
 
+    if let Some(bindings) = bindings {
+        transaction::retire::finish(budget, bindings, Ok(()))?;
+    }
+    if let Some(coordinates) = coordinates {
+        transaction::retire::finish(budget, coordinates, Ok(()))?;
+    }
+    if let Some(catalog) = catalog {
+        transaction::retire::finish(budget, catalog, Ok(()))?;
+    }
+    if let Some(request) = inference.as_mut() {
+        request.output = archive;
+    }
     checked_producer.create(output::CheckedParts {
         world,
         module_tables: tables.finish(),

@@ -1,0 +1,2 @@
+pub struct Leaf<T> {{ value: T, payload: Int }}
+pub struct Root<T> {{ leaf: Leaf<T>{tail} }}

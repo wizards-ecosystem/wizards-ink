@@ -40,11 +40,11 @@ fn cancellation_distinguishes_context_order_from_transferred_parameter_order() {
             panic!("one inout argument")
         };
         assert_eq!(writeback.param, 1);
-        let Root::Local(owner) = writeback.root else {
+        let Root::Local(owner) = writeback.source.place.root else {
             panic!("the caller owns the inout source")
         };
         assert_eq!(
-            program.paths[writeback.path as usize].len(),
+            program.paths[writeback.source.place.path as usize].len(),
             usize::from(partial)
         );
         for boundary in [

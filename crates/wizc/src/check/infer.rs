@@ -46,17 +46,20 @@ use crate::check::types::*;
 
 use crate::check::traits::{Trait, TraitSet};
 use crate::check::world::{
-    Builtin, ReceiverUse, TypeDef, UfcsCandidates, UfcsSelection, ValueDef, World,
+    BoundScope, BoundWitness, Builtin, Entailment, Evidence, ParamSig, ReceiverUse, TypeDef,
+    UfcsCandidates, UfcsSelection, ValueDef, World,
 };
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
-    ModuleTables, NameRes, PatRes, StorageRoot,
+    InoutMode, InoutSource, ModuleTables, NameRes, PatRes, StorageRoot,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 type CheckResult<T> = Result<T, CompilerError>;
 type RecoveredBindings = (recovery::Bindings, HashMap<Span, (usize, usize)>);
 use super::transaction::copy::BeforeImage;
-use crate::compiler_control::materialize::{Budget, copy_text, format_text, reserve_vec};
+use crate::compiler_control::materialize::{
+    Budget, RetirementPermit, copy_text, format_text, reserve_vec,
+};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
@@ -96,6 +99,31 @@ pub(crate) fn check_fn_body_in(
     tables: ModuleTables,
     table_storage: &mut TableStorage,
 ) -> CheckResult<ModuleTables> {
+    check_fn_body_recording_in(
+        budget,
+        world,
+        module_id,
+        ast,
+        fn_id,
+        const_tys,
+        tables,
+        table_storage,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::check) fn check_fn_body_recording_in(
+    budget: &dyn Budget,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    fn_id: FnId,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+    table_storage: &mut TableStorage,
+    lookups: Option<&super::definitions::LookupRecorder>,
+) -> CheckResult<ModuleTables> {
     let info = world.fn_info(fn_id);
     let generics = fn_generic_names(budget, ast, info.body, info.span)?;
     let bounds = info.bounds.copy_in(budget)?;
@@ -110,13 +138,26 @@ pub(crate) fn check_fn_body_in(
         generics,
         bounds,
     )?;
-    checker.push_body(info.body, checker.copy_ty(&info.ret)?, false)?;
+    checker.lookup_dependencies = lookups;
+    checker.witnesses = &info.witnesses;
+    checker.params = &info.params;
+    let ret = checker.copy_ty(&info.ret)?;
+    let ret = checker.share_type(ret)?;
+    checker.push_body(info.body, ret, false)?;
     let mut roots = Vec::new();
     reserve_vec(budget, &mut roots, &mut 0, info.params.len())?;
     for param in &info.params {
         budget.work(1)?;
         budget.nodes(1)?;
-        roots.push(checker.reserve_param(param.inout, checker.copy_ty(&param.ty)?)?);
+        let ty = checker.copy_ty(&param.ty)?;
+        let ty = checker.share_type(ty)?;
+        roots.push(checker.reserve_param(param.inout, ty)?);
+    }
+    // A caller passes one dictionary per interface bound after the arguments,
+    // so they land in the slots right after the parameters.
+    for _ in &info.witnesses {
+        budget.work(1)?;
+        checker.reserve_hidden(materialize::dictionary_type(budget)?)?;
     }
     for (param, root) in info.params.iter().zip(roots) {
         budget.work(1)?;
@@ -176,6 +217,31 @@ pub(crate) fn check_test_body_in(
     tables: ModuleTables,
     table_storage: &mut TableStorage,
 ) -> CheckResult<ModuleTables> {
+    check_test_body_recording_in(
+        budget,
+        world,
+        module_id,
+        ast,
+        test_index,
+        const_tys,
+        tables,
+        table_storage,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::check) fn check_test_body_recording_in(
+    budget: &dyn Budget,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    test_index: usize,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+    table_storage: &mut TableStorage,
+    lookups: Option<&super::definitions::LookupRecorder>,
+) -> CheckResult<ModuleTables> {
     let body = world.tests[test_index].body;
     let mut checker = Checker::new(
         budget,
@@ -188,6 +254,7 @@ pub(crate) fn check_test_body_in(
         Vec::new(),
         Vec::new(),
     )?;
+    checker.lookup_dependencies = lookups;
     let unit = checker.unit_type()?;
     let result = (|| {
         checker.push_body(body, checker.copy_ty(&unit)?, false)?;
@@ -237,6 +304,36 @@ pub(in crate::check) fn check_const_body_in(
     tables: ModuleTables,
     table_storage: &mut TableStorage,
 ) -> CheckResult<(PrepaidTy, ModuleTables)> {
+    check_const_body_recording_in(
+        budget,
+        world,
+        module_id,
+        ast,
+        const_id,
+        value,
+        const_tys,
+        tables,
+        table_storage,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::check) fn check_const_body_recording_in(
+    budget: &dyn Budget,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    const_id: ConstId,
+    value: ExprId,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+    table_storage: &mut TableStorage,
+    lookups: Option<&super::definitions::LookupRecorder>,
+) -> CheckResult<(PrepaidTy, ModuleTables)> {
+    if let Some(lookups) = lookups {
+        lookups.constant_signature(budget, const_id)?;
+    }
     let annotation =
         materialize::copy_optional_ty(budget, world.const_info(const_id).annotation.as_ref())?;
     let mut checker = Checker::new(
@@ -250,7 +347,9 @@ pub(in crate::check) fn check_const_body_in(
         Vec::new(),
         Vec::new(),
     )?;
-    checker.push_body(value, checker.unit_type()?, false)?;
+    checker.lookup_dependencies = lookups;
+    let unit = checker.unit_type()?;
+    checker.push_body(value, unit, false)?;
     checker.const_mode = true;
     let ty = checker.infer_expr(value, annotation.as_ref())?;
     checker.const_mode = false;
@@ -259,6 +358,8 @@ pub(in crate::check) fn check_const_body_in(
     Ok((resolved, checker.finish()?))
 }
 
+/// The names a function's type parameters are written with: a conformance's
+/// parameters lead those of the functions its block declares.
 fn fn_generic_names(
     budget: &dyn Budget,
     ast: &ast::Module,
@@ -271,10 +372,27 @@ fn fn_generic_names(
             && def.body == body
             && def.span == span
         {
-            return materialize::sequence(budget, &def.generics, |generic| {
+            let leading: &[ast::GenericParam] =
+                match def.conformance.map(|item| &ast.items[item as usize]) {
+                    Some(ast::Item::Conform(conform)) => &conform.generics,
+                    _ => &[],
+                };
+            budget.nodes(1)?;
+            let mut names = RetirementPermit::new(budget, 1)?.create(Vec::new);
+            reserve_vec(
+                budget,
+                names.as_mut(),
+                &mut 0,
+                leading.len() + def.generics.len(),
+            )?;
+            for generic in leading.iter().chain(&def.generics) {
+                budget.work(1)?;
                 budget.nodes(1)?;
-                copy_text(budget, &generic.name.text)
-            });
+                let name = copy_text(budget, &generic.name.text)?;
+                names.as_mut().push(name);
+            }
+            budget.poll()?;
+            return Ok(names.into_inner());
         }
     }
     Ok(Vec::new())
@@ -298,10 +416,27 @@ struct LocalInfo {
 #[derive(Clone, Debug, PartialEq)]
 struct CaptureInfo {
     source: CaptureSource,
-    name: String,
+    key: CaptureKey,
     ty: Ty,
     mutability: Mutability,
     is_fn_param: bool,
+}
+
+/// What a capture carries: a name the closure mentions, or one of the
+/// enclosing function's dictionaries, which every closure in it carries first.
+#[derive(Clone, Debug, PartialEq)]
+enum CaptureKey {
+    Name(String),
+    Dictionary(u32),
+}
+
+impl CaptureKey {
+    fn names(&self, budget: &dyn Budget, name: &str) -> CheckResult<bool> {
+        match self {
+            Self::Name(own) => crate::compiler_control::materialize::text_eq(budget, own, name),
+            Self::Dictionary(_) => Ok(false),
+        }
+    }
 }
 
 /// Whether a captured name can be assigned through, and if not, why not.
@@ -444,6 +579,7 @@ macro_rules! inference_checker {
     ) => {
         struct Checker<'a> {
             $( $input: &'a $input_ty, )*
+            lookup_dependencies: Option<&'a super::definitions::LookupRecorder>,
             resources: InferenceResources,
             table_storage: &'a TableStorage,
             $( $field: $ty, )*
@@ -510,12 +646,22 @@ macro_rules! inference_checker {
     };
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct PendingInout {
+    call: ExprId,
+    param: u32,
+    ty: Ty,
+    bounds: Vec<TraitSet>,
+}
+
 inference_checker! {
     inputs {
         budget: &'a dyn Budget,
         world: &'a World,
         ast: &'a ast::Module,
         const_tys: &'a [Ty],
+        witnesses: &'a [BoundWitness],
+        params: &'a [ParamSig],
     }
     state {
         module_id: ModuleId => Cloned,
@@ -535,6 +681,7 @@ inference_checker! {
         visible_from: Option<u32> => Cloned,
         bindings_start: usize => Cloned,
         call_type_args: Append<(ExprId, Vec<Ty>)> => Appended,
+        inout_types: Append<PendingInout> => Appended,
         const_mode: bool => Cloned,
         allow_fn_param: bool => Cloned,
         scope_depth: u32 => Cloned,
@@ -564,11 +711,14 @@ impl<'a> Checker<'a> {
         let probes = Probes::default();
         let resources = InferenceResources::new(&u, &tables, &bodies, &probes);
         Ok(Checker {
+            lookup_dependencies: None,
             budget,
             world,
             module_id,
             ast,
             const_tys,
+            witnesses: &[],
+            params: &[],
             table_storage,
             resources,
             tables,
@@ -587,6 +737,7 @@ impl<'a> Checker<'a> {
             visible_from: None,
             bindings_start,
             call_type_args: Append::default(),
+            inout_types: Append::default(),
             scope_depth: 0,
             const_mode: false,
             allow_fn_param: false,
@@ -652,12 +803,14 @@ impl<'a> Checker<'a> {
                 expr_tys: &self.expr_tys,
             },
             probes::Context {
+                lookups: self.lookup_dependencies,
                 budget: self.budget,
                 unifier_storage: &self.resources.unifier,
                 world: self.world,
                 module: self.module_id,
                 unifier: &mut self.u,
                 bounds: &self.param_bounds,
+                witnesses: self.witnesses,
                 names: &self.generic_names,
             },
         )
@@ -756,11 +909,13 @@ impl<'a> Checker<'a> {
 
     fn obligation_context(&self) -> obligations::Context<'_> {
         obligations::Context {
+            lookups: self.lookup_dependencies,
             budget: self.budget,
             world: self.world,
             module: self.module_id,
             unifier: &self.u,
             bounds: &self.param_bounds,
+            witnesses: self.witnesses,
             names: &self.generic_names,
         }
     }
@@ -806,6 +961,17 @@ impl<'a> Checker<'a> {
         receiver_use: ReceiverUse,
     ) -> CheckResult<Vec<CallTarget>> {
         let receiver = self.known(recv_ty)?;
+        if let Ty::Param(param) = receiver {
+            let found = self.requirement_candidates(name, param, receiver_use)?;
+            if !found.is_empty() {
+                return Ok(found);
+            }
+        }
+        if !matches!(receiver, Ty::Error)
+            && let Some(lookups) = self.lookup_dependencies
+        {
+            lookups.receiver(self.budget, self.module_id, name, receiver_use)?;
+        }
         let found = self
             .world
             .ufcs_candidates_for_use_in(
@@ -846,6 +1012,25 @@ impl<'a> Checker<'a> {
                 let args = self.fresh_many(sig.generics as usize)?;
                 Some((self.instantiate_ty(first, &args)?, false, sig.first_inout))
             }
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                bound,
+            } => {
+                let info = &world.interface_info(interface).requirements[requirement as usize];
+                let Some(first) = info.params.first() else {
+                    return Ok(None);
+                };
+                let substitution = self.requirement_substitution(bound)?;
+                let expected = match self.instantiate_ty(&first.ty, &substitution) {
+                    Ok(expected) => expected,
+                    Err(error) => {
+                        return Err(retire::reject_owner(self.budget, substitution, error));
+                    }
+                };
+                retire::finish(self.budget, substitution, Ok(()))?;
+                Some((expected, first.nonescaping, first.inout))
+            }
             _ => None,
         })
     }
@@ -873,7 +1058,119 @@ impl<'a> Checker<'a> {
                 .first()
                 .is_some_and(|param| param.inout),
             CallTarget::Builtin(id) => self.world.builtin(id).first_inout,
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            } => self.world.interface_info(interface).requirements[requirement as usize]
+                .params
+                .first()
+                .is_some_and(|param| param.inout),
             _ => false,
         })
+    }
+
+    /// The requirements named `name` that a bound on type parameter `param`
+    /// supplies: the nearest candidates for a call on it.
+    fn requirement_candidates(
+        &self,
+        name: &str,
+        param: u32,
+        receiver_use: ReceiverUse,
+    ) -> CheckResult<Vec<CallTarget>> {
+        let mut found = Vec::new();
+        let mut capacity = 0;
+        for (bound, witness) in self.witnesses.iter().enumerate() {
+            self.budget.work(1)?;
+            if witness.param != param {
+                continue;
+            }
+            let info = self.world.interface_info(witness.interface);
+            for (index, requirement) in info.requirements.iter().enumerate() {
+                self.budget.work(1)?;
+                if !crate::compiler_control::materialize::text_eq(
+                    self.budget,
+                    &requirement.name,
+                    name,
+                )? {
+                    continue;
+                }
+                if !receiver_use.accepts(requirement.params.first().is_some_and(|p| p.inout)) {
+                    continue;
+                }
+                let required = found
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| self.budget.overflow_error())?;
+                reserve_vec(self.budget, &mut found, &mut capacity, required)?;
+                self.budget.nodes(1)?;
+                found.push(CallTarget::Requirement {
+                    interface: witness.interface,
+                    requirement: index as u32,
+                    bound: bound as u32,
+                });
+            }
+        }
+        Ok(found)
+    }
+
+    /// Whether a call by `name` with these arguments can reach a requirement
+    /// of a bound in scope: a bound requires the name, and the call's first
+    /// argument is unlabelled or labelled as that requirement's receiver.
+    fn requirement_called(&self, name: &str, args: &[ast::Arg]) -> CheckResult<bool> {
+        let Some(first) = args.first() else {
+            return Ok(false);
+        };
+        for witness in self.witnesses {
+            self.budget.work(1)?;
+            for requirement in &self.world.interface_info(witness.interface).requirements {
+                self.budget.work(1)?;
+                if !crate::compiler_control::materialize::text_eq(
+                    self.budget,
+                    &requirement.name,
+                    name,
+                )? {
+                    continue;
+                }
+                let receives = match &first.label {
+                    None => true,
+                    Some(label) => match requirement
+                        .params
+                        .first()
+                        .and_then(|param| param.label.as_deref())
+                    {
+                        Some(own) => crate::compiler_control::materialize::text_eq(
+                            self.budget,
+                            own,
+                            &label.text,
+                        )?,
+                        None => false,
+                    },
+                };
+                if receives {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// What a requirement's signature reads through bound `bound`: the
+    /// interface's parameters as the bound's arguments, then `Self` as the
+    /// bounded parameter.
+    fn requirement_substitution(&self, bound: u32) -> CheckResult<Vec<Ty>> {
+        let witness = &self.witnesses[bound as usize];
+        self.budget.nodes(1)?;
+        let mut values = RetirementPermit::new(self.budget, 1)?.create(Vec::new);
+        reserve_vec(self.budget, values.as_mut(), &mut 0, witness.args.len() + 1)?;
+        for arg in &witness.args {
+            self.budget.work(1)?;
+            let copy = self.copy_ty(arg)?;
+            values.as_mut().push(copy);
+        }
+        self.budget.work(1)?;
+        let receiver = materialize::param_type(self.budget, witness.param)?;
+        values.as_mut().push(receiver);
+        Ok(values.into_inner())
     }
 }

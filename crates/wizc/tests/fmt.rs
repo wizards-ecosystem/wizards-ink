@@ -208,6 +208,23 @@ fn v01_examples_are_canonical_and_stable() {
     }
 }
 
+/// The same lines with hostile indentation.
+fn noisy(source: &str) -> String {
+    source
+        .lines()
+        .map(|line| {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("//") {
+                // Comment indentation is layout too, but a comment's own
+                // text must survive verbatim.
+                format!("{trimmed}\n")
+            } else {
+                format!("{}{trimmed}\n", " ".repeat(line.len() % 7))
+            }
+        })
+        .collect()
+}
+
 /// Every example rewritten with hostile whitespace still formats back to the
 /// canonical text: the formatter's output cannot depend on its input's layout,
 /// only on its syntax.
@@ -215,19 +232,7 @@ fn v01_examples_are_canonical_and_stable() {
 fn layout_noise_is_erased() {
     for path in corpus("v0.1") {
         let source = std::fs::read_to_string(&path).expect("readable example");
-        let noisy: String = source
-            .lines()
-            .map(|line| {
-                let trimmed = line.trim_start();
-                if trimmed.starts_with("//") {
-                    // Comment indentation is layout too, but a comment's own
-                    // text must survive verbatim.
-                    format!("{trimmed}\n")
-                } else {
-                    format!("{}{trimmed}\n", " ".repeat(line.len() % 7))
-                }
-            })
-            .collect();
+        let noisy = noisy(&source);
         let formatted = match fmt::format(&noisy) {
             Ok(formatted) => formatted,
             Err(fmt::FormatError::Diagnostics(_)) => continue,
@@ -238,6 +243,34 @@ fn layout_noise_is_erased() {
             source,
             "{} did not come back from noisy layout",
             path.display()
+        );
+    }
+}
+
+/// Requirements sit one per line, a conformance's functions take the blank
+/// line items take, and a bound keeps its path and arguments.
+#[test]
+fn interface_declarations_format_idempotently() {
+    for (label, source) in [
+        (
+            "interface_declarations_format_idempotently-01",
+            include_str!(
+                "fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-01.wzi"
+            ),
+        ),
+        (
+            "interface_declarations_format_idempotently-02",
+            include_str!(
+                "fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-02.wzi"
+            ),
+        ),
+    ] {
+        let formatted = assert_safe(label, source);
+        assert_eq!(formatted, source, "{label} is not in canonical form");
+        assert_eq!(
+            fmt::format(&noisy(source)).expect("noisy layout formats"),
+            source,
+            "{label} did not come back from noisy layout"
         );
     }
 }

@@ -1,9 +1,8 @@
 use std::path::Path;
 
 use crate::RootDatabase;
-use crate::compiler_control::materialize::{Budget, copy_text};
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
-use crate::db::{AnalysisPurpose, AnalysisRole, Db, ModuleFile, SourceFile};
+use crate::db::{AnalysisPurpose, AnalysisRole, Db, ModuleFile};
 
 use super::{
     ModuleData, PRELUDE, check_modules_inner, file_key_arc_with_request, path_text_with_request,
@@ -47,6 +46,7 @@ pub fn analyze_source_with_request(
     db.with_database(|db| analyze(request, db, &role, name, path, source, false))
 }
 
+#[cfg(test)]
 pub(crate) fn reanalyze_source(
     request: &CompilerRequest,
     db: &RootDatabase,
@@ -75,27 +75,9 @@ pub(crate) fn input(
 ) -> Result<ModuleFile, CompilerError> {
     crate::db::operation::require_detached(request)?;
     if is_prelude {
-        return prelude_input(request, db);
+        return ModuleFile::prelude(request, db);
     }
-    request.admit_module(path, &source, name, false)?;
-    let control = request.control();
-    let (path, name) = copy_input_names(control, path, name)?;
-    control.poll()?;
-    let file = SourceFile::new(request, db, path, source)?;
-    let module = ModuleFile::new(request, db, file, name)?;
-    control.poll()?;
-    Ok(module)
-}
-
-fn copy_input_names(
-    meter: &(impl Budget + ?Sized),
-    path: &str,
-    name: &str,
-) -> Result<(String, String), CompilerError> {
-    meter.work(2)?;
-    let path = copy_text(meter, path)?;
-    let name = copy_text(meter, name)?;
-    Ok((path, name))
+    ModuleFile::new(request, db, path, &source, name)
 }
 
 pub(super) fn analyze(
@@ -126,15 +108,8 @@ pub(crate) fn prelude(
     db: &dyn Db,
     role: &AnalysisRole,
 ) -> Result<ModuleData, CompilerError> {
-    let input = prelude_input(request, db)?;
+    let input = ModuleFile::prelude(request, db)?;
     analyze_input(request, db, role, input)
-}
-
-pub(crate) fn prelude_input(
-    request: &CompilerRequest,
-    db: &dyn Db,
-) -> Result<ModuleFile, CompilerError> {
-    db.implicit_prelude().get(request, db)
 }
 
 pub fn with_prelude(modules: Vec<ModuleData>) -> Result<Vec<ModuleData>, CompilerError> {
@@ -255,52 +230,6 @@ fn check_modules_in_database(
 mod request_tests {
     use super::*;
     use crate::compiler_control::{CompilerError, CompilerLimits, CompilerUsage};
-
-    #[test]
-    fn input_names_precharge_both_string_owners() {
-        let measured = CompilerRequest::new(CompilerProfile::default());
-        let names = copy_input_names(measured.control(), "main.wzi", "main").unwrap();
-        assert_eq!(names, ("main.wzi".to_string(), "main".to_string()));
-        let usage = measured.usage();
-        measured.try_publish().unwrap();
-        drop(names);
-
-        let exact = CompilerRequest::new(
-            CompilerLimits {
-                work: usage.work,
-                storage: usage.storage,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
-        );
-        let names = copy_input_names(exact.control(), "main.wzi", "main").unwrap();
-        assert_eq!(exact.usage(), usage);
-        exact.try_publish().unwrap();
-        drop(names);
-
-        let one_under = CompilerRequest::new(
-            CompilerLimits {
-                work: 1,
-                storage: usage.storage,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
-        );
-        let error = copy_input_names(one_under.control(), "main.wzi", "main").unwrap_err();
-        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-        assert_eq!(one_under.usage(), CompilerUsage::default());
-        assert_eq!(one_under.try_publish(), Err(error));
-
-        let cancelled = CompilerRequest::new(CompilerProfile::default());
-        assert!(cancelled.cancel_handle().cancel());
-        assert_eq!(
-            copy_input_names(cancelled.control(), "main.wzi", "main"),
-            Err(CompilerError::Cancelled)
-        );
-        assert_eq!(cancelled.usage(), CompilerUsage::default());
-    }
 
     #[test]
     fn path_roles_have_exact_request_boundaries_and_sticky_refusal() {

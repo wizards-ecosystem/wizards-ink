@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand};
 
 #[cfg(test)]
 mod tests;
@@ -15,6 +16,25 @@ impl Compiler<'_> {
                 moved: drop.moved.clone(),
             })
             .collect()
+    }
+
+    pub(super) fn writeback_plan(&mut self, expr: ExprId, ordinal: u32) -> u32 {
+        let entries = self
+            .tables(self.module())
+            .writeback_drops
+            .get(&(expr, ordinal))
+            .expect("checked writeback delivery state")
+            .iter()
+            .map(|drop| CleanupDrop {
+                slot: drop.slot,
+                moved: drop.moved.clone(),
+            })
+            .collect();
+        self.intern_plan(CleanupPlan {
+            vacancies: Vec::new(),
+            entries,
+            kind: PlanKind::Scope,
+        })
     }
 
     pub(super) fn intern_plan(&mut self, plan: CleanupPlan) -> u32 {
@@ -43,6 +63,7 @@ impl Compiler<'_> {
                     })
                     .collect();
                 self.intern_plan(CleanupPlan {
+                    vacancies: Vec::new(),
                     entries,
                     kind: PlanKind::Scope,
                 })
@@ -56,6 +77,7 @@ impl Compiler<'_> {
     pub(super) fn emit_pending(&mut self, op: Op, span: Span, pending: &[CleanupDrop]) -> usize {
         let resume = self.scope_plan(span);
         let plan = self.intern_plan(CleanupPlan {
+            vacancies: Vec::new(),
             entries: pending.to_vec(),
             kind: PlanKind::PendingCall { resume },
         });
@@ -75,9 +97,9 @@ impl Compiler<'_> {
         }
         let owned = pending.iter().any(|drop| drop.slot == src);
         let op = if owned || move_value {
-            Op::Move(dst, src)
+            Op::Assign(dst, Operand::local(src, OperandMode::Move))
         } else {
-            Op::Dup(dst, src)
+            Op::Assign(dst, Operand::local(src, OperandMode::Copy))
         };
         self.emit_pending(op, span, pending);
         for drop in pending {

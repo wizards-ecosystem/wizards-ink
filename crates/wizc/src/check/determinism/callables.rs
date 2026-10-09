@@ -62,7 +62,7 @@ impl<'a> Checker<'a, '_> {
             CallableTarget::Named(id) => {
                 if work.state.discover_scopes
                     && work.state.call_context.is_none()
-                    && self.workspace.reaches(id)
+                    && self.read_reach(id)?
                 {
                     self.check_channel_aliasing(module, state.call, id, state.actuals)?;
                 }

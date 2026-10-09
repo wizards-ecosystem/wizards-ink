@@ -1,0 +1,9 @@
+// `Int` and `ConvertsTo` are both standard: a program conforms a type of its
+// own instead.
+conform Int to ConvertsTo<String> {
+    fn convert(n: Int) -> String {
+        "{n}"
+    }
+}
+
+fn main() {}

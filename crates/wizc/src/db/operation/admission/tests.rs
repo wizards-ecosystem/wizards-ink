@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_SLOT_BYTES};
+use crate::db::Database;
 use crate::db::operation::source::AdmittedSource;
 use crate::db::operation::source::tests::{
     FOUR_SLOTS, FRESH_BUCKET_WORK, RECORD_STORAGE, bill, folding, fresh_file,
 };
-use crate::db::{SalsaDatabase, SourceFile};
 
 fn request(modules: u64, program_targets: u64) -> Request {
     Request::new(
@@ -77,72 +77,66 @@ fn retained_module_admissions_share_metadata_without_skipping_stops() {
 }
 
 #[test]
-fn module_admission_stops_with_the_registry_mutex_unlocked() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+fn module_admission_charges_and_stops_with_the_registry_mutex_unlocked() {
+    use crate::db::arena::tests::{Fault, ProbeBudget};
 
-    let request = Request::new(
-        CompilerLimits {
-            work: 0,
-            ..CompilerLimits::V1
+    for work in [0, CompilerLimits::V1.work] {
+        let request = Request::new(
+            CompilerLimits {
+                work,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let watched = Arc::clone(&request.modules);
+        let budget = ProbeBudget::new(request.control.clone(), Fault::None)
+            .watching(move || watched.try_lock().is_ok());
+        let source = AdmittedSource {
+            file: Arc::from("p\0"),
+            text: Arc::from(""),
+        };
+        let mut registry = request.module_registry().unwrap();
+        let result = registry.admit(&budget, source, "", "", false);
+        match work {
+            0 => assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. }))),
+            _ => assert!(result.is_ok()),
         }
-        .validate()
-        .unwrap(),
-    );
-    let modules = Arc::clone(&request.modules);
-    let observed = Arc::new(AtomicBool::new(false));
-    let callback_observed = Arc::clone(&observed);
-    let _registration = request
-        .control
-        .register_signal(move || {
-            callback_observed.store(modules.try_lock().is_ok(), Ordering::SeqCst);
-        })
-        .unwrap();
-    let source = AdmittedSource {
-        file: Arc::from("p\0"),
-        text: Arc::from(""),
-    };
-    let mut registry = request.module_registry().unwrap();
-
-    assert!(matches!(
-        registry.admit(request.control(), source, "", "", false),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-    assert!(observed.load(Ordering::SeqCst));
+        assert!(budget.watched.get() > 0);
+        assert_eq!(budget.held.get(), 0);
+    }
 }
 
 #[test]
-fn target_admission_stops_with_the_registry_mutex_unlocked() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+fn target_admission_charges_and_stops_with_the_registry_mutex_unlocked() {
+    use crate::db::arena::tests::{Fault, ProbeBudget};
 
-    let request = Request::new(
-        CompilerLimits {
-            work: 0,
-            ..CompilerLimits::V1
+    for work in [0, CompilerLimits::V1.work] {
+        let request = Request::new(
+            CompilerLimits {
+                work,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let watched = Arc::clone(&request.targets);
+        let budget = ProbeBudget::new(request.control.clone(), Fault::None)
+            .watching(move || watched.try_lock().is_ok());
+        let key = target::AdmittedProgram {
+            modules: Arc::from([]),
+            entry: 0,
+            implicit_prelude: None,
+        };
+        let mut registry = request.target_registry().unwrap();
+        let result = registry.admit(&budget, key);
+        match work {
+            0 => assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. }))),
+            _ => assert!(result.is_ok()),
         }
-        .validate()
-        .unwrap(),
-    );
-    let targets = Arc::clone(&request.targets);
-    let observed = Arc::new(AtomicBool::new(false));
-    let callback_observed = Arc::clone(&observed);
-    let _registration = request
-        .control
-        .register_signal(move || {
-            callback_observed.store(targets.try_lock().is_ok(), Ordering::SeqCst);
-        })
-        .unwrap();
-    let key = target::AdmittedProgram {
-        modules: Arc::from([]),
-        entry: 0,
-        implicit_prelude: None,
-    };
-    let mut registry = request.target_registry().unwrap();
-
-    assert!(matches!(
-        registry.admit(request.control(), key),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-    assert!(observed.load(Ordering::SeqCst));
+        assert!(budget.watched.get() > 0);
+        assert_eq!(budget.held.get(), 0);
+    }
 }
 
 #[test]
@@ -244,75 +238,121 @@ fn concurrent_admission_registry_leases_invalidate_the_request() {
     }
 }
 
-fn module(db: &SalsaDatabase, name: &str) -> ModuleFile {
-    let setup = Request::new(CompilerProfile::default());
-    let source = SourceFile::new(&setup, db, format!("{name}.wzi"), String::new()).unwrap();
-    let module = ModuleFile::new(&setup, db, source, name.to_string()).unwrap();
-    setup.try_publish().unwrap();
-    module
+fn module(owner: &Request, db: &Database, name: &str) -> ModuleFile {
+    ModuleFile::new(owner, db, &format!("{name}.wzi"), "", name).unwrap()
 }
 
-fn program(db: &SalsaDatabase, files: Vec<ModuleFile>, entry: usize) -> Program {
-    let setup = Request::new(CompilerProfile::default());
-    let program = Program::new(&setup, db, files, entry).unwrap();
-    setup.try_publish().unwrap();
-    program
+fn program(owner: &Request, db: &Database, files: &[ModuleFile], entry: usize) -> Program {
+    Program::new(owner, db, files, entry).unwrap()
 }
 
 #[test]
-fn target_identity_keeps_order_multiplicity_entry_and_fallback() {
-    let request = request(2, 6);
-    let db = SalsaDatabase::default();
-    let a = module(&db, "a");
-    let b = module(&db, "b");
-    let admit = |files, entry, fallback| {
+fn target_identity_keeps_order_multiplicity_entry_and_prelude() {
+    let db = Database::default();
+    let owner = Request::new(CompilerProfile::default());
+    let a = module(&owner, &db, "a");
+    let b = module(&owner, &db, "b");
+    let prelude = ModuleFile::prelude(&owner, &db).unwrap();
+    let request = request(3, 6);
+    let admit = |files: &[ModuleFile], entry| {
         request
-            .admit_program_inputs(&db, program(&db, files, entry), fallback)
-            .map(|(program, _)| program)
+            .admit_program_inputs(&db, program(&owner, &db, files, entry))
+            .map(|_| request.control.usage().program_targets)
     };
-    let first = admit(vec![a, b], 0, None).unwrap();
-    let spare = admit(vec![module(&db, "a"), module(&db, "b")], 0, None).unwrap();
-    assert_eq!(first, spare);
-    assert_eq!(request.control.usage().program_targets, 1);
-    assert_ne!(first, admit(vec![b, a], 0, None).unwrap());
-    assert_ne!(first, admit(vec![a, b], 1, None).unwrap());
-    assert_ne!(first, admit(vec![a, a, b], 0, None).unwrap());
-    assert_ne!(first, admit(vec![a, b], 0, Some(a)).unwrap());
-    assert_ne!(first, admit(vec![a, b], usize::MAX, None).unwrap());
-    assert_eq!(request.control.usage().modules, 2);
-    assert_eq!(request.control.usage().program_targets, 6);
-    let counts = db.arena_store().counts();
-    assert_eq!(
+    assert_eq!(admit(&[a, b], 0), Ok(1));
+    let other = Request::new(CompilerProfile::default());
+    let equal = [module(&other, &db, "a"), module(&other, &db, "b")];
+    assert_eq!(equal, [a, b]);
+    assert_eq!(admit(&equal, 0), Ok(1));
+    for (expected, (files, entry)) in (2..).zip([
+        (&[b, a][..], 0),
+        (&[a, b], 1),
+        (&[a, a, b], 0),
+        (&[a, b, prelude], 0),
+        (&[a, b], usize::MAX),
+    ]) {
+        assert_eq!(admit(files, entry), Ok(expected));
+    }
+    assert_eq!(request.control.usage().modules, 3);
+    drop(other);
+    let counts = || {
+        let counts = db.arena_store().counts();
         (
             counts.programs,
             counts.modules,
             counts.sources,
-            counts.roots
-        ),
-        (6, 2, 2, 1)
-    );
+            counts.roots,
+        )
+    };
+    assert_eq!(counts(), (6, 3, 3, 2));
     assert!(matches!(
-        admit(vec![a], 0, None),
+        admit(&[a], 0),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     drop(request);
-    let counts = db.arena_store().counts();
-    assert_eq!(
-        (
-            counts.programs,
-            counts.modules,
-            counts.sources,
-            counts.roots
-        ),
-        (0, 0, 0, 0)
-    );
+    assert_eq!(counts(), (7, 3, 3, 1));
+    drop(owner);
+    assert_eq!(counts(), (0, 0, 0, 0));
+}
+
+/// Hashing a module into a target's fingerprint: the length and bytes of each
+/// of its four texts, and its origin.
+fn hashed(module: &AdmittedModule) -> u64 {
+    [
+        &module.name,
+        &module.original_path,
+        &module.source.file,
+        &module.source.text,
+    ]
+    .iter()
+    .map(|text| 1 + text.len() as u64)
+    .sum::<u64>()
+        + 1
 }
 
 #[test]
 fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
-    let db = SalsaDatabase::default();
-    let a = module(&db, "a");
-    let program = program(&db, vec![a], 0);
+    use crate::db::input::PRELUDE_SOURCE;
+    use crate::project::PRELUDE;
+
+    let db = Database::default();
+    let owner = Request::new(CompilerProfile::default());
+    let a = module(&owner, &db, "a");
+    let program = program(&owner, &db, &[a], 0);
+    let stored = db.arena_store().counts();
+    // The program's record, its one module in its list's first four slots,
+    // and a module's record and four texts.
+    let program_resolution = bill(1 + 1, FOUR_SLOTS);
+    let module_resolution = bill(5, 0);
+    // The implicit prelude goes first, billed as admitting it alone bills it.
+    let prelude_alone = |modules| {
+        let alone = request(modules, 1);
+        let admitted = alone.module_admission(PRELUDE, PRELUDE_SOURCE, PRELUDE, true);
+        (admitted, alone.control.usage())
+    };
+    let (_, mut prelude_refused) = prelude_alone(0);
+    prelude_refused.work -= PRELUDE_SOURCE.len() as u64;
+    prelude_refused.storage -= PRELUDE_SOURCE.len() as u64;
+    let immutable_first = bill(
+        18 + 2,
+        FOUR_SLOTS + (64 + 4 * LOGICAL_SLOT_BYTES) + (64 + 2 * LOGICAL_SLOT_BYTES),
+    );
+    let started = [module_resolution, prelude_refused, immutable_first]
+        .into_iter()
+        .try_fold(program_resolution, CompilerUsage::checked_add)
+        .unwrap();
+
+    let modules = request(0, 1);
+    assert!(matches!(
+        modules.admit_program_inputs(&db, program),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(modules.control.usage(), started);
+
+    let (prelude, mut prelude_admission) = prelude_alone(1);
+    prelude_admission.work -= PRELUDE_SOURCE.len() as u64;
+    prelude_admission.storage -= PRELUDE_SOURCE.len() as u64;
+    let prelude = prelude.unwrap();
     let file = "p\0a.wzi".len() as u64;
     // "a.wzi" as "p\0a.wzi": five scanned bytes, two leading scans, the prefix,
     // six offsets, and the component's check, folding and seven bytes copied
@@ -322,25 +362,13 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
     let target_start = bill(1 + 1, 64);
     // The module's entry, and its file's fingerprint and lookup.
     let module_lookup = bill(1 + (file + 2) + 9, 0);
-    let started = target_start
-        .checked_add(fresh_file(canonical, file, true))
-        .and_then(|usage| usage.checked_add(module_lookup))
-        .unwrap();
-
-    let modules = request(0, 1);
-    assert!(matches!(
-        modules.admit_program_inputs(&db, program, None),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-    assert_eq!(modules.control.usage(), started);
-
     // The rest of the module: four records with the name's and the spelling's
     // copies, the file's fingerprint again, a fresh bucket and the commit, with
-    // the first slots of its versions, identities, bucket, file table and
-    // bucket map.
+    // the first slots of its versions, identities and bucket. The prelude
+    // opened the file table and the bucket map of both registries.
     let module_rest = CompilerUsage {
         work: 4 + 1 + 5 + (file + 2) + FRESH_BUCKET_WORK + 1,
-        storage: 4 * RECORD_STORAGE + 1 + 5 + 5 * FOUR_SLOTS,
+        storage: 4 * RECORD_STORAGE + 1 + 5 + 3 * FOUR_SLOTS,
         modules: 1,
         ..CompilerUsage::default()
     };
@@ -350,26 +378,49 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
         1 + 1 + 1 + (1 + 1),
         FOUR_SLOTS + (64 + LOGICAL_SLOT_BYTES) + LOGICAL_SLOT_BYTES,
     );
-    // The target's fingerprint (length and entry, the module's visit, four
-    // texts' lengths and bytes, its origin, the fallback) and lookup, before
-    // its cardinality refuses it.
+    let admitted_a = AdmittedModule {
+        name: Arc::from("a"),
+        original_path: Arc::from("a.wzi"),
+        source: AdmittedSource {
+            file: Arc::from("p\0a.wzi"),
+            text: Arc::from(""),
+        },
+        is_prelude: false,
+    };
+    // The target's fingerprint (its length and entry, the module's visit and
+    // hashing, the implicit prelude's tag and hashing) and lookup, before its
+    // cardinality refuses it.
     let target_lookup = bill(
-        2 + (1 + ((1 + 1) + (1 + 5) + (1 + file) + 1 + 1)) + 1 + 9,
-        0,
+        2 + (1 + hashed(&admitted_a)) + (1 + hashed(&prelude)) + 9 + 8 * (9 + 1) + 4,
+        8 * (64 + LOGICAL_SLOT_BYTES) + 2 * FOUR_SLOTS,
     );
-    let refused = started
-        .checked_add(module_rest)
-        .and_then(|usage| usage.checked_add(target_rest))
-        .and_then(|usage| usage.checked_add(target_lookup))
-        .unwrap();
+    let refused = [
+        module_resolution,
+        prelude_admission,
+        immutable_first,
+        bill(
+            18 + 2,
+            (64 + 4 * LOGICAL_SLOT_BYTES) + (64 + 2 * LOGICAL_SLOT_BYTES),
+        ),
+        target_start,
+        module_resolution,
+        fresh_file(canonical, file, false),
+        module_lookup,
+        module_rest,
+        target_rest,
+        target_lookup,
+    ]
+    .into_iter()
+    .try_fold(program_resolution, CompilerUsage::checked_add)
+    .unwrap();
     for _ in 0..2 {
-        let targets = request(1, 0);
+        let targets = request(2, 0);
         assert!(matches!(
-            targets.admit_program_inputs(&db, program, None),
+            targets.admit_program_inputs(&db, program),
             Err(CompilerError::BudgetExceeded { .. })
         ));
         assert_eq!(targets.control.usage(), refused);
     }
     assert_eq!(db.query_counts(), Default::default());
-    assert_eq!(db.arena_store().counts(), Default::default());
+    assert_eq!(db.arena_store().counts(), stored);
 }

@@ -3,7 +3,8 @@
 Runs every scheduled job of `.github/workflows/ci.yml` at the clean HEAD, one after
 another, each command under a deadline, and writes `<out>/<revision>/manifest.json`:
 the revision, host, toolchain, each command's exit and time, and the SHA-256 of every
-retained file. A job's own reports are copied beside its logs; build trees are not.
+retained file. A job's own reports are deleted before it runs and copied beside its logs
+after; build trees are not.
 A revision that already passed is not run again. `scripts/declare_rows.py` cites the
 manifest.
 
@@ -33,7 +34,8 @@ DEFAULT_OUT = Path.home() / "wizzy-nightly"
 DEFAULT_TIMEOUT_HOURS = 4.0
 
 # A command nested inside another stands for the lines it printed to stdout when it ran
-# earlier in the same job.
+# earlier in the same job. A command that sets the environment ci.yml gives its job starts
+# with `env` and those assignments.
 Command = tuple["str | Command", ...]
 
 MIRI_FILTERS = (PY, "scripts/miri_scope.py", "--filters")
@@ -56,6 +58,19 @@ JOBS: dict[str, tuple[Command, ...]] = {
         (
             "cargo", "+nightly", "miri", "test", "-p", "wizc", "--lib", "--locked", "--",
             MIRI_FILTERS, "--test-threads=1",
+        ),
+    ),
+    "asan": (
+        (
+            "env", "RUSTFLAGS=-Zsanitizer=address", "ASAN_OPTIONS=detect_leaks=1",
+            "cargo", "+nightly", "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
+            "-p", "wizc", "--lib", "--locked", "--", "interp::",
+        ),
+        (
+            "env", "RUSTFLAGS=-Zsanitizer=address",
+            "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0",
+            "cargo", "+nightly", "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
+            "-p", "wizc", "--lib", "--locked", "--", "native::",
         ),
     ),
     "soak": (("cargo", "test", "--release", "--locked", "--", "--ignored", "--nocapture"),),
@@ -154,17 +169,32 @@ def expand(command: Command, printed: dict[Command, list[str]]) -> tuple[str, ..
     return tuple(words)
 
 
+def retained(root: Path, job: str) -> list[Path]:
+    """The files of a job's reports that exist now under its source directory."""
+    if job not in RETAIN:
+        return []
+    source, patterns = RETAIN[job]
+    base = root / source
+    return [
+        path for pattern in patterns for path in sorted(base.glob(pattern)) if path.is_file()
+    ]
+
+
+def discard_reports(root: Path, job: str) -> None:
+    """Deletes a job's reports before it runs, so a run that fails before writing
+    them retains none from an earlier run."""
+    for path in retained(root, job):
+        path.unlink()
+
+
 def retain(root: Path, job: str, out: Path) -> None:
     if job not in RETAIN:
         return
-    source, patterns = RETAIN[job]
-    base = root / source
-    for pattern in patterns:
-        for path in sorted(base.glob(pattern)):
-            if path.is_file():
-                target = out / job / path.relative_to(base)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(path, target)
+    base = root / RETAIN[job][0]
+    for path in retained(root, job):
+        target = out / job / path.relative_to(base)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
 
 
 def digests(out: Path) -> dict[str, str]:
@@ -221,6 +251,7 @@ def run_nightly(
         for job, commands in jobs.items():
             record = {"name": job, "status": "pass", "commands": []}
             manifest["jobs"].append(record)
+            discard_reports(root, job)
             inputs = {word for command in commands for word in command if isinstance(word, tuple)}
             printed: dict[Command, list[str]] = {}
             for index, command in enumerate(commands):

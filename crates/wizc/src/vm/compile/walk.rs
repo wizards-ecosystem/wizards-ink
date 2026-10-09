@@ -22,7 +22,18 @@ impl<'a> Compiler<'a> {
                         .get(&expr)
                         .and_then(scalar_type);
                     self.set_scalar_hint(dst, scalar);
-                    self.defer(move |compiler| compiler.clear_scalar_hint(dst));
+                    *self.frame().result_contexts.entry(dst).or_default() += 1;
+                    self.defer(move |compiler| {
+                        let contexts = &mut compiler.frame().result_contexts;
+                        let count = contexts
+                            .get_mut(&dst)
+                            .expect("an expression result context");
+                        *count -= 1;
+                        if *count == 0 {
+                            contexts.remove(&dst);
+                        }
+                        compiler.clear_scalar_hint(dst);
+                    });
                     self.expr_inner(expr, dst);
                 }
                 Step::Then(next) => next(self, ()),
@@ -52,6 +63,51 @@ impl<'a> Compiler<'a> {
             .copied()
             .unwrap_or_else(|| self.temp());
         self.after_expr(expr, dst, move |compiler| next(compiler, dst));
+    }
+
+    pub(super) fn after_read_expr(
+        &mut self,
+        expr: ExprId,
+        dst: Reg,
+        next: impl FnOnce(&mut Self) + 'a,
+    ) {
+        if self.source_mode(expr) == OperandMode::Move && self.binding_place(expr) {
+            let span = self.ast(self.module()).expr(expr).span;
+            let ty = &self.tables(self.module()).expr_tys[&expr];
+            let class = self.ownership_class(
+                self.module(),
+                ty,
+                &self.frames.last().expect("an expression body").param_bounds,
+            );
+            self.note_ownership(dst, class);
+            self.place_of(
+                expr,
+                Box::new(move |this, (root, path)| {
+                    this.emit(
+                        Op::Load(
+                            dst,
+                            Operand {
+                                place: Place { root, path },
+                                mode: OperandMode::Borrow,
+                            },
+                        ),
+                        span,
+                    );
+                    next(this);
+                }),
+            );
+        } else {
+            self.after_expr(expr, dst, next);
+        }
+    }
+
+    pub(super) fn after_read(&mut self, expr: ExprId, next: impl FnOnce(&mut Self, Reg) + 'a) {
+        if self.source_mode(expr) == OperandMode::Move && self.binding_place(expr) {
+            let dst = self.temp();
+            self.after_read_expr(expr, dst, move |this| next(this, dst));
+        } else {
+            self.after_temp(expr, next);
+        }
     }
 
     pub(super) fn expr_values(

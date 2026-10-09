@@ -1,4 +1,5 @@
 mod bootstrap;
+mod conformances;
 mod declarations;
 mod effect_resources;
 mod functions;
@@ -13,6 +14,11 @@ mod storage;
 mod tests;
 mod type_lowering;
 
+pub(crate) use conformances::{BoundScope, Entailment};
+pub use conformances::{
+    BoundWitness, ConformanceInfo, Evidence, Head, InterfaceInfo, RequirementInfo, RequirementNames,
+};
+use conformances::{ConformanceUpdate, InterfaceUpdate};
 pub use declarations::key_of;
 pub use functions::FunctionSet;
 #[cfg(test)]
@@ -126,6 +132,8 @@ pub struct World {
     fn_sites: HashMap<(ModuleId, ast::ItemId), FnId>,
     pub consts: Vec<ConstInfo>,
     pub tests: Vec<TestInfo>,
+    pub interfaces: Vec<InterfaceInfo>,
+    pub conformances: Vec<ConformanceInfo>,
     pub builtins: Vec<BuiltinSig>,
     pub prelude_values: HashMap<String, ValueDef>,
     /// What the prelude module itself defines, beside the builtins in
@@ -158,6 +166,9 @@ pub struct ModuleInfo {
     /// Names an invalid import would have bound, kept apart so nothing reading
     /// `imports` can mistake one for a binding ([ADR-0119]).
     pub marked_imports: HashMap<String, Option<ModuleId>>,
+    /// Interfaces declared here or imported by name. An interface is not a
+    /// type, so it never sits in `types`.
+    pub interfaces: HashMap<String, InterfaceId>,
     storage: ModuleStorage,
 }
 
@@ -173,6 +184,8 @@ impl std::fmt::Debug for World {
             .field("fn_sites", &self.fn_sites)
             .field("consts", &self.consts)
             .field("tests", &self.tests)
+            .field("interfaces", &self.interfaces)
+            .field("conformances", &self.conformances)
             .field("builtins", &self.builtins)
             .field("prelude_values", &self.prelude_values)
             .field("prelude_fns", &self.prelude_fns)
@@ -199,15 +212,13 @@ impl std::fmt::Debug for ModuleInfo {
             .field("variants", &self.variants)
             .field("imports", &self.imports)
             .field("marked_imports", &self.marked_imports)
+            .field("interfaces", &self.interfaces)
             .finish()
     }
 }
 
 impl World {
-    pub(in crate::check) fn prepare_drop<M: Materializer>(
-        &mut self,
-        meter: &M,
-    ) -> Result<(), M::Error> {
+    pub(in crate::check) fn prepare_drop<M: Producer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(1)?;
         self.effects.prepare_drop(meter)?;
         meter.work(1)?;
@@ -233,6 +244,14 @@ impl World {
         }
         meter.work(1)?;
         for info in &self.tests {
+            info.prepare_drop(meter)?;
+        }
+        meter.work(1)?;
+        for info in &self.interfaces {
+            info.prepare_drop(meter)?;
+        }
+        meter.work(1)?;
+        for info in &self.conformances {
             info.prepare_drop(meter)?;
         }
         meter.work(1)?;
@@ -262,6 +281,9 @@ impl ModuleInfo {
         self.storage
             .marked_imports
             .prepare_drop(meter, &self.marked_imports)?;
+        self.storage
+            .interfaces
+            .prepare_drop(meter, &self.interfaces)?;
         self.storage.prepare_drop(meter)
     }
 }
@@ -367,6 +389,11 @@ pub struct FnInfo {
     /// diagnostic that says `T0` is one the author cannot read.
     pub generic_names: Vec<String>,
     pub bounds: Vec<TraitSet>,
+    /// Its interface bounds in order, each a dictionary the function takes.
+    /// An implementation's begin with its conformance's.
+    pub witnesses: Vec<BoundWitness>,
+    /// The conformance whose `conform` block declares it.
+    pub conformance: Option<ConformanceId>,
     pub params: Vec<ParamSig>,
     pub ret: Ty,
     /// What the `uses` clause claims, resolved. A bare signature claims nothing.
@@ -442,6 +469,7 @@ pub(crate) enum SignatureTypeCheck {
 
 struct FunctionSignatureUpdate {
     id: FnId,
+    witnesses: Vec<BoundWitness>,
     params: Vec<ParamSig>,
     ret: Ty,
     declared_effects: EffectSet,
@@ -456,6 +484,8 @@ type PreparedBareVariants = (BareVariantMap, MapStorage);
 struct SignaturePlan {
     structs: Vec<(StructId, Vec<(String, Ty)>)>,
     enums: Vec<EnumSignatureUpdate>,
+    interfaces: Vec<InterfaceUpdate>,
+    conformances: Vec<ConformanceUpdate>,
     functions: Vec<FunctionSignatureUpdate>,
     consts: Vec<(ConstId, Option<Ty>)>,
     variants: BareVariantMap,
@@ -675,6 +705,10 @@ impl FnInfo {
         prepare_texts_drop(&self.generic_names, meter)?;
         prepare_bounds_drop(&self.bounds, meter)?;
         meter.work(1)?;
+        for witness in &self.witnesses {
+            witness.prepare_drop(meter)?;
+        }
+        meter.work(1)?;
         for param in &self.params {
             param.prepare_drop(meter)?;
         }
@@ -746,7 +780,7 @@ pub enum ReceiverUse {
 }
 
 impl ReceiverUse {
-    fn accepts(self, inout: bool) -> bool {
+    pub(crate) fn accepts(self, inout: bool) -> bool {
         match self {
             Self::Any => true,
             Self::Read => !inout,
@@ -896,6 +930,128 @@ pub enum Builtin {
     ChanSend,
     ChanReceive,
     ChanClose,
+}
+
+pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
+    use Builtin::*;
+    match kind {
+        ListPush | ListPop | ListSwap | ListSort | MapRemove | SetAdd | SetRemove
+        | DequePushFront | DequePushBack | DequePopFront | DequePopBack | HeapPush | HeapPop => {
+            true
+        }
+        ListNew
+        | MapNew
+        | SetNew
+        | DequeNew
+        | Print
+        | Panic
+        | Sqrt
+        | AbsInt
+        | AbsFloat
+        | MinInt
+        | MinFloat
+        | MaxInt
+        | MaxFloat
+        | FloatOf
+        | IntOf
+        | BitAnd
+        | BitOr
+        | BitXor
+        | BitNot
+        | Shl
+        | Shr
+        | CheckedAddInt
+        | CheckedAddFloat
+        | CheckedSubInt
+        | CheckedSubFloat
+        | CheckedMulInt
+        | CheckedMulFloat
+        | CheckedDivInt
+        | CheckedDivFloat
+        | CheckedRemInt
+        | CheckedRemFloat
+        | CheckedNegInt
+        | CheckedAbsInt
+        | CheckedShl
+        | CheckedShr
+        | CheckedSqrt
+        | CheckedIntOf
+        | ListLen
+        | ListContains
+        | ListGet
+        | ListJoin
+        | ListConcat
+        | ListIndexOf
+        | ListInsertionPoint
+        | ListSorted
+        | ListMin
+        | ListMax
+        | MapLen
+        | MapContainsKey
+        | MapKeys
+        | MapValues
+        | MapFirst
+        | SetLen
+        | SetContains
+        | SetUnion
+        | SetIntersect
+        | SetDifference
+        | DequeFront
+        | DequeBack
+        | DequeLen
+        | HeapNew
+        | HeapPeek
+        | HeapLen
+        | StrLen
+        | StrByteCount
+        | StrSlice
+        | StrByteSlice
+        | StrChars
+        | StrCodePoint
+        | IntCharacter
+        | StrRepeat
+        | StrIsAsciiDigit
+        | StrIsAsciiAlpha
+        | StrIsAsciiAlphanumeric
+        | StrIsAsciiSpace
+        | StrLines
+        | StrSplit
+        | StrTrim
+        | StrContains
+        | StrStartsWith
+        | StrEndsWith
+        | StrReplace
+        | StrToUpper
+        | StrToLower
+        | StrParseInt
+        | StrParseFloat
+        | OptUnwrap
+        | OptUnwrapOr
+        | OptIsSome
+        | OptIsNone
+        | ResUnwrap
+        | ResUnwrapOr
+        | ResIsOk
+        | ResIsErr
+        | FsReadText
+        | FsWriteText
+        | FsExists
+        | FsListDir
+        | EnvArgs
+        | EnvVar
+        | IoReadLine
+        | IoEprint
+        | TimeNowMs
+        | TimeSleepMs
+        | RandomInt
+        | RandomFloat
+        | Exit
+        | TaskJoin
+        | ChanNew
+        | ChanSend
+        | ChanReceive
+        | ChanClose => false,
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -1246,6 +1402,16 @@ impl TypeNames for World {
     }
 }
 
+impl TypeNames for std::sync::Arc<World> {
+    fn struct_name(&self, id: StructId) -> &str {
+        self.as_ref().struct_name(id)
+    }
+
+    fn enum_name(&self, id: EnumId) -> &str {
+        self.as_ref().enum_name(id)
+    }
+}
+
 impl Default for World {
     fn default() -> Self {
         Self::new()
@@ -1504,6 +1670,17 @@ impl World {
                 meter.grow(&mut assignments, &mut assignment_capacity, 1)?;
                 assignments.push(assignment);
                 if let Some(close) = named {
+                    if !self.fn_info(close).witnesses.is_empty() {
+                        meter.staged_diagnostic(
+                            staged,
+                            "bounded-close",
+                            self.fn_info(close).span,
+                            format_args!(
+                                "this `close` for `{}` has an interface bound, and cleanup runs it where no call chooses a conformance: a resource's `close` takes no interface bound",
+                                info.name
+                            ),
+                        )?;
+                    }
                     if info.is_pub && !self.fn_info(close).is_pub {
                         meter.staged_diagnostic_with_fixit(
                             staged,
@@ -1709,6 +1886,32 @@ impl World {
                     _ => {}
                 }
             }
+            for id in module.interfaces.values() {
+                meter.work(1)?;
+                let info = self.interface_info(*id);
+                if info.module != module_id || !info.is_pub {
+                    continue;
+                }
+                let what =
+                    public_surface_text(meter, "the requirements of `pub interface ", &info.name)?;
+                for requirement in &info.requirements {
+                    meter.work(1)?;
+                    for param in &requirement.params {
+                        meter.work(1)?;
+                        self.report_private_types_with(
+                            meter, staged, module_id, &param.ty, param.span, &what,
+                        )?;
+                    }
+                    self.report_private_types_with(
+                        meter,
+                        staged,
+                        module_id,
+                        &requirement.ret,
+                        requirement.span,
+                        &what,
+                    )?;
+                }
+            }
             for def in module.types.values() {
                 meter.work(1)?;
                 match *def {
@@ -1866,6 +2069,11 @@ impl World {
                     for earlier in &set[..at] {
                         meter.work(1)?;
                         let (a, b) = (&self.fns[earlier.0 as usize], &self.fns[later.0 as usize]);
+                        // Two functions one block names alike are reported as a
+                        // duplicate implementation of their requirement.
+                        if a.conformance.is_some() && a.conformance == b.conformance {
+                            continue;
+                        }
                         let clash = match (a.params.first(), b.params.first()) {
                             (Some(x), Some(y)) => overlaps_with(meter, &x.ty, &y.ty)?,
                             _ => true,
@@ -2050,11 +2258,15 @@ impl World {
         let mut structs_capacity = 0;
         let mut enums = bootstrap::materialize::vector(meter)?;
         let mut enums_capacity = 0;
+        let mut interfaces = bootstrap::materialize::vector(meter)?;
+        let mut interfaces_capacity = 0;
+        let mut conformances: Vec<ConformanceUpdate> = bootstrap::materialize::vector(meter)?;
+        let mut conformances_capacity = 0;
         let mut functions = bootstrap::materialize::vector(meter)?;
         let mut functions_capacity = 0;
         let mut consts = bootstrap::materialize::vector(meter)?;
         let mut consts_capacity = 0;
-        for item in &module.items {
+        for (index, item) in module.items.iter().enumerate() {
             meter.work(1)?;
             match item {
                 ast::Item::Struct(def) => {
@@ -2078,6 +2290,18 @@ impl World {
                         generics: &info.generic_names,
                         bounds: &info.bounds,
                     };
+                    let refused = self.interface_bounds(
+                        meter,
+                        scope,
+                        0,
+                        &def.generics,
+                        false,
+                        diagnostics,
+                        &mut checks,
+                        &mut check_capacity,
+                    )?;
+                    meter.work(1)?;
+                    drop(refused);
                     let mut fields = bootstrap::materialize::vector(meter)?;
                     let mut capacity = 0;
                     for field in &def.fields {
@@ -2130,6 +2354,18 @@ impl World {
                         generics: &info.generic_names,
                         bounds: &info.bounds,
                     };
+                    let refused = self.interface_bounds(
+                        meter,
+                        scope,
+                        0,
+                        &def.generics,
+                        false,
+                        diagnostics,
+                        &mut checks,
+                        &mut check_capacity,
+                    )?;
+                    meter.work(1)?;
+                    drop(refused);
                     let mut variants = bootstrap::materialize::vector(meter)?;
                     let mut capacity = 0;
                     for variant in &def.variants {
@@ -2202,6 +2438,40 @@ impl World {
                         generics: &info.generic_names,
                         bounds: &info.bounds,
                     };
+                    let leading = info.generics - meter.index(def.generics.len())?;
+                    let own = self.interface_bounds(
+                        meter,
+                        scope,
+                        leading,
+                        &def.generics,
+                        true,
+                        diagnostics,
+                        &mut checks,
+                        &mut check_capacity,
+                    )?;
+                    let mut declared_in = None;
+                    if let Some(conformance) = info.conformance {
+                        for (position, update) in conformances.iter().enumerate() {
+                            meter.work(1)?;
+                            if update.id == conformance {
+                                declared_in = Some(position);
+                                break;
+                            }
+                        }
+                    }
+                    let witnesses = match declared_in {
+                        Some(position) => {
+                            self.match_implementation(
+                                meter,
+                                &mut conformances[position],
+                                id,
+                                def,
+                                diagnostics,
+                            )?;
+                            self.leading_witnesses(meter, &conformances[position].witnesses, own)?
+                        }
+                        None => own,
+                    };
                     let nonescaping = super::escape::nonescaping_params_in(meter.0, module, def)?;
                     let mut params = bootstrap::materialize::vector(meter)?;
                     let mut param_capacity = 0;
@@ -2269,6 +2539,7 @@ impl World {
                     let update = bootstrap::materialize::record(meter, || {
                         Ok(FunctionSignatureUpdate {
                             id,
+                            witnesses,
                             params,
                             ret,
                             declared_effects,
@@ -2312,8 +2583,65 @@ impl World {
                     meter.grow(&mut consts, &mut consts_capacity, 1)?;
                     consts.push(update);
                 }
-                _ => {}
+                ast::Item::Interface(def) => {
+                    let key = declarations::key_of_with(meter, &def.name)?;
+                    let id = self.modules[module_id.0 as usize]
+                        .interfaces
+                        .get(&key)
+                        .copied();
+                    meter.work(1)?;
+                    drop(key);
+                    let Some(id) = id else {
+                        continue;
+                    };
+                    let info = self.interface_info(id);
+                    if info.module != module_id || info.span != def.span {
+                        continue;
+                    }
+                    let update = self.interface_signatures(
+                        meter,
+                        module_id,
+                        module,
+                        id,
+                        def,
+                        diagnostics,
+                        &mut checks,
+                        &mut check_capacity,
+                    )?;
+                    meter.grow(&mut interfaces, &mut interfaces_capacity, 1)?;
+                    interfaces.push(update);
+                }
+                ast::Item::Conform(def) => {
+                    let item = meter.index(index)?;
+                    let mut found = None;
+                    for (position, info) in self.conformances.iter().enumerate() {
+                        meter.work(1)?;
+                        if info.module == module_id && info.item == item {
+                            found = Some(ConformanceId(meter.index(position)?));
+                            break;
+                        }
+                    }
+                    let Some(id) = found else {
+                        continue;
+                    };
+                    let update = self.conformance_header(
+                        meter,
+                        module_id,
+                        module,
+                        id,
+                        def,
+                        diagnostics,
+                        &mut checks,
+                        &mut check_capacity,
+                    )?;
+                    meter.grow(&mut conformances, &mut conformances_capacity, 1)?;
+                    conformances.push(update);
+                }
+                ast::Item::Import(_) | ast::Item::Effect(_) | ast::Item::Test(_) => {}
             }
+        }
+        for update in &conformances {
+            self.report_missing_implementations(meter, update, diagnostics)?;
         }
         let (variants, variant_storage) = build_bare_variants(meter, bare_variants)?;
         for (id, _) in &structs {
@@ -2324,11 +2652,34 @@ impl World {
         }
         for update in &functions {
             let info = &self.fns[update.id.0 as usize];
+            meter.work(1)?;
+            for witness in &info.witnesses {
+                witness.prepare_drop(meter)?;
+            }
             prepare_param_vector_drop(&info.params, meter)?;
             prepare_ty_drop(&info.ret, meter)?;
             info.declared_effects.prepare_drop(meter)?;
             meter.work(1)?;
             meter.work(info.effect_params.len())?;
+        }
+        for update in &interfaces {
+            for requirement in &self.interface_info(update.id).requirements {
+                prepare_param_vector_drop(&requirement.params, meter)?;
+                prepare_ty_drop(&requirement.ret, meter)?;
+                requirement.declared_effects.prepare_drop(meter)?;
+                meter.work(1)?;
+                meter.work(requirement.effect_params.len())?;
+            }
+        }
+        for update in &conformances {
+            let info = self.conformance_info(update.id);
+            meter.work(1)?;
+            for witness in &info.witnesses {
+                witness.prepare_drop(meter)?;
+            }
+            prepare_ty_vector_drop(&info.args, meter)?;
+            meter.work(1)?;
+            meter.work(info.implementations.len())?;
         }
         for (id, _) in &consts {
             if let Some(old) = &self.consts[id.0 as usize].annotation {
@@ -2345,6 +2696,8 @@ impl World {
             Ok(SignaturePlan {
                 structs,
                 enums,
+                interfaces,
+                conformances,
                 functions,
                 consts,
                 variants,
@@ -2362,6 +2715,8 @@ impl World {
         let SignaturePlan {
             structs,
             enums,
+            interfaces,
+            conformances,
             functions,
             consts,
             mut variants,
@@ -2374,8 +2729,26 @@ impl World {
         for (id, variants) in enums {
             self.enums[id.0 as usize].variants = variants;
         }
+        for update in interfaces {
+            let info = &mut self.interfaces[update.id.0 as usize];
+            for (requirement, signature) in info.requirements.iter_mut().zip(update.requirements) {
+                requirement.params = signature.params;
+                requirement.ret = signature.ret;
+                requirement.declared_effects = signature.declared_effects;
+                requirement.effect_params = signature.effect_params;
+            }
+        }
+        for update in conformances {
+            let info = &mut self.conformances[update.id.0 as usize];
+            info.head = update.head;
+            info.interface = update.interface;
+            info.args = update.args;
+            info.witnesses = update.witnesses;
+            info.implementations = update.implementations;
+        }
         for update in functions {
             let info = &mut self.fns[update.id.0 as usize];
+            info.witnesses = update.witnesses;
             info.params = update.params;
             info.ret = update.ret;
             info.declared_effects = update.declared_effects;
@@ -2984,12 +3357,31 @@ impl World {
                         checks,
                     ),
                     None => {
-                        diagnostics.error(
-                            meter,
-                            "unknown-type",
-                            span,
-                            format_args!("cannot find type `{name}`"),
-                        )?;
+                        meter.work(meter.add(1, name.len())?)?;
+                        let interface = self.module(module_id).interfaces.contains_key(name)
+                            || self.prelude_module.is_some_and(|prelude| {
+                                self.module(prelude)
+                                    .interfaces
+                                    .get(name)
+                                    .is_some_and(|id| self.interface_info(*id).is_pub)
+                            });
+                        if interface {
+                            diagnostics.error(
+                                meter,
+                                "interface-as-type",
+                                span,
+                                format_args!(
+                                    "`{name}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter, as in `fn show<T: {name}>(value: T)`"
+                                ),
+                            )?;
+                        } else {
+                            diagnostics.error(
+                                meter,
+                                "unknown-type",
+                                span,
+                                format_args!("cannot find type `{name}`"),
+                            )?;
+                        }
                         invalid_type(meter, args)
                     }
                 }
@@ -3030,12 +3422,33 @@ impl World {
                         )
                     }
                     None => {
-                        diagnostics.error(
-                            meter,
-                            "unknown-type",
-                            span,
-                            format_args!("no type `{}` in module `{}`", type_name.text, alias.text),
-                        )?;
+                        meter.work(meter.add(1, type_name.text.len())?)?;
+                        if self
+                            .module(target)
+                            .interfaces
+                            .get(&type_name.text)
+                            .is_some_and(|id| self.interface_info(*id).module == target)
+                        {
+                            diagnostics.error(
+                                meter,
+                                "interface-as-type",
+                                span,
+                                format_args!(
+                                    "`{}.{}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter",
+                                    alias.text, type_name.text
+                                ),
+                            )?;
+                        } else {
+                            diagnostics.error(
+                                meter,
+                                "unknown-type",
+                                span,
+                                format_args!(
+                                    "no type `{}` in module `{}`",
+                                    type_name.text, alias.text
+                                ),
+                            )?;
+                        }
                         invalid_type(meter, args)
                     }
                 }

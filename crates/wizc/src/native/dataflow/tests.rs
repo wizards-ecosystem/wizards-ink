@@ -1,4 +1,6 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use crate::native::tests::program;
 
 fn body(code: Vec<Op>, registers: u32) -> Body {
@@ -262,15 +264,27 @@ fn kills_cover_every_written_register_of_every_instruction() {
         vec![
             Writeback {
                 param: 0,
-                root: Root::Local(6),
-                path: 1,
+                ownership: crate::vm::code::OwnershipClass::Counted,
+                source: crate::vm::code::Operand {
+                    place: crate::vm::code::Place {
+                        root: Root::Local(6),
+                        path: 1,
+                    },
+                    mode: crate::vm::code::Mode::Move,
+                },
                 span: Span::new(0, 0),
                 return_plan: 0,
             },
             Writeback {
                 param: 1,
-                root: Root::Capture(0),
-                path: 0,
+                ownership: crate::vm::code::OwnershipClass::Counted,
+                source: crate::vm::code::Operand {
+                    place: crate::vm::code::Place {
+                        root: Root::Capture(0),
+                        path: 0,
+                    },
+                    mode: crate::vm::code::Mode::Move,
+                },
                 span: Span::new(0, 0),
                 return_plan: 0,
             },
@@ -279,6 +293,7 @@ fn kills_cover_every_written_register_of_every_instruction() {
     program.cleanups = vec![
         CleanupPlan::EMPTY_SCOPE,
         CleanupPlan {
+            vacancies: Vec::new(),
             entries: vec![
                 CleanupDrop {
                     slot: 5,
@@ -293,10 +308,28 @@ fn kills_cover_every_written_register_of_every_instruction() {
         },
     ];
     program.captures = vec![vec![
-        CaptureSrc::LocalMove(4),
-        CaptureSrc::LocalCopy(5),
-        CaptureSrc::LocalShared(6),
-        CaptureSrc::CaptureMove(0),
+        CaptureSrc::Snapshot(Operand {
+            place: Place {
+                root: Root::Local(4),
+                path: 0,
+            },
+            mode: OperandMode::Move,
+        }),
+        CaptureSrc::Snapshot(Operand {
+            place: Place {
+                root: Root::Local(5),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        }),
+        CaptureSrc::Shared(Root::Local(6)),
+        CaptureSrc::Snapshot(Operand {
+            place: Place {
+                root: Root::Capture(0),
+                path: 0,
+            },
+            mode: OperandMode::Move,
+        }),
     ]];
     let cases: Vec<(Op, Vec<Reg>)> = vec![
         (Op::Int(1, 0), vec![1]),
@@ -304,23 +337,167 @@ fn kills_cover_every_written_register_of_every_instruction() {
         (Op::Bool(1, true), vec![1]),
         (Op::Str(1, 0), vec![1]),
         (Op::Unit(1), vec![1]),
-        (Op::Dup(1, 2), vec![1]),
-        (Op::Move(1, 2), vec![1, 2]),
+        (
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            vec![1],
+        ),
+        (
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            vec![1, 2],
+        ),
         (Op::Release(2), vec![2]),
         (Op::FnRef(1, FnId(0)), vec![1]),
         (Op::BuiltinRef(1, BuiltinId(0)), vec![1]),
         (Op::StructCtorRef(1, StructId(0)), vec![1]),
         (Op::VariantRef(1, EnumId(0), 0), vec![1]),
         (Op::ConstRef(1, ConstId(0)), vec![1]),
-        (Op::Load(1, Root::Local(2)), vec![1]),
-        (Op::Load(1, Root::Capture(0)), vec![1]),
-        (Op::Borrow(1, Root::Local(2)), vec![1]),
-        (Op::TakeLoad(1, Root::Local(2)), vec![1, 2]),
-        (Op::TakeLoad(1, Root::Capture(0)), vec![1]),
-        (Op::Store(Root::Local(2), 1), vec![2]),
-        (Op::Store(Root::Capture(0), 1), vec![]),
-        (Op::TakeStore(Root::Local(2), 1), vec![1, 2]),
-        (Op::TakeStore(Root::Capture(0), 1), vec![1]),
+        (
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            vec![1],
+        ),
+        (
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Capture(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            vec![1],
+        ),
+        (
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            vec![1],
+        ),
+        (
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            vec![1, 2],
+        ),
+        (
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Capture(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            vec![1],
+        ),
+        (
+            Op::Store(
+                Place {
+                    root: Root::Local(2),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            vec![2],
+        ),
+        (
+            Op::Store(
+                Place {
+                    root: Root::Capture(0),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            vec![],
+        ),
+        (
+            Op::Store(
+                Place {
+                    root: Root::Local(2),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            vec![1, 2],
+        ),
+        (
+            Op::Store(
+                Place {
+                    root: Root::Capture(0),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            vec![1],
+        ),
         (Op::AddInt(1, 2, 3), vec![1]),
         (Op::SubInt(1, 2, 3), vec![1]),
         (Op::MulInt(1, 2, 3), vec![1]),
@@ -358,30 +535,206 @@ fn kills_cover_every_written_register_of_every_instruction() {
         (Op::Deque(1), vec![1]),
         (Op::MapLit(1, 2, 2, false), vec![1, 2, 3, 4, 5]),
         (Op::Closure(1, BodyId(0), 0), vec![1, 4]),
-        (Op::ReadPath(1, 2, 0), vec![1]),
-        (Op::TakeReadPath(1, 2, 0), vec![1, 2]),
-        (Op::ReadPlace(1, 2, 0), vec![1]),
-        (Op::WritePath(Root::Local(2), 0, 1), vec![2]),
-        (Op::WritePath(Root::Capture(0), 0, 1), vec![]),
-        (Op::TakeWritePath(Root::Local(2), 0, 1), vec![1, 2]),
-        (Op::TupleWrite(Root::Local(2), 0, 1, 0), vec![1, 2]),
+        (
+            Op::ReadPath(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            vec![1],
+        ),
+        (
+            Op::ReadPath(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            vec![1, 2],
+        ),
+        (
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            vec![1],
+        ),
+        (
+            Op::WritePath(
+                Place {
+                    root: Root::Local(2),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            vec![2],
+        ),
+        (
+            Op::WritePath(
+                Place {
+                    root: Root::Capture(0),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            vec![],
+        ),
+        (
+            Op::WritePath(
+                Place {
+                    root: Root::Local(2),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            vec![1, 2],
+        ),
+        (
+            Op::TupleWrite(
+                Root::Local(2),
+                0,
+                1,
+                0,
+                crate::vm::code::OwnershipClass::Counted,
+            ),
+            vec![1, 2],
+        ),
         (Op::CheckPlace(Root::Local(2), 0), vec![]),
-        (Op::TakePlace(1, Root::Local(2), 0), vec![1, 2]),
-        (Op::Project(1, 2, 0), vec![1]),
-        (Op::TakeProject(1, 2, 0), vec![1, 2]),
+        (
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            vec![1, 2],
+        ),
+        (
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 1,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            vec![1],
+        ),
+        (
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            vec![1, 2],
+        ),
         (Op::Call(1, Callee::Fn(FnId(0)), 2, 2, 0), vec![1, 2, 3]),
         (Op::Call(1, Callee::Value(7), 2, 2, 1), vec![1, 2, 3, 6]),
         (Op::CallDefault(1, BodyId(0)), vec![1]),
         (Op::Concat(1, 2, 2), vec![1, 2, 3]),
         (Op::Format(1, 2, 0), vec![1]),
         (Op::IsVariant(1, 2, EnumId(0), 0), vec![1]),
-        (Op::Some(1, 2), vec![1]),
-        (Op::TakeSome(1, 2), vec![1, 2]),
+        (
+            Op::Some(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            vec![1],
+        ),
+        (
+            Op::Some(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            vec![1, 2],
+        ),
         (Op::None(1), vec![1]),
         (Op::IterLen(1, 2), vec![1]),
         (Op::IterAdvance(1, 2), vec![1]),
-        (Op::IterElem(1, 2, 3), vec![1]),
-        (Op::IterTake(1, 2, 3), vec![1, 2]),
+        (
+            Op::IterElem(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+                3,
+            ),
+            vec![1],
+        ),
+        (
+            Op::IterElem(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+                3,
+            ),
+            vec![1, 2],
+        ),
         (Op::Panic(1), vec![1]),
         (Op::Spawn(1, 2), vec![1, 2]),
         (Op::ScopeEnter, vec![]),
@@ -418,8 +771,14 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
         Vec::new(),
         vec![Writeback {
             param: 0,
-            root: Root::Local(0),
-            path: 0,
+            ownership: crate::vm::code::OwnershipClass::Counted,
+            source: crate::vm::code::Operand {
+                place: crate::vm::code::Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: crate::vm::code::Mode::Move,
+            },
             span: Span::new(0, 0),
             return_plan: 0,
         }],
@@ -439,10 +798,34 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
     assert!(entry_reaches_without_write(body, &with_writeback, 0, 0));
 
     for write in [
-        Op::TakePlace(1, Root::Local(0), 0),
-        Op::TupleWrite(Root::Local(0), 0, 1, 0),
+        Op::Load(
+            1,
+            Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
+        Op::TupleWrite(
+            Root::Local(0),
+            0,
+            1,
+            0,
+            crate::vm::code::OwnershipClass::Counted,
+        ),
         Op::Release(0),
-        Op::Move(1, 0),
+        Op::Assign(
+            1,
+            Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
         Op::Cleanup(1, 1),
     ] {
         let mut fixture = program(vec![Op::Int(0, 5), write, Op::Return(0)], 2);
@@ -450,6 +833,7 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
         fixture.cleanups = vec![
             CleanupPlan::EMPTY_SCOPE,
             CleanupPlan {
+                vacancies: Vec::new(),
                 entries: vec![CleanupDrop {
                     slot: 0,
                     moved: Vec::new(),
@@ -468,23 +852,52 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
 }
 
 #[test]
-fn kind_proofs_read_past_a_consumed_register_and_producer_tracing_does_not() {
-    let program = program(
+fn producer_tracing_stops_at_a_consumed_register() {
+    let mut program = program(
         vec![
             Op::Int(0, 5),
-            Op::Move(1, 0),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Int(2, 1),
-            Op::TakeProject(0, 2, 0),
+            Op::Load(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Return(0),
         ],
         3,
     );
+    program.paths.push(vec![Proj::Field(0)]);
     let body = &program.bodies[0];
-    assert_eq!(reaching_assignments(body, 3, 0), vec![(0, Op::Int(0, 5))]);
-    assert!(!entry_reaches_without_assignment(body, 3, 0));
     assert_eq!(
         reaching_writes(body, &program, 3, 0),
-        vec![(1, Op::Move(1, 0))]
+        vec![(
+            1,
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0
+                    },
+                    mode: OperandMode::Move
+                }
+            )
+        )]
     );
     assert_eq!(unique_reaching_assignment(body, &program, 3, 0), None);
 }

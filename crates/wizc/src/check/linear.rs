@@ -27,6 +27,7 @@ mod storage;
 mod tests;
 
 use driver::ClosureState;
+pub(in crate::check) use storage::ModuleOutput as AnalysisResult;
 use storage::{
     ModuleOutput, Ownership, Path, PlanMap, Result, State, Status, TempPlan, empty_drop_list,
     empty_path_list, push_drop, reverse,
@@ -44,6 +45,7 @@ pub struct Drop {
 pub type Drops = HashMap<Span, Vec<Drop>>;
 
 type CallDrops = HashMap<ExprId, Vec<Drop>>;
+type WritebackDrops = HashMap<(ExprId, u32), Vec<Drop>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Flow {
@@ -160,15 +162,21 @@ pub(in crate::check) fn check(
     tables: &mut [ModuleTables],
     table_storage: &[TableStorage],
 ) -> Result<()> {
+    check_reusing(budget, world, modules, tables, table_storage, None)
+}
+
+pub(in crate::check) fn check_reusing(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &mut [ModuleTables],
+    table_storage: &[TableStorage],
+    mut pass: Option<&mut crate::check::definitions::globals::LinearityPass<'_>>,
+) -> Result<()> {
     budget.work(1)?;
     if tables.len() != modules.len() || tables.len() != table_storage.len() {
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
-    let analysis = AnalysisContext {
-        world,
-        modules,
-        tables,
-    };
     let mut output = owned_vec(budget)?;
     let mut output_capacity = 0;
     reserve_vec(budget, &mut output, &mut output_capacity, tables.len())?;
@@ -178,32 +186,103 @@ pub(in crate::check) fn check(
         output.push(ModuleOutput::new(budget)?);
     }
 
-    collect::allocate_temps(budget, world, modules, tables, &mut output)?;
     for index in 0..world.fns.len() {
         budget.work(1)?;
         let info = &world.fns[index];
+        let module = table_index(budget, info.module, tables.len())?;
+        let id = FnId(u32::try_from(index).map_err(|_| budget.overflow_error())?);
+        let definition = Definition::Function(id);
+        let check = || analyze_definition(budget, world, modules, tables, definition);
+        let result = match &mut pass {
+            Some(pass) => pass.body(budget, definition, check)?,
+            None => check()?,
+        };
+        output[module].append(budget, result)?;
+    }
+    for (index, info) in world.tests.iter().enumerate() {
+        budget.work(1)?;
+        let module = table_index(budget, info.module, tables.len())?;
+        let definition = Definition::Test(index);
+        let check = || analyze_definition(budget, world, modules, tables, definition);
+        let result = match &mut pass {
+            Some(pass) => pass.body(budget, definition, check)?,
+            None => check()?,
+        };
+        output[module].append(budget, result)?;
+    }
+    publish(budget, tables, table_storage, output)
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::check) enum Definition {
+    Function(FnId),
+    Test(usize),
+}
+
+pub(in crate::check) fn analyze_definition(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &[ModuleTables],
+    definition: Definition,
+) -> Result<AnalysisResult> {
+    let context = AnalysisContext {
+        world,
+        modules,
+        tables,
+    };
+    budget.nodes(1)?;
+    let mut output = ModuleOutput::new(budget)?;
+    if let Definition::Function(id) = definition {
+        budget.lookup(4)?;
+        let info = world
+            .fns
+            .get(id.0 as usize)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let index = table_index(budget, info.module, tables.len())?;
+        let ast = module_ast(budget, modules, info.module)?;
+        collect::allocate_temps(
+            budget,
+            ast,
+            &tables[index],
+            info.module,
+            std::iter::once(info.body).chain(info.params.iter().filter_map(|param| param.default)),
+            &mut output,
+        )?;
         analyze_body(
             budget,
-            &analysis,
+            &context,
             &mut output,
             info.module,
-            Some(FnId(
-                u32::try_from(index).map_err(|_| budget.overflow_error())?,
-            )),
+            Some(id),
             info.body,
         )?;
         for param in &info.params {
             budget.work(1)?;
             if let Some(default) = param.default {
-                analyze_body(budget, &analysis, &mut output, info.module, None, default)?;
+                analyze_body(budget, &context, &mut output, info.module, None, default)?;
             }
         }
+    } else if let Definition::Test(index) = definition {
+        budget.lookup(4)?;
+        let info = world
+            .tests
+            .get(index)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let index = table_index(budget, info.module, tables.len())?;
+        let ast = module_ast(budget, modules, info.module)?;
+        collect::allocate_temps(
+            budget,
+            ast,
+            &tables[index],
+            info.module,
+            std::iter::once(info.body),
+            &mut output,
+        )?;
+        analyze_body(budget, &context, &mut output, info.module, None, info.body)?;
     }
-    for info in &world.tests {
-        budget.work(1)?;
-        analyze_body(budget, &analysis, &mut output, info.module, None, info.body)?;
-    }
-    publish(budget, tables, table_storage, output)
+    budget.poll()?;
+    Ok(output)
 }
 
 struct AnalysisContext<'a> {
@@ -215,20 +294,14 @@ struct AnalysisContext<'a> {
 fn analyze_body(
     budget: &dyn Budget,
     context: &AnalysisContext<'_>,
-    output: &mut [ModuleOutput],
+    output: &mut ModuleOutput,
     module: ModuleId,
     function: Option<FnId>,
     body: ExprId,
 ) -> Result<()> {
     let index = table_index(budget, module, context.tables.len())?;
     let ast = module_ast(budget, context.modules, module)?;
-    let mut walk = Walk::new(
-        budget,
-        context.world,
-        ast,
-        &context.tables[index],
-        &mut output[index],
-    )?;
+    let mut walk = Walk::new(budget, context.world, ast, &context.tables[index], output)?;
     if let Some(function) = function {
         walk.enter_fn(function)?;
     } else {
@@ -245,15 +318,18 @@ struct PreparedModule<'a> {
     drop_capacity: PreparedMapCapacity<'a>,
     unwind_capacity: PreparedMapCapacity<'a>,
     pre_call_capacity: PreparedMapCapacity<'a>,
+    writeback_capacity: PreparedMapCapacity<'a>,
     target_temps: &'a mut HashMap<ExprId, u32>,
     target_drops: &'a mut Drops,
     target_unwind: &'a mut Drops,
     target_pre_call: &'a mut CallDrops,
+    target_writeback: &'a mut WritebackDrops,
     target_bodies: &'a mut HashMap<ExprId, crate::check::BodyInfo>,
     temps: TempPlan,
     drops: PlanMap<Span>,
     unwind: PlanMap<Span>,
     pre_call: PlanMap<ExprId>,
+    writeback: PlanMap<(ExprId, u32)>,
 }
 
 struct PreparedEntries {
@@ -263,8 +339,8 @@ struct PreparedEntries {
 
 const MAP_ENTRY_COMMIT_WORK: u64 = 1;
 const BODY_PATCH_COMMIT_WORK: u64 = 3;
-const MAP_CAPACITY_COMMITS: u64 = 4;
-const MAP_BATCH_COMMITS: u64 = 4;
+const MAP_CAPACITY_COMMITS: u64 = 5;
+const MAP_BATCH_COMMITS: u64 = 5;
 const BODY_BATCH_COMMIT: u64 = 1;
 
 fn prepare_entries<K: Eq + std::hash::Hash, Staged, Target>(
@@ -375,6 +451,7 @@ fn publish(
             drops,
             unwind_drops,
             pre_call_drops,
+            writeback_drops,
         } = output
             .next()
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
@@ -384,6 +461,7 @@ fn publish(
             drops: target_drops,
             unwind_drops: target_unwind,
             pre_call_drops: target_pre_call,
+            writeback_drops: target_writeback,
             bodies: target_bodies,
             ..
         } = table;
@@ -392,6 +470,13 @@ fn publish(
         let drop_entries = prepare_entries(budget, &drops.values, target_drops, 8)?;
         let unwind_entries = prepare_entries(budget, &unwind_drops.values, target_unwind, 8)?;
         let pre_call_entries = prepare_entries(budget, &pre_call_drops.values, target_pre_call, 4)?;
+        let writeback_entries =
+            prepare_entries(budget, &writeback_drops.values, target_writeback, 8)?;
+        let writeback_capacity = storage.writeback_drops.prepare_reserve_insertions(
+            budget,
+            target_writeback,
+            writeback_entries.additional,
+        )?;
         let temp_capacity = storage.linear_temps.prepare_reserve_insertions(
             budget,
             target_temps,
@@ -419,6 +504,7 @@ fn publish(
             &drop_entries,
             &unwind_entries,
             &pre_call_entries,
+            &writeback_entries,
         ] {
             terminal_work = add(budget, terminal_work, entries.terminal_work)?;
         }
@@ -435,15 +521,18 @@ fn publish(
                 drop_capacity,
                 unwind_capacity,
                 pre_call_capacity,
+                writeback_capacity,
                 target_temps,
                 target_drops,
                 target_unwind,
                 target_pre_call,
+                target_writeback,
                 target_bodies,
                 temps,
                 drops,
                 unwind: unwind_drops,
                 pre_call: pre_call_drops,
+                writeback: writeback_drops,
             })
             .into_inner();
         budget.work(terminal_work)?;
@@ -460,6 +549,7 @@ fn publish(
         module.drop_capacity.commit();
         module.unwind_capacity.commit();
         module.pre_call_capacity.commit();
+        module.writeback_capacity.commit();
         module.target_temps.extend(module.temps.values.drain());
         for (key, drops) in module.drops.values.drain() {
             module.target_drops.insert(key, drops.into_values());
@@ -469,6 +559,9 @@ fn publish(
         }
         for (key, drops) in module.pre_call.values.drain() {
             module.target_pre_call.insert(key, drops.into_values());
+        }
+        for (key, drops) in module.writeback.values.drain() {
+            module.target_writeback.insert(key, drops.into_values());
         }
         for mut patch in module.temps.bodies.drain(..) {
             let body = module
@@ -492,6 +585,7 @@ struct Walk<'a> {
     drops: &'a mut PlanMap<Span>,
     unwind_drops: &'a mut PlanMap<Span>,
     pre_call_drops: &'a mut PlanMap<ExprId>,
+    writeback_drops: &'a mut PlanMap<(ExprId, u32)>,
     state: State<'a>,
     block_starts: Vec<usize>,
     block_start_capacity: u64,
@@ -502,6 +596,8 @@ struct Walk<'a> {
     loop_floor_capacity: u64,
     break_states: Vec<loops::BreakGroup<'a>>,
     break_state_capacity: u64,
+    comparison_loans: Vec<ExprId>,
+    comparison_loan_capacity: u64,
     in_guard: bool,
     in_spawn: bool,
 }
@@ -520,6 +616,7 @@ impl<'a> Walk<'a> {
             drops,
             unwind_drops,
             pre_call_drops,
+            writeback_drops,
         } = output;
         Ok(Self {
             budget,
@@ -531,6 +628,7 @@ impl<'a> Walk<'a> {
             drops,
             unwind_drops,
             pre_call_drops,
+            writeback_drops,
             state: State::new(budget)?,
             block_starts: owned_vec(budget)?,
             block_start_capacity: 0,
@@ -541,6 +639,8 @@ impl<'a> Walk<'a> {
             loop_floor_capacity: 0,
             break_states: owned_vec(budget)?,
             break_state_capacity: 0,
+            comparison_loans: owned_vec(budget)?,
+            comparison_loan_capacity: 0,
             in_guard: false,
             in_spawn: false,
         })
@@ -551,6 +651,8 @@ impl<'a> Walk<'a> {
         assert!(self.block_slots.is_empty(), "settled linear block slots");
         assert!(self.loop_floors.is_empty(), "settled linear loops");
         assert!(self.break_states.is_empty(), "settled linear break states");
+        assert!(self.comparison_loans.is_empty(), "settled comparison loans");
+        retire::finish(self.budget, self.comparison_loans, Ok(()))?;
         self.state.finish(self.budget)?;
         retire::finish(self.budget, self.block_starts, Ok(()))?;
         retire::finish(self.budget, self.block_slots, Ok(()))?;
@@ -722,6 +824,9 @@ impl<'a> Walk<'a> {
 
     fn restore_outer(&mut self, outer: ClosureState<'a>) -> Result<()> {
         let mut outer = outer;
+        std::mem::swap(&mut self.comparison_loans, &mut outer.comparison_loans);
+        retire::finish(self.budget, outer.comparison_loans, Ok(()))?;
+        self.comparison_loan_capacity = outer.comparison_loan_capacity;
         std::mem::swap(&mut self.state, &mut outer.state);
         std::mem::swap(&mut self.block_starts, &mut outer.block_starts);
         std::mem::swap(&mut self.block_slots, &mut outer.block_slots);
@@ -763,7 +868,7 @@ impl<'a> Walk<'a> {
                 .map(|status| &status.ownership),
             Some(Ownership::Live { .. })
         ) {
-            self.take_path(slot, Path::new(self.budget)?, self.expr_span(expr)?)?;
+            self.take_path(slot, Path::new(self.budget)?, self.expr_span(expr)?, false)?;
         }
         Ok(())
     }
@@ -1019,12 +1124,37 @@ impl<'a> Walk<'a> {
         budgeted_truncate(self.budget, &mut self.block_starts, last, 1)
     }
 
-    fn take_path(&mut self, slot: u32, path: Path, span: Span) -> Result<()> {
+    fn has_resource_ancestor(&self, mut expr: ExprId) -> Result<bool> {
+        loop {
+            let base = match self.expr_kind(expr)? {
+                ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => *base,
+                _ => return Ok(false),
+            };
+            self.budget.lookup(4)?;
+            if let Some(ty) = self.tables.expr_tys.get(&base) {
+                self.budget.lookup(4)?;
+                if self.world.is_resource(ty) {
+                    return Ok(true);
+                }
+            }
+            expr = base;
+        }
+    }
+
+    fn take_path(
+        &mut self,
+        slot: u32,
+        path: Path,
+        span: Span,
+        resource_ancestor: bool,
+    ) -> Result<()> {
+        self.check_comparison_path(slot, path.as_slice(), span)?;
         let Some(status) = self.state.get(self.budget, slot)? else {
             return path.finish(self.budget);
         };
         self.budget.work(1)?;
-        let resource_field = !path.is_empty() && self.world.is_resource(status.ty);
+        let resource_field =
+            resource_ancestor || (!path.is_empty() && self.world.is_resource(status.ty));
         let borrowed = matches!(status.ownership, Ownership::Borrowed);
         if resource_field {
             self.report_fixit(
@@ -1095,6 +1225,48 @@ impl<'a> Walk<'a> {
         }
     }
 
+    fn check_comparison_path(&mut self, slot: u32, path: &[u32], span: Span) -> Result<()> {
+        for index in 0..self.comparison_loans.len() {
+            self.budget.work(1)?;
+            let loan = self.comparison_loans[index];
+            if self.linear_ty(loan)?.is_none() {
+                continue;
+            }
+            if let Some((root, borrowed)) = self.place(loan)? {
+                let overlaps = matches!(root, PlaceRoot::Local(owner) if owner == slot)
+                    && storage::paths_overlap(self.budget, path, borrowed.as_slice())?;
+                borrowed.finish(self.budget)?;
+                if overlaps {
+                    return self.report(
+                        "resource-borrow-conflict",
+                        span,
+                        "this place is borrowed by the left operand until its comparison finishes",
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_comparison_mutation(&mut self, mut expr: ExprId) -> Result<()> {
+        let span = self.expr_span(expr)?;
+        loop {
+            if let Some((root, path)) = self.place(expr)? {
+                let result = match root {
+                    PlaceRoot::Local(slot) => {
+                        self.check_comparison_path(slot, path.as_slice(), span)
+                    }
+                    PlaceRoot::Capture => Ok(()),
+                };
+                return path.finish(self.budget).and(result);
+            }
+            match self.expr_kind(expr)? {
+                ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => expr = *base,
+                _ => return Ok(()),
+            }
+        }
+    }
+
     fn read_path(&mut self, slot: u32, path: &[u32], span: Span) -> Result<()> {
         let conflict = match self
             .state
@@ -1161,18 +1333,6 @@ impl<'a> Walk<'a> {
         match self.place(expr)? {
             Some((PlaceRoot::Local(slot), path)) => Ok(Some((slot, path))),
             Some((PlaceRoot::Capture, path)) => {
-                let (message, help) = if self.in_spawn {
-                    (
-                        "a spawned task cannot take a linear value with it",
-                        "a task's captures are copies: consume the value before spawning, or send data over a channel",
-                    )
-                } else {
-                    (
-                        "a closure cannot capture a linear value",
-                        "pass it in as an argument instead, so the move is written down",
-                    )
-                };
-                self.report_fixit("resource-captured", self.expr_span(expr)?, message, help)?;
                 path.finish(self.budget)?;
                 Ok(None)
             }
@@ -1230,6 +1390,164 @@ impl<'a> Walk<'a> {
         self.set_state(joined)
     }
 
+    fn writeback_argument(
+        &self,
+        call: ExprId,
+        source: crate::check::ArgSource,
+    ) -> Result<Option<ExprId>> {
+        let (receiver, args) = match self.expr_kind(call)? {
+            ExprKind::Call { args, .. } => (None, args),
+            ExprKind::MethodCall { base, args, .. } => (Some(*base), args),
+            _ => return Err(self.budget.stop_error(CompilerError::Invalidated)),
+        };
+        match source {
+            crate::check::ArgSource::Receiver if self.receiver_borrows(call)? => Ok(receiver),
+            crate::check::ArgSource::Given(index) => {
+                self.budget.lookup(4)?;
+                let arg = args
+                    .get(index as usize)
+                    .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+                Ok(arg.is_ref.then_some(arg.value))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn owned_writeback_place(&self, expr: ExprId) -> Result<Option<(u32, Path)>> {
+        let Some((root, path)) = self.place(expr)? else {
+            return Ok(None);
+        };
+        if let PlaceRoot::Local(slot) = root
+            && self
+                .state
+                .get(self.budget, slot)?
+                .is_some_and(|status| !matches!(status.ownership, Ownership::Borrowed))
+        {
+            return Ok(Some((slot, path)));
+        }
+        path.finish(self.budget)?;
+        Ok(None)
+    }
+
+    fn record_writebacks(&mut self, call: ExprId) -> Result<()> {
+        self.budget.lookup(4)?;
+        let Some(resolution) = self.tables.call_res.get(&call) else {
+            return Ok(());
+        };
+        let mut has_writebacks = false;
+        let mut count = 0usize;
+        for (param, source) in resolution.args.iter().enumerate() {
+            self.budget.work(1)?;
+            if self.writeback_argument(call, *source)?.is_some() {
+                let fact = resolution
+                    .inout_sources
+                    .get(count)
+                    .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+                if fact.param as usize != param {
+                    return Err(self.budget.stop_error(CompilerError::Invalidated));
+                }
+                count += 1;
+                has_writebacks = true;
+            }
+        }
+        if count != resolution.inout_sources.len() {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        }
+        if !has_writebacks {
+            return Ok(());
+        }
+        let original = self.state.copy_in(self.budget)?;
+        let result = (|| {
+            for slot in &self.block_slots {
+                self.budget.work(1)?;
+                if self
+                    .state
+                    .get(self.budget, *slot)?
+                    .is_some_and(|status| matches!(status.ownership, Ownership::Borrowed))
+                {
+                    let live = Ownership::live(self.budget)?;
+                    self.state
+                        .get_mut(self.budget, *slot)?
+                        .expect("frame parameter")
+                        .replace_ownership(self.budget, live)?;
+                }
+            }
+            for fact in &resolution.inout_sources {
+                self.budget.work(1)?;
+                if fact.mode == crate::check::InoutMode::Copy {
+                    continue;
+                }
+                if let Some(expr) =
+                    self.writeback_argument(call, resolution.args[fact.param as usize])?
+                    && let Some((slot, path)) = self.owned_writeback_place(expr)?
+                {
+                    let span = self.expr_span(expr)?;
+                    if path.is_empty() {
+                        let next = Ownership::moved(self.budget, span)?;
+                        self.state
+                            .get_mut(self.budget, slot)?
+                            .expect("owned writeback")
+                            .replace_ownership(self.budget, next)?;
+                        path.finish(self.budget)?;
+                    } else {
+                        let status = self
+                            .state
+                            .get_mut(self.budget, slot)?
+                            .expect("owned writeback");
+                        let Ownership::Live { moved } = &mut status.ownership else {
+                            return Err(self.budget.stop_error(CompilerError::Invalidated));
+                        };
+                        moved.insert(self.budget, path, span)?;
+                    }
+                }
+            }
+            let mut ordinal = 0u32;
+            for source in &resolution.args {
+                self.budget.work(1)?;
+                let Some(expr) = self.writeback_argument(call, *source)? else {
+                    continue;
+                };
+                let drops = self.live_drops(&[])?;
+                self.writeback_drops
+                    .set(self.budget, (call, ordinal), drops)?;
+                ordinal = ordinal
+                    .checked_add(1)
+                    .ok_or_else(|| self.budget.overflow_error())?;
+                if resolution.inout_sources[(ordinal - 1) as usize].mode
+                    == crate::check::InoutMode::Move
+                    && let Some((slot, path)) = self.owned_writeback_place(expr)?
+                {
+                    let result = self.restore_path(slot, path.as_slice(), self.expr_span(expr)?);
+                    path.finish(self.budget)?;
+                    result?;
+                }
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => self.set_state(original),
+            Err(error) => retire::finish(self.budget, original, Err(error)),
+        }
+    }
+
+    fn receiver_mutates(&self, expr: ExprId) -> Result<bool> {
+        self.budget.lookup(4)?;
+        let Some(resolution) = self.tables.call_res.get(&expr) else {
+            return Ok(false);
+        };
+        for source in &resolution.inout_sources {
+            self.budget.work(1)?;
+            self.budget.lookup(4)?;
+            if matches!(
+                resolution.args.get(source.param as usize),
+                Some(crate::check::ArgSource::Receiver)
+            ) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn receiver_borrows(&self, expr: ExprId) -> Result<bool> {
         self.budget.lookup(4)?;
         let Some(resolution) = self.tables.call_res.get(&expr) else {
@@ -1248,8 +1566,19 @@ impl<'a> Walk<'a> {
                 self.budget.lookup(4)?;
                 self.world.builtin(*id).first_inout
             }
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            } => {
+                self.budget.lookup(4)?;
+                self.world.interface_info(*interface).requirements[*requirement as usize]
+                    .params
+                    .first()
+                    .is_some_and(|parameter| parameter.inout)
+            }
             CallTarget::Value => true,
-            _ => false,
+            CallTarget::StructCtor(_) | CallTarget::Variant(..) => false,
         };
         Ok(borrows)
     }
@@ -1282,6 +1611,16 @@ impl<'a> Walk<'a> {
             }
         }
         retire::finish(self.budget, pending, Ok(()))
+    }
+
+    fn move_assignment_source(&mut self, source: Option<(ExprId, Path)>, span: Span) -> Result<()> {
+        let Some((value, path)) = source else {
+            return Ok(());
+        };
+        match self.linear_temp(value)? {
+            Some(slot) => self.take_path(slot, path, span, false),
+            None => path.finish(self.budget),
+        }
     }
 
     fn restore_path(&mut self, slot: u32, path: &[u32], span: Span) -> Result<()> {

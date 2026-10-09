@@ -14,7 +14,7 @@ impl<'a> Walk<'a> {
             && let Some((slot, path)) = self.linear_place(expr)?
         {
             if matches!(usage, Use::Value) {
-                self.take_path(slot, path, span)?;
+                self.take_path(slot, path, span, self.has_resource_ancestor(expr)?)?;
             } else {
                 self.read_path(slot, path.as_slice(), span)?;
                 path.finish(self.budget)?;
@@ -84,6 +84,9 @@ impl<'a> Walk<'a> {
                     optional: *optional,
                 })?;
                 let usage = if self.receiver_borrows(expr)? {
+                    if self.receiver_mutates(expr)? {
+                        self.check_comparison_mutation(*base)?;
+                    }
                     Use::Borrow
                 } else {
                     Use::Value
@@ -92,6 +95,7 @@ impl<'a> Walk<'a> {
             }
             ExprKind::Call { callee, args, .. } => {
                 work.push(|| Frame::Flow(Flow::Normal))?;
+                work.push(|| Frame::Writebacks(expr))?;
                 work.push(|| Frame::Discard(*callee, span))?;
                 work.push(|| Frame::Arguments(expr, args))?;
                 work.push(|| Frame::Expr(*callee, Use::Borrow))?;
@@ -113,9 +117,7 @@ impl<'a> Walk<'a> {
                     )?;
                 }
                 work.push(|| Frame::Flow(Flow::Normal))?;
-                if consuming {
-                    work.push(|| Frame::Consume(*base))?;
-                } else {
+                if !consuming {
                     work.push(|| Frame::Discard(*base, span))?;
                 }
                 work.push(|| Frame::Consume(*index))?;
@@ -132,7 +134,9 @@ impl<'a> Walk<'a> {
                     work.push(|| Frame::Flow(Flow::Normal))?;
                     work.push(|| Frame::Discard(*rhs, span))?;
                     work.push(|| Frame::Discard(*lhs, span))?;
+                    work.push(|| Frame::EndComparisonLoan)?;
                     work.push(|| Frame::Expr(*rhs, Use::Borrow))?;
+                    work.push(|| Frame::ComparisonLoan(*lhs))?;
                     work.push(|| Frame::Expr(*lhs, Use::Borrow))?;
                 } else {
                     work.push(|| Frame::Flow(Flow::Normal))?;
@@ -179,12 +183,42 @@ impl<'a> Walk<'a> {
                     work.flow = Flow::Normal;
                     return Ok(());
                 }
+                self.budget.lookup(4)?;
+                let captures = &self.tables.closures[&expr].captures;
+                for source in captures {
+                    self.budget.work(1)?;
+                    if let crate::check::CaptureSource::Local(slot) = source
+                        && self.state.contains(self.budget, *slot)?
+                    {
+                        let (message, help) = if self.in_spawn {
+                            (
+                                "a spawned task cannot take a linear value with it",
+                                "a task's captures are copies: consume the value before spawning, or send data over a channel",
+                            )
+                        } else {
+                            (
+                                "a closure cannot capture a linear value",
+                                "pass it in as an argument instead, so the move is written down",
+                            )
+                        };
+                        self.report_fixit("resource-captured", span, message, help)?;
+                    }
+                }
                 let state = State::new(self.budget)?;
                 let block_starts = owned_vec(self.budget)?;
                 let block_slots = owned_vec(self.budget)?;
                 let loop_floors = owned_vec(self.budget)?;
                 let break_states = owned_vec(self.budget)?;
+                let comparison_loans = owned_vec(self.budget)?;
                 let outer = ClosureState {
+                    comparison_loans: std::mem::replace(
+                        &mut self.comparison_loans,
+                        comparison_loans,
+                    ),
+                    comparison_loan_capacity: std::mem::replace(
+                        &mut self.comparison_loan_capacity,
+                        0,
+                    ),
                     state: std::mem::replace(&mut self.state, state),
                     block_starts: std::mem::replace(&mut self.block_starts, block_starts),
                     block_start_capacity: std::mem::replace(&mut self.block_start_capacity, 0),

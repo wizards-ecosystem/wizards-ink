@@ -7,6 +7,185 @@ use crate::check::world::World;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
 };
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+#[derive(Clone, Copy, Debug)]
+enum AncestorStop {
+    Limit,
+    Cancel,
+    Panic,
+}
+
+struct AncestorBudget {
+    control: CompilerControl,
+    target: Cell<Option<(usize, AncestorStop)>>,
+    events: Cell<usize>,
+    stopped_usage: Cell<Option<CompilerUsage>>,
+}
+
+impl AncestorBudget {
+    fn new() -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target: Cell::new(None),
+            events: Cell::new(0),
+            stopped_usage: Cell::new(None),
+        }
+    }
+
+    fn event(&self) -> Result<(), CompilerError> {
+        let event = self.events.get() + 1;
+        self.events.set(event);
+        let Some((target, stop)) = self.target.get() else {
+            return Ok(());
+        };
+        if target != event {
+            return Ok(());
+        }
+        self.stopped_usage.set(Some(self.control.usage()));
+        match stop {
+            AncestorStop::Limit => self.control.charge(CompilerUsage {
+                work: CompilerLimits::V1.work,
+                ..CompilerUsage::default()
+            }),
+            AncestorStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            AncestorStop::Panic => panic!("injected ancestor traversal panic"),
+        }
+    }
+}
+
+impl Budget for AncestorBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.event()?;
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.event()?;
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+#[test]
+fn nominal_ancestor_diagnostics_and_traversal_rollback_at_every_stop() {
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source(
+            "main",
+            "main.wzi",
+            r#"
+resource Marker { value: Int }
+resource Parent { child: Marker }
+struct Envelope<T> { payload: T }
+fn close(value: Marker) { match value { Marker(value: _) => {} } }
+fn close(value: Parent) { match value { Parent(child: child) => close(child) } }
+fn main() {}
+"#
+            .to_owned(),
+        )
+        .unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    assert!(checked.module_tables()[0].diagnostics.is_empty());
+    let id = |name| {
+        crate::check::types::StructId(
+            checked
+                .world
+                .structs
+                .iter()
+                .position(|info| info.name == name)
+                .unwrap() as u32,
+        )
+    };
+    let ty = Ty::Struct(id("Envelope"), vec![Ty::Struct(id("Parent"), vec![])]);
+    let mut fixture = Fixture::default();
+    let root = fixture.name("held", 0, 0);
+    let payload = fixture.field(root, "payload");
+    let child = fixture.field(payload, "child");
+    let run = |target| {
+        let budget = AncestorBudget::new();
+        let fresh_budget = CompilerControl::new(CompilerProfile::default());
+        let storage = TableStorage::default();
+        let fresh_storage = TableStorage::default();
+        let make = |budget, storage| {
+            let mut checker = Checker::new(
+                budget,
+                &checked.world,
+                checked.entry,
+                &fixture.ast,
+                &checked.const_tys,
+                ModuleTables {
+                    storage_roots: fixture.tables.storage_roots.clone(),
+                    ..ModuleTables::default()
+                },
+                storage,
+                vec![],
+                vec![],
+            )
+            .unwrap();
+            checker.push_body(root, Ty::unit(), false).unwrap();
+            checker
+                .declare("held", true, false, ty.clone(), Span::new(0, 1))
+                .unwrap();
+            checker
+        };
+        let mut checker = make(&budget as &dyn Budget, &storage);
+        let fresh = make(&fresh_budget as &dyn Budget, &fresh_storage);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let mut transaction = InferenceTxn::new(&mut checker, true).unwrap();
+            budget.events.set(0);
+            budget.target.set(target);
+            transaction.check_exclusivity(&[arg(child, true)], None, Span::new(50, 70))?;
+            assert_eq!(transaction.tables.diagnostics.len(), 1);
+            assert_eq!(transaction.tables.diagnostics[0].code, "resource-field");
+            assert_eq!(
+                transaction.tables.diagnostics[0].span,
+                fixture.ast.expr(child).span
+            );
+            Ok::<_, CompilerError>(())
+        }));
+        checker.assert_same(&fresh);
+        checker.assert_settled();
+        match target {
+            None => result.unwrap().unwrap(),
+            Some((_, AncestorStop::Limit)) => assert!(matches!(
+                result.unwrap(),
+                Err(CompilerError::BudgetExceeded { .. })
+            )),
+            Some((_, AncestorStop::Cancel)) => {
+                assert_eq!(result.unwrap(), Err(CompilerError::Cancelled))
+            }
+            Some((_, AncestorStop::Panic)) => assert!(result.is_err()),
+        }
+        if target.is_some() {
+            assert_eq!(budget.stopped_usage.get(), Some(budget.control.usage()));
+        }
+        budget.events.get()
+    };
+    let events = run(None);
+    assert!(events > 0);
+    for event in 1..=events {
+        for stop in [
+            AncestorStop::Limit,
+            AncestorStop::Cancel,
+            AncestorStop::Panic,
+        ] {
+            run(Some((event, stop)));
+        }
+    }
+}
 
 struct Fixture {
     ast: ast::Module,

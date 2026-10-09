@@ -35,7 +35,6 @@ harness = false
 
 [dependencies]
 wizrt.workspace = true
-salsa.workspace = true
 line-index.workspace = true
 serde.workspace = true
 serde_json.workspace = true

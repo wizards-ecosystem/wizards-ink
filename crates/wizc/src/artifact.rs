@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
 
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use crate::check::types::Ty;
 use crate::check::world::Builtin as CompilerBuiltin;
 use crate::check::{Checked, MainAbi};
@@ -55,14 +57,7 @@ fn build_program(
             .ok_or(BuildError::InvalidCompilerProgram(
                 "reachable body is out of bounds",
             ))?;
-        if !source.cells.is_empty()
-            || source
-                .resource_masks
-                .iter()
-                .flatten()
-                .copied()
-                .any(|held| held)
-        {
+        if !source.cells.is_empty() || source.has_linear() {
             return Err(BuildError::UnsupportedBodyState {
                 body: owned(&source.name)?,
             });
@@ -341,13 +336,79 @@ fn lower_instruction(
             )?,
         },
         Op::Unit(dst) => I::Unit { dst },
-        Op::Dup(dst, src) => I::Copy { dst, src },
-        Op::Move(dst, src) => I::Move { dst, src },
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => I::Copy { dst, src },
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => I::Move { dst, src },
         Op::Release(register) => I::Release { register },
-        Op::Load(dst, Root::Local(src)) | Op::Borrow(dst, Root::Local(src)) => I::Copy { dst, src },
-        Op::TakeLoad(dst, Root::Local(src)) => I::Move { dst, src },
-        Op::Store(Root::Local(dst), src) => I::Copy { dst, src },
-        Op::TakeStore(Root::Local(dst), src) => I::Move { dst, src },
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow,
+            },
+        ) => I::Copy { dst, src },
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => I::Move { dst, src },
+        Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => I::Copy { dst, src },
+        Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => I::Move { dst, src },
         Op::AddInt(dst, lhs, rhs) => I::AddInt { dst, lhs, rhs },
         Op::SubInt(dst, lhs, rhs) => I::SubInt { dst, lhs, rhs },
         Op::MulInt(dst, lhs, rhs) => I::MulInt { dst, lhs, rhs },
@@ -390,7 +451,7 @@ fn lower_instruction(
             if program
                 .cleanups
                 .get(cleanup as usize)
-                .is_some_and(|plan| plan.entries.is_empty()) =>
+                .is_some_and(|plan| plan.entries.is_empty() && plan.vacancies.is_empty()) =>
         {
             I::Nop
         }
@@ -420,7 +481,14 @@ fn lower_callee(
             )?;
             Ok(Callee::Body(mapped_body(body_map, called)?))
         }
-        CompilerCallee::Builtin(builtin) => match program.builtins.get(builtin.0 as usize) {
+        CompilerCallee::Dictionary(_) => {
+            unsupported(body, pc, "dictionary call outside portable v1")
+        }
+        CompilerCallee::Builtin(builtin) => match program
+            .builtins
+            .get(builtin.0 as usize)
+            .map(|builtin| &builtin.kind)
+        {
             Some(CompilerBuiltin::Print) => Ok(Callee::Builtin(Builtin::Print)),
             Some(CompilerBuiltin::IoEprint) => Ok(Callee::Builtin(Builtin::Eprint)),
             Some(CompilerBuiltin::Panic) => Ok(Callee::Builtin(Builtin::Panic)),
@@ -461,16 +529,37 @@ fn owned(source: &str) -> Result<String, BuildError> {
 
 fn instruction_name(instruction: Op) -> &'static str {
     match instruction {
+        Op::Decompose(..) => "Decompose",
         Op::Float(..) => "floating-point literal",
         Op::FnRef(..) | Op::BuiltinRef(..) | Op::StructCtorRef(..) | Op::VariantRef(..) => {
             "function or constructor value"
         }
         Op::ConstRef(..) => "constant reference",
-        Op::Load(_, Root::Capture(_))
-        | Op::Borrow(_, Root::Capture(_))
-        | Op::TakeLoad(_, Root::Capture(_))
-        | Op::Store(Root::Capture(_), _)
-        | Op::TakeStore(Root::Capture(_), _) => "captured binding",
+        Op::Load(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Capture(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Capture(_),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        ) => "captured binding",
         Op::AddFloat(..)
         | Op::SubFloat(..)
         | Op::MulFloat(..)
@@ -483,35 +572,70 @@ fn instruction_name(instruction: Op) -> &'static str {
             "aggregate construction"
         }
         Op::Closure(..) => "closure construction",
-        Op::ReadPath(..)
-        | Op::TakeReadPath(..)
-        | Op::ReadPlace(..)
-        | Op::WritePath(..)
-        | Op::TakeWritePath(..)
+        Op::ReadPath(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+        )
+        | Op::WritePath(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+        )
         | Op::TupleWrite(..)
-        | Op::CheckPlace(..)
-        | Op::TakePlace(..)
-        | Op::Project(..)
-        | Op::TakeProject(..) => "aggregate projection",
+        | Op::CheckPlace(..) => "aggregate projection",
         Op::Concat(..) | Op::Format(..) => "string formatting",
-        Op::IsVariant(..) | Op::Some(..) | Op::TakeSome(..) | Op::None(..) => "enum operation",
-        Op::IterLen(..) | Op::IterAdvance(..) | Op::IterElem(..) | Op::IterTake(..) => {
-            "aggregate iteration"
-        }
+        Op::IsVariant(..)
+        | Op::Some(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+        )
+        | Op::None(..) => "enum operation",
+        Op::IterLen(..)
+        | Op::IterAdvance(..)
+        | Op::IterElem(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+            _,
+        ) => "aggregate iteration",
         Op::Spawn(..) | Op::ScopeEnter | Op::ScopeExit => "structured concurrency",
         Op::Call(..) | Op::CallDefault(..) => "unsupported call",
         Op::Int(..)
         | Op::Bool(..)
         | Op::Str(..)
         | Op::Unit(..)
-        | Op::Dup(..)
-        | Op::Move(..)
+        | Op::Assign(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+        )
         | Op::Release(..)
-        | Op::Load(..)
-        | Op::Borrow(..)
-        | Op::TakeLoad(..)
-        | Op::Store(..)
-        | Op::TakeStore(..)
+        | Op::Load(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+                ..
+            },
+        )
+        | Op::Store(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+        )
         | Op::AddInt(..)
         | Op::SubInt(..)
         | Op::MulInt(..)
@@ -535,6 +659,12 @@ fn instruction_name(instruction: Op) -> &'static str {
         | Op::JumpIfTrue(..)
         | Op::Return(..)
         | Op::Panic(..) => "portable instruction",
+        Op::Assign(..)
+        | Op::Store(..)
+        | Op::ReadPath(..)
+        | Op::WritePath(..)
+        | Op::Some(..)
+        | Op::IterElem(..) => "invalid operand domain",
     }
 }
 
@@ -621,14 +751,30 @@ mod tests {
             module: ModuleId(0),
             span: Span::new(0, 0),
             site: None,
-            params: 0,
+            params: vec![
+                crate::vm::code::ParamDecl {
+                    mode: crate::vm::code::ParamMode::ByValue,
+                    ownership: crate::vm::code::OwnershipClass::Counted
+                };
+                0
+            ],
+            captures: Vec::new(),
             registers,
             scalar: vec![true; registers as usize],
             scalar_types: vec![None; registers as usize],
             scalar_results: vec![None; code.len()],
+            result_ownership: code
+                .iter()
+                .map(|op| {
+                    if op.assigned_reg().is_some() && !matches!(op, Op::Store(..)) {
+                        crate::vm::code::OwnershipClass::Counted
+                    } else {
+                        crate::vm::code::OwnershipClass::None
+                    }
+                })
+                .collect(),
             result_scalar: Some(ScalarType::Unit),
-            resource_masks: Vec::new(),
-            resource_states: vec![0; code.len()],
+
             unwind: vec![0; code.len()],
             reuse_capacity: 0,
             cells: Vec::new(),

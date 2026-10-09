@@ -1,6 +1,8 @@
 //! Every plan transition of ADR-0147 on its abnormal exit, beside the same
 //! program exiting normally.
 
+use crate::vm::code::{Mode as OperandMode, Operand};
+
 use super::cancellation::{call, stage_at};
 use super::*;
 
@@ -145,22 +147,19 @@ fn stack(failure: &Panic) -> Vec<&str> {
 }
 
 #[test]
-fn a_trap_at_a_pending_call_closes_its_taken_owners_before_its_plan() {
-    for (source, callee, taken, returns, trace, normal) in [
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn final_preflight_failure_keeps_every_owner_in_the_pending_plan() {
+    for (source, callee, trace, normal) in [
         (
             TAKEN_OWNER_TRAP[0],
             "pair",
-            0,
-            &[2, 1, 0][..],
             "closed first\nclosed outer\n",
             "entered\nafter\nclosed second\nclosed first\nclosed outer\n",
         ),
         (
             TAKEN_OWNER_TRAP[1],
             "triple",
-            1,
-            &[8, 2, 1, 0][..],
-            "closed first\nclosed value\nclosed outer\n",
+            "closed value\nclosed first\nclosed outer\n",
             "entered\nclosed value\nafter\nclosed second\nclosed first\nclosed outer\n",
         ),
     ] {
@@ -172,29 +171,42 @@ fn a_trap_at_a_pending_call_closes_its_taken_owners_before_its_plan() {
             panic!("the call holds its argument owners before dispatch")
         };
         assert_eq!(slots(&program, resume), [2, 1, 0]);
+        assert!(
+            program.cleanups[program.body(root).unwind[call.pc] as usize]
+                .vacancies
+                .is_empty()
+        );
         let writebacks = &program.writebacks[call.writebacks as usize];
         assert_eq!(writebacks.len(), 2);
-        // Step 1 keeps the checker's plan at each place span byte for byte;
-        // `triple`'s names the seated `value` temporary as well.
         let tables = checked.tables(program.body(root).module);
-        for writeback in writebacks {
-            let place = tables.unwind_drops[&writeback.span]
+        let expr = tables.call_res.iter().find_map(|(expr, resolution)| {
+            matches!(resolution.target, crate::check::CallTarget::Fn(id) if checked.world.fn_info(id).name == callee).then_some(*expr)
+        }).expect("resolved call");
+        for (ordinal, writeback) in writebacks.iter().enumerate() {
+            let place: Vec<_> = tables.writeback_drops[&(expr, ordinal as u32)]
                 .iter()
                 .map(|drop| CleanupDrop {
                     slot: drop.slot,
                     moved: drop.moved.clone(),
                 })
                 .collect();
-            assert_eq!(
-                program.cleanups[writeback.return_plan as usize],
-                CleanupPlan {
-                    entries: place,
-                    kind: PlanKind::Scope,
-                }
-            );
-            assert_eq!(slots(&program, writeback.return_plan), returns);
+            let plan = &program.cleanups[writeback.return_plan as usize];
+            assert_eq!(plan.entries, place);
+            assert_eq!(plan.kind, PlanKind::Scope);
+            let vacancies = writebacks[ordinal..]
+                .iter()
+                .filter(|entry| {
+                    entry.source.mode == OperandMode::Move
+                        && matches!(
+                            program.paths[entry.source.place.path as usize].last(),
+                            Some(Proj::Index(_))
+                        )
+                })
+                .map(|entry| entry.source.place)
+                .collect::<Vec<_>>();
+            assert_eq!(plan.vacancies, vacancies);
         }
-        let Root::Local(seconds) = writebacks[1].root else {
+        let Root::Local(seconds) = writebacks[1].source.place.root else {
             panic!("the second inout argument lives in a local list")
         };
         let (output, failure) = exercise(
@@ -210,9 +222,9 @@ fn a_trap_at_a_pending_call_closes_its_taken_owners_before_its_plan() {
                     seconds,
                     Value::List(WzList::from_values(std::iter::empty())),
                 );
-                let failure = vm
-                    .step_instruction()
-                    .expect_err("taking the second place traps after the first was taken");
+                let failure = vm.step_instruction().expect_err(
+                    "final preflight rejects the invalid second place before taking either",
+                );
                 assert!(failure.message.contains("out of bounds"), "{failure:?}");
                 assert_eq!(vm.frames.len(), 1);
                 let frame = &vm.frames[0];
@@ -221,7 +233,7 @@ fn a_trap_at_a_pending_call_closes_its_taken_owners_before_its_plan() {
                     kind(&program, frame.plan),
                     PlanKind::PendingCall { .. }
                 ));
-                assert_eq!(frame.taken, vec![call.start + taken]);
+                assert!(frame.taken.is_empty());
                 unwind(vm, root_site, failure)
             },
         );
@@ -312,6 +324,7 @@ fn a_call_names_a_scope_plan_only_without_writebacks() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_callee_failure_after_dispatch_runs_the_callers_resume_plan() {
     for (source, callee, normal) in [
         (
@@ -458,16 +471,17 @@ fn a_default_body_failure_runs_the_callers_pending_plan() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_failed_writeback_switches_the_caller_to_its_return_plan() {
-    // This fixture's place plan is the call's resume plan, so the second run
-    // names entry zero as the return plan to observe the switch itself.
-    for replaced in [false, true] {
+    // The rejected empty plan is exercised only as a runtime fault injection.
+    for case in 0..3 {
+        let replaced = case == 1;
         let (_, checked, mut program) = compile(RETURN_DELIVERY);
         let root = program.fns[named(&checked, "main").0 as usize];
         let call = call(&program, &checked, root, "transfer");
         assert_eq!(program.writebacks[call.writebacks as usize].len(), 1);
         let writeback = program.writebacks[call.writebacks as usize][0];
-        let Root::Local(slot) = writeback.root else {
+        let Root::Local(slot) = writeback.source.place.root else {
             panic!("a local list owns this place")
         };
         let PlanKind::PendingCall { resume } = kind(&program, program.body(root).unwind[call.pc])
@@ -484,10 +498,29 @@ fn a_failed_writeback_switches_the_caller_to_its_return_plan() {
         );
         let return_plan = if replaced {
             program.writebacks[call.writebacks as usize][0].return_plan = 0;
-            assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+            let error = crate::vm::verify::verify(&program)
+                .expect_err("empty return plan omits live caller ownership");
+            assert_eq!(
+                error,
+                crate::interp::ExecutionError::InvalidBytecode {
+                    body: Some(root.0),
+                    pc: Some(call.pc as u32),
+                    invariant: "cleanup claims equal independently derived linear ownership",
+                }
+            );
             assert_ne!(resume, 0);
             0
+        } else if case == 2 {
+            let replacement = u32::try_from(program.cleanups.len()).unwrap();
+            program
+                .cleanups
+                .push(program.cleanups[resume as usize].clone());
+            program.writebacks[call.writebacks as usize][0].return_plan = replacement;
+            assert_ne!(replacement, resume);
+            assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+            replacement
         } else {
+            assert_eq!(crate::vm::verify::verify(&program), Ok(()));
             resume
         };
         let (output, failure) = exercise(
@@ -518,7 +551,18 @@ fn a_failed_writeback_switches_the_caller_to_its_return_plan() {
         );
         assert_eq!(failure.cause, FailureCause::Panic);
         assert!(failure.message.contains("out of bounds"), "{failure:?}");
-        assert_eq!(failure.suppressed.len(), 2);
+        assert_eq!(
+            failure.suppressed.len(),
+            if replaced { 2 } else { 3 },
+            "{failure:?}"
+        );
+        for cleanup in &failure.suppressed[..2] {
+            assert_eq!(limit(cleanup, 2, 3).callee.name, "helper");
+        }
+        if !replaced {
+            assert_eq!(failure.suppressed[2].cause, FailureCause::Panic);
+            assert_eq!(failure.suppressed[2].message, "invalid list vacancy");
+        }
         assert_eq!(output, "closed argument\nclosed result\n");
     }
     for &native in backends() {
@@ -532,6 +576,7 @@ fn a_failed_writeback_switches_the_caller_to_its_return_plan() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn cancellation_at_an_inserted_release_runs_the_realigned_plan() {
     for (source, after_call, normal) in [
         (
@@ -566,8 +611,16 @@ fn cancellation_at_an_inserted_release_runs_the_realigned_plan() {
         } else {
             let seat = (2..body.code.len())
                 .find(|&pc| {
-                    matches!(body.code[pc], Op::Move(..))
-                        && matches!(body.code[pc - 1], Op::Release(_))
+                    matches!(
+                        body.code[pc],
+                        Op::Assign(
+                            _,
+                            Operand {
+                                mode: OperandMode::Move,
+                                ..
+                            }
+                        )
+                    ) && matches!(body.code[pc - 1], Op::Release(_))
                         && matches!(body.code[pc - 2], Op::Release(_))
                         && matches!(
                             kind(&program, body.unwind[pc]),
@@ -634,8 +687,7 @@ fn call_sites(program: &Program, checked: &Checked, root: BodyId, callee: &str) 
 
 /// Stages `reentered(argument)` at `first`, the call its native region
 /// follows, and lets the VM alone run that call, so the next step enters
-/// native code at the instruction after it: a `let` store, which names no
-/// plan while `held` is live in register 1, after the parameter.
+/// native code at the instruction after it, with `held` still owned in register 1.
 #[cfg(not(target_family = "wasm"))]
 fn reenter<R>(
     program: &Program,
@@ -648,7 +700,7 @@ fn reenter<R>(
     let native = crate::native::NativeProgram::compile(program).expect("native compilation");
     assert!(native.supports_region(root, first + 1));
     let entry = resume_plan(&program.cleanups, program.body(root).unwind[first + 1]);
-    assert!(slots(program, entry).is_empty());
+    assert_eq!(slots(program, entry), [1]);
     exercise(
         program,
         checked,
@@ -672,6 +724,7 @@ fn reenter<R>(
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_native_trap_hands_the_frames_back_with_their_resume_plans() {
     for (source, chain, normal) in [
         (NATIVE_TRAP[0], vec!["divide"], "7\nclosed held\n"),
@@ -735,9 +788,7 @@ fn a_native_trap_hands_the_frames_back_with_their_resume_plans() {
         }
     }
 
-    // Entered after a call the VM ran, the root runs native code on the empty
-    // plan of a `let` store; only the handback gives the trapping root the
-    // plan of its division, which names `held`.
+    // Entry and handback both retain the physical owner across the native region.
     let (_, checked, program) = compile(NATIVE_TRAP[0]);
     let root = program.fns[named(&checked, "reentered").0 as usize];
     let [first] = call_sites(&program, &checked, root, "divide")[..] else {
@@ -768,6 +819,7 @@ fn a_native_trap_hands_the_frames_back_with_their_resume_plans() {
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_native_resource_limit_hands_the_frames_back_with_their_resume_plans() {
     let (_, checked, program) = compile(NATIVE_LIMIT[0]);
     let native = crate::native::NativeProgram::compile(&program).expect("native compilation");
@@ -852,4 +904,1031 @@ fn a_native_resource_limit_hands_the_frames_back_with_their_resume_plans() {
     });
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(output, "14\nclosed held\n");
+}
+
+#[test]
+fn builtin_failed_writeback_selects_the_declared_return_plan() {
+    let source = r#"
+resource Marker { name: String }
+fn close(value: Marker) uses io {
+    match value { Marker(name: name) => print("closed {name}") }
+}
+fn main() uses io {
+    let held = Marker(name: "held")
+    var values = [[1]]
+    values[0].push(7)
+    print("after delivery")
+}
+"#;
+    for case in 0..3 {
+        let replaced = case == 1;
+        let (_, checked, mut program) = compile(source);
+        let root = program.fns[named(&checked, "main").0 as usize];
+        let (pc, writebacks) = program
+            .body(root)
+            .code
+            .iter()
+            .enumerate()
+            .find_map(|(pc, op)| match *op {
+                Op::Call(_, Callee::Builtin(id), _, _, writebacks)
+                    if program.builtins[id.0 as usize].kind
+                        == crate::check::world::Builtin::ListPush =>
+                {
+                    Some((pc, writebacks))
+                }
+                _ => None,
+            })
+            .expect("one list push");
+        let entry = program.writebacks[writebacks as usize][0];
+        let Root::Local(slot) = entry.source.place.root else {
+            panic!("local list")
+        };
+        let resume = resume_plan(&program.cleanups, program.body(root).unwind[pc]);
+        assert_ne!(resume, 0);
+        let expected = if replaced {
+            program.writebacks[writebacks as usize][0].return_plan = 0;
+            0
+        } else if case == 2 {
+            let replacement = u32::try_from(program.cleanups.len()).unwrap();
+            program
+                .cleanups
+                .push(program.cleanups[entry.return_plan as usize].clone());
+            program.writebacks[writebacks as usize][0].return_plan = replacement;
+            assert_ne!(replacement, entry.return_plan);
+            replacement
+        } else {
+            entry.return_plan
+        };
+        if replaced {
+            let error = crate::vm::verify::verify(&program)
+                .expect_err("empty return plan omits held caller resource");
+            assert_eq!(
+                error,
+                crate::interp::ExecutionError::InvalidBytecode {
+                    body: Some(root.0),
+                    pc: Some(pc as u32),
+                    invariant: "cleanup claims equal independently derived linear ownership",
+                }
+            );
+        } else {
+            assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+        }
+        let (output, failure) = exercise(
+            &program,
+            &checked,
+            3,
+            false,
+            staged(root, pc),
+            |vm, root_site| {
+                let base = vm.frames[0].base;
+                let Op::Call(dst, callee, start, count, _) = program.body(root).code[pc] else {
+                    unreachable!()
+                };
+                let site = Site {
+                    module: program.body(root).module,
+                    span: program.body(root).spans[pc],
+                };
+                let mut target = vm.take_root(0, entry.source.place.root);
+                let taken = vm
+                    .take_projected(
+                        &mut target,
+                        &program.paths[entry.source.place.path as usize],
+                        base,
+                        site,
+                    )
+                    .expect("argument transfer");
+                vm.write_root(entry.source.place.root, target);
+                vm.set_reg(base, start + entry.param, taken);
+                vm.set_reg(
+                    base,
+                    slot,
+                    Value::List(WzList::from_values(std::iter::empty())),
+                );
+                vm.frames[0].plan = resume;
+                let step = vm.call(
+                    0,
+                    base,
+                    Invocation {
+                        dst,
+                        callee,
+                        start,
+                        count,
+                        writebacks,
+                    },
+                    site,
+                    CallAdmission::Guest,
+                );
+                assert_eq!(vm.frames[0].plan, expected);
+                match step {
+                    Err(failure) => unwind(vm, root_site, failure),
+                    Ok(_) => vm
+                        .run_scheduled(root_site)
+                        .expect_err("invalidated builtin destination"),
+                }
+            },
+        );
+        assert!(failure.message.contains("out of bounds"), "{failure:?}");
+        assert_eq!(output, if replaced { "" } else { "closed held\n" });
+    }
+    let (output, result) = run(source, 3, "main", false);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(output, "after delivery\nclosed held\n");
+}
+
+#[test]
+fn cleanup_dispatch_keeps_pending_owners_until_the_continuation_takes_them() {
+    let source = r#"
+resource Ledger { name: String }
+fn close(value: Ledger) uses io { match value { Ledger(name: name) => print("closed {name}") } }
+fn main() uses io {
+ let outer = Ledger(name: "outer")
+ { let inner = Ledger(name: "inner") }
+ print("after")
+}
+
+"#;
+    for (pending, before, after) in [
+        (
+            false,
+            "closed inner\nclosed outer\n",
+            "closed inner\nclosed outer\n",
+        ),
+        (
+            true,
+            "closed pending\nclosed inner\nclosed outer\n",
+            "closed inner\nclosed pending\nclosed outer\n",
+        ),
+    ] {
+        let source = if pending {
+            source.replace(
+                "{ let inner = Ledger(name: \"inner\") }",
+                "let _ = { let inner = Ledger(name: \"inner\")\n Ledger(name: \"pending\") }",
+            )
+        } else {
+            source.to_owned()
+        };
+        let (_, checked, program) = compile(&source);
+        let root = program.fns[named(&checked, "main").0 as usize];
+        let body = program.body(root);
+        let pc = body
+            .code
+            .iter()
+            .position(|op| matches!(op, Op::Cleanup(..)))
+            .unwrap();
+        let PlanKind::PendingCall { resume } = kind(&program, body.unwind[pc]) else {
+            panic!("cleanup predispatch owners")
+        };
+        let Op::Cleanup(_, cleanup) = body.code[pc] else {
+            unreachable!()
+        };
+        let owned = slots(&program, cleanup);
+        assert!(!owned.is_empty());
+        assert!(
+            owned
+                .iter()
+                .all(|slot| slots(&program, body.unwind[pc]).contains(slot))
+        );
+        assert!(
+            owned
+                .iter()
+                .all(|slot| !slots(&program, resume).contains(slot))
+        );
+        for dispatch in [false, true] {
+            let (output, failure) = exercise(
+                &program,
+                &checked,
+                32,
+                false,
+                staged(root, pc),
+                |vm, root_site| {
+                    if dispatch {
+                        vm.step_instruction()
+                            .expect("cleanup publishes its continuation");
+                        assert_eq!(vm.frames[0].plan, resume);
+                        assert!(vm.frames[0].cleanup.is_some());
+                    }
+                    vm.cancel_task(TaskKey::ROOT);
+                    if dispatch {
+                        for _ in 0..1000 {
+                            if vm.frames[0].cleanup.is_none() {
+                                break;
+                            }
+                            vm.fuel = FUEL;
+                            vm.step_instruction()
+                                .expect("cleanup shields the pending cancellation");
+                        }
+                        assert!(vm.frames[0].cleanup.is_none());
+                    }
+                    vm.fuel = 0;
+                    let failure = vm
+                        .step_instruction()
+                        .expect_err("termination is observed around cleanup");
+                    unwind(vm, root_site, failure)
+                },
+            );
+            assert_eq!(failure.cause, FailureCause::Cancellation);
+            assert_eq!(
+                output,
+                if dispatch { after } else { before },
+                "dispatch={dispatch}, pending={pending}"
+            );
+        }
+    }
+}
+
+#[test]
+fn binding_a_call_result_keeps_restored_inout_owners_before_store() {
+    let source = r#"
+resource Ledger { name: String }
+fn close(value: Ledger) uses io { match value { Ledger(name: name) => print("closed {name}") } }
+fn give(value: inout Ledger) -> Ledger uses io {
+ print("entered")
+ Ledger(name: "pending")
+}
+fn main() uses io {
+ let outer = Ledger(name: "outer")
+ var first = Ledger(name: "first")
+ let _ = give(&first)
+}
+"#;
+    let (_, checked, program) = compile(source);
+    let root = program.fns[named(&checked, "main").0 as usize];
+    let call = call(&program, &checked, root, "give");
+    let (output, failure) = exercise(
+        &program,
+        &checked,
+        32,
+        false,
+        staged(root, call.pc),
+        |vm, root_site| {
+            for _ in 0..1000 {
+                if vm.frames.len() == 1 && vm.frames[0].pc == call.pc + 1 {
+                    break;
+                }
+                vm.step_instruction()
+                    .expect("the call restores its inout value");
+            }
+            assert_eq!(vm.frames.len(), 1);
+            assert_eq!(vm.frames[0].pc, call.pc + 1);
+            vm.cancel_task(TaskKey::ROOT);
+            vm.fuel = 0;
+            let failure = vm
+                .step_instruction()
+                .expect_err("the binder preoperation checkpoint cancels");
+            unwind(vm, root_site, failure)
+        },
+    );
+    assert_eq!(failure.cause, FailureCause::Cancellation);
+    assert_eq!(
+        output,
+        "entered\nclosed pending\nclosed first\nclosed outer\n"
+    );
+}
+
+#[test]
+fn parameter_binding_prefix_cancellation_preserves_order_and_single_owners() {
+    let source = r#"
+resource Token { n: Int }
+fn close(token: Token) uses io { match token { Token(n: n) => print("closed {n}") } }
+fn consume((left, right): (Token, Token)) uses io {
+ print("entered")
+ close(left)
+ close(right)
+}
+fn main() uses io {
+ let outer = Token(n: 3)
+ consume((Token(n: 1), Token(n: 2)))
+}
+"#;
+    let (_, checked, program) = compile(source);
+    let root = program.fns[named(&checked, "main").0 as usize];
+    let call = call(&program, &checked, root, "consume");
+    for (pc, expected) in [
+        (0, "closed 2\nclosed 1\nclosed 3\n"),
+        (1, "closed 1\nclosed 2\nclosed 3\n"),
+        (2, "closed 1\nclosed 2\nclosed 3\n"),
+        (3, "closed 2\nclosed 1\nclosed 3\n"),
+        (4, "closed 2\nclosed 1\nclosed 3\n"),
+    ] {
+        let (output, failure) = exercise(
+            &program,
+            &checked,
+            64,
+            false,
+            staged(root, call.pc),
+            |vm, root_site| {
+                vm.step_instruction().expect("enter the parameter window");
+                for _ in 0..100 {
+                    if vm.frames.last().unwrap().pc == pc {
+                        break;
+                    }
+                    vm.step_instruction()
+                        .expect("the parameter prefix transfers an owner");
+                }
+                assert_eq!(vm.frames.last().unwrap().body, call.target);
+                assert_eq!(vm.frames.last().unwrap().pc, pc);
+                vm.cancel_task(TaskKey::ROOT);
+                vm.fuel = 0;
+                let failure = vm
+                    .step_instruction()
+                    .expect_err("the parameter prefix checkpoint cancels");
+                unwind(vm, root_site, failure)
+            },
+        );
+        assert_eq!(failure.cause, FailureCause::Cancellation);
+        assert_eq!(output, expected, "parameter prefix pc{pc}");
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn cancellation_before_native_reentry_keeps_the_physical_owner() {
+    let (_, checked, program) = compile(NATIVE_TRAP[0]);
+    let root = program.fns[named(&checked, "reentered").0 as usize];
+    let [first] = call_sites(&program, &checked, root, "divide")[..] else {
+        panic!("the region follows one call")
+    };
+    let (output, failure) = reenter(&program, &checked, root, first, 1, |vm, site| {
+        vm.cancel_task(TaskKey::ROOT);
+        vm.fuel = 0;
+        let failure = vm
+            .step_instruction()
+            .expect_err("cancel before native admission");
+        unwind(vm, site, failure)
+    });
+    assert_eq!(failure.cause, FailureCause::Cancellation);
+    assert!(failure.suppressed.is_empty());
+    assert_eq!(output, "closed held\n");
+}
+
+#[test]
+fn exhaustive_match_fallback_is_terminal_and_cleans_the_unselected_owner() {
+    let source = r#"
+resource Token { n: Int }
+fn close(t: Token) uses io { match t { Token(n: n) => print("closed {n}") } }
+fn main() uses io {
+ let outer = Token(n: 2)
+ let item = Some(Token(n: 1))
+ match item { Some(token) => close(token), None => () }
+}
+"#;
+    let (_, checked, mut program) = compile(source);
+    for &native in backends() {
+        let (output, result) = run(source, 64, "main", native);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(output, "closed 1\nclosed 2\n");
+    }
+    let root = program.fns[named(&checked, "main").0 as usize];
+    let mut changed = 0;
+    for op in &mut program.bodies[root.0 as usize].code {
+        if let Op::IsVariant(dst, ..) = *op {
+            *op = Op::Bool(dst, false);
+            changed += 1;
+        }
+    }
+    assert_eq!(changed, 2);
+    crate::vm::verify::verify(&program)
+        .expect("the fallback has a valid physical ownership boundary");
+    let (output, result) = exercise(
+        &program,
+        &checked,
+        64,
+        false,
+        staged(root, 0),
+        |vm, site| vm.run_scheduled(site),
+    );
+    let failure = result.expect_err("a malformed variant cannot fabricate a result");
+    assert_eq!(
+        failure.message,
+        "no matching arm survived exhaustive checking"
+    );
+    assert!(failure.suppressed.is_empty());
+    assert_eq!(output, "closed 1\nclosed 2\n");
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn try_transfers_the_actual_success_payload_and_propagates_linear_errors() {
+    let source = r#"
+resource Token { n: Int }
+fn close(t: Token) uses io { match t { Token(n: n) => print("closed {n}") } }
+fn make(ok: Bool) -> Result<Token, Token> {
+ if ok { Ok(Token(n: 1)) } else { Err(Token(n: 2)) }
+}
+fn select(ok: Bool) -> Result<Int, Token> uses io {
+ let token = try make(ok)
+ close(token)
+ Ok(7)
+}
+fn scalar(ok: Bool) -> Result<Int, Token> {
+ let n = try if ok { Ok(9) } else { Err(Token(n: 3)) }
+ Ok(n)
+}
+fn main() uses io {
+ match select(true) { Ok(n) => print("{n}"), Err(t) => close(t) }
+ match select(false) { Ok(n) => print("{n}"), Err(t) => close(t) }
+ match scalar(true) { Ok(n) => print("{n}"), Err(t) => close(t) }
+ match scalar(false) { Ok(n) => print("{n}"), Err(t) => close(t) }
+}
+"#;
+    let (_, checked, program) = compile(source);
+    for (name, mode, class) in [
+        ("select", OperandMode::Move, OwnershipClass::Linear),
+        ("scalar", OperandMode::Copy, OwnershipClass::None),
+    ] {
+        let body = program.body(program.fns[named(&checked, name).0 as usize]);
+        assert!(body.code.iter().enumerate().any(|(pc, op)| matches!(op,
+            Op::Load(_, Operand { place, mode: actual }) if *actual == mode
+                && program.paths[place.path as usize] == [Proj::Field(0)]
+                && body.result_ownership[pc] == class)));
+    }
+    for &native in backends() {
+        let (output, result) = run(source, 64, "main", native);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(output, "closed 1\n7\nclosed 2\n9\nclosed 3\n");
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn inserted_release_keeps_restored_destinations_and_a_published_result() {
+    for (partial, restores) in [(false, false), (false, true), (true, true)] {
+        for close_fails in [false, true] {
+            let declaration = if partial {
+                "var old = old_holder()"
+            } else {
+                "var old = Token(n: 1)"
+            };
+            let destination = if partial { "old.item" } else { "old" };
+            let invocation = if restores {
+                format!("let result = produce(label)\n update(&{destination}, label)")
+            } else {
+                "let render = produce\n let result = render(label)".into()
+            };
+            let trace = if restores {
+                "closed 2\nclosed 11\nclosed 3\n"
+            } else {
+                "closed 2\nclosed 1\nclosed 3\n"
+            };
+            let source = format!(
+                r#"
+resource Token {{ n: Int }}
+struct Holder {{ item: Token }}
+fn old_holder() -> Holder {{ Holder(item: Token(n: 1)) }}
+fn close(token: Token) uses io {{
+ match token {{ Token(n: n) => {{
+  print("closed {{n}}")
+  if {close_fails} && n == 2 {{ let _ = 1 / 0 }}
+ }} }}
+}}
+fn produce(label: String) -> Token {{
+ let _ = label
+ Token(n: 2)
+}}
+fn update(old: inout Token, label: String) uses io {{
+ let _ = label
+ old.n += 10
+}}
+fn main() uses io {{
+ let outer = Token(n: 3)
+ {declaration}
+ let label = "text"
+ {invocation}
+ print("after")
+}}
+"#
+            );
+            let (_, checked, program) = compile(&source);
+            let root = program.fns[named(&checked, "main").0 as usize];
+            let body = program.body(root);
+            let call = body
+                .code
+                .iter()
+                .position(|op| match (op, restores) {
+                    (Op::Call(_, Callee::Fn(function), _, _, _), true) => {
+                        *function == named(&checked, "update")
+                    }
+                    (Op::Call(_, Callee::Value(_), _, _, _), false) => true,
+                    _ => false,
+                })
+                .expect("the resource-producing function is called");
+            let release = call + 1;
+            assert!(
+                matches!(body.code[release], Op::Release(_)),
+                "partial={partial}, restores={restores}, close_fails={close_fails}: {:#?}",
+                body.code
+            );
+            let next = (release..body.code.len())
+                .find(|&pc| !matches!(body.code[pc], Op::Release(_)))
+                .unwrap();
+            let expected = body.unwind[next];
+            assert_eq!(body.unwind[release], expected);
+            assert_eq!(slots(&program, expected).len(), 3);
+            assert_ne!(expected, resume_plan(&program.cleanups, body.unwind[call]));
+            for &native in backends() {
+                let (output, result) = run(&source, 6, "main", native);
+                assert_eq!(result.is_err(), close_fails, "{result:?}");
+                assert_eq!(output, format!("after\n{trace}"));
+                for cancel in [false, true] {
+                    let (output, result) = exercise(
+                        &program,
+                        &checked,
+                        6,
+                        native,
+                        staged(root, 0),
+                        |vm, root_site| {
+                            let mut steps = 0;
+                            while !(vm.frames.len() == 1 && vm.frames[0].pc == release) {
+                                steps += 1;
+                                assert!(steps < 1000, "the call must return at its continuation");
+                                vm.fuel = 1;
+                                vm.step_instruction()
+                                    .expect("the call returns successfully");
+                            }
+                            vm.fuel = 0;
+                            assert!(
+                                vm.step_instruction()
+                                    .expect("fuel exhaustion yields")
+                                    .is_none()
+                            );
+                            assert_eq!(vm.frames[0].pc, release);
+                            assert_eq!(vm.frames[0].plan, expected);
+                            if !cancel {
+                                return vm.run_scheduled(root_site);
+                            }
+                            vm.cancel_task(TaskKey::ROOT);
+                            vm.fuel = 0;
+                            let failure = vm.step_instruction().expect_err("cancel at the release");
+                            assert_eq!(failure.cause, FailureCause::Cancellation);
+                            assert_eq!(vm.frames[0].pc, release);
+                            assert_eq!(vm.frames[0].plan, expected);
+                            Err(unwind(vm, root_site, failure))
+                        },
+                    );
+                    assert_eq!(result.is_err(), cancel || close_fails);
+                    assert_eq!(
+                        output,
+                        if cancel {
+                            trace.into()
+                        } else {
+                            format!("after\n{trace}")
+                        }
+                    );
+                    if cancel {
+                        let failure = result.expect_err("cancellation remains primary");
+                        assert_eq!(failure.suppressed.len(), usize::from(close_fails));
+                        if close_fails {
+                            assert!(failure.suppressed[0].message.contains("division by zero"));
+                        }
+                    } else if close_fails {
+                        let failure =
+                            result.expect_err("ordinary close failure escapes after resume");
+                        assert!(failure.message.contains("division by zero"));
+                        assert!(failure.suppressed.is_empty());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[cfg(not(target_family = "wasm"))]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn a_native_return_publishes_the_inserted_release_continuation() {
+    let source = r#"
+resource Token { n: Int }
+fn close(token: Token) uses io {
+ match token { Token(n: n) => print("closed {n}") }
+}
+fn scalar(value: Int) -> Int { value + 1 }
+fn main() uses io {
+ let outer = Token(n: 3)
+ let old = Token(n: 1)
+ let result = Token(n: 2)
+ let render = scalar
+ let answer = render(7)
+ print("{answer}")
+}
+"#;
+    let (_, checked, program) = compile(source);
+    let root = program.fns[named(&checked, "main").0 as usize];
+    let info = program.body(root);
+    let call = info
+        .code
+        .iter()
+        .position(|op| matches!(op, Op::Call(_, Callee::Value(_), _, _, _)))
+        .unwrap();
+    let release = call + 1;
+    assert!(matches!(info.code[release], Op::Release(_)));
+    let next = (release..info.code.len())
+        .find(|&pc| !matches!(info.code[pc], Op::Release(_)))
+        .unwrap();
+    let expected = info.unwind[next];
+    assert_eq!(info.unwind[release], expected);
+    assert_eq!(slots(&program, expected).len(), 3);
+    for cancel in [false, true] {
+        let (output, ()) = exercise(
+            &program,
+            &checked,
+            6,
+            true,
+            Staged {
+                root,
+                args: vec![],
+                pc: 0,
+            },
+            |vm, site| {
+                let native = vm.native.take();
+                for _ in 0..1000 {
+                    if vm.frames.len() == 1 && vm.frames[0].pc == call {
+                        break;
+                    }
+                    vm.fuel = 1;
+                    assert!(vm.step_instruction().unwrap().is_none());
+                }
+                assert_eq!(vm.frames.len(), 1);
+                assert_eq!(vm.frames[0].pc, call);
+                vm.fuel = 1000;
+                assert!(vm.step_instruction().unwrap().is_none());
+                assert_eq!(vm.frames.len(), 2);
+                vm.native = native;
+                crate::native::reset_transitions();
+                vm.fuel = 1000;
+                assert!(matches!(vm.step_instruction().unwrap(), Some(Value::Unit)));
+                let transitions = crate::native::transitions();
+                assert!(transitions.region_starts > 0);
+                assert_eq!(transitions.vm_fallbacks, 0);
+                assert_eq!(transitions.exports, 0);
+                assert_eq!(vm.frames.len(), 1);
+                assert_eq!(vm.frames[0].body, root);
+                assert_eq!(vm.frames[0].pc, release);
+                vm.fuel = 0;
+                if cancel {
+                    vm.cancel_task(TaskKey::ROOT);
+                }
+                if cancel {
+                    let failure = vm.step_instruction().unwrap_err();
+                    assert_eq!(failure.cause, FailureCause::Cancellation);
+                    assert_eq!(vm.frames[0].plan, expected);
+                    assert!(unwind(vm, site, failure).suppressed.is_empty());
+                } else {
+                    assert!(vm.step_instruction().unwrap().is_none());
+                    assert_eq!(vm.frames[0].pc, release);
+                    assert_eq!(vm.frames[0].plan, expected);
+                    vm.run_scheduled(site).unwrap();
+                }
+            },
+        );
+        assert_eq!(
+            output,
+            if cancel {
+                "closed 2\nclosed 1\nclosed 3\n"
+            } else {
+                "8\nclosed 2\nclosed 1\nclosed 3\n"
+            }
+        );
+    }
+}
+
+#[test]
+#[cfg(not(target_family = "wasm"))]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn a_recursive_direct_frame_exports_its_terminal_panic_tail() {
+    let source = r#"
+resource Token { n: Int }
+fn close(token: Token) uses io { match token { Token(n: n) => print("closed {n}") } }
+fn dive(n: Int) -> Int {
+ if n < 0 { n } else if n == 0 { panic("terminal tail") } else { dive(n - 1) }
+}
+fn main() uses io {
+ let held = Token(n: 3)
+ let answer = dive(3)
+ print("{answer}")
+}
+"#;
+    for &native in backends() {
+        let (output, result) = run(&source.replace("dive(3)", "dive(-1)"), 6, "main", native);
+        assert!(result.is_ok());
+        assert_eq!(output, "-1\nclosed 3\n");
+    }
+    let (_, checked, mut program) = compile(source);
+    let root = program.fns[named(&checked, "main").0 as usize];
+    let sum = named(&checked, "dive");
+    let sum_body = program.fns[sum.0 as usize];
+    let body = &mut program.bodies[sum_body.0 as usize];
+    let panic = body
+        .code
+        .iter()
+        .position(|op| matches!(op, Op::Call(_, Callee::Builtin(_), _, _, _)))
+        .expect("the literal panic call");
+    let Op::Call(_, Callee::Builtin(builtin), message, 1, _) = body.code[panic] else {
+        unreachable!()
+    };
+    assert_eq!(
+        program.builtins[builtin.0 as usize].kind,
+        crate::check::world::Builtin::Panic
+    );
+    body.code[panic] = Op::Panic(message);
+    body.result_ownership[panic] = crate::vm::code::OwnershipClass::None;
+    crate::vm::verify::verify(&program)
+        .expect("the equivalent terminal panic remains valid bytecode");
+    let call = call(&program, &checked, root, "dive");
+    let (output, failure) = exercise(&program, &checked, 12, true, staged(root, 0), |vm, site| {
+        let native = vm.native.take();
+        vm.fuel = 100_000;
+        for _ in 0..10_000 {
+            if vm.frames.len() == 1 && vm.frames[0].pc == call.pc {
+                break;
+            }
+            vm.step_instruction().unwrap();
+        }
+        assert_eq!(vm.frames.len(), 1);
+        assert_eq!(vm.frames[0].pc, call.pc);
+        assert!(vm.step_instruction().unwrap().is_none());
+        assert_eq!(vm.frames.len(), 2);
+        let native = native.expect("a native program");
+        assert!(native.supports_region(vm.frames[1].body, vm.frames[1].pc));
+        vm.native = Some(native);
+        crate::native::reset_transitions();
+        vm.fuel = 100_000;
+        assert!(vm.step_instruction().unwrap().is_none());
+        let transitions = crate::native::transitions();
+        assert!(transitions.region_starts > 0);
+        assert_eq!(transitions.vm_fallbacks, 1);
+        assert_eq!(transitions.exports, 1);
+        assert_eq!(transitions.call_exits, 0);
+        assert_eq!(transitions.yields, 0);
+        assert_eq!(vm.frames.len(), 5);
+        let active = vm.frames.last().unwrap();
+        assert_eq!(active.body, sum_body);
+        assert!(matches!(
+            program.body(active.body).code[active.pc],
+            Op::Str(..)
+        ));
+        vm.run_scheduled(site)
+            .expect_err("the exported fallback panics")
+    });
+    assert!(failure.message == "terminal tail", "{}", failure.message);
+    assert!(failure.suppressed.is_empty());
+    assert_eq!(
+        stack(&failure)
+            .iter()
+            .filter(|&&name| name == "dive")
+            .count(),
+        4
+    );
+    assert_eq!(output, "closed 3\n");
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn dictionary_dispatch_keeps_normal_and_abnormal_caller_ownership() {
+    use crate::vm::code::DictionaryCallDecl;
+    let (_, checked, mut program) = compile(CALLEE_FAILURE[0]);
+    let failed = named(&checked, "fail");
+    let succeeded = named(&checked, "succeed");
+    let mut sites = Vec::new();
+    for (body, code) in program.bodies.iter().enumerate() {
+        for (pc, op) in code.code.iter().copied().enumerate() {
+            if let Op::Call(dst, Callee::Fn(function), start, count, table) = op
+                && (function == failed || function == succeeded)
+            {
+                sites.push((body, pc, dst, function, start, count, table));
+            }
+        }
+    }
+    assert_eq!(sites.len(), 2);
+    let failing = program.fns[named(&checked, "failing").0 as usize];
+    let main = program.fns[named(&checked, "main").0 as usize];
+    let failed_pc = sites
+        .iter()
+        .find(|site| site.3 == failed)
+        .expect("failure site")
+        .1;
+    for (body, pc, dst, function, start, count, table) in sites {
+        let params = program
+            .body(program.fns[function.0 as usize])
+            .params
+            .clone();
+        let index = program.dictionary_calls.len() as u32;
+        program
+            .dictionary_calls
+            .push(DictionaryCallDecl { function, params });
+        program.bodies[body].code[pc] =
+            Op::Call(dst, Callee::Dictionary(index), start, count, table);
+    }
+    assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+    for &native in backends() {
+        let (output, result) = exercise(
+            &program,
+            &checked,
+            64,
+            native,
+            staged(main, 0),
+            |vm, site| vm.run_scheduled(site),
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(output, "entered\nclosed value\nafter\nclosed outer\n");
+        let (output, result) = exercise(
+            &program,
+            &checked,
+            64,
+            native,
+            staged(failing, 0),
+            |vm, site| vm.run_scheduled(site),
+        );
+        let failure = result.expect_err("the dictionary callee panics");
+        assert_eq!(failure.cause, FailureCause::Panic);
+        assert_eq!(failure.message, "callee failed");
+        assert!(failure.suppressed.is_empty());
+        assert_eq!(output, "entered\nclosed value\nclosed outer\n");
+        for transferred in [false, true] {
+            let (output, failure) = exercise(
+                &program,
+                &checked,
+                64,
+                native,
+                staged(failing, failed_pc),
+                |vm, site| {
+                    if transferred {
+                        vm.step_instruction().expect("dictionary dispatch");
+                        assert_eq!(vm.frames.len(), 2);
+                        assert!(matches!(kind(&program, vm.frames[0].plan), PlanKind::Scope));
+                    }
+                    vm.cancel_task(TaskKey::ROOT);
+                    vm.fuel = 0;
+                    let failure = vm
+                        .step_instruction()
+                        .expect_err("the boundary checkpoint cancels");
+                    unwind(vm, site, failure)
+                },
+            );
+            assert_eq!(failure.cause, FailureCause::Cancellation);
+            assert!(failure.suppressed.is_empty());
+            assert_eq!(output, "closed value\nclosed outer\n");
+        }
+        let (output, result) = exercise(
+            &program,
+            &checked,
+            1,
+            native,
+            staged(failing, failed_pc),
+            |vm, site| vm.run_scheduled(site),
+        );
+        let failure = result.expect_err("dictionary guest entry exceeds the depth bound");
+        limit(&failure, 1, 2);
+        assert_eq!(output, "closed value\nclosed outer\n");
+    }
+}
+
+#[test]
+#[cfg(not(target_family = "wasm"))]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn a_scalar_dictionary_target_keeps_native_return_and_trap_handback() {
+    use crate::vm::code::DictionaryCallDecl;
+    let (_, checked, mut program) = compile(NATIVE_TRAP[0]);
+    let divide = named(&checked, "divide");
+    let mut sites = Vec::new();
+    for (body, code) in program.bodies.iter().enumerate() {
+        for (pc, op) in code.code.iter().copied().enumerate() {
+            if let Op::Call(dst, Callee::Fn(function), start, count, table) = op
+                && function == divide
+            {
+                sites.push((body, pc, dst, start, count, table));
+            }
+        }
+    }
+    assert_eq!(sites.len(), 3);
+    let index = program.dictionary_calls.len() as u32;
+    program.dictionary_calls.push(DictionaryCallDecl {
+        function: divide,
+        params: program.body(program.fns[divide.0 as usize]).params.clone(),
+    });
+    for (body, pc, dst, start, count, table) in sites {
+        program.bodies[body].code[pc] =
+            Op::Call(dst, Callee::Dictionary(index), start, count, table);
+    }
+    assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+    let native = crate::native::NativeProgram::compile(&program).expect("native compilation");
+    let target = program.fns[divide.0 as usize];
+    assert!(native.supports(target));
+    for (name, expected, success) in [
+        ("main", "7\nclosed held\n", true),
+        ("trapping", "closed held\n", false),
+    ] {
+        let root = program.fns[named(&checked, name).0 as usize];
+        native
+            .require_native_hot_paths(&program, root)
+            .expect("the original scalar call path remains native");
+        crate::native::reset_transitions();
+        let (output, result) =
+            exercise(&program, &checked, 3, true, staged(root, 0), |vm, site| {
+                vm.run_scheduled(site)
+            });
+        assert!(crate::native::transitions().region_starts > 0);
+        assert_eq!(output, expected);
+        assert_eq!(result.is_ok(), success, "{result:?}");
+        if let Err(failure) = result {
+            assert_eq!(failure.cause, FailureCause::Panic);
+            assert_eq!(failure.message, "division by zero");
+            assert!(failure.suppressed.is_empty());
+        }
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn nominal_resource_dictionary_inout_preserves_success_and_abnormal_ownership() {
+    let source = include_str!(
+        "../../../../tests/fixtures/embedded/programs/guest_depth_vm/dictionary-resource-inout-01.wzi"
+    );
+    let (_, checked, program) = compile(source);
+    let main = program.fns[named(&checked, "main").0 as usize];
+    let failing = program.fns[named(&checked, "failing").0 as usize];
+    let invoke = program.fns[named(&checked, "invoke").0 as usize];
+    for &native in backends() {
+        let (output, result) = exercise(
+            &program,
+            &checked,
+            64,
+            native,
+            staged(main, 0),
+            |vm, site| vm.run_scheduled(site),
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(output, "scalar 2 2\ncounted 2 x!\nlinear 2 2\nclosed 2\n");
+        for (name, suppressed) in [("failing", false), ("failing_close", true)] {
+            let root = program.fns[named(&checked, name).0 as usize];
+            let (output, result) = exercise(
+                &program,
+                &checked,
+                64,
+                native,
+                staged(root, 0),
+                |vm, site| vm.run_scheduled(site),
+            );
+            let failure = result.expect_err("the concrete implementation panics");
+            assert_eq!(failure.cause, FailureCause::Panic);
+            assert_eq!(failure.message, "advance failed");
+            assert_eq!(failure.suppressed.len(), usize::from(suppressed));
+            if suppressed {
+                assert_eq!(failure.suppressed[0].message, "close failed");
+            }
+            assert_eq!(output, "closed 2\nclosed 9\n");
+        }
+        let (output, result) = exercise(
+            &program,
+            &checked,
+            2,
+            native,
+            staged(failing, 0),
+            |vm, site| vm.run_scheduled(site),
+        );
+        let failure = result.expect_err("concrete dictionary entry exceeds depth two");
+        limit(&failure, 2, 3);
+        assert_eq!(output, "closed 1\nclosed 9\n");
+        for transferred in [false, true] {
+            let (output, failure) = exercise(
+                &program,
+                &checked,
+                64,
+                native,
+                staged(failing, 0),
+                |vm, site| {
+                    let mut reached = false;
+                    for _ in 0..1000 {
+                        let frame = vm.frames.last().expect("the live call chain");
+                        if frame.body == invoke
+                            && matches!(
+                                program.body(invoke).code[frame.pc],
+                                Op::Call(_, Callee::Dictionary(_), ..)
+                            )
+                        {
+                            reached = true;
+                            break;
+                        }
+                        vm.step_instruction()
+                            .expect("reach actual generic dispatch");
+                    }
+                    assert!(reached, "actual Dictionary instruction reached");
+                    if transferred {
+                        vm.step_instruction().expect("actual dictionary dispatch");
+                        assert_eq!(vm.frames.len(), 3);
+                        assert_eq!(vm.frames.last().unwrap().pc, 0);
+                    }
+                    vm.cancel_task(TaskKey::ROOT);
+                    vm.fuel = 0;
+                    let failure = vm
+                        .step_instruction()
+                        .expect_err("cancel at dictionary boundary");
+                    unwind(vm, site, failure)
+                },
+            );
+            assert_eq!(failure.cause, FailureCause::Cancellation);
+            assert!(failure.suppressed.is_empty());
+            assert_eq!(output, "closed 1\nclosed 9\n");
+        }
+    }
 }
