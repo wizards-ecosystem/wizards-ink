@@ -87,9 +87,7 @@ dimensions fails and names the owner.
 
 The fast gate is the default and runs with every `cargo test`: 2,000 alternating edits,
 500 prepared and discarded, 1,000 budget failures, 300 cancelled edits, 600 file-cycling
-edits, 200 buffer open-and-close cycles and 200 session cycles. It takes about five
-minutes in a debug build, most of it checking rather than retention, because a one-token
-edit still re-checks the whole program.
+edits, 200 buffer open-and-close cycles and 200 session cycles.
 
 ```sh
 cargo test -p wizc --test retention
