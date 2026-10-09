@@ -1315,3 +1315,30 @@ IDs and closure/recovery metadata, with exact removed storage. Admitted fixtures
 exercise empty, small and large tails, prefix and capacity restoration, invalid
 starts, error, cancellation and panic while the drain is active. Release evidence
 and a coordinated sample remain pending; no speedup is claimed.
+
+### 2026-10-09: dependency discovery selects only consumed children
+
+Expression and statement dependency discovery now collects expression children
+inside the existing match arms that consume them. Literal and name expressions,
+directly selected map and closure components, blocks, and directly selected
+binding or loop components no longer build a discarded child vector. Consuming
+arms retain their original first, second, or complete-child selection, including
+extra recovered children. The existing match remains the only production kind
+dispatch; no cache or selector mode is introduced.
+
+An independent public lowering comparison against owned-Drain pin `5e9d1e4c`
+uses the same 82 retained cold-workload inputs. Complete arenas, diagnostics,
+cut-short metadata and closure-site identities agree. Counts of actual syntax
+child visits, node-kind lookups and selected children independently predict the
+removed vector growth work and logical storage. Every module's predicted delta
+matches its unnormalized public usage: 516,483 fewer work units and 179,584 fewer
+storage bytes in total, with every other usage dimension unchanged. This is
+output and accounting evidence, not a latency measurement.
+
+Focused controls preserve ordered dependency roles, nodes and spans for normal,
+missing and recovered children; method receivers and named arguments retain their
+positions. Exact and one-under budgets, remaining admission sweeps, cancellation
+with an existing completed prefix, and cold/warm replay cover the changed boundary.
+The empty-source bills and the existing Drain error, cancellation and panic
+controls remain unchanged. Prior failed samples stay historical; the final
+integrated shape, repeat, client and resident-memory matrix remains required.

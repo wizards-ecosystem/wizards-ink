@@ -463,3 +463,76 @@ fn invalid_tail_and_panic_discard_the_unpublished_lowerer() {
     assert!(panic.is_err());
     assert!(crate::lower::lower("fn f() { 1 }").is_ok());
 }
+
+#[test]
+fn nonempty_dependency_lowering_has_exact_work_and_storage_boundaries() {
+    for source in [
+        "fn f() {\nlet x = 1\nlet g = fn(y: Int) { y + x }\ng(second: 2, first: 1)\n}",
+        "fn f() { let x = ; f(1, @) }",
+    ] {
+        let lexed = crate::syntax::lex(source).unwrap();
+        let parsed = crate::syntax::parse(source).unwrap();
+        let run = |limits| {
+            with_test_meter(limits, source, |meter, _| {
+                lower_with_meter(source, &lexed, &parsed.tree, meter)
+            })
+        };
+        let (result, usage) = run(CompilerLimits::V1);
+        let expected = result.unwrap();
+        for limits in [
+            CompilerLimits {
+                work: usage.work,
+                storage: usage.storage,
+                ..CompilerLimits::V1
+            },
+            CompilerLimits {
+                work: usage.work - 1,
+                storage: usage.storage,
+                ..CompilerLimits::V1
+            },
+            CompilerLimits {
+                work: usage.work,
+                storage: usage.storage - 1,
+                ..CompilerLimits::V1
+            },
+        ] {
+            let (result, actual) = run(limits);
+            if limits.work == usage.work && limits.storage == usage.storage {
+                let actual_result = result.unwrap();
+                assert_eq!(
+                    format!("{:?}", actual_result.module),
+                    format!("{:?}", expected.module)
+                );
+                assert_eq!(actual_result.diagnostics, expected.diagnostics);
+                assert_eq!(actual, usage);
+            } else {
+                assert_eq!(result.unwrap_err(), budget(limits));
+            }
+        }
+        if source.contains("second:") {
+            let args = expected
+                .module
+                .exprs
+                .iter()
+                .find_map(|expr| match &expr.kind {
+                    ExprKind::Call { args, .. } if args.len() == 2 => Some(args),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(
+                args.iter()
+                    .map(|arg| arg.label.as_ref().unwrap().text.as_str())
+                    .collect::<Vec<_>>(),
+                ["second", "first"]
+            );
+            assert!(matches!(
+                expected.module.expr(args[0].value).kind,
+                ExprKind::Int(2)
+            ));
+            assert!(matches!(
+                expected.module.expr(args[1].value).kind,
+                ExprKind::Int(1)
+            ));
+        }
+    }
+}

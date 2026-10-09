@@ -237,6 +237,54 @@ fn actual_empty_lowering_replays_its_exclusive_and_shared_dependency_bills() {
     }
 }
 
+#[test]
+fn nonempty_lowering_replays_its_bill_and_refusal_preserves_published_owners() {
+    let text = "fn f() {\nlet x = 1\nx + 2\n}";
+    let db = Database::default();
+    let owner = request();
+    let file = source(&owner, &db, "nonempty.wzi", text);
+    let cold = request();
+    let expected = cold.lower_source(&db, file).unwrap();
+    cold.try_publish().unwrap();
+    let phase = source_phase(&db, file, super::lower);
+    let exclusive = phase.exclusive;
+    let counts = db.query_counts();
+
+    let warm = request();
+    let actual = warm.lower_source(&db, file).unwrap();
+    let bill = warm.control().usage();
+    warm.try_publish().unwrap();
+    assert!(Arc::ptr_eq(&actual, &expected));
+    assert_eq!(source_phase(&db, file, super::lower).exclusive, exclusive);
+    assert_eq!(db.query_counts(), counts);
+    for (work_under, storage_under) in [(1, 0), (0, 1)] {
+        let refused = limited_request(bill, work_under, storage_under);
+        let error = budget_error(&refused);
+        assert_eq!(refused.lower_source(&db, file).unwrap_err(), error);
+        assert_eq!(refused.try_publish(), Err(error));
+        assert_eq!(db.query_counts(), counts);
+        assert_eq!(
+            format!("{:?}", actual.module),
+            format!("{:?}", expected.module)
+        );
+    }
+    let cancelled = request();
+    assert!(cancelled.cancel_handle().cancel());
+    assert_eq!(
+        cancelled.lower_source(&db, file).unwrap_err(),
+        CompilerError::Cancelled
+    );
+    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    assert_eq!(db.query_counts(), counts);
+    let retry = request();
+    assert!(Arc::ptr_eq(
+        &retry.lower_source(&db, file).unwrap(),
+        &expected
+    ));
+    retry.try_publish().unwrap();
+    assert_eq!(db.query_counts(), counts);
+}
+
 /// A phase call on an input the operation was seeded with: the seed's lookup,
 /// then the ledger's role and phase lookups, its entry visit and the retained
 /// result.
