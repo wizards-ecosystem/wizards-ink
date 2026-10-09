@@ -1479,3 +1479,51 @@ production binary stay unchanged across the run, and independent review checks a
 workload results and exact client/repeat pairs. Earlier failed, instrumented and
 contended samples remain evidence for their original revisions. Runtime ownership
 migration costs and the final integration merge gate are separate qualifications.
+
+### 2026-10-09: retained coordinate and identity assembly inputs
+
+A diagnostic probe of original base `508da58c52bd3c23d576a6aa3b943422d55e0598`
+separates assembly work before changing its representation. On regular 100K
+input, the first edit takes 0.8610905s. Coordinate and catalog preparation takes
+114.6283ms; inference reuse, dependency checks and table rebinding take 367.3919ms;
+linearity takes 62.5665ms, effects 130.7416ms, determinism 85.397ms and temporary
+retirement 54.7697ms. Two module-copy paths take 0.2049ms and 0.4455ms. These
+are instrumented, contended diagnostic observations, not gate evidence. The
+ignored `build/compiler-spine-reports/assembly-probe-base` receipt retains source
+hashes, the temporary probe, raw output and exact restoration of production
+sources. Published thresholds and earlier revision qualifications do not change.
+
+The checker now retains immutable coordinate owners and identity bindings in the
+inference archive. Reuse requires the existing declaration-world proof: unchanged
+module identity or a body-only edit with unchanged declaration text, node counts,
+node spans and declaration coordinates. The retained inputs also name that exact
+world through a weak handle. A changed signature, import, source coordinate or
+world uses fresh construction. Source validation, body dependency validation,
+per-body projection and all five semantic analyses still run. This is
+`implemented`; latency qualification remains required.
+
+Coordinate lookup mappings remain private to each request. Retained coordinate
+data contains no mutable lookup cache, and bindings are immutable. Every new
+record and retained handle admits its storage and abnormal retirement before
+ownership. Normal retirement still measures the complete reachable payload.
+This changes ownership and construction work, not source acceptance or the
+public lifetime of checked results.
+
+The narrower instrumented diagnostic at committed stage `a4a04629` records
+181.7248ms for inference source and dependency validation, 118.4301ms for
+projection construction across the five body phases, 110.9714ms for inference
+table copying and 58.7173ms for catalog construction on its first regular 100K
+edit. Coordinate construction is absent on that edit. First edit latency is
+0.8869708s, completion 1.3478559s and rename 3.0971342s. The stage-1 probe receipt
+retains the raw captures and exact restoration under
+`build/compiler-spine-reports/assembly-probe-stage-1`. Instrumentation and host
+contention prevent these observations from qualifying published thresholds.
+
+Conformance identity uses the registered header span, from its target through
+its interface type, rather than the complete block. A same-width implementation
+edit inside that block keeps coordinate and identity inputs valid. Private
+assembly controls compare actual retained handles, every owner identity and node
+coordinate, and all binding maps with fresh construction. The public incremental
+control compares complete tables, diagnostics, summaries, phase counts and
+unrelated body identities. New owner controls pin exact and one-under work and
+storage and inject failure, cancellation and panic at every admission and poll.

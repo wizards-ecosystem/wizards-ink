@@ -1409,3 +1409,60 @@ fn transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics() {
         assert_ne!(before.determinism_identity, after.determinism_identity);
     }
 }
+
+#[test]
+fn same_width_conformance_body_edit_matches_fresh_assembly() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let first =
+        include_str!("fixtures/embedded/programs/incremental/unchanged_module_assembly-01.wzi");
+    let second =
+        include_str!("fixtures/embedded/programs/incremental/unchanged_module_assembly-02.wzi");
+    assert_eq!(first.len(), second.len());
+    let mut session = open(first);
+    assert!(
+        !session.checked.has_errors(),
+        "{:?}",
+        session.diagnostics().unwrap()
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let counts = session.query_counts();
+    session.edit("main.wzi", second.to_owned()).unwrap();
+    let fresh = open(second);
+    assert!(
+        !fresh.checked.has_errors(),
+        "{:?}",
+        fresh.diagnostics().unwrap()
+    );
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert_summaries_match_fresh(&session, &fresh);
+    assert_eq!(
+        delta(session.query_counts(), counts),
+        QueryCounts {
+            lex: 1,
+            parse: 1,
+            lower: 1,
+            analyze: 1,
+            check: 1
+        }
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let current = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    for name in ["independent", "main"] {
+        let old = old
+            .iter()
+            .find(|result| result.module == "main" && result.name == name)
+            .unwrap();
+        let current = current
+            .iter()
+            .find(|result| result.module == "main" && result.name == name)
+            .unwrap();
+        assert_eq!(old.identity, current.identity);
+    }
+}

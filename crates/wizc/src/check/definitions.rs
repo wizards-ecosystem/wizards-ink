@@ -219,6 +219,7 @@ pub(crate) struct InferenceArchive {
     bodies: Vec<BodyEntry>,
     shapes: Vec<Arc<globals::StoredShape>>,
     buckets: HashMap<u64, (Vec<usize>, u64)>,
+    pub(super) assembly: Option<Arc<super::assembly::AssemblyInputs>>,
 }
 
 struct BodyEntry {
@@ -644,8 +645,9 @@ impl InferenceArchive {
         budget.poll()
     }
     fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        budget.nodes(4)?;
+        budget.nodes(5)?;
         let record = RetirementPermit::new(budget, 1)?;
+        let assembly = retire::admit(budget, 1, || None)?;
         let bodies = retire::admit(budget, 1, Vec::new)?;
         let shapes = retire::admit(budget, 1, Vec::new)?;
         let buckets = retire::admit(budget, 1, HashMap::new)?;
@@ -654,6 +656,7 @@ impl InferenceArchive {
                 bodies,
                 shapes,
                 buckets,
+                assembly,
             })
             .into_inner())
     }
@@ -757,7 +760,12 @@ impl Retirement for InferenceArchive {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::record(
             budget,
-            [&self.bodies as &dyn Retirement, &self.buckets, &self.shapes],
+            [
+                &self.bodies as &dyn Retirement,
+                &self.buckets,
+                &self.shapes,
+                &self.assembly,
+            ],
         )
     }
 }

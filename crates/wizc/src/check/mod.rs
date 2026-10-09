@@ -1,3 +1,4 @@
+mod assembly;
 mod const_graph;
 mod definitions;
 mod determinism;
@@ -31,7 +32,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 use crate::ast;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_vec};
 use crate::compiler_control::{CompilerError, CompilerProfile};
 use crate::diagnostics::{Diagnostic, Severity};
 use const_graph::ConstGraph;
@@ -445,6 +446,7 @@ fn check_all(
         Some(previous) => previous.prepare(budget, entry, prelude_index)?,
         None => None,
     };
+    let reuses_declarations = reused.is_some();
     let (world, mut tables, table_storage, ids) = if let Some(world) = reused {
         let mut tables = transaction::TransferredVec::new(budget)?;
         let mut storage = transaction::TransferredVec::new(budget)?;
@@ -614,21 +616,42 @@ fn check_all(
             )
         })
         .transpose()?;
-    let coordinates = match (&catalog, &inference) {
-        (Some(catalog), Some(request)) => Some(definitions::components::Coordinates::create(
-            budget,
-            &world,
-            &catalog.keys,
-            request.sources,
-        )?),
-        _ => None,
+    let reusable = if reuses_declarations {
+        inference
+            .as_ref()
+            .and_then(|v| v.previous)
+            .and_then(|v| v.assembly.as_ref())
+            .map(|inputs| inputs.reuse(budget, &world))
+            .transpose()?
+            .flatten()
+    } else {
+        None
     };
-    let bindings = coordinates
-        .as_ref()
-        .map(|coordinates| {
-            definitions::components::Projection::identity_bindings(budget, &world, coordinates)
-        })
-        .transpose()?;
+    let (coordinates, bindings) = if let Some((coordinates, bindings)) = reusable {
+        (Some(coordinates), Some(bindings))
+    } else {
+        let coordinates = match (&catalog, &inference) {
+            (Some(catalog), Some(request)) => Some(definitions::components::Coordinates::create(
+                budget,
+                &world,
+                &catalog.keys,
+                request.sources,
+            )?),
+            _ => None,
+        };
+        let bindings = coordinates
+            .as_ref()
+            .map(|coordinates| {
+                let bindings = definitions::components::Projection::identity_bindings(
+                    budget,
+                    &world,
+                    coordinates,
+                )?;
+                assembly::AssemblyInputs::freeze_bindings(budget, bindings)
+            })
+            .transpose()?;
+        (coordinates, bindings)
+    };
     let mut pass = match (&catalog, &coordinates, &bindings, &inference) {
         (Some(_), Some(coordinates), Some(bindings), Some(request)) => Some(
             definitions::InferencePass::new(budget, &world, coordinates, bindings, request)?,
@@ -807,6 +830,17 @@ fn check_all(
     }
 
     let mut archive = pass.map(definitions::InferencePass::finish);
+    if let (Some(archive), Some(coordinates), Some(bindings)) =
+        (archive.as_mut(), coordinates.as_ref(), bindings.as_ref())
+    {
+        let next = assembly::AssemblyInputs::create(budget, &world, coordinates, bindings)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let old = std::mem::replace(
+            &mut archive.assembly,
+            owner.create(|| Some(next)).into_inner(),
+        );
+        transaction::retire::finish(budget, old, Ok(()))?;
+    }
 
     let id_count = ids.as_slice().len();
     let entry_index = if entry < id_count { entry } else { 0 };
