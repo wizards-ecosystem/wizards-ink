@@ -528,6 +528,31 @@ retained sensitivity experiments were, must be caught by the independent expecta
 and no production pass is weakened to show it. Alive2 and VeriISLE are precedents for the
 bounded native check, not validators for WIR or for this frontend.
 
+### Bounded semantic references
+
+The [2026-10-09 reference extension](../research/semantic-oracles-2026-09-05.md#2026-10-09-wider-core-references-and-complete-native-domain)
+adds independent observations beside the pass-contract table. Standard-library-only
+models admit 57 capture cases and 14 owner-delivery cases, including ordered
+cleanup on ordinary and abnormal exits. Typed primary and suppressed failures and output
+are compared with the tree walker, VM and native-enabled VM, `tested`. The latter may
+fall back to VM execution and supplies no complete-native claim for those cases.
+
+A finite scheduler model enumerates legal blocking, wakeup, shielded cleanup and nested
+join transitions. Declared-depth and cleanup profiles run under FIFO and four seeds on
+both VM paths. The suspension adapter also records actual runnable queues and the selected
+task while cleanup parks at receive and join, and requires helper completion before close
+returns, `tested`. This certifies the named protocols through observable projections;
+it does not inspect every private task slot or prove general scheduler quiescence.
+
+The separate translation domain requires complete native admission for 2,521 finite
+arithmetic and control cases, plus three declared-depth profiles. Int answers use wider
+integer arithmetic; Float answers reject non-finite results and compare result bits.
+Incomplete native exits fail the comparison, and floating remainder is explicitly outside
+the lowering domain. These checks are `tested` validation of that named domain, not a
+proof for arbitrary native code. Isolated wrong source, WIR, ownership, native-transfer,
+Core, depth and arithmetic transformations are detected by unchanged expectations;
+the corrected suspension observation separately detects a deliberately omitted join.
+
 ### Failure declarations
 
 Source compilation gives each bytecode body a catalogue of semantic failure sites:

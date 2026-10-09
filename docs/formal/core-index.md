@@ -29,13 +29,20 @@ countdown on the tree walker, the VM and the native path; and
 `crates/wizc/tests/call_depth_artifact.rs` covers detached images. Legacy fixed-4,000
 observations do not substitute for the reference.
 
-Two boundaries the extension names keep only their pre-extension fixtures: a resource-limit
-refusal inside a mutating loop (`R-FOR-INOUT`) and the schedule-strategy differential
-under a declared limit beyond replay (`D-CONTRACT`) have no dedicated fixture, and the
-[documentation reset](../research/documentation-reset-2026-09-06.md) records that gap
-under G-023. T1 and T7 remain `specified`; scoped conformance does not prove either
-proposition. The executed countdown supplies one Windows observation at 65,536 calls; it
-does not establish all program shapes, aggregate memory bounds or other target platforms.
+`crates/wizc/tests/guest_depth_boundaries.rs` supplies the two dedicated controls the
+[documentation reset](../research/documentation-reset-2026-09-06.md) recorded as missing
+under G-023. Its mutating-iteration cases (`R-FOR-INOUT`) compare typed admission and refusal outcomes at limits
+zero through three, the taken binder and remaining cleanup owners with an independent
+reference. Its strategy cases (`D-CONTRACT`) compare FIFO and four seeded profiles under
+declared limits with the legal terminal observations of a finite scheduler reference.
+The separate suspension comparison in `crates/wizc/tests/core_oracle/suspension.rs`
+observes actual receive/join parking and helper completion before cleanup returns.
+These controls are `tested` in the
+[bounded-reference record](../research/semantic-oracles-2026-09-05.md#2026-10-09-wider-core-references-and-complete-native-domain).
+They certify the named protocols without inspecting every private task slot. T1 and T7
+remain `specified`; scoped conformance does not prove either proposition. The executed
+countdown supplies one Windows observation at 65,536 calls; it does not establish all
+program shapes, aggregate memory bounds or other target platforms.
 
 ## Rules
 
@@ -84,7 +91,7 @@ does not establish all program shapes, aggregate memory bounds or other target p
 | `R-LOCAL` | local reductions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs`, `crates/wizc/src/vm/memory/oracle.rs` |
 | `R-MAP` | map collision reduction and cleanup | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/determinism.rs` |
 | `R-CONTROL` | control transitions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/range.rs`, `crates/wizc/tests/core_oracle.rs`, `crates/wizc/tests/call_depth_oracle.rs` |
-| `R-FOR-INOUT` | exclusive element take/writeback | `crates/wizc/tests/vm.rs`, `crates/wizc/tests/resources.rs` |
+| `R-FOR-INOUT` | exclusive element take/writeback | `crates/wizc/tests/vm.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/guest_depth_boundaries.rs` |
 | `R-CALL` | calls/writeback | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs`, `crates/wizc/tests/call_depth_oracle.rs`, `crates/wizc/tests/call_depth_defaults.rs`, `crates/wizc/tests/call_depth_artifact.rs` |
 | `R-CONST` | constant forcing/cache | `crates/wizc/tests/const_stack.rs`, `crates/wizc/tests/call_depth_defaults.rs` |
 | `R-CLEAN` | normal cleanup | `crates/wizc/tests/resources.rs`, `crates/wizc/src/vm/memory/oracle.rs`, `crates/wizc/tests/call_depth_defaults.rs`, `crates/wizc/tests/call_depth_children.rs` |
@@ -93,7 +100,7 @@ does not establish all program shapes, aggregate memory bounds or other target p
 | `R-SCHEDULE` | scheduler/fuel | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_children.rs` |
 | `R-SPAWN` | task creation | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/call_depth_children.rs` |
 | `R-JOIN` | task joining | `crates/wizc/tests/concurrency.rs` |
-| `R-SCOPE` | structured scope | `crates/wizc/tests/concurrency.rs` |
+| `R-SCOPE` | structured scope | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/core_oracle/suspension.rs` |
 | `R-CHILD-FAIL` | child failure | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/call_depth_children.rs` |
 | `R-CANCEL` | cancellation/cleanup shield | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/resources.rs` |
 | `R-CHANNEL` | channel creation | `crates/wizc/tests/concurrency.rs` |
@@ -104,7 +111,7 @@ does not establish all program shapes, aggregate memory bounds or other target p
 | `R-TERMINATE` | machine termination | `crates/wizc/tests/termination.rs`, `crates/wizc/tests/call_depth_oracle.rs` |
 | `R-MAIN` | entry result | `crates/wizc/tests/termination.rs`, `crates/wzi/tests/cli.rs`, `crates/wizc/tests/call_depth_oracle.rs`, `crates/wizc/tests/call_depth_portable.rs` |
 | `D-OWNERS` | deterministic owners | `crates/wizc/tests/determinism.rs` |
-| `D-CONTRACT` | strategy differential | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_children.rs`, `crates/wizc/tests/call_depth_portable.rs` |
+| `D-CONTRACT` | strategy differential | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_children.rs`, `crates/wizc/tests/call_depth_portable.rs`, `crates/wizc/tests/guest_depth_boundaries.rs` |
 
 ## Shipped surface coverage
 
