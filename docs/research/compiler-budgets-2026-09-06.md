@@ -704,3 +704,13 @@ These are source-bound ordinary controls for the repaired consumer tests. The pr
 failed integrated run remains failed; historical measurements retain their revisions.
 Final combined qualification, quiet Tier A and Tier B, and unattended applicability
 remain separate acceptance work.
+
+### 2026-10-10 final integrated Tier A qualification
+
+The clean compiler at `0476ae39` completed all four release shapes with before/after
+input identity and met every regular 100K Tier A limit. The
+[current compiler matrix](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
+owns the measurements and retained external record identities. This qualifies the
+coordinated Tier A scale requirement at that revision. It does not refresh the historical
+unattended memory, soak, fuzz or hosted-runner evidence. Current Tier B and the
+applicability judgment ADR-0143 requires remain due, so G-024 is not declared held.

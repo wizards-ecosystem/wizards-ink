@@ -38,7 +38,7 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 | Concurrency | Green tasks, scopes, channels, cancellation, deterministic simulation | One host thread; no shared mutable state; VM only |
 | Collections | Insertion-ordered maps and sets over one tombstoned representation | Maps never reach the native tier by design |
 | Tooling | Every command in the [CLI reference](site/src/content/docs/reference/cli.md); `wzi --help` at the same revision is the fact | No released editor integration |
-| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); configurable editor and query operations enter [declared compiler limits](docs/research/compiler-budgets-2026-09-06.md). Completed and partially completed checker results have tested producer-side cleanup admission. Request-scoped query answers, active request-error messages, recoverable load failures, and semantic rename rejections use controlled normal retirement at their publication or conversion boundary. The language server cancels withdrawn requests and bounds queued frames and bytes without blocking cancellation. Shared services admit aggregate program, module, text and buffer state before publication; LSP file authorities are local-only. The [historical soak](benchmarks/editor-retention/RESULTS.md) covers twelve input, trait and arena dimensions at its named revision. The current ordinary gate adds twenty-two semantic owner dimensions, including one retirement-bill scalar per owned inference body, with flat byte and owner floors across seven workloads; applicable retained soak and memory qualification for these expanded observations remains outstanding |
+| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); configurable editor and query operations enter [declared compiler limits](docs/research/compiler-budgets-2026-09-06.md). Completed and partially completed checker results have tested producer-side cleanup admission. Request-scoped query answers, active request-error messages, recoverable load failures, and semantic rename rejections use controlled normal retirement at their publication or conversion boundary. The language server cancels withdrawn requests and bounds queued frames and bytes without blocking cancellation. Shared services admit aggregate program, module, text and buffer state before publication; LSP file authorities are local-only. The [historical soak](benchmarks/editor-retention/RESULTS.md) covers twelve input, trait and arena dimensions at its named revision. The current ordinary gate covers twenty-six semantic and thirty-eight ordinary owner dimensions, including one retirement-bill scalar per owned inference, linearity, effect, reach and determinism result, with flat byte and owner floors across seven workloads; applicable retained soak and memory qualification for these expanded observations remains outstanding |
 | Portable bytecode | A verified, budgeted scalar v1 contract and detached runner; the [Wizard's OS scalar handoff](docs/research/wizards-os-scalar-handoff-2026-09-10.md) is prepared for source-bound qualification at one pinned reachable revision | The remote two-clean-build comparison, Wizard's OS adapter, target ABI result, full-language compatibility, OS gate, G-082, and Foundation Gate 1 remain open |
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
@@ -81,6 +81,10 @@ restrictions; hosted platform qualification remains open.
   and complete initial constant types; evaluated replacements stay private to a request.
   Per-body projections borrow the current request's bindings only when that live World
   and the exact coordinate allocation match; other requests reconstruct the full mapping.
+  Stored inference, linearity, effect, reach and determinism results each capture their
+  complete normal-retirement bill before publication. Inspection reads that immutable
+  scalar while normal retirement still charges every owned field occurrence, including
+  shared and nested results.
   The controlled retention query counts actual owned occurrences from active and spare
   roots, including bodies nested inside determinism results and weak allocation
   anchors, after releasing state locks. Its success, budget refusal, failure,
@@ -88,14 +92,28 @@ restrictions; hosted platform qualification remains open.
   [owner observation record](docs/research/compiler-budgets-2026-09-06.md#2026-10-09-semantic-archive-owner-observations);
   shared payloads count per root/path, and caller snapshots are excluded. These ordinary
   observations do not refresh historical soak qualification.
-  The [final integrated matrix](benchmarks/scale/RESULTS.md#2026-10-09-final-integrated-compiler-matrix)
-  meets Tier A and retains all ten workloads, repeated edits, concurrent clients and
-  resident-memory observations. Tier B still misses edit, completion and rename limits;
-  it gates the Foundation Baseline separately in the [program map](ROADMAP.md#program-map).
+  The [current compiler matrix](benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
+  meets Tier A on the regular 100K workload. It also retains irregular, typed-hole and
+  self-hosting workloads, repeated edits, concurrent clients and resident-memory
+  observations. Current Tier B qualification remains due; it gates the Foundation
+  Baseline separately in the [program map](ROADMAP.md#program-map).
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
   editor operations it supports. One answer differs in precision: catalogued `members`
   returns a list, so a position that is no member access and one whose receiver admits
   nothing both answer empty, while LSP keeps that distinction.
+
+- **Test coverage and deterministic fault matrix.** `wzi test --coverage` reports VM
+  instruction and branch outcomes from bytecode sites mapped to source spans, plus the
+  compiler-declared failure catalogue and actual cleanup and host outcomes.
+  `--fault-matrix` first runs ordinary tests through the production host, then runs a
+  fresh simulated baseline, followed, if it succeeds and its replay completes, by one
+  injected failure per fallible host occurrence recorded there. It independently replays
+  every case under the recorded seed.
+  Executed-test text and schema-versioned JSON reports treat incomplete cleanup, origin
+  mismatches and bounded matrix refusal as failures; the matrix labels publication
+  `unassessed` because the CLI receives no program-specific publication contract. The
+  tree-walker combination is explicitly refused. The implementation and CLI boundary are
+  `tested`; G-058 still awaits the owner's declaration.
 
 - **Inference transactions and checker ownership.** One transaction owns every
   speculative checker mutation, and probing, patterns, exclusivity, marks, hole fits
@@ -175,9 +193,9 @@ restrictions; hosted platform qualification remains open.
   ceilings were recalibrated on 2026-09-06 so the [scale measurement](benchmarks/scale/RESULTS.md)
   admits its 1M-line target. The retained pre-reuse measurements show an edit,
   completion or rename re-checking the whole program. The
-  [final scale matrix](benchmarks/scale/RESULTS.md#2026-10-09-final-integrated-compiler-matrix)
-  qualifies the inference reuse above within every Tier A bound; Tier B edit,
-  completion and rename still miss their separate Foundation bounds.
+  [current scale matrix](benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
+  qualifies the inference reuse above within every Tier A bound. Current Tier B
+  qualification remains due for its separate Foundation bounds.
 
 - **Guest-call budget.** G-027 implements validated
   default/explicit profiles, per-task admission, typed host failures, CLI controls,

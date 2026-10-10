@@ -3,10 +3,59 @@
 Every number here is one sample from one machine, read from the retained records
 identified with its table. An external record is identified by its path and SHA-256.
 The method and the two published tiers are in [README.md](README.md#thresholds).
-The final integrated October record meets Tier A and retains Tier B's edit,
-completion and rename misses. No measurement declares
+The current October 10 record meets Tier A. A complete current Tier B record still
+awaits an uncontended host; the October 9 record retains its edit, completion and
+rename misses. No measurement declares
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
 held; the owner makes that declaration.
+
+## 2026-10-10: current compiler matrix
+
+The clean compiler at `0476ae39` meets every Tier A bound at regular 100K lines. The
+regular, irregular, typed-hole and self-hosting workloads each completed eight repeated
+edits and all 32 responses from four clients. The strict gate applies to the regular
+shape; the other three retain wider-shape observations. A complete current Tier B run
+remains due. This record does not declare a roadmap row held.
+
+Host: Windows 11 (10.0.26200), Intel Core i7-13700KF, 24 logical processors, `rustc
+1.97.1`, release profile. The coordinator observed an idle host before the build and no
+foreign `xtask` process during the build or measurements. These host observations and
+coordinated scheduling do not establish general latency guarantees.
+
+| Shape | Actual lines | Cold (s) | Edit (s) | Completion (s) | Rename (s) | Peak working set (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| regular | 100,885 | 4.691 | 0.385 | 1.162 | 2.552 | 683.8 |
+| irregular | 101,916 | 4.668 | 0.397 | 1.087 | 4.952 | 779.1 |
+| holes | 101,045 | 4.645 | 0.999 | 1.048 | 2.579 | 804.3 |
+| selfhost | 2,376 | 0.152 | 0.019 | 0.021 | 0.038 | 30.9 |
+
+| Regular workload | No-op (ms) | Hover (ms) | Cancellation answer (ms) |
+| --- | ---: | ---: | ---: |
+| 100,885 lines | 1.1208 | 0.6942 | 0.2007 |
+
+At regular 100K, a one-token edit executes one inference, linearity, effect, reachability
+and determinism body result and validates 16,806 reused results in each phase. Their
+actual immutable owners retain 16,806 identities and replace one. All 5,607 nominal
+channel-shape owners remain unchanged. Complete fresh-batch comparisons remain the
+semantic acceptance evidence; latency counters do not replace them.
+
+The eight distinct-source repeated edits range from 0.4151775s to 0.4273773s. The
+nearest-rank p50 is 0.4185284s; p95 and p99 both select the observed maximum,
+0.4273773s. Four clients completed 32 responses in 22.0049ms of wall time. The raw
+record separates submission backpressure, queue, service and response intervals; the
+session owner serves compiler requests serially.
+
+The retained external Tier A matrix is
+`build/overseer-m1-20261009/reports/final-scale-20261010/tier-A-quiet-final/gate-2026-10-10.json`
+(SHA-256 `79a3a57a226031d40473473b4599e0fb1065671129c5794df7c4e03128409371`);
+its qualification disposition has SHA-256
+`98ef680484a236bd90a937f4d89aad366669eec4b27ae6b49181e3d895cbcbdb` at
+`build/overseer-m1-20261009/reports/final-scale-20261010/tier-A-quiet-final/disposition.json`.
+The production release binary SHA-256 is
+`55260107136956d05cbf610e00f4b0ba106a910136913c3002ff94a5afaf4609`.
+Every before/after input snapshot matched, source inputs stayed unchanged and the
+working tree stayed clean. Earlier contended and preparation-refused attempts remain
+separate non-qualifying records.
 
 ## 2026-09-06
 

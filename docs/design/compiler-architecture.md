@@ -243,8 +243,8 @@ results with validated semantic dependencies. Dirty recursive summary components
 are solved together. The unifier shares canonical composite types while expanded
 type size still obeys ADR-0121. These mechanisms are `implemented` and `tested` in
 the [spine record](../research/compiler-owned-spine-2026-10-02.md). The
-[final integrated matrix](../../benchmarks/scale/RESULTS.md#2026-10-09-final-integrated-compiler-matrix)
-meets Tier A; Tier B retains its edit, completion and rename misses.
+[current compiler matrix](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
+meets Tier A; current Tier B qualification remains due.
 [STATUS.md](../../STATUS.md) states the invalidation limit and
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) owns
 the finer invalidation, at the tiers
@@ -304,16 +304,18 @@ bindings payload at the existing owner boundary. These paths and their budget re
 cancellation and panic controls are `tested` in the
 [projection record](../research/compiler-owned-spine-2026-10-02.md#2026-10-09-request-scoped-projection-bindings).
 
-Each immutable stored inference body captures its complete normal-retirement bill
-during preparation. The producer admits the scalar owner and derives the bill by
-walking every owned field before the body can publish; its fields remain private,
-and its key has a readonly getter. Repeated inspection charges and polls the record
-and scalar instead of walking those immutable fields again. Normal retirement still
-charges the complete payload for every owned occurrence, including shared and nested
-diagnostic handles. This changes neither reuse validation nor public table ownership.
-The producer, inspection, observer and actual retirement boundaries are `tested` in
-the [immutable-body record](../research/compiler-budgets-2026-09-06.md#2026-10-09-immutable-inference-retirement-bill);
-quiet scale and applicable unattended qualification remain outstanding.
+Each immutable stored inference, linearity, effect, reach and determinism result captures
+its complete normal-retirement bill during preparation. One producer mechanism admits the
+scalar owner and derives the bill by walking the record's canonical owned fields before
+the result can publish; the fields remain private after freezing. Repeated inspection
+charges and polls the record and scalar instead of walking those immutable fields again.
+Normal retirement still charges the complete payload for every owned occurrence,
+including shared and nested diagnostic handles. This changes neither reuse validation nor
+public table ownership. The five producers, inspection, observation and actual retirement
+boundaries are `tested` in the
+[inference](../research/compiler-budgets-2026-09-06.md#2026-10-09-immutable-inference-retirement-bill)
+and [phase](../research/compiler-budgets-2026-09-06.md#2026-10-09-immutable-phase-retirement-bills)
+records. Applicable unattended qualification remains outstanding.
 
 The controlled retention query snapshots active and spare handles, releases state locks,
 then counts semantic owners reachable from those immutable archives. It counts owned
@@ -331,7 +333,7 @@ isolated candidates on the session's database, retaining unchanged module inputs
 altering its published versions. Request-local source admission shares genuine immutable
 owners after validation; full-value collision checks and source limits remain enforced.
 These paths are `implemented` and `tested`; their full-source validation cost remains
-inside the [final scale measurements](../../benchmarks/scale/RESULTS.md#2026-10-09-final-integrated-compiler-matrix),
+inside the [current scale measurements](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix),
 alongside repeated edits, concurrent clients and process resident memory.
 
 Execution is a fallible transition, not a convention between those queries and a backend.
@@ -583,7 +585,9 @@ structural, initialization, ownership and borrow checks. This producer contract 
 `implemented`, with bounded controls `tested` in the
 [failure-origin record](../research/semantic-oracles-2026-09-05.md#2026-10-09-compiler-failure-origins).
 Constructed and portable programs may execute without a source catalogue. Runtime
-observations and CLI failure-path reporting remain G-058 work.
+observations and CLI failure-path reporting are `tested` through the
+[test coverage and fault matrix](tooling.md#test-coverage-and-fault-matrix); G-058 still
+awaits the owner's declaration.
 
 ## Diagnostics are data
 

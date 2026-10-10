@@ -19,7 +19,7 @@ rest take the whole project.
 | `capabilities`   | Report the authority of running the program, of calling its public API, and of running its tests, computed from its effects.                             |
 | `run`            | Run `fn main()` on the bytecode VM. `--allow <effect>` and `--deny-all` narrow authority before `main`; `--tree-walk` selects the reference interpreter. |
 | `build`          | Compile a clean program in the portable scalar subset to a versioned `.wzb` image at `--output`; an existing destination is never replaced.              |
-| `test`           | Run the test blocks of one file or the whole project. `--filter`, `--json`, `--nocapture`, and the same authority flags as `run`.                        |
+| `test`           | Run the test blocks of one file or the whole project. `--filter`, `--json`, `--nocapture`, coverage and fault-matrix controls, and the same authority flags as `run`. |
 | `new`            | Scaffold a project: `src/main.wzi`, `tests/`, and the agent instruction files. No manifest, because nothing reads one yet.                               |
 | `fix`            | Apply the compiler's machine-applicable fixes, above all `uses` clauses, as one checked transaction; `--check` reports without writing.                  |
 | `effects`        | Print the effect tree: what every function can do.                                                                                                       |
@@ -48,6 +48,40 @@ omitted fields keep their defaults. Invalid, unknown, duplicate, or unsupported
 settings fail before the command begins. Servers apply the profile separately to
 each request. The [compiler profile reference](../tooling/#declared-compiler-profile)
 defines all fields, accounting units, and refusal behavior.
+
+## Coverage and deterministic faults
+
+Coverage is available on the VM test runner:
+
+```sh
+wzi test --coverage
+wzi test --coverage --json
+wzi test --fault-matrix --seed 47 --simulation world.json --json
+```
+
+`--coverage` counts bytecode instructions and branch outcomes at source-mapped sites. It
+also reports declared and observed `try` propagation, panic, assertion, host error,
+cleanup, cancellation, resource-limit, and child-task failure paths. It fails the command
+when cleanup is incomplete or an observed failure cannot be tied back to its compiler
+origin.
+
+`--fault-matrix` first runs ordinary tests through the production host, where they can
+perform their authorized effects. It then runs a separate simulated matrix with one
+fresh baseline followed, if it succeeds and its replay completes, by one case per
+fallible host occurrence recorded there, and independently replays every case under the
+reported seed. The optional
+simulation JSON configures only the matrix and accepts `files`, `directories`, `stdin`,
+`env`, `args`, and `nowMs`; unknown or duplicate fields fail before guest code runs. Use
+`--matrix-steps-per-phase N` to bound ordinary execution and shielded cleanup separately;
+`N` is 1 through 100,000,000 and defaults to 1,000,000. An exhausted phase returns a
+typed incomplete matrix and a failing exit status.
+
+Both flags conflict with `--tree-walk`. With `--json`, a run that reaches test execution
+returns a schema-version 1 object with the VM backend, seed, execution profile, unchanged
+test results, coverage, and matrices; preparation and compilation refusals retain their
+command-level error forms. Matrix publication is reported as `unassessed`: the CLI has no
+program-specific contract for which state a failed operation may publish. Omitting both
+observation flags keeps the ordinary test selection, scheduling, output, and exit behavior.
 
 ## The commands that gate a change
 

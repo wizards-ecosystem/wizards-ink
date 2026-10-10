@@ -1718,3 +1718,17 @@ equals its phase owner count; all twenty-six semantic and thirty-eight ordinary 
 participate in floors, bounds and JSON. Exhaustive callers of the doc-hidden public
 counter struct must add those fields. Historical observations stay revision-bound.
 Public table production and the coordinated quiet Tier A/B matrix remain acceptance work.
+
+## 2026-10-10 final integrated Tier A qualification
+
+The clean integrated compiler at `0476ae39` completed all four release shapes and met
+every regular 100K Tier A bound. The
+[current compiler matrix](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
+owns the timings, memory, semantic reuse and identity counts, repeated edits, concurrent
+clients, input checks, host conditions and retained record identities. The run exercises
+the final immutable retirement metadata and retained owner observations; the independent
+semantic controls remain their correctness evidence.
+
+Earlier contended attempts remain separate non-qualifying records. Current Tier B and
+applicable unattended qualification remain due. This record does not declare G-024 or
+G-028 held; the owner makes those declarations in a batch.

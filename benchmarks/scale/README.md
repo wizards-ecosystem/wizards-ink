@@ -176,8 +176,9 @@ validate the measurement path; their timings do not establish a regression or a 
 pass. The coordinator retains separate pre-change and final integrated release
 artifacts and schedules qualification on a quiet host. Raw samples from one machine do
 not establish a general latency distribution. The
-[final integrated matrix](RESULTS.md#2026-10-09-final-integrated-compiler-matrix)
-meets Tier A and retains the wider workload, repeat, client and memory observations;
-Tier B's edit, completion and rename misses remain explicit. Semantic reuse counts and
+[current compiler matrix](RESULTS.md#2026-10-10-current-compiler-matrix)
+meets Tier A and retains the wider workload, repeat, client and memory observations.
+Its current Tier B record remains due; the 2026-10-09 matrix retains the preceding
+edit, completion and rename misses. Semantic reuse counts and
 opaque identities come from the integrated checker API; the compiler's independent
 semantic and rollback controls are separate evidence from this latency harness.
