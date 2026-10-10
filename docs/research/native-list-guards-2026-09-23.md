@@ -447,3 +447,68 @@ unchanged copy passed.
   defect, and the round's rules defer it until `lane/native-yield` lands. No timing was
   taken; the analysis now computes the regions once per body and scans one region per
   access, where the base searched reachability per instruction per access (`argued`).
+
+## Exact transition counts after native computation entries (2026-10-10)
+
+The two memory integration controls now count the finite native computation entries
+separately from the guarded loop's resident execution (`tested`). The source at
+`e730539adec65bfb810b06f9bcf037a2749ebbd6` includes the reviewed native producer at
+`9cc544b4`; this correction changes only the consumer assertions and this record.
+The earlier dated counts and negative-control receipts above remain evidence for their
+original sources. These counts do not establish a performance result or a memory-gate
+qualification under [ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md).
+
+Each tuple below is `(region starts, VM fallbacks, exports)`. The assertions retain full
+VM/native output and failure agreement, zero tree copies, and, for the two shared-list
+fixtures, exactly 50 native yields across the 200,000-turn read loop (`tested`).
+
+| Memory control fixture | Exact tuple | Expected stdout |
+| --- | --- | --- |
+| `a_read_only_native_loop_over_a_shared_list_stays_native-01.wzi` | `(2, 2, 2)` | `18900000 15\n` |
+| `a_read_only_native_loop_over_a_shared_list_stays_native-02.wzi` | `(3, 2, 3)` | `18900000 64\n` |
+| `a_failed_guard_does_not_re_enter_every_turn-01.wzi` | `(2, 2, 2)` | `525000\n` |
+| `a_failed_guard_does_not_re_enter_every_turn-02.wzi` | `(7, 7, 7)` | `531250\n` |
+
+The shared-list `-01` source has a finite indexing computation between the interpolation's
+unsupported `Str` and `Concat`; the failed-guard `-02` source has three finite caller
+`AddInt` computations between four calls to `partial` (`argued` from source). The failed
+guard still refuses its loop for the rest of that activation. The whole-program counts
+include these caller entries, so they are not counts of guard attempts alone.
+
+The proposed shared-list `-02` tuple `(2, 1, 2)` failed before acceptance. A debugger run
+of the existing memory executable then identified the actual fixture from the SHA-256 of
+its source bytes and separated the measured run from the helper's second, counted run
+(`tested`). Both runs have the same path:
+
+| Import body and PC | Generated exit body and PC | Exit status |
+| --- | --- | --- |
+| `(1, 0)` | `(1, 19)` | `STATUS_VM_FALLBACK` |
+| `(0, 0)` | `(0, 0)` | `STATUS_VM_FALLBACK` |
+| `(0, 8)` | `(0, 22)` | `STATUS_FINISHED`, after 50 `STATUS_YIELDED` exits at `(0, 8)` |
+
+`Vm::import_native` supplies the actual frame body and PC to `start_region`.
+`NativeProgram::run_chunk` supplies the generated exit, and `Vm::export_native` exposes
+the state immediately before continuation export. The additional start and fallback are
+at body 0's entry PC 0, before re-entry at PC 8; the trace has no further caller entry
+after the final callee export. It therefore does not support the earlier conjecture that
+the final `xs.len()` receiver created this entry (`tested`). These are import and exit
+checkpoints, not a trace of every executed instruction. The observation did not dump the
+optimized opcodes, register tags or entry masks, so the exact opcode or representation
+reason for the PC 0 fallback remains unestablished.
+
+The retained debugger executable has SHA-256
+`81b8e8a13004c8084d34dd54cb80971465830bb0f658ea596e7b6f32d6b358d2`;
+the source and executable were unchanged across that observation. GDB exited successfully,
+but the test still failed its prospective count assertion. Its receipt, 246 labelled events,
+interpretation and exact line-anchor addendum are retained under
+`build/overseer-m1-20261009/reports/native-memory-consumer-repair-e730539a/debugger-observation`.
+The earlier failed focused receipt remains in `focused`; it is not a passing qualification.
+
+With the traced tuple, the repo-root command
+`cargo test -p wizc --test memory --locked -- a_read_only_native_loop_over_a_shared_list_stays_native a_failed_guard_does_not_re_enter_every_turn --exact`
+passed both controls, and `cargo test -p wizc --test memory --locked` passed all 31 tests
+(`tested`; retained in `focused-amended` and `memory-amended` beside the debugger record,
+with explicit integration target and source/executable hashes). These finite controls
+preserve the original guard and value-semantics checks; they do not refresh the historical
+isolated negatives, prove general native agreement, or qualify scale, soak, the combined
+merge tier or an owner declaration.
