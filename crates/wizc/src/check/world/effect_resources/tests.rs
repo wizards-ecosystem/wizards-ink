@@ -85,10 +85,10 @@ fn structure(fields: Vec<(String, Ty)>, resource: bool, close: Option<FnId>) -> 
 fn scalar_and_moved_children_have_exact_cleanup_bills() {
     let world = world_with(&[]);
     for (ty, work, storage) in [
-        (Ty::Int, 24, 512),
+        (Ty::Int, 21, 352),
         (Ty::unit(), 30, 608),
-        (Ty::List(Box::new(Ty::Int)), 47, 904),
-        (Ty::Tuple(vec![Ty::Int, Ty::Bool]), 60, 1216),
+        (Ty::List(Box::new(Ty::Int)), 44, 744),
+        (Ty::Tuple(vec![Ty::Int, Ty::Bool]), 54, 896),
     ] {
         let before = ty.clone();
         exact(work, storage, Vec::<FnId>::new(), |budget| {
@@ -281,13 +281,14 @@ fn forbidden_paths_keep_exact_and_dotted_prefix_semantics_with_typed_refusal() {
 struct CancelAt {
     control: CompilerControl,
     work: u64,
+    fired: Cell<bool>,
 }
 
 impl Budget for CancelAt {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         self.control.charge(usage)?;
-        if self.control.usage().work == self.work {
-            self.control.cancel_handle().cancel();
+        if self.control.usage().work == self.work && !self.fired.replace(true) {
+            assert!(self.control.cancel_handle().cancel());
         }
         Ok(())
     }
@@ -321,19 +322,23 @@ fn cancelled_world_queries_never_return_partial_success() {
     );
     assert_eq!(stopped.usage(), CompilerUsage::default());
     let cleanup = CancelAt {
-        control: limited(24, 512),
-        work: 24,
+        control: limited(21, 352),
+        work: 21,
+        fired: Cell::new(false),
     };
     assert_eq!(
         world.cleanup_fns_in(&cleanup, &Ty::Int),
         Err(CompilerError::Cancelled)
     );
-    assert_eq!(cleanup.control.usage().work, 24);
-    assert_eq!(cleanup.control.usage().storage, 512);
+    assert!(cleanup.fired.get());
+    assert_eq!(cleanup.control.usage().work, 21);
+    assert_eq!(cleanup.control.usage().storage, 352);
+    assert_eq!(cleanup.control.poll(), Err(CompilerError::Cancelled));
     let print = world_with(&[Builtin::Print]);
     let paths = CancelAt {
         control: limited(6, 96),
         work: 6,
+        fired: Cell::new(false),
     };
     assert_eq!(
         print.carriable_effects_in(&paths),
@@ -344,6 +349,7 @@ fn cancelled_world_queries_never_return_partial_success() {
     let forbidden = CancelAt {
         control: limited(13, 0),
         work: 13,
+        fired: Cell::new(false),
     };
     assert_eq!(
         world.deterministically_forbidden_in(&forbidden, "time"),
@@ -654,7 +660,7 @@ fn nested_resource_world() -> (World, Ty) {
 
 #[test]
 fn every_cleanup_owner_is_admitted_before_failure_cancellation_and_panic() {
-    const ADMISSIONS: usize = 75;
+    const ADMISSIONS: usize = 69;
     let (world, ty) = nested_resource_world();
     let before = ty.clone();
     let success = AdmissionBudget::new(None);

@@ -681,3 +681,24 @@ charged, polled observer walks outside state locks. All twenty-six semantic dime
 feed thirty-eight ordinary dimensions; the retention record owns their current evidence.
 The preceding twenty-two/thirty-four observation and unattended results retain their
 original source and applicability. Quiet production Tier A and Tier B remain required.
+
+### 2026-10-10 scalar retirement consumer controls
+
+The standalone scalar retirement producer still returns and charges the full normal
+payload bill. Its inspection no longer constructs a traversal workspace: each scalar
+root removes three inspection work units, 160 storage bytes and two scratch-owner
+admissions. Composite roots retain their workspace and abnormal-exit controls.
+
+The determinism phase fixture now directly counts thirty-three scalar roots; removing
+the prelude cursor leaves thirty-two. Their tested retirement bills are 10,648/3,360 and
+10,634/3,136 work/storage, with integrated totals 68,663/690,276 and 68,512/688,380.
+Exact and one-under work, storage and diagnostic limits retain their typed refusals.
+Cleanup controls pin the actual scalar/container bills and all sixty-nine admissions
+in the nested resource fixture. Final-boundary cancellation fires at work 21/storage
+352 and remains sticky. Receiver controls pin admission totals 209, 86 and 164 for viable, mismatched and
+missing-bound candidates, and continue sweeping every actual admission and poll for failure, cancellation and panic.
+
+These are source-bound ordinary controls for the repaired consumer tests. The preserved
+failed integrated run remains failed; historical measurements retain their revisions.
+Final combined qualification, quiet Tier A and Tier B, and unattended applicability
+remain separate acceptance work.
