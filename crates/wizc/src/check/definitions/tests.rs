@@ -52,7 +52,7 @@ fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries
         archive
             .bodies
             .iter()
-            .filter(|entry| entry.result.key.kind == identity::Kind::Function)
+            .filter(|entry| entry.result.key().kind == identity::Kind::Function)
             .all(|entry| entry.linearity.is_some() && entry.effects.is_some())
     );
     drop(modules);
@@ -141,7 +141,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
     let entry = archive
         .bodies
         .iter()
-        .find(|entry| entry.result.key.name == "use_it")
+        .find(|entry| entry.result.key().name == "use_it")
         .unwrap();
     let id = checked
         .world()
@@ -168,7 +168,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             coordinates,
             bindings,
             STD_MODULES,
-            &entry.result.key,
+            entry.result.key(),
             entry.span,
             copied,
         )?;
@@ -195,7 +195,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             coordinates,
             bindings,
             STD_MODULES,
-            &entry.result.key,
+            entry.result.key(),
             entry.span,
             copied,
             dependencies,
@@ -210,7 +210,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             coordinates,
             bindings,
             STD_MODULES,
-            &entry.result.key,
+            entry.result.key(),
             entry.span,
             copied,
         )?;
@@ -247,7 +247,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             coordinates,
             bindings,
             STD_MODULES,
-            &entry.result.key,
+            entry.result.key(),
             entry.span,
             copied,
             bodies,
@@ -1595,12 +1595,12 @@ fn determinism_diagnostic_modules_rebind_after_module_reordering() {
     let old = old_archive
         .bodies
         .iter()
-        .find(|entry| entry.result.key.module == "helpers" && entry.result.key.name == "probe")
+        .find(|entry| entry.result.key().module == "helpers" && entry.result.key().name == "probe")
         .unwrap();
     let new = new_archive
         .bodies
         .iter()
-        .find(|entry| entry.result.key.module == "helpers" && entry.result.key.name == "probe")
+        .find(|entry| entry.result.key().module == "helpers" && entry.result.key().name == "probe")
         .unwrap();
     assert!(Arc::ptr_eq(
         old.determinism.as_ref().unwrap(),
@@ -3144,6 +3144,7 @@ fn semantic_owner_counts_keep_expired_weak_allocations_and_nested_bodies() {
         "determinism records own inference body handles too"
     );
     assert_eq!(before.frozen_bodies, before.inference_bodies);
+    assert_eq!(before.inference_retirement_bills, before.inference_bodies);
     assert_eq!(
         before.projections,
         before.inference_bodies

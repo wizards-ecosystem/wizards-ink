@@ -220,6 +220,7 @@ impl WorldReuse<'_> {
 pub struct RetainedSemanticOwners {
     pub archives: u64,
     pub inference_bodies: u64,
+    pub inference_retirement_bills: u64,
     pub frozen_bodies: u64,
     pub linearity_results: u64,
     pub effect_results: u64,
@@ -633,7 +634,7 @@ impl InferenceArchive {
             budget.nodes(6)?;
             let record = RetirementPermit::new(budget, 7)?;
             let identity_owner = RetirementPermit::new(budget, 1)?;
-            let key = &entry.result.key;
+            let key = entry.result.key();
             let kind = match key.kind {
                 identity::Kind::Function => InferenceKind::Function,
                 identity::Kind::Constant => InferenceKind::Constant,
@@ -759,7 +760,7 @@ impl InferenceArchive {
         for index in indices {
             budget.work(1)?;
             let body = &self.bodies[*index].result;
-            if body.key.same(budget, key)? {
+            if body.key().same(budget, key)? {
                 if found.is_some() {
                     return Ok(None);
                 }
@@ -777,7 +778,7 @@ impl InferenceArchive {
         span: crate::span::Span,
         capacities: &mut [u64; 2],
     ) -> Result<(), CompilerError> {
-        let fingerprint = body.key.fingerprint;
+        let fingerprint = body.key().fingerprint;
         let needed = self
             .bodies
             .len()

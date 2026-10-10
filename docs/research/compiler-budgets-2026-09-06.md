@@ -625,3 +625,33 @@ charge and poll failure/cancellation/panic, unchanged sources and equality of th
 payload weight with the complete composite walk. The source is `implemented` and these
 controls are `tested`; the retained ordinary owner graph remains the thirty-three
 dimensions observed at the initial-catalog stage, without refreshed unattended evidence.
+
+### 2026-10-09 immutable inference retirement bill
+
+Each frozen `StoredBody` owns one scalar containing its complete normal retirement bill.
+Before constructing that record or its `Arc`, its producer walks all six owned fields in
+the existing order: identity key, source, frozen tables, projection, dependencies and
+optional constant type. The full child walks retain their charges, scratch admission and
+cancellation polls. If their record sum is `P`, the producer checked-adds one for the new
+scalar's own retirement. That scalar admits an actual eight-byte logical slot and one
+abnormal-retirement unit before construction, and charges its derivation. Relative to
+the full field walk, capture adds two work units and eight storage bytes. Refusal or an
+abnormal exit leaves already admitted pending fields outside publication.
+
+The frozen record exposes its key through a readonly getter and no field can be mutated
+after capture. Repeated inspection visits the record and scalar, charges two work units,
+polls and returns `P+1`, with zero inspection storage. An owned `Arc` occurrence inspects
+its handle too: three work units and the complete `P+3` payload. Normal retirement still
+charges that returned payload on every occurrence, including shared and nested diagnostic
+body handles. No reference count removes a charge. Source, World, coordinate, constant
+version and summary invalidation still govern reuse independently of this scalar.
+
+Complete-field comparisons cover constants, defaults, nominal calls, coordinate fallback,
+same-World body reuse and expired anchors. Producer, observer, inspection and actual final
+retirement controls cover exact and one-under limits, ordinary failure, cancellation,
+panic and checked arithmetic overflow. The added `inference_retirement_bills` field on
+the doc-hidden public `RetainedSemanticOwners` is an additive Rust consumer change. It
+counts actual slots per owned body occurrence, equals the inference and frozen-body
+counts, and participates in all twenty-two semantic and thirty-four ordinary dimensions.
+This is `implemented` source with `tested` controls. Applicable unattended qualification
+and the coordinated quiet scale matrix remain separate acceptance work.

@@ -1674,3 +1674,28 @@ owner or public API. Existing assembly, definitions, transaction and fresh incre
 controls pass with the producer; public table materialization and the coordinated quiet
 Tier A/B acceptance remain outstanding. The [scale record](../../benchmarks/scale/RESULTS.md)
 owns the diagnostic conditions and raw attribution.
+
+## 2026-10-09 immutable body retirement metadata
+
+The producer derives a frozen inference body's complete normal retirement bill once,
+before that body can publish, from the existing full walk of its identity, source,
+frozen tables, projection, dependencies and optional constant type. One admitted scalar
+slot stores that bill plus its own retirement unit. All fields stay private, with a
+readonly key getter, and the record exposes no mutation after freezing.
+
+Every retained body occurrence still pays the complete normal payload bill. Repeated
+inspection now reads the immutable scalar with charged visits and a cancellation poll;
+sharing a body never removes its payload charge. The actual final-retirement consumer,
+one-under refusal and retained siblings are tested alongside producer capture, live
+failure/cancellation/panic, overflow, coordinate fallback and fresh compilation. The
+[budget record](compiler-budgets-2026-09-06.md#2026-10-09-immutable-inference-retirement-bill)
+owns the precise producer and consumer arithmetic.
+
+The added scalar is observed per occurrence under the existing active/spare archive
+domain, after state locks are released. Its counter equals the inference-body and
+frozen-body counters, including nested determinism handles and expired anchors. All
+twenty-two semantic dimensions feed thirty-four ordinary floors, bounds and raw JSON.
+The doc-hidden public counter struct gains that one field; its explicit literal and
+active/spare comparison consumers require the corresponding field value. Historical
+soak observations retain their original revisions. Public table materialization and
+the coordinated quiet Tier A/B pass requirements remain outstanding.

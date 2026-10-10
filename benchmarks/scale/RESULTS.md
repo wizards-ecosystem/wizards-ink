@@ -280,3 +280,33 @@ assembly total. The retained field timings appear in its derived `analysis.json`
 The owning scalar retirement producer removes unnecessary inspection workspaces while
 retaining the complete payload bill. Public table copying and actual quiet Tier A/B
 measurements remain acceptance work; these diagnostics do not refresh earlier results.
+
+## Instrumented body-field diagnostics at `5638b00a`
+
+The finite regular 100K diagnostic binds clean
+`5638b00ad03ae63456896b8e88a9d92b7ddc7837`, two repeats and two clients. The receipt
+is `build/compiler-spine-reports/body-retirement-probe/receipt.json`. It captures five
+original/instrumented source hashes, then independently verifies exact committed-byte
+restoration and a clean checkout. The release binary hash is
+`fc0dde9b50b25ec8a6669f52c2f3184814d597697d512af6ae584f2b29f3c230`;
+raw JSON is `a769e6aae27b25257de2bb3f260ebf625e528de3d73139376d520acf0265c389`
+and raw stderr is `19f961e2440f7729a9a17483831a3f1785a50a6f768a3ad0ddd08f31d8a1e276`.
+Build and run both exit zero, taking 74.5201s and 14.4109s. Other stream activity and
+aggregate timer overhead make this contended instrumentation, not quiet qualification.
+
+Across ten archive samples, median inference inspection is 70.1302ms. Its nested
+frozen-table, projection and dependency walks take 24.1131ms, 19.7874ms and 19.3295ms;
+these overlap the inference total. The exclusive span, linearity, effect, reach and
+determinism fields take median 0.6333ms, 8.0570ms, 8.2974ms, 3.7538ms and 7.4339ms.
+Each sample's full six-field weights conserve the complete inference payload plus
+three units per 16,807 direct body occurrences for the Arc and record. Other workloads
+can retain nested diagnostic body handles; every such occurrence remains billed.
+The derived `analysis.json` hash is
+`7e63dfdf7ce6ca0d9f800f6944cfcde86bbe8c417d79ba7d04ba79af5943d192`.
+
+This run records cold open 4.4970s, implementation edit 0.4347s, completion 1.1401s,
+rename 2.6438s, hover 0.7992ms and no-op edit 1.1246ms. Those instrumented wall values
+do not qualify a production tier or establish an isolated causal speedup. The ensuing
+immutable-body scalar removes repeated full-field inspection while retaining the full
+normal payload charge. Public table materialization and actual quiet Tier A/B passes
+remain required; the diagnostic binary must be rebuilt from production source for them.

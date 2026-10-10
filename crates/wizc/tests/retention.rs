@@ -257,6 +257,21 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
     if now.semantic.frozen_bodies > now.semantic.inference_bodies {
         return Some("frozen bodies");
     }
+    if now.semantic.inference_retirement_bills != now.semantic.inference_bodies {
+        return Some(
+            if now.semantic.inference_bodies != first.semantic.inference_bodies
+                && now.semantic.inference_retirement_bills
+                    == first.semantic.inference_retirement_bills
+            {
+                "inference bodies"
+            } else {
+                "inference retirement bills"
+            },
+        );
+    }
+    if now.semantic.inference_retirement_bills != now.semantic.frozen_bodies {
+        return Some("frozen bodies");
+    }
     if now.semantic.namespace_anchors > now.semantic.inference_bodies {
         return Some("namespace anchors");
     }
@@ -326,10 +341,14 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
 
 /// Every owner count a sample reports, and the logical capacity, by the name
 /// the gate gives it.
-fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 21] {
+fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 22] {
     [
         ("semantic archives", owners.archives),
         ("inference bodies", owners.inference_bodies),
+        (
+            "inference retirement bills",
+            owners.inference_retirement_bills,
+        ),
         ("frozen bodies", owners.frozen_bodies),
         ("linearity results", owners.linearity_results),
         ("effect results", owners.effect_results),
@@ -358,7 +377,7 @@ fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 
     ]
 }
 
-fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 33] {
+fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 34] {
     let arenas = retained.arenas;
     let count = |value: usize| value as u64;
     [
@@ -376,6 +395,10 @@ fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 33] {
         ("arena logical capacity", arenas.logical_capacity),
         ("semantic archives", retained.semantic.archives),
         ("inference bodies", retained.semantic.inference_bodies),
+        (
+            "inference retirement bills",
+            retained.semantic.inference_retirement_bills,
+        ),
         ("frozen bodies", retained.semantic.frozen_bodies),
         ("linearity results", retained.semantic.linearity_results),
         ("effect results", retained.semantic.effect_results),
@@ -547,9 +570,10 @@ impl Measurement {
                 arenas.free_slots,
                 arenas.logical_capacity,
             );
-            let json_names = [
+            let json_names: [&str; 22] = [
                 "semanticArchives",
                 "inferenceBodies",
+                "inferenceRetirementBills",
                 "frozenBodies",
                 "linearityResults",
                 "effectResults",
@@ -1067,6 +1091,7 @@ const WARMED: RetainedCounts = RetainedCounts {
     semantic: RetainedSemanticOwners {
         archives: 2,
         inference_bodies: 10,
+        inference_retirement_bills: 10,
         frozen_bodies: 10,
         linearity_results: 10,
         effect_results: 10,
@@ -1162,10 +1187,13 @@ type Grow = fn(&mut RetainedCounts);
 /// Every owner dimension the session reports is gated, and the failure names it.
 #[test]
 fn every_retained_owner_dimension_is_gated() {
-    let grown: [(&str, Grow); 33] = [
+    let grown: [(&str, Grow); 34] = [
         ("semantic archives", |counts| counts.semantic.archives += 1),
         ("inference bodies", |counts| {
             counts.semantic.inference_bodies += 1
+        }),
+        ("inference retirement bills", |counts| {
+            counts.semantic.inference_retirement_bills += 1
         }),
         ("frozen bodies", |counts| counts.semantic.frozen_bodies += 1),
         ("linearity results", |counts| {
@@ -1320,35 +1348,84 @@ fn a_large_but_bounded_retained_state_passes() {
 
 #[test]
 fn semantic_owner_json_reports_every_gated_dimension() {
-    let value: serde_json::Value =
-        serde_json::from_str(&synthetic(|_| 1024, |_| WARMED).json()).unwrap();
-    let names = [
-        "semanticArchives",
-        "inferenceBodies",
-        "frozenBodies",
-        "linearityResults",
-        "effectResults",
-        "reachResults",
-        "determinismResults",
-        "shapeResults",
-        "assemblyInputs",
-        "coordinateData",
-        "identityBindings",
-        "projections",
-        "assemblyWorldAnchors",
-        "namespaceAnchors",
-        "projectionWorldAnchors",
-        "projectionCoordinateAnchors",
-        "initialCatalogs",
-        "catalogFacts",
-        "initialCatalogVersions",
-        "catalogWorldAnchors",
-        "catalogCoordinateAnchors",
+    let owners = RetainedSemanticOwners {
+        archives: 1,
+        inference_bodies: 2,
+        inference_retirement_bills: 2,
+        frozen_bodies: 2,
+        linearity_results: 3,
+        effect_results: 4,
+        reach_results: 5,
+        determinism_results: 6,
+        shape_results: 7,
+        assembly_inputs: 8,
+        coordinate_data: 9,
+        identity_bindings: 10,
+        projections: 11,
+        assembly_world_anchors: 12,
+        namespace_anchors: 13,
+        projection_world_anchors: 14,
+        projection_coordinate_anchors: 15,
+        initial_catalogs: 16,
+        catalog_facts: 17,
+        initial_catalog_versions: 18,
+        catalog_world_anchors: 19,
+        catalog_coordinate_anchors: 20,
+    };
+    let value: serde_json::Value = serde_json::from_str(
+        &synthetic(
+            |_| 1024,
+            |_| RetainedCounts {
+                semantic: owners,
+                ..WARMED
+            },
+        )
+        .json(),
+    )
+    .unwrap();
+    let names: [(&str, u64); 22] = [
+        ("semanticArchives", owners.archives),
+        ("inferenceBodies", owners.inference_bodies),
+        (
+            "inferenceRetirementBills",
+            owners.inference_retirement_bills,
+        ),
+        ("frozenBodies", owners.frozen_bodies),
+        ("linearityResults", owners.linearity_results),
+        ("effectResults", owners.effect_results),
+        ("reachResults", owners.reach_results),
+        ("determinismResults", owners.determinism_results),
+        ("shapeResults", owners.shape_results),
+        ("assemblyInputs", owners.assembly_inputs),
+        ("coordinateData", owners.coordinate_data),
+        ("identityBindings", owners.identity_bindings),
+        ("projections", owners.projections),
+        ("assemblyWorldAnchors", owners.assembly_world_anchors),
+        ("namespaceAnchors", owners.namespace_anchors),
+        ("projectionWorldAnchors", owners.projection_world_anchors),
+        (
+            "projectionCoordinateAnchors",
+            owners.projection_coordinate_anchors,
+        ),
+        ("initialCatalogs", owners.initial_catalogs),
+        ("catalogFacts", owners.catalog_facts),
+        ("initialCatalogVersions", owners.initial_catalog_versions),
+        ("catalogWorldAnchors", owners.catalog_world_anchors),
+        (
+            "catalogCoordinateAnchors",
+            owners.catalog_coordinate_anchors,
+        ),
     ];
     for sample in value["samples"].as_array().unwrap() {
-        for (name, (_, count)) in names.into_iter().zip(semantic_dimensions(WARMED.semantic)) {
+        assert_eq!(sample.as_object().unwrap().len(), 36);
+        for (name, count) in names {
             assert_eq!(sample[name].as_u64(), Some(count), "{name}");
         }
+        assert_eq!(
+            sample["inferenceRetirementBills"],
+            sample["inferenceBodies"]
+        );
+        assert_eq!(sample["inferenceRetirementBills"], sample["frozenBodies"]);
     }
 }
 
@@ -1361,6 +1438,7 @@ fn semantic_root_bounds_reject_leaks_that_stopped_before_sampling() {
         "identity bindings",
         "assembly world anchors",
         "frozen bodies",
+        "inference retirement bills",
         "namespace anchors",
         "initial catalogs",
         "catalog facts",
@@ -1375,6 +1453,7 @@ fn semantic_root_bounds_reject_leaks_that_stopped_before_sampling() {
             "identity bindings" => counts.semantic.identity_bindings = 3,
             "assembly world anchors" => counts.semantic.assembly_world_anchors = 3,
             "frozen bodies" => counts.semantic.frozen_bodies = 11,
+            "inference retirement bills" => counts.semantic.inference_retirement_bills = 11,
             "namespace anchors" => counts.semantic.namespace_anchors = 11,
             "initial catalogs" => counts.semantic.initial_catalogs = 3,
             "catalog facts" => counts.semantic.catalog_facts = 3,
@@ -1389,6 +1468,30 @@ fn semantic_root_bounds_reject_leaks_that_stopped_before_sampling() {
 }
 
 #[test]
+fn retirement_bill_bounds_reject_missing_occurrences() {
+    for owner in [
+        "inference bodies",
+        "inference retirement bills",
+        "frozen bodies",
+    ] {
+        let mut counts = WARMED;
+        match owner {
+            "inference bodies" => counts.semantic.inference_bodies -= 1,
+            "inference retirement bills" => counts.semantic.inference_retirement_bills -= 1,
+            "frozen bodies" => counts.semantic.frozen_bodies -= 1,
+            _ => unreachable!(),
+        }
+        let error = synthetic(|_| 1024, |_| counts).plateaus().unwrap_err();
+        let attribution = if owner == "inference bodies" {
+            "frozen bodies"
+        } else {
+            owner
+        };
+        assert!(error.contains(attribution), "{error}");
+    }
+}
+
+#[test]
 fn retention_projects_exercise_stored_semantic_phase_owners() {
     let project = Project::write("semantic-owners", 2, 2);
     let session = project.session();
@@ -1398,6 +1501,8 @@ fn retention_projects_exercise_stored_semantic_phase_owners() {
         session.diagnostics().unwrap()
     );
     let owners = session.retained().semantic;
+    assert!(owners.inference_retirement_bills > 0, "{owners:?}");
+    assert_eq!(owners.inference_retirement_bills, owners.inference_bodies);
     assert!(owners.shape_results > 0, "{owners:?}");
     assert!(owners.initial_catalogs > 0, "{owners:?}");
     assert!(owners.catalog_facts > 0, "{owners:?}");

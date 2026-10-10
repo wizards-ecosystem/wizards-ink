@@ -1427,6 +1427,12 @@ fn same_width_conformance_body_edit_matches_fresh_assembly() {
         include_str!("fixtures/embedded/programs/incremental/unchanged_module_assembly-02.wzi");
     assert_eq!(first.len(), second.len());
     let mut session = open(first);
+    let metadata = session.retained().semantic;
+    assert!(metadata.inference_retirement_bills > 0);
+    assert_eq!(
+        metadata.inference_retirement_bills,
+        metadata.inference_bodies
+    );
     assert!(
         !session.checked.has_errors(),
         "{:?}",
@@ -1437,6 +1443,12 @@ fn same_width_conformance_body_edit_matches_fresh_assembly() {
     request.try_publish().unwrap();
     let counts = session.query_counts();
     session.edit("main.wzi", second.to_owned()).unwrap();
+    let metadata = session.retained().semantic;
+    assert_eq!(
+        metadata.inference_retirement_bills,
+        metadata.inference_bodies
+    );
+    assert_eq!(metadata.inference_retirement_bills, metadata.frozen_bodies);
     let fresh = open(second);
     assert!(
         !fresh.checked.has_errors(),

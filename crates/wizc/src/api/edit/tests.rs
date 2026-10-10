@@ -1117,6 +1117,11 @@ fn semantic_owners_count_active_and_spare_occurrences_and_exclude_caller_snapsho
     );
     assert!(active.semantic.projections >= active.semantic.inference_bodies);
     assert!(active.semantic.namespace_anchors > 0);
+    assert!(active.semantic.inference_retirement_bills > 0);
+    assert_eq!(
+        active.semantic.inference_retirement_bills,
+        active.semantic.inference_bodies
+    );
     assert!(active.semantic.initial_catalogs > 0);
     assert!(active.semantic.catalog_facts > 0);
     assert!(active.semantic.initial_catalog_versions > 0);
@@ -1134,6 +1139,7 @@ fn semantic_owners_count_active_and_spare_occurrences_and_exclude_caller_snapsho
     assert_eq!(two.semantic.coordinate_data, 2);
     assert_eq!(two.semantic.identity_bindings, 2);
     let mut doubled = active.semantic;
+    doubled.inference_retirement_bills *= 2;
     doubled.archives *= 2;
     doubled.inference_bodies *= 2;
     doubled.frozen_bodies *= 2;

@@ -165,3 +165,30 @@ comparison is between two single runs on one machine.
   spare's one other, 103 sources and modules for its 102 inputs.
 - The one-token edit still re-checks the whole program ([G-028](../../ROADMAP.md)), so
   these wall times are dominated by checking, not by retention.
+
+## 2026-10-09 ordinary immutable-body observation
+
+The immutable-body stage adds one scalar retirement bill per owned inference-body
+occurrence. The existing compiler-root domain counts that actual slot alongside the
+body and frozen result, including nested determinism handles and expired anchors;
+caller-held snapshots remain excluded. The ordinary gate now consumes twenty-two
+semantic and thirty-four total dimensions in every floor, structural bound and raw
+JSON. The new counter must equal both body counters.
+
+The source-bound touched-tier capture is
+`build/compiler-spine-reports/stored-body-corrected-commit/tier/manifest.json`, with unmodified
+stdout and stderr beside its execution receipt. Its ordinary retention JSON contains
+the seven workload records and the new nonzero counter. This is the default finite
+gate with `WIZZY_RETENTION_SOAK` absent, not a soak or a measure of total process
+residency. The preceding thirty-three-dimension observation remains bound to the
+initial-catalog stage and the October 3 record keeps its original scope. Applicable
+retained unattended evidence and the owner's weekly declaration remain outstanding.
+
+The initial touched tier remains at `build/compiler-spine-reports/stored-body-commit`.
+Its library controls passed, but retention failed because an equality mismatch
+named the wrong owner. Its twenty-one-name JSON list also shifted values and omitted
+the last semantic field, so that raw output does not qualify thirty-four named
+dimensions. The corrected tier selects retention and documentation from immutable
+comparison tree `35f94c44301c2035c959cff2fde09401289d1bef`; unchanged compiler and library
+inputs retain their first passing command. This comparison does not change the task
+base or substitute for the final combined checks.
