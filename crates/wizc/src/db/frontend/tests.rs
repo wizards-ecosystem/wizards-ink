@@ -79,8 +79,8 @@ pub(in crate::db) const SOURCE_PHASE_OVERHEAD: CompilerUsage = CompilerUsage {
 
 /// The lexer and parser bills of an empty source, each with its overhead.
 const PARSE_DAG: CompilerUsage = CompilerUsage {
-    work: 14 + 2 * SOURCE_PHASE_OVERHEAD.work,
-    storage: 960 + 2 * SOURCE_PHASE_OVERHEAD.storage,
+    work: 14 + EMPTY_PARSE_INSPECTION_WORK + 2 * SOURCE_PHASE_OVERHEAD.work,
+    storage: 960 + EMPTY_PARSE_INSPECTION_STORAGE + 2 * SOURCE_PHASE_OVERHEAD.storage,
     operation_source_bytes: 0,
     modules: 0,
     import_edges: 0,
@@ -89,10 +89,22 @@ const PARSE_DAG: CompilerUsage = CompilerUsage {
     answer_bytes: 0,
 };
 
+const EMPTY_PARSE_INSPECTION_WORK: u64 = if cfg!(debug_assertions) {
+    1 + (1 + 1 + 2 + 1)
+} else {
+    0
+};
+const EMPTY_PARSE_INSPECTION_STORAGE: u64 = if cfg!(debug_assertions) {
+    3 * LOGICAL_NODE_BYTES + 2 * 4 * 8
+} else {
+    0
+};
+const EMPTY_LOWER_WORK: u64 = 2 + cfg!(debug_assertions) as u64;
+
 /// The lexer, parser and lowering bills of an empty source, each with its overhead.
 pub(in crate::db) const LOWER_DAG: CompilerUsage = CompilerUsage {
-    work: 16 + 3 * SOURCE_PHASE_OVERHEAD.work,
-    storage: 1088 + 3 * SOURCE_PHASE_OVERHEAD.storage,
+    work: PARSE_DAG.work + EMPTY_LOWER_WORK + SOURCE_PHASE_OVERHEAD.work,
+    storage: PARSE_DAG.storage + 128 + SOURCE_PHASE_OVERHEAD.storage,
     operation_source_bytes: 0,
     modules: 0,
     import_edges: 0,
@@ -117,7 +129,9 @@ fn assert_lower_dag(node: &CompletedPhase) {
     assert_eq!(parse_usage, PARSE_DAG);
     assert_eq!(
         node.exclusive,
-        usage(2, 128).checked_add(SOURCE_PHASE_OVERHEAD).unwrap()
+        usage(EMPTY_LOWER_WORK, 128)
+            .checked_add(SOURCE_PHASE_OVERHEAD)
+            .unwrap()
     );
     assert_eq!(parse_usage.checked_add(node.exclusive).unwrap(), LOWER_DAG);
 }

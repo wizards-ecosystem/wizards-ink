@@ -1,0 +1,20 @@
+resource Tracked {
+    name: String
+}
+
+fn close(value: Tracked) uses io {
+    match value {
+        Tracked(name: name) => print("closed {name}")
+    }
+}
+
+fn recurse(depth: Int) uses io {
+    let value = Tracked(name: "depth {depth}")
+    if depth > 0 {
+        recurse(depth - 1)
+    }
+}
+
+test "guest depth refusal cleans callers" {
+    recurse(3)
+}

@@ -133,7 +133,8 @@ The runner builds release with three jobs by default, runs each requested genera
 size for each shape, and runs the fixed rehearsal once. `-TargetDir`, `-Jobs`,
 `-TimeoutSeconds`, `-Repeats` and `-Clients` are validated and consumed; unsupported
 options are rejected. The Rust example also accepts a historical positional line count
-or `--lines`, plus `--shape`, `--repeats`, `--clients` and `--repository`. Repeats must be
+or `--lines`, plus `--shape`, `--repeats`, `--clients`, `--repository` and the flag
+`--input-checkpoint`. Repeats must be
 1–1000 and clients 1–64. `--repository` supplies the real rehearsal's source root.
 
 Every record retains the command, release binary hash, compiler-input hashes before and
@@ -145,6 +146,29 @@ observed current working set; the measurement covers the whole compiler/session/
 process, and polling can miss a short-lived peak. This is resident memory, separate from
 the compiler's cumulative logical-storage allowance.
 
+The PowerShell runner always enables `--input-checkpoint`. After generating every input
+and computing its totals, the child flushes one readiness tuple to stderr and waits for
+the exact `start` acknowledgment followed by LF and stdin EOF. It creates no compiler
+request and starts no cold-open timer before accepting that acknowledgment. The tuple
+has eight fields in order: `wizzy-scale-input-ready`, version `1`, absolute input root,
+shape, requested lines, actual modules, actual lines and actual source bytes.
+
+The coordinator retains raw stdout and stderr through one reader per pipe. A separate
+worker inventories every input file, retains a copy, verifies its digest and writes the
+before manifest before acknowledgment. Another snapshot must match the exact path,
+length and SHA-256 set afterward; both snapshots and the final report must agree with
+the readiness totals. Missing, extra or changed inputs, duplicate descriptors, malformed
+acknowledgments, I/O failures, worker failures and cleanup failures refuse qualification.
+Partial artifacts remain available after refusal. An independent sampler keeps the
+20 ms memory observations and one launch deadline active through generation, input
+capture, acknowledgment and measurement; worker and pipe cleanup have bounded waits.
+
+Input hashing warms the operating system's file cache before the cold-open measurement.
+The compiler session is still newly opened. Matching snapshots establish input identity
+at the two observed endpoints; they do not prove that no transient disk mutation happened
+between them. The compiler's ordinary source validation remains in force. A direct
+example run without `--input-checkpoint` supplies no before-measurement input binding.
+
 ## Qualification limits
 
 The runner does not establish a quiet host. Bounded smoke runs while other work compiles
@@ -152,8 +176,9 @@ validate the measurement path; their timings do not establish a regression or a 
 pass. The coordinator retains separate pre-change and final integrated release
 artifacts and schedules qualification on a quiet host. Raw samples from one machine do
 not establish a general latency distribution. The
-[final integrated matrix](RESULTS.md#2026-10-09-final-integrated-compiler-matrix)
-meets Tier A and retains the wider workload, repeat, client and memory observations;
-Tier B's edit, completion and rename misses remain explicit. Semantic reuse counts and
+[current compiler matrix](RESULTS.md#2026-10-10-current-compiler-matrix)
+meets Tier A and retains the wider workload, repeat, client and memory observations.
+Its current Tier B record remains due; the 2026-10-09 matrix retains the preceding
+edit, completion and rename misses. Semantic reuse counts and
 opaque identities come from the integrated checker API; the compiler's independent
 semantic and rollback controls are separate evidence from this latency harness.

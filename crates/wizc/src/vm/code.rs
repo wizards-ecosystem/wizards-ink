@@ -10,6 +10,13 @@
 //! the same code the tree-walker calls. The VM changes how a program is
 //! sequenced, never what it means.
 
+mod failures;
+pub use failures::{
+    FailureMetadata, FailureOrigin, FailureProbe, FailureProbePhase, FailureSite, FailureSiteId,
+    FailureSiteKind,
+};
+pub(crate) use failures::{cleanup_boundaries, host_error, panic_boundary, resource_limit};
+
 use std::sync::Arc;
 
 use crate::ast::{ClosureId, FormatSpec};
@@ -454,6 +461,7 @@ pub(crate) struct BuiltinDecl {
 /// One compiled body: a function, a test, a constant, a default, or a closure.
 #[derive(Debug)]
 pub struct Body {
+    pub failure_metadata: Option<FailureMetadata>,
     pub name: String,
     pub module: ModuleId,
     pub span: Span,
@@ -489,6 +497,7 @@ pub struct Program {
     pub(crate) builtins: Vec<BuiltinDecl>,
     pub(crate) decompositions: Vec<Decomposition>,
     pub(crate) dictionary_calls: Vec<DictionaryCallDecl>,
+    pub(crate) enum_variant_arities: Vec<Vec<u32>>,
     pub(crate) fns: Vec<BodyId>,
     pub(crate) tests: Vec<BodyId>,
     pub(crate) consts: Vec<BodyId>,
@@ -513,6 +522,7 @@ impl Default for Program {
             builtins: Vec::new(),
             decompositions: Vec::new(),
             dictionary_calls: Vec::new(),
+            enum_variant_arities: Vec::new(),
             fns: Vec::new(),
             tests: Vec::new(),
             consts: Vec::new(),
@@ -539,6 +549,21 @@ pub enum CaptureSrc {
 }
 
 impl Program {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn validate_enum_variant_arities(
+        &self,
+    ) -> Result<(), crate::interp::ExecutionError> {
+        super::verify::verify_enum_variant_arities(self)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn enum_variant_arity(&self, id: EnumId, variant: u32) -> Option<u32> {
+        self.enum_variant_arities
+            .get(id.0 as usize)?
+            .get(variant as usize)
+            .copied()
+    }
+
     pub(crate) fn function(&self, callee: Callee) -> Option<FnId> {
         match callee {
             Callee::Fn(id) => Some(id),

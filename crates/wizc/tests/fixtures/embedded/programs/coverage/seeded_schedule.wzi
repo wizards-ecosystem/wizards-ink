@@ -1,0 +1,14 @@
+fn worker(value: Int, output: Channel<Int>) {
+    output.send(value)
+}
+
+test "seeded queue choices preserve channel output" {
+    let output: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn worker(1, output)
+        let _ = spawn worker(2, output)
+        let first = output.receive()
+        let second = output.receive()
+        print("{first} {second}")
+    }
+}

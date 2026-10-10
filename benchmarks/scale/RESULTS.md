@@ -3,10 +3,59 @@
 Every number here is one sample from one machine, read from the retained records
 identified with its table. An external record is identified by its path and SHA-256.
 The method and the two published tiers are in [README.md](README.md#thresholds).
-The final integrated October record meets Tier A and retains Tier B's edit,
-completion and rename misses. No measurement declares
+The current October 10 record meets Tier A. A complete current Tier B record still
+awaits an uncontended host; the October 9 record retains its edit, completion and
+rename misses. No measurement declares
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
 held; the owner makes that declaration.
+
+## 2026-10-10: current compiler matrix
+
+The clean compiler at `0476ae39` meets every Tier A bound at regular 100K lines. The
+regular, irregular, typed-hole and self-hosting workloads each completed eight repeated
+edits and all 32 responses from four clients. The strict gate applies to the regular
+shape; the other three retain wider-shape observations. A complete current Tier B run
+remains due. This record does not declare a roadmap row held.
+
+Host: Windows 11 (10.0.26200), Intel Core i7-13700KF, 24 logical processors, `rustc
+1.97.1`, release profile. The coordinator observed an idle host before the build and no
+foreign `xtask` process during the build or measurements. These host observations and
+coordinated scheduling do not establish general latency guarantees.
+
+| Shape | Actual lines | Cold (s) | Edit (s) | Completion (s) | Rename (s) | Peak working set (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| regular | 100,885 | 4.691 | 0.385 | 1.162 | 2.552 | 683.8 |
+| irregular | 101,916 | 4.668 | 0.397 | 1.087 | 4.952 | 779.1 |
+| holes | 101,045 | 4.645 | 0.999 | 1.048 | 2.579 | 804.3 |
+| selfhost | 2,376 | 0.152 | 0.019 | 0.021 | 0.038 | 30.9 |
+
+| Regular workload | No-op (ms) | Hover (ms) | Cancellation answer (ms) |
+| --- | ---: | ---: | ---: |
+| 100,885 lines | 1.1208 | 0.6942 | 0.2007 |
+
+At regular 100K, a one-token edit executes one inference, linearity, effect, reachability
+and determinism body result and validates 16,806 reused results in each phase. Their
+actual immutable owners retain 16,806 identities and replace one. All 5,607 nominal
+channel-shape owners remain unchanged. Complete fresh-batch comparisons remain the
+semantic acceptance evidence; latency counters do not replace them.
+
+The eight distinct-source repeated edits range from 0.4151775s to 0.4273773s. The
+nearest-rank p50 is 0.4185284s; p95 and p99 both select the observed maximum,
+0.4273773s. Four clients completed 32 responses in 22.0049ms of wall time. The raw
+record separates submission backpressure, queue, service and response intervals; the
+session owner serves compiler requests serially.
+
+The retained external Tier A matrix is
+`build/overseer-m1-20261009/reports/final-scale-20261010/tier-A-quiet-final/gate-2026-10-10.json`
+(SHA-256 `79a3a57a226031d40473473b4599e0fb1065671129c5794df7c4e03128409371`);
+its qualification disposition has SHA-256
+`98ef680484a236bd90a937f4d89aad366669eec4b27ae6b49181e3d895cbcbdb` at
+`build/overseer-m1-20261009/reports/final-scale-20261010/tier-A-quiet-final/disposition.json`.
+The production release binary SHA-256 is
+`55260107136956d05cbf610e00f4b0ba106a910136913c3002ff94a5afaf4609`.
+Every before/after input snapshot matched, source inputs stayed unchanged and the
+working tree stayed clean. Earlier contended and preparation-refused attempts remain
+separate non-qualifying records.
 
 ## 2026-09-06
 
@@ -196,3 +245,160 @@ the session owner.
 
 The original 2026-10-07 gate and all earlier failed or contended development records
 remain unchanged.
+
+## Instrumented assembly diagnostics at `49c98240`
+
+These ordinary, contended diagnostics use regular 100K input, two repeated edits and two
+clients. They bind clean committed `49c98240de6f7da511b199dde10cf2ef6ae71caf` before
+instrumentation. Each receipt retains exact original and instrumented source hashes,
+the release binary, command and raw output hashes; restoration checks every original byte
+against its committed blob and requires a clean checkout. Timers change the workload.
+These runs do not qualify quiet Tier A or Tier B, and their wall times do not establish
+an isolated causal speedup.
+
+The resolver diagnostic's first edit spends 44.0144ms on body source and dependency
+validation, 8.6053ms resolving projection bindings, 108.2355ms copying tables, 57.3233ms
+constructing the catalog and 47.8313ms retiring temporary assembly. Dependency validity is
+a 26.3892ms subset of the source/dependency bucket, not another additive bucket. Coordinate
+construction is absent on this proven implementation edit. The complete edit takes
+608.243ms, completion 1,320.5984ms and rename 2,794.2389ms. The receipt and raw captures
+are in `build/compiler-spine-reports/projection-probe/receipt.json`.
+
+A separate narrower diagnostic times six exclusive table categories. On its first edit,
+table copying totals 146.1263ms: type maps 55.2767ms, call/name maps 30.1141ms, body/closure
+maps 15.3407ms, scalar maps and the float set 16.6487ms, cleanup maps 4.0908ms, and vectors
+12.4271ms. Their sum is 133.8980ms; the remaining 12.2283ms includes other table work and
+instrumentation overhead. Later table totals are 124.5948ms and 121.6596ms, with type maps
+47.0482ms and 45.9687ms. The receipt and raw captures are in
+`build/compiler-spine-reports/table-probe/receipt.json`. Public result materialization and
+retirement still require engineering; the largest category calls the existing controlled
+type-copy producer.
+
+## Instrumented catalog and type diagnostics at `83a721a8`
+
+The next regular 100K diagnostic uses the same two repeats and two clients on clean
+`83a721a80f264e2610822c78a939ea3ed9fb3a4d`, with complete request catalog preparation
+timed once. Its receipt at `build/compiler-spine-reports/catalog-type-probe/receipt.json`
+retains committed and instrumented sources, the binary and unchanged raw output hashes,
+and verifies exact committed-byte restoration and a clean checkout. Other stream work
+remains permitted. These instrumented, contended timings do not qualify either quiet tier
+or establish an isolated wall-time improvement.
+
+Catalog preparation costs 0.0028ms on the first proven implementation edit and
+0.0025ms/0.0021ms on repeats; fresh or new-World construction costs about 61 to 68ms.
+The first edit's table total is 258.5257ms, with repeats 161.0419ms and 148.4390ms.
+The diagnostic partitions actual `Rebinding::ty` calls, which occur in several table
+categories: 190,717 scalar calls, 11,302 zero-child container or nominal calls and
+150 composite calls. Their first-edit times are 19.8001ms, 12.1069ms and 0.1417ms;
+repeat sums are 21.2622ms and 20.3413ms. These are subsets of table work, not additive
+to its categories, and the new per-call timers and counts add overhead. The type-map
+category is 110.8490ms on the first edit and 66.0164ms/61.7889ms on repeats. The
+surrounding map and key work therefore merits investigation before a general composite
+type representation change; scalar copying already has an admitted leaf path.
+
+The complete wall times are cold open 5.4327234s, implementation edit 0.7048981s,
+completion 1.3740967s and rename 3.1056912s. The edit's real request bill is
+86,568,005 work and 818,601,479 storage. Public table materialization, retirement and
+the coordinated production Tier A/B matrix remain acceptance work.
+
+## Instrumented retirement diagnostics at `2dc0fac7`
+
+Two ordinary diagnostics bind clean `2dc0fac79cdde3f107005ec4c692f7e3755f48b0` with
+regular 100K input, two repeats and two clients. Other stream work remains permitted.
+Both retain original/instrumented source hashes, release binary and command hashes and
+unchanged raw output, then verify every restored byte against its committed blob and a
+clean checkout. These contended, instrumented runs do not qualify quiet Tier A or Tier B
+or establish a production wall-time improvement.
+
+The first receipt is `build/compiler-spine-reports/retirement-probe/receipt.json`.
+A cached discarded candidate executes no compiler queries and takes 162.3299ms;
+archive retirement accounts for 135.9655ms and index retirement for 14.4860ms.
+The index total includes range retirement at 7.0775ms and source-index retirement at
+1.9985ms; those subsets are not additive to their parent. Module copying is 0.4323ms,
+index construction 1.0114ms and validation 0.4155ms. Repeated real edit preparation takes
+536.9458ms and 542.5167ms, including archive retirement at 134.6209ms and 136.9965ms.
+Successful paths produced no checked-result retirement timer, so this diagnostic makes
+no timing claim about that boundary.
+
+The narrower receipt is
+`build/compiler-spine-reports/retirement-archive-probe/receipt.json`. It times exclusive
+archive fields: bodies 110 to 119ms, lookup buckets about 1.0 to 1.1ms, shapes about
+2.1 to 2.2ms and assembly inputs 21 to 26ms. Nested assembly coordinate and catalog
+retirement cost about 10 to 12ms each, and bindings about 0.7 to 1.4ms; these overlap the
+assembly total. The retained field timings appear in its derived `analysis.json`.
+The owning scalar retirement producer removes unnecessary inspection workspaces while
+retaining the complete payload bill. Public table copying and actual quiet Tier A/B
+measurements remain acceptance work; these diagnostics do not refresh earlier results.
+
+## Instrumented body-field diagnostics at `5638b00a`
+
+The finite regular 100K diagnostic binds clean
+`5638b00ad03ae63456896b8e88a9d92b7ddc7837`, two repeats and two clients. The receipt
+is `build/compiler-spine-reports/body-retirement-probe/receipt.json`. It captures five
+original/instrumented source hashes, then independently verifies exact committed-byte
+restoration and a clean checkout. The release binary hash is
+`fc0dde9b50b25ec8a6669f52c2f3184814d597697d512af6ae584f2b29f3c230`;
+raw JSON is `a769e6aae27b25257de2bb3f260ebf625e528de3d73139376d520acf0265c389`
+and raw stderr is `19f961e2440f7729a9a17483831a3f1785a50a6f768a3ad0ddd08f31d8a1e276`.
+Build and run both exit zero, taking 74.5201s and 14.4109s. Other stream activity and
+aggregate timer overhead make this contended instrumentation, not quiet qualification.
+
+Across ten archive samples, median inference inspection is 70.1302ms. Its nested
+frozen-table, projection and dependency walks take 24.1131ms, 19.7874ms and 19.3295ms;
+these overlap the inference total. The exclusive span, linearity, effect, reach and
+determinism fields take median 0.6333ms, 8.0570ms, 8.2974ms, 3.7538ms and 7.4339ms.
+Each sample's full six-field weights conserve the complete inference payload plus
+three units per 16,807 direct body occurrences for the Arc and record. Other workloads
+can retain nested diagnostic body handles; every such occurrence remains billed.
+The derived `analysis.json` hash is
+`7e63dfdf7ce6ca0d9f800f6944cfcde86bbe8c417d79ba7d04ba79af5943d192`.
+
+This run records cold open 4.4970s, implementation edit 0.4347s, completion 1.1401s,
+rename 2.6438s, hover 0.7992ms and no-op edit 1.1246ms. Those instrumented wall values
+do not qualify a production tier or establish an isolated causal speedup. The ensuing
+immutable-body scalar removes repeated full-field inspection while retaining the full
+normal payload charge. Public table materialization and actual quiet Tier A/B passes
+remain required; the diagnostic binary must be rebuilt from production source for them.
+
+## Instrumented post-body diagnostics at `e6df324f`
+
+The finite regular 100K run at clean `e6df324fc47bae5eb738fe9d4dd2efc84d24a064`
+uses two repeats and two clients. Its unmodified logs, source and binary hashes, and exact
+four-file restoration are retained in
+`build/compiler-spine-reports/post-stored-body-probe/receipt.json`. Build and run exit
+zero. Other stream activity and timer instrumentation make this a contended diagnostic.
+
+Across ten archive samples, median inspection takes 57.4177ms; the actual full normal
+charge and poll take 0.0004ms. Every sample preserves its complete payload bill. Across
+eight post-cold check samples, median public table production takes 127.1721ms. Its
+exclusive categories include types, call/name maps, body/closure maps, scalar/float
+maps, cleanup and diagnostics/bindings/holes; their totals are inside the whole producer,
+not additional work outside it. These costs support the ensuing four-phase scalar
+engineering and a separate prospective public table ownership change.
+
+The diagnostic retains generated input hashes only after the run: all 81 actual files
+were then copied and verified in `post-stored-body-probe/input-disposition.json` and
+`retained-guest-inputs`. This establishes post-run identity, not input identity during
+measurement. Actual quiet qualification must retain the guest hashes at measurement
+time, rebuild a production binary and meet every unchanged Tier A/B threshold. Neither
+this diagnostic nor the phase scalar mechanism qualifies a production tier.
+
+## Input-checkpoint harness after `07a1f002`
+
+The harness now binds generated inputs before measurement. The child completes generation,
+flushes one readiness tuple and accepts the exact acknowledgment before creating a compiler
+request. The coordinator retains every input path, length and SHA-256 plus verified copies
+before acknowledgment, then compares the full input set and source totals afterward.
+The single raw reader per pipe and independent deadline/memory sampler remain active
+through the separately monitored hash/copy worker.
+
+Ordinary focused controls are retained under `build/compiler-spine-reports/checkpoint-focused-*`.
+They exercise a real small debug benchmark, malformed acknowledgments and readiness,
+input changes, worker I/O and copy refusal, duplicate descriptors, capture setup failures
+and bounded timeout. The initial failed smoke and protocol-fixture corrections remain
+separate; CRLF protocol fixtures establish framing refusal, not duplicate detection.
+The corrected escaped-descriptor fixture establishes the semantic duplicate check.
+These controls qualify the harness boundary, not production latency. A fresh release
+build and coordinated quiet Tier A/B matrix remain required. Before-input hashing warms
+the operating system's file cache, and matching endpoint snapshots do not exclude a
+transient mutation between them.

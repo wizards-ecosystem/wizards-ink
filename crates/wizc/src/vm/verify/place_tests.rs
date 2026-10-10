@@ -13,6 +13,7 @@ const WINDOW: &str = "a closure capture window covers every capture its body use
 
 fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
     Body {
+        failure_metadata: None,
         name: "place fixture".into(),
         module: ModuleId(0),
         span: Span::new(0, 0),

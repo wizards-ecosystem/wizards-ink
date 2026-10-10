@@ -1,0 +1,21 @@
+interface Measure {
+    fn measure(value: Self) -> Int
+}
+
+struct Record {
+    value: Int
+}
+
+conform Record to Measure {
+    fn measure(value: Record) -> Int {
+        value.value + 2
+    }
+}
+
+fn independent(n: Int) -> Int {
+    n
+}
+
+fn main() {
+    let _: Int = Record(value: 5).measure()
+}

@@ -3,6 +3,7 @@ use crate::check::{ModuleTables, infer, types::FnId, world::STD_MODULES};
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
+    LOGICAL_SLOT_BYTES,
 };
 use crate::project;
 
@@ -26,6 +27,298 @@ const SOURCES: &[&str] = &[
         "../../../tests/fixtures/embedded/programs/check/assigning_unknown_name_suggests-01.wzi"
     ),
 ];
+
+fn phase_limits(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn phase_abnormal(exercise: impl Fn(&dyn Budget) -> Result<(), CompilerError>) {
+    let trace = Stops::new(None);
+    exercise(&trace).unwrap();
+    let targets = (1..=trace.admissions.get())
+        .map(|index| (0, index))
+        .chain((1..=trace.polls.get()).map(|index| (1, index)))
+        .chain((1..=trace.charges.get()).map(|index| (2, index)));
+    for (boundary, index) in targets {
+        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = if boundary == 2 {
+                Stops::new_charge(index, kind)
+            } else {
+                Stops::new(Some((boundary == 0, index, kind)))
+            };
+            let outcome =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
+            match (kind, outcome) {
+                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (Stop::Panic, Err(_)) => {}
+                _ => panic!("unexpected phase boundary {boundary}/{index}"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+    }
+    let cancelled = CompilerControl::new(CompilerProfile::default());
+    cancelled.cancel_handle().cancel();
+    assert_eq!(exercise(&cancelled), Err(CompilerError::Cancelled));
+    assert_eq!(cancelled.usage(), CompilerUsage::default());
+}
+
+fn phase_bill<T: retire::Retirement, const N: usize>(
+    owner: &Arc<T>,
+    fields: [&dyn retire::Retirement; N],
+    captured: u64,
+    share: impl Fn(&dyn Budget, &Arc<T>) -> Result<Arc<T>, CompilerError>,
+    boundaries: bool,
+) -> u64
+where
+    Arc<T>: retire::Retirement,
+{
+    use retire::Retirement;
+    let walk = CompilerControl::new(CompilerProfile::default());
+    let payload = retire::record(&walk, fields).unwrap();
+    assert_eq!(captured, payload + 1);
+    let measured = CompilerControl::new(CompilerProfile::default());
+    assert_eq!(retire::prepare_frozen_work(&measured, fields), Ok(captured));
+    let usage = measured.usage();
+    assert_eq!(usage.work, walk.usage().work + 2);
+    assert_eq!(usage.storage, walk.usage().storage + LOGICAL_SLOT_BYTES);
+    if boundaries {
+        for (work, storage, success) in [
+            (usage.work, usage.storage, true),
+            (usage.work - 1, usage.storage, false),
+            (usage.work, usage.storage - 1, false),
+        ] {
+            let budget = phase_limits(work, storage);
+            let result = retire::prepare_frozen_work(&budget, fields);
+            if success {
+                assert_eq!(result, Ok(captured));
+                assert_eq!(budget.usage(), usage);
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            }
+        }
+        phase_abnormal(|budget| retire::prepare_frozen_work(budget, fields).map(|_| ()));
+    }
+    for (arc, inspection) in [(false, 2), (true, 3)] {
+        let inspect = |budget: &dyn Budget| {
+            if arc {
+                owner.retirement_work_in(budget)
+            } else {
+                owner.as_ref().retirement_work_in(budget)
+            }
+        };
+        for (work, success) in [(inspection, true), (inspection - 1, false)] {
+            let budget = phase_limits(work, 0);
+            let result = inspect(&budget);
+            if success {
+                assert_eq!(result, Ok(captured + if arc { 2 } else { 0 }));
+                assert_eq!(budget.usage().work, inspection);
+                assert_eq!(budget.usage().storage, 0);
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            }
+        }
+        if boundaries {
+            phase_abnormal(|budget| inspect(budget).map(|_| ()));
+        }
+    }
+    if boundaries {
+        let setup = CompilerControl::new(CompilerProfile::default());
+        for (work, success) in [(captured + 5, true), (captured + 4, false)] {
+            let shared = share(&setup, owner).unwrap();
+            let budget = phase_limits(work, 0);
+            let result = retire::finish(&budget, shared, Ok(()));
+            if success {
+                assert_eq!(result, Ok(()));
+                assert_eq!(budget.usage().work, work);
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            }
+            assert_eq!(owner.retirement_work_in(&setup), Ok(captured + 2));
+        }
+        phase_abnormal(|budget| retire::finish(budget, share(&setup, owner)?, Ok(())));
+        let carrier = || {
+            let mut values = retire::admit(&setup, 1, Vec::new).unwrap();
+            reserve_vec(&setup, &mut values, &mut 0, 2).unwrap();
+            for index in 0..2 {
+                let pair = RetirementPermit::new(&setup, 2).unwrap();
+                let shared = share(&setup, owner).unwrap();
+                values.push(pair.create(|| (FnId(index), shared)).into_inner());
+            }
+            values
+        };
+        let values = carrier();
+        assert_eq!(
+            values.retirement_work_in(&setup),
+            Ok(1 + 2 * (captured + 4))
+        );
+        let measure = CompilerControl::new(CompilerProfile::default());
+        retire::finish(&measure, values, Ok(())).unwrap();
+        for (work, success) in [
+            (measure.usage().work, true),
+            (measure.usage().work - 1, false),
+        ] {
+            let budget = phase_limits(work, 0);
+            let result = retire::finish(&budget, carrier(), Ok(()));
+            if success {
+                assert_eq!(result, Ok(()));
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            }
+            assert_eq!(owner.retirement_work_in(&setup), Ok(captured + 2));
+        }
+        phase_abnormal(|budget| retire::finish(budget, carrier(), Ok(())));
+    }
+    payload
+}
+
+#[test]
+fn frozen_phase_bills_cover_full_fields_shared_occurrences_and_expired_anchors() {
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/programs/determinism/channel_roles_flow_through_helpers_and_name_both_task_owners-01.wzi"
+    );
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut archive = None;
+    let checked = project::check_modules_recording_inner(
+        &budget,
+        &modules,
+        0,
+        None,
+        None,
+        &InferenceCounters::default(),
+        &mut archive,
+    )
+    .unwrap()
+    .prepare_publish(&budget, Ok(()))
+    .unwrap()
+    .publish();
+    let archive = archive.unwrap();
+    let world = Arc::downgrade(&checked.world);
+    let mut owners = RetainedSemanticOwners::default();
+    archive.retained_owners(&budget, &mut owners).unwrap();
+    assert!(owners.inference_bodies > archive.bodies.len() as u64);
+    assert!(archive.bodies.iter().any(|entry| {
+        entry
+            .effects
+            .as_ref()
+            .is_some_and(|owner| !owner.result().calls.is_empty())
+    }));
+    assert!(archive.bodies.iter().any(|entry| {
+        entry.determinism.as_ref().is_some_and(|owner| {
+            !owner.result().reads.bodies.is_empty() && !owner.result().reads.effects.is_empty()
+        })
+    }));
+    let inspect = |boundaries| {
+        let mut totals = [0; 4];
+        for entry in &archive.bodies {
+            let controls = boundaries && entry.result.key().name == "main";
+            if let Some(owner) = &entry.linearity {
+                totals[0] += phase_bill(
+                    owner,
+                    owner.fields(),
+                    owner.captured_work(),
+                    globals::StoredLinear::share,
+                    controls,
+                );
+            }
+            if let Some(owner) = &entry.effects {
+                totals[1] += phase_bill(
+                    owner,
+                    owner.fields(),
+                    owner.captured_work(),
+                    globals::StoredEffects::share,
+                    controls,
+                );
+            }
+            if let Some(owner) = &entry.reach {
+                totals[2] += phase_bill(
+                    owner,
+                    owner.fields(),
+                    owner.captured_work(),
+                    globals::StoredReach::share,
+                    controls,
+                );
+            }
+            if let Some(owner) = &entry.determinism {
+                totals[3] += phase_bill(
+                    owner,
+                    owner.fields(),
+                    owner.captured_work(),
+                    globals::StoredDiagnostics::share,
+                    controls,
+                );
+            }
+        }
+        assert!(totals.iter().all(|weight| *weight > 0));
+        totals
+    };
+    assert!(
+        archive
+            .bodies
+            .iter()
+            .any(|entry| entry.result.key().name == "main"
+                && entry.linearity.is_some()
+                && entry.effects.is_some()
+                && entry.reach.is_some()
+                && entry.determinism.is_some())
+    );
+    let before = inspect(true);
+    drop(checked);
+    assert_eq!(world.strong_count(), 0);
+    assert_eq!(inspect(false), before);
+    for phase in 0..4 {
+        let mut counts = RetainedSemanticOwners::default();
+        let count = match phase {
+            0 => &mut counts.linearity_retirement_bills,
+            1 => &mut counts.effect_retirement_bills,
+            2 => &mut counts.reach_retirement_bills,
+            _ => &mut counts.determinism_retirement_bills,
+        };
+        *count = u64::MAX;
+        let stopped = CompilerControl::new(CompilerProfile::default());
+        assert!(matches!(
+            archive.retained_owners(&stopped, &mut counts),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+        let count = match phase {
+            0 => counts.linearity_retirement_bills,
+            1 => counts.effect_retirement_bills,
+            2 => counts.reach_retirement_bills,
+            _ => counts.determinism_retirement_bills,
+        };
+        assert_eq!(count, u64::MAX);
+    }
+}
+
+fn phase_archive_bills(archive: &InferenceArchive) {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    for entry in &archive.bodies {
+        macro_rules! check {
+            ($owner:expr) => {
+                if let Some(owner) = $owner {
+                    let payload = retire::record(&budget, owner.fields()).unwrap();
+                    assert_eq!(owner.captured_work(), payload + 1);
+                }
+            };
+        }
+        check!(&entry.linearity);
+        check!(&entry.effects);
+        check!(&entry.reach);
+        check!(&entry.determinism);
+    }
+}
 
 #[test]
 fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries() {
@@ -52,7 +345,7 @@ fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries
         archive
             .bodies
             .iter()
-            .filter(|entry| entry.result.key.kind == identity::Kind::Function)
+            .filter(|entry| entry.result.key().kind == identity::Kind::Function)
             .all(|entry| entry.linearity.is_some() && entry.effects.is_some())
     );
     drop(modules);
@@ -60,10 +353,10 @@ fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries
     archive.prepare_retirement(&measured).unwrap();
     let usage = measured.usage();
     assert!(usage.work > 2 * archive.bodies.len() as u64);
+    assert_eq!(usage.storage, 0);
     for (work, storage, success) in [
         (usage.work, usage.storage, true),
         (usage.work - 1, usage.storage, false),
-        (usage.work, usage.storage - 1, false),
     ] {
         let budget = CompilerControl::new(
             CompilerLimits {
@@ -84,7 +377,12 @@ fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries
     }
     let trace = Stops::new(None);
     archive.prepare_retirement(&trace).unwrap();
+    assert_eq!(trace.admissions.get(), 0);
     for (admission, count) in [(true, trace.admissions.get()), (false, trace.polls.get())] {
+        if count == 0 {
+            assert!(admission);
+            continue;
+        }
         for index in [1, count] {
             for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
                 let budget = Stops::new(Some((admission, index, kind)));
@@ -104,6 +402,7 @@ fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries
     archive
         .prepare_retirement(&CompilerControl::new(CompilerProfile::default()))
         .unwrap();
+    phase_abnormal(|budget| archive.prepare_retirement(budget));
 }
 
 #[test]
@@ -141,7 +440,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
     let entry = archive
         .bodies
         .iter()
-        .find(|entry| entry.result.key.name == "use_it")
+        .find(|entry| entry.result.key().name == "use_it")
         .unwrap();
     let id = checked
         .world()
@@ -149,7 +448,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         .iter()
         .position(|info| info.name == "use_it")
         .unwrap();
-    let result = &entry.linearity.as_ref().unwrap().result;
+    let result = &entry.linearity.as_ref().unwrap().result();
     let exercise = |budget: &dyn Budget,
                     catalog: &Catalog,
                     coordinates: &Coordinates,
@@ -168,13 +467,13 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             coordinates,
             bindings,
             STD_MODULES,
-            &entry.result.key,
+            entry.result.key(),
             entry.span,
             copied,
         )?;
         retire::finish(budget, assembly, Ok(()))?;
         retire::finish(budget, stored, Ok(()))?;
-        let effects = &entry.effects.as_ref().unwrap().result;
+        let effects = &entry.effects.as_ref().unwrap().result();
         let copied = effects.rebound(&rebinding)?;
         let mut dependencies = retire::admit(budget, 1, Vec::new)?;
         reserve_vec(budget, &mut dependencies, &mut 0, effects.calls.len())?;
@@ -195,14 +494,14 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             coordinates,
             bindings,
             STD_MODULES,
-            &entry.result.key,
+            entry.result.key(),
             entry.span,
             copied,
             dependencies,
         )?;
         retire::finish(budget, assembly, Ok(()))?;
         retire::finish(budget, stored, Ok(()))?;
-        let copied = entry.reach.as_ref().unwrap().result.rebound(&rebinding)?;
+        let copied = entry.reach.as_ref().unwrap().result().rebound(&rebinding)?;
         let (assembly, stored) = globals::StoredReach::prepare(
             budget,
             checked.world(),
@@ -210,7 +509,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             coordinates,
             bindings,
             STD_MODULES,
-            &entry.result.key,
+            entry.result.key(),
             entry.span,
             copied,
         )?;
@@ -220,7 +519,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             .determinism
             .as_ref()
             .unwrap()
-            .result
+            .result()
             .rebound(&rebinding)?;
         let mut bodies = retire::admit(budget, 1, Vec::new)?;
         reserve_vec(budget, &mut bodies, &mut 0, copied.reads.bodies.len())?;
@@ -247,7 +546,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             coordinates,
             bindings,
             STD_MODULES,
-            &entry.result.key,
+            entry.result.key(),
             entry.span,
             copied,
             bodies,
@@ -271,7 +570,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             .determinism
             .as_ref()
             .unwrap()
-            .result
+            .result()
             .reads
             .bodies
             .iter()
@@ -411,6 +710,20 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
                 assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
             }
         }
+        for index in 1..=trace.charges.get() {
+            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+                let budget = Stops::new_charge(index, kind);
+                let result =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&budget, warm)));
+                match (kind, result) {
+                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (Stop::Panic, Err(_)) => {}
+                    _ => panic!("unexpected global charge outcome"),
+                }
+                assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+            }
+        }
     }
 }
 
@@ -456,6 +769,8 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
     let right_coordinates =
         Coordinates::create(&budget, right.world(), &right_catalog.keys, &right_sources).unwrap();
     let identity = Projection::identity_bindings(&budget, left.world(), &left_coordinates).unwrap();
+    let right_identity =
+        Projection::identity_bindings(&budget, right.world(), &right_coordinates).unwrap();
     let left_index = left
         .world()
         .fns
@@ -525,6 +840,7 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
             right.world(),
             &right_catalog,
             &right_coordinates,
+            &right_identity,
             &right_modules[0].source,
             right.world().fns[right_index].span,
             &mut actual,
@@ -548,6 +864,7 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
     )
     .unwrap();
     assert_eq!(actual, expected);
+    retire::finish(&budget, right_identity, Ok(())).unwrap();
 }
 
 #[test]
@@ -1481,6 +1798,8 @@ struct Stops {
     admissions: std::cell::Cell<usize>,
     polls: std::cell::Cell<usize>,
     stopped: std::cell::Cell<Option<CompilerUsage>>,
+    charges: std::cell::Cell<usize>,
+    charge_target: Option<(usize, Stop)>,
 }
 
 impl Stops {
@@ -1491,6 +1810,15 @@ impl Stops {
             admissions: std::cell::Cell::new(0),
             polls: std::cell::Cell::new(0),
             stopped: std::cell::Cell::new(None),
+            charges: std::cell::Cell::new(0),
+            charge_target: None,
+        }
+    }
+
+    fn new_charge(index: usize, kind: Stop) -> Self {
+        Self {
+            charge_target: Some((index, kind)),
+            ..Self::new(None)
         }
     }
 
@@ -1501,6 +1829,10 @@ impl Stops {
         if admission != wanted_admission || index != wanted_index {
             return Ok(());
         }
+        self.failure(kind)
+    }
+
+    fn failure(&self, kind: Stop) -> Result<(), CompilerError> {
         self.stopped.set(Some(self.control.usage()));
         match kind {
             Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
@@ -1515,6 +1847,13 @@ impl Stops {
 
 impl Budget for Stops {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        let index = self.charges.get() + 1;
+        self.charges.set(index);
+        if let Some((wanted, kind)) = self.charge_target
+            && index == wanted
+        {
+            self.failure(kind)?;
+        }
         self.control.charge(usage)
     }
     fn poll(&self) -> Result<(), CompilerError> {
@@ -1588,15 +1927,17 @@ fn determinism_diagnostic_modules_rebind_after_module_reordering() {
     assert_eq!(reused.module_tables(), fresh.module_tables());
     assert_eq!(reused.effects().fns, fresh.effects().fns);
     let new_archive = new_archive.unwrap();
+    phase_archive_bills(&old_archive);
+    phase_archive_bills(&new_archive);
     let old = old_archive
         .bodies
         .iter()
-        .find(|entry| entry.result.key.module == "helpers" && entry.result.key.name == "probe")
+        .find(|entry| entry.result.key().module == "helpers" && entry.result.key().name == "probe")
         .unwrap();
     let new = new_archive
         .bodies
         .iter()
-        .find(|entry| entry.result.key.module == "helpers" && entry.result.key.name == "probe")
+        .find(|entry| entry.result.key().module == "helpers" && entry.result.key().name == "probe")
         .unwrap();
     assert!(Arc::ptr_eq(
         old.determinism.as_ref().unwrap(),
@@ -1645,7 +1986,9 @@ fn checked_nominal_shapes(
             .flat_map(|tables| &tables.diagnostics)
             .collect::<Vec<_>>()
     );
-    (checked, archive.unwrap())
+    let archive = archive.unwrap();
+    phase_archive_bills(&archive);
+    (checked, archive)
 }
 
 #[test]
@@ -2864,4 +3207,948 @@ fn request_mapping_cold_warm_and_growth_have_exact_limits() {
             Err(CompilerError::BudgetExceeded { .. })
         ));
     }
+}
+
+#[test]
+fn namespace_proofs_preserve_constant_versions_and_unbound_fallback() {
+    let (modules, checked, unbound) = evaluation_fixture();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let sources = modules
+        .iter()
+        .map(|module| identity::SourceModule {
+            ast: module.ast(),
+            text: &module.source,
+        })
+        .collect::<Vec<_>>();
+    let mut bound =
+        outline::Catalog::create_bound(&budget, &checked.world, &sources, &checked.const_tys)
+            .unwrap();
+    let capture = |catalog: &outline::Catalog| {
+        let recorder = LookupRecorder::new(&budget).unwrap();
+        recorder.value(&budget, checked.entry, "value").unwrap();
+        recorder.value(&budget, checked.entry, "missing").unwrap();
+        dependencies::Dependencies::capture(
+            &budget,
+            checked.world(),
+            catalog,
+            recorder.finish(&budget).unwrap(),
+            &[&catalog.keys.constants[0]],
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let previous = capture(&bound);
+    assert!(std::ptr::eq(
+        previous.namespace_owner().unwrap().as_ptr(),
+        checked.world()
+    ));
+    let anchor = bound.share_namespace(&budget, checked.world()).unwrap();
+    assert!(
+        bound
+            .same_namespace(&budget, checked.world(), &anchor)
+            .unwrap()
+    );
+    assert!(
+        !unbound
+            .same_namespace(&budget, checked.world(), &anchor)
+            .unwrap()
+    );
+    let reuse = CompilerControl::new(CompilerProfile::default());
+    assert!(previous.valid(&reuse, checked.world(), &bound).unwrap());
+    let fallback = CompilerControl::new(CompilerProfile::default());
+    assert!(
+        previous
+            .valid(&fallback, checked.world(), &unbound)
+            .unwrap()
+    );
+    assert!(fallback.usage().work > reuse.usage().work);
+    bound
+        .update_constant(&budget, checked.world(), 0, &crate::check::types::Ty::Int)
+        .unwrap();
+    assert!(
+        bound
+            .same_namespace(&budget, checked.world(), &anchor)
+            .unwrap()
+    );
+    assert!(!previous.valid(&budget, checked.world(), &bound).unwrap());
+    let current = capture(&bound);
+    assert!(current.valid(&budget, checked.world(), &bound).unwrap());
+    let fresh = project::check_modules(&modules, 0).unwrap();
+    assert!(
+        bound
+            .share_namespace(&budget, fresh.world())
+            .unwrap()
+            .is_none()
+    );
+    let recorder = LookupRecorder::new(&budget).unwrap();
+    recorder.value(&budget, fresh.entry, "value").unwrap();
+    let mismatched = dependencies::Dependencies::capture(
+        &budget,
+        fresh.world(),
+        &bound,
+        recorder.finish(&budget).unwrap(),
+        &[],
+    )
+    .unwrap()
+    .unwrap();
+    assert!(mismatched.namespace_owner().is_none());
+    assert!(mismatched.valid(&budget, fresh.world(), &bound).unwrap());
+    retire::finish(&budget, mismatched, Ok(())).unwrap();
+    retire::finish(&budget, anchor, Ok(())).unwrap();
+    retire::finish(&budget, previous, Ok(())).unwrap();
+    retire::finish(&budget, current, Ok(())).unwrap();
+    retire::finish(&budget, bound, Ok(())).unwrap();
+    retire::finish(&budget, unbound, Ok(())).unwrap();
+}
+
+#[test]
+fn namespace_proofs_revalidate_negative_lookups_on_a_new_world() {
+    let build = |source: &str| {
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        (modules, checked)
+    };
+    let (old_modules, old) = build(include_str!(
+        "../../../tests/fixtures/embedded/layout-inputs/incremental/missing_lookup_and_exported_layout_edits_match_fresh_batch-01.wzi"
+    ));
+    let (new_modules, new) = build(include_str!(
+        "../../../tests/fixtures/embedded/layout-inputs/incremental/missing_lookup_and_exported_layout_edits_match_fresh_batch-02.wzi"
+    ));
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let catalog = |modules: &[project::ModuleData], checked: &crate::check::Checked| {
+        let sources = modules
+            .iter()
+            .map(|module| identity::SourceModule {
+                ast: module.ast(),
+                text: &module.source,
+            })
+            .collect::<Vec<_>>();
+        outline::Catalog::create_bound(&budget, &checked.world, &sources, &checked.const_tys)
+            .unwrap()
+    };
+    let before = catalog(&old_modules, &old);
+    let after = catalog(&new_modules, &new);
+    let recorder = LookupRecorder::new(&budget).unwrap();
+    recorder.value(&budget, old.entry, "missing").unwrap();
+    let previous = dependencies::Dependencies::capture(
+        &budget,
+        old.world(),
+        &before,
+        recorder.finish(&budget).unwrap(),
+        &[],
+    )
+    .unwrap()
+    .unwrap();
+    let anchor = before.share_namespace(&budget, old.world()).unwrap();
+    assert!(!after.same_namespace(&budget, new.world(), &anchor).unwrap());
+    assert!(previous.valid(&budget, old.world(), &before).unwrap());
+    assert!(!previous.valid(&budget, new.world(), &after).unwrap());
+    drop(old);
+    assert_eq!(anchor.as_ref().unwrap().strong_count(), 0);
+    assert!(!after.same_namespace(&budget, new.world(), &anchor).unwrap());
+    retire::finish(&budget, anchor, Ok(())).unwrap();
+    retire::finish(&budget, previous, Ok(())).unwrap();
+    retire::finish(&budget, before, Ok(())).unwrap();
+    retire::finish(&budget, after, Ok(())).unwrap();
+}
+
+#[test]
+fn namespace_weak_owners_have_exact_and_abnormal_boundaries() {
+    let (modules, checked, unbound) = evaluation_fixture();
+    let setup = CompilerControl::new(CompilerProfile::default());
+    let sources = modules
+        .iter()
+        .map(|module| identity::SourceModule {
+            ast: module.ast(),
+            text: &module.source,
+        })
+        .collect::<Vec<_>>();
+    let bound =
+        outline::Catalog::create_bound(&setup, &checked.world, &sources, &checked.const_tys)
+            .unwrap();
+    let exercise = |budget: &dyn Budget| {
+        let original = outline::bind_namespace(budget, Some(&checked.world))?;
+        let empty = outline::bind_namespace(budget, None)?;
+        assert!(empty.is_none());
+        assert!(bound.same_namespace(budget, checked.world(), &original)?);
+        let shared = bound.share_namespace(budget, checked.world())?;
+        assert!(bound.same_namespace(budget, checked.world(), &shared)?);
+        let absent = unbound.share_namespace(budget, checked.world())?;
+        assert!(!bound.same_namespace(budget, checked.world(), &absent)?);
+        retire::finish(budget, original, Ok(()))?;
+        retire::finish(budget, shared, Ok(()))?;
+        retire::finish(budget, absent, Ok(())).and_then(|()| retire::finish(budget, empty, Ok(())))
+    };
+    let measured = CompilerControl::new(CompilerProfile::default());
+    exercise(&measured).unwrap();
+    let usage = measured.usage();
+    assert_eq!(
+        usage,
+        CompilerUsage {
+            work: (2 + 1 + 3 + 2) + 3 + (4 + 4 + 2 + 2),
+            storage: 4 * crate::compiler_control::LOGICAL_NODE_BYTES
+                + 2 * crate::compiler_control::LOGICAL_SLOT_BYTES,
+            ..CompilerUsage::default()
+        }
+    );
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let result = exercise(&budget);
+        if success {
+            assert_eq!(result, Ok(()));
+            assert_eq!(budget.usage(), usage);
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+        }
+    }
+    let trace = Stops::new(None);
+    exercise(&trace).unwrap();
+    for (admission, index) in (1..=trace.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+    {
+        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = Stops::new(Some((admission, index, kind)));
+            let outcome =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
+            match (kind, outcome) {
+                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (Stop::Panic, Err(_)) => {}
+                _ => panic!("unexpected namespace owner boundary {admission}/{index}"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+    }
+    retire::finish(&setup, bound, Ok(())).unwrap();
+    retire::finish(&setup, unbound, Ok(())).unwrap();
+}
+
+#[test]
+fn semantic_owner_increment_rejects_overflow_without_changing_the_count() {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut count = u64::MAX;
+    assert!(matches!(
+        count_owner(&budget, &mut count),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(count, u64::MAX);
+    assert_eq!(budget.usage().work, 1);
+}
+
+#[test]
+fn semantic_owner_counts_keep_expired_weak_allocations_and_nested_bodies() {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", include_str!("../../../tests/fixtures/embedded/programs/determinism/channel_roles_flow_through_helpers_and_name_both_task_owners-01.wzi").to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let setup = CompilerControl::new(CompilerProfile::default());
+    let counters = InferenceCounters::default();
+    let mut archive = None;
+    let prepared = project::check_modules_recording_inner(
+        &setup,
+        &modules,
+        0,
+        None,
+        None,
+        &counters,
+        &mut archive,
+    )
+    .unwrap();
+    let checked = prepared.prepare_publish(&setup, Ok(())).unwrap().publish();
+    let world = std::sync::Arc::downgrade(&checked.world);
+    let archive = archive.unwrap();
+    let mut before = RetainedSemanticOwners::default();
+    archive.retained_owners(&setup, &mut before).unwrap();
+    assert_eq!(before.archives, 1);
+    assert_eq!(before.assembly_world_anchors, 1);
+    assert!(before.namespace_anchors > 0);
+    assert!(
+        before.inference_bodies > archive.bodies.len() as u64,
+        "determinism records own inference body handles too"
+    );
+    assert_eq!(before.frozen_bodies, before.inference_bodies);
+    assert_eq!(before.inference_retirement_bills, before.inference_bodies);
+    assert_eq!(before.linearity_retirement_bills, before.linearity_results);
+    assert_eq!(before.effect_retirement_bills, before.effect_results);
+    assert_eq!(before.reach_retirement_bills, before.reach_results);
+    assert_eq!(
+        before.determinism_retirement_bills,
+        before.determinism_results
+    );
+    assert_eq!(
+        before.projections,
+        before.inference_bodies
+            + before.linearity_results
+            + before.effect_results
+            + before.reach_results
+            + before.determinism_results
+    );
+    drop(checked);
+    assert_eq!(world.strong_count(), 0);
+    let mut expired = RetainedSemanticOwners::default();
+    archive.retained_owners(&setup, &mut expired).unwrap();
+    assert_eq!(expired, before);
+    archive.prepare_retirement(&setup).unwrap();
+}
+
+#[test]
+fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
+    use components::{BindingCollector, Coordinates, Projection};
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/programs/incremental/unchanged_module_assembly-01.wzi"
+    );
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors());
+    let sources = modules
+        .iter()
+        .map(|module| identity::SourceModule {
+            ast: module.ast(),
+            text: &module.source,
+        })
+        .collect::<Vec<_>>();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let catalog =
+        outline::Catalog::create_bound(&budget, &checked.world, &sources, &checked.const_tys)
+            .unwrap();
+    let coordinates =
+        Coordinates::create(&budget, checked.world(), &catalog.keys, &sources).unwrap();
+    let identity = Projection::identity_bindings(&budget, checked.world(), &coordinates).unwrap();
+    let collector = BindingCollector::new(&budget).unwrap();
+    let observer = |value| collector.observe(&budget, value);
+    let copying = rebind::Rebinding {
+        budget: &budget,
+        bindings: &identity,
+        module: STD_MODULES,
+        observer: Some(&observer),
+    };
+    let mut copied = ModuleTables::default();
+    copying
+        .tables(
+            &checked.module_tables()[0],
+            &mut copied,
+            &infer::TableStorage::default(),
+        )
+        .unwrap();
+    let projection = collector
+        .finish(
+            &budget,
+            checked.world(),
+            &catalog,
+            &coordinates,
+            &catalog.keys.modules[STD_MODULES],
+            crate::span::Span::new(0, source.len() as u32),
+        )
+        .unwrap();
+    assert_eq!(copied, checked.module_tables()[0]);
+    let copy = |view: &rebind::Bindings| {
+        let copying = rebind::Rebinding {
+            budget: &budget,
+            bindings: view,
+            module: STD_MODULES,
+            observer: None,
+        };
+        let mut copied = ModuleTables::default();
+        copying
+            .tables(
+                &checked.module_tables()[0],
+                &mut copied,
+                &infer::TableStorage::default(),
+            )
+            .unwrap();
+        copied
+    };
+    let borrowed = projection
+        .resolve_bindings(&budget, checked.world(), &catalog, &coordinates, &identity)
+        .unwrap()
+        .unwrap();
+    assert!(std::ptr::eq(&*borrowed, &identity));
+    assert_eq!(copy(&borrowed), checked.module_tables()[0]);
+    let owned = projection
+        .bindings(&budget, &catalog, &coordinates)
+        .unwrap()
+        .unwrap();
+    assert!(!std::ptr::eq(&owned, &identity));
+    assert_eq!(copy(&owned), copy(&borrowed));
+    let new_coordinates =
+        Coordinates::create(&budget, checked.world(), &catalog.keys, &sources).unwrap();
+    let new_identity =
+        Projection::identity_bindings(&budget, checked.world(), &new_coordinates).unwrap();
+    let different_coordinates = projection
+        .resolve_bindings(
+            &budget,
+            checked.world(),
+            &catalog,
+            &new_coordinates,
+            &new_identity,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(!std::ptr::eq(&*different_coordinates, &new_identity));
+    assert_eq!(copy(&different_coordinates), checked.module_tables()[0]);
+    let unbound =
+        outline::Catalog::create(&budget, checked.world(), &sources, &checked.const_tys).unwrap();
+    let absent = projection
+        .resolve_bindings(&budget, checked.world(), &unbound, &coordinates, &identity)
+        .unwrap()
+        .unwrap();
+    assert!(!std::ptr::eq(&*absent, &identity));
+    assert_eq!(copy(&absent), checked.module_tables()[0]);
+    let fresh = project::check_modules(&modules, 0).unwrap();
+    let fresh_catalog =
+        outline::Catalog::create_bound(&budget, &fresh.world, &sources, &fresh.const_tys).unwrap();
+    let fresh_coordinates =
+        Coordinates::create(&budget, fresh.world(), &fresh_catalog.keys, &sources).unwrap();
+    let fresh_identity =
+        Projection::identity_bindings(&budget, fresh.world(), &fresh_coordinates).unwrap();
+    let different_world = projection
+        .resolve_bindings(
+            &budget,
+            fresh.world(),
+            &fresh_catalog,
+            &fresh_coordinates,
+            &fresh_identity,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(!std::ptr::eq(&*different_world, &fresh_identity));
+    assert_eq!(copy(&different_world), fresh.module_tables()[0]);
+    retire::finish(&budget, borrowed, Ok(())).unwrap();
+    retire::finish(&budget, owned, Ok(())).unwrap();
+    retire::finish(&budget, different_coordinates, Ok(())).unwrap();
+    retire::finish(&budget, absent, Ok(())).unwrap();
+    retire::finish(&budget, different_world, Ok(())).unwrap();
+    retire::finish(&budget, coordinates, Ok(())).unwrap();
+    let expired_coordinates = projection
+        .resolve_bindings(
+            &budget,
+            checked.world(),
+            &catalog,
+            &new_coordinates,
+            &new_identity,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(!std::ptr::eq(&*expired_coordinates, &new_identity));
+    assert_eq!(copy(&expired_coordinates), checked.module_tables()[0]);
+    retire::finish(&budget, expired_coordinates, Ok(())).unwrap();
+    let weak = std::sync::Arc::downgrade(&checked.world);
+    drop(checked);
+    assert_eq!(weak.strong_count(), 0);
+    let expired = projection
+        .resolve_bindings(
+            &budget,
+            fresh.world(),
+            &fresh_catalog,
+            &fresh_coordinates,
+            &fresh_identity,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(!std::ptr::eq(&*expired, &fresh_identity));
+    retire::finish(&budget, expired, Ok(())).unwrap();
+    retire::finish(&budget, projection, Ok(())).unwrap();
+    retire::finish(&budget, catalog, Ok(())).unwrap();
+    retire::finish(&budget, unbound, Ok(())).unwrap();
+    retire::finish(&budget, new_coordinates, Ok(())).unwrap();
+    retire::finish(&budget, identity, Ok(())).unwrap();
+    retire::finish(&budget, new_identity, Ok(())).unwrap();
+    retire::finish(&budget, fresh_catalog, Ok(())).unwrap();
+    retire::finish(&budget, fresh_coordinates, Ok(())).unwrap();
+    retire::finish(&budget, fresh_identity, Ok(())).unwrap();
+}
+
+#[test]
+fn projection_weak_capture_and_borrowed_or_owned_carriers_have_exact_abnormal_boundaries() {
+    use components::{BindingCollector, Coordinates, Projection};
+    let (modules, checked, unbound) = evaluation_fixture();
+    let sources = modules
+        .iter()
+        .map(|module| identity::SourceModule {
+            ast: module.ast(),
+            text: &module.source,
+        })
+        .collect::<Vec<_>>();
+    let setup = CompilerControl::new(CompilerProfile::default());
+    let catalog =
+        outline::Catalog::create_bound(&setup, &checked.world, &sources, &checked.const_tys)
+            .unwrap();
+    let coordinates =
+        Coordinates::create(&setup, checked.world(), &catalog.keys, &sources).unwrap();
+    let identity = Projection::identity_bindings(&setup, checked.world(), &coordinates).unwrap();
+    for bound in [true, false] {
+        let catalog = if bound { &catalog } else { &unbound };
+        let exercise = |budget: &dyn Budget| {
+            let collector = BindingCollector::new(budget)?;
+            let projection = collector.finish(
+                budget,
+                checked.world(),
+                catalog,
+                &coordinates,
+                &catalog.keys.modules[STD_MODULES],
+                crate::span::Span::new(0, modules[0].source.len() as u32),
+            )?;
+            let view = projection
+                .resolve_bindings(budget, checked.world(), catalog, &coordinates, &identity)?
+                .expect("empty projections always bind");
+            assert_eq!(std::ptr::eq(&*view, &identity), bound);
+            retire::finish(budget, view, Ok(()))?;
+            retire::finish(budget, projection, Ok(()))
+        };
+        let measured = CompilerControl::new(CompilerProfile::default());
+        exercise(&measured).unwrap();
+        let usage = measured.usage();
+        assert_eq!(
+            usage,
+            CompilerUsage {
+                work: if bound { 29 } else { 55 },
+                storage: (if bound { 7 } else { 17 }) * crate::compiler_control::LOGICAL_NODE_BYTES
+                    + 2 * crate::compiler_control::LOGICAL_SLOT_BYTES,
+                ..CompilerUsage::default()
+            }
+        );
+        for (work, storage, success) in [
+            (usage.work, usage.storage, true),
+            (usage.work - 1, usage.storage, false),
+            (usage.work, usage.storage - 1, false),
+        ] {
+            let budget = CompilerControl::new(
+                CompilerLimits {
+                    work,
+                    storage,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            let result = exercise(&budget);
+            if success {
+                assert_eq!(result, Ok(()));
+                assert_eq!(budget.usage(), usage);
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            }
+        }
+        let trace = Stops::new(None);
+        exercise(&trace).unwrap();
+        for (admission, index) in (1..=trace.admissions.get())
+            .map(|index| (true, index))
+            .chain((1..=trace.polls.get()).map(|index| (false, index)))
+        {
+            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+                let budget = Stops::new(Some((admission, index, kind)));
+                let outcome =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
+                match (kind, outcome) {
+                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (Stop::Panic, Err(_)) => {}
+                    _ => panic!("unexpected projection owner exit {admission}/{index}"),
+                }
+                assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+            }
+        }
+    }
+    retire::finish(&setup, catalog, Ok(())).unwrap();
+    retire::finish(&setup, unbound, Ok(())).unwrap();
+    retire::finish(&setup, coordinates, Ok(())).unwrap();
+    retire::finish(&setup, identity, Ok(())).unwrap();
+}
+
+#[test]
+fn initial_catalogs_reuse_only_live_world_coordinates_and_complete_initial_types() {
+    use crate::check::types::Ty;
+    use components::Coordinates;
+    let (modules, checked, unbound) = evaluation_fixture();
+    let sources = modules
+        .iter()
+        .map(|module| identity::SourceModule {
+            ast: module.ast(),
+            text: &module.source,
+        })
+        .collect::<Vec<_>>();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut catalog =
+        outline::Catalog::create_bound(&budget, &checked.world, &sources, &checked.const_tys)
+            .unwrap();
+    let coordinates =
+        Coordinates::create(&budget, checked.world(), &catalog.keys, &sources).unwrap();
+    let data = coordinates.share_data(&budget).unwrap();
+    let captured = catalog
+        .capture_initial(&budget, checked.world(), &coordinates)
+        .unwrap()
+        .unwrap();
+    let constant = catalog
+        .keys
+        .constants
+        .iter()
+        .position(|key| key.name == "value")
+        .unwrap();
+    let key = identity::Identity::share(&budget, &catalog.keys.constants[constant]).unwrap();
+    let original = outline::Version::share(
+        &budget,
+        catalog.find_shared(&budget, &key).unwrap().unwrap(),
+    )
+    .unwrap();
+    catalog
+        .update_constant(&budget, checked.world(), constant, &Ty::Int)
+        .unwrap();
+    assert!(
+        !original
+            .outline
+            .same(
+                &budget,
+                &catalog.find_shared(&budget, &key).unwrap().unwrap().outline
+            )
+            .unwrap()
+    );
+    let mut reused = captured
+        .reuse(&budget, checked.world(), &data, &checked.const_tys)
+        .unwrap()
+        .unwrap();
+    assert!(std::ptr::eq(&catalog.keys, &reused.keys));
+    assert!(Arc::ptr_eq(
+        &original,
+        reused.find_shared(&budget, &key).unwrap().unwrap()
+    ));
+    reused
+        .update_constant(&budget, checked.world(), constant, &Ty::Int)
+        .unwrap();
+    assert!(!Arc::ptr_eq(
+        &original,
+        reused.find_shared(&budget, &key).unwrap().unwrap()
+    ));
+    assert!(
+        catalog
+            .find_shared(&budget, &key)
+            .unwrap()
+            .unwrap()
+            .outline
+            .same(
+                &budget,
+                &reused.find_shared(&budget, &key).unwrap().unwrap().outline
+            )
+            .unwrap()
+    );
+    let again = captured
+        .reuse(&budget, checked.world(), &data, &checked.const_tys)
+        .unwrap()
+        .unwrap();
+    assert!(Arc::ptr_eq(
+        &original,
+        again.find_shared(&budget, &key).unwrap().unwrap()
+    ));
+    let mut wrong_types = checked
+        .const_tys
+        .iter()
+        .map(|ty| ty.copy_in(&budget).unwrap())
+        .collect::<Vec<_>>();
+    let previous = std::mem::replace(&mut wrong_types[constant], Ty::Int);
+    retire::finish(&budget, previous, Ok(())).unwrap();
+    assert!(
+        captured
+            .reuse(&budget, checked.world(), &data, &wrong_types)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        captured
+            .reuse(&budget, checked.world(), &data, &[])
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        unbound
+            .capture_initial(&budget, checked.world(), &coordinates)
+            .unwrap()
+            .is_none()
+    );
+    let fresh_coordinates =
+        Coordinates::create(&budget, checked.world(), &catalog.keys, &sources).unwrap();
+    let fresh_data = fresh_coordinates.share_data(&budget).unwrap();
+    assert!(
+        captured
+            .reuse(&budget, checked.world(), &fresh_data, &checked.const_tys)
+            .unwrap()
+            .is_none()
+    );
+    let fresh = project::check_modules(&modules, 0).unwrap();
+    assert!(
+        catalog
+            .capture_initial(&budget, fresh.world(), &coordinates)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        captured
+            .reuse(&budget, fresh.world(), &data, &checked.const_tys)
+            .unwrap()
+            .is_none()
+    );
+    retire::finish(&budget, data, Ok(())).unwrap();
+    retire::finish(&budget, coordinates, Ok(())).unwrap();
+    assert!(
+        captured
+            .reuse(&budget, checked.world(), &fresh_data, &checked.const_tys)
+            .unwrap()
+            .is_none()
+    );
+    let mut before = RetainedSemanticOwners::default();
+    captured.retained_owners(&budget, &mut before).unwrap();
+    assert!(before.initial_catalog_versions > 0);
+    let weak = Arc::downgrade(&checked.world);
+    drop(checked);
+    assert_eq!(weak.strong_count(), 0);
+    let mut expired = RetainedSemanticOwners::default();
+    captured.retained_owners(&budget, &mut expired).unwrap();
+    assert_eq!(before, expired);
+    assert!(
+        captured
+            .reuse(&budget, fresh.world(), &fresh_data, &fresh.const_tys)
+            .unwrap()
+            .is_none()
+    );
+    for catalog in [catalog, reused, again, unbound] {
+        retire::finish(&budget, catalog, Ok(())).unwrap();
+    }
+    retire::finish(&budget, captured, Ok(())).unwrap();
+    retire::finish(&budget, original, Ok(())).unwrap();
+    retire::finish(&budget, key, Ok(())).unwrap();
+    retire::finish(&budget, wrong_types, Ok(())).unwrap();
+    retire::finish(&budget, fresh_coordinates, Ok(())).unwrap();
+    retire::finish(&budget, fresh_data, Ok(())).unwrap();
+}
+
+#[test]
+fn initial_catalog_construction_capture_and_reuse_have_exact_abnormal_boundaries() {
+    use crate::check::types::Ty;
+    use components::Coordinates;
+    let world = Arc::new(crate::check::world::World::default());
+    let setup = CompilerControl::new(CompilerProfile::default());
+    let types = vec![Ty::Bool, Ty::List(Box::new(Ty::Int))];
+    let original = outline::Catalog::create_bound(&setup, &world, &[], &types).unwrap();
+    let coordinates = Coordinates::create(&setup, &world, &original.keys, &[]).unwrap();
+    let data = coordinates.share_data(&setup).unwrap();
+    for bound in [true, false] {
+        let exercise = |budget: &dyn Budget| {
+            let catalog = if bound {
+                outline::Catalog::create_bound(budget, &world, &[], &types)?
+            } else {
+                outline::Catalog::create(budget, &world, &[], &types)?
+            };
+            let captured = catalog.capture_initial(budget, &world, &coordinates)?;
+            assert_eq!(captured.is_some(), bound);
+            if let Some(captured) = &captured {
+                let reused = captured.reuse(budget, &world, &data, &types)?.unwrap();
+                let mut counts = RetainedSemanticOwners::default();
+                captured.retained_owners(budget, &mut counts)?;
+                assert_eq!(counts.initial_catalogs, 1);
+                assert_eq!(counts.catalog_facts, 1);
+                assert_eq!(counts.catalog_world_anchors, 1);
+                assert_eq!(counts.catalog_coordinate_anchors, 1);
+                retire::finish(budget, reused, Ok(()))?;
+            }
+            retire::finish(budget, captured, Ok(()))?;
+            retire::finish(budget, catalog, Ok(()))
+        };
+        let measured = CompilerControl::new(CompilerProfile::default());
+        exercise(&measured).unwrap();
+        let usage = measured.usage();
+        for (work, storage, success) in [
+            (usage.work, usage.storage, true),
+            (usage.work - 1, usage.storage, false),
+            (usage.work, usage.storage - 1, false),
+        ] {
+            let budget = CompilerControl::new(
+                CompilerLimits {
+                    work,
+                    storage,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            let result = exercise(&budget);
+            if success {
+                assert_eq!(result, Ok(()));
+                assert_eq!(budget.usage(), usage);
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            }
+        }
+        let trace = Stops::new(None);
+        exercise(&trace).unwrap();
+        for (admission, index) in (1..=trace.admissions.get())
+            .map(|index| (true, index))
+            .chain((1..=trace.polls.get()).map(|index| (false, index)))
+        {
+            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+                let budget = Stops::new(Some((admission, index, kind)));
+                let outcome =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
+                match (kind, outcome) {
+                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (Stop::Panic, Err(_)) => {}
+                    _ => panic!("unexpected initial catalog owner exit {admission}/{index}"),
+                }
+                assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+            }
+        }
+    }
+    let captured = original
+        .capture_initial(&setup, &world, &coordinates)
+        .unwrap()
+        .unwrap();
+    let wrong = vec![Ty::Bool, Ty::List(Box::new(Ty::Bool))];
+    assert!(
+        captured
+            .reuse(&setup, &world, &data, &wrong)
+            .unwrap()
+            .is_none()
+    );
+    retire::finish(&setup, original, Ok(())).unwrap();
+    retire::finish(&setup, captured, Ok(())).unwrap();
+    retire::finish(&setup, data, Ok(())).unwrap();
+    retire::finish(&setup, coordinates, Ok(())).unwrap();
+}
+
+#[test]
+fn initial_catalog_request_replacements_preserve_versions_on_all_abnormal_exits() {
+    use crate::check::types::Ty;
+    use components::Coordinates;
+    let (modules, checked, unbound) = evaluation_fixture();
+    let sources = modules
+        .iter()
+        .map(|module| identity::SourceModule {
+            ast: module.ast(),
+            text: &module.source,
+        })
+        .collect::<Vec<_>>();
+    let setup = CompilerControl::new(CompilerProfile::default());
+    let catalog =
+        outline::Catalog::create_bound(&setup, &checked.world, &sources, &checked.const_tys)
+            .unwrap();
+    let coordinates =
+        Coordinates::create(&setup, checked.world(), &catalog.keys, &sources).unwrap();
+    let data = coordinates.share_data(&setup).unwrap();
+    let captured = catalog
+        .capture_initial(&setup, checked.world(), &coordinates)
+        .unwrap()
+        .unwrap();
+    let constant = catalog
+        .keys
+        .constants
+        .iter()
+        .position(|key| key.name == "value")
+        .unwrap();
+    let key = &catalog.keys.constants[constant];
+    let original = catalog.find_shared(&setup, key).unwrap().unwrap();
+    let exercise = |budget: &dyn Budget| {
+        let mut request = captured
+            .reuse(budget, checked.world(), &data, &checked.const_tys)?
+            .unwrap();
+        request.update_constant(budget, checked.world(), constant, &Ty::Int)?;
+        assert!(!Arc::ptr_eq(
+            original,
+            request.find_shared(budget, key)?.unwrap()
+        ));
+        assert!(
+            !original
+                .outline
+                .same(budget, &request.find_shared(budget, key)?.unwrap().outline)?
+        );
+        request.update_constant(budget, checked.world(), constant, &Ty::Bool)?;
+        assert!(
+            original
+                .outline
+                .same(budget, &request.find_shared(budget, key)?.unwrap().outline)?
+        );
+        assert!(!Arc::ptr_eq(
+            original,
+            request.find_shared(budget, key)?.unwrap()
+        ));
+        retire::finish(budget, request, Ok(()))
+    };
+    let measured = CompilerControl::new(CompilerProfile::default());
+    exercise(&measured).unwrap();
+    let usage = measured.usage();
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let result = exercise(&budget);
+        if success {
+            assert_eq!(result, Ok(()));
+            assert_eq!(budget.usage(), usage);
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+        }
+    }
+    let trace = Stops::new(None);
+    exercise(&trace).unwrap();
+    for (admission, index) in (1..=trace.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+    {
+        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = Stops::new(Some((admission, index, kind)));
+            let outcome =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
+            match (kind, outcome) {
+                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (Stop::Panic, Err(_)) => {}
+                _ => panic!("unexpected replacement owner exit {admission}/{index}"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+            assert!(Arc::ptr_eq(
+                original,
+                catalog.find_shared(&setup, key).unwrap().unwrap()
+            ));
+        }
+    }
+    let fresh = captured
+        .reuse(&setup, checked.world(), &data, &checked.const_tys)
+        .unwrap()
+        .unwrap();
+    assert!(Arc::ptr_eq(
+        original,
+        fresh.find_shared(&setup, key).unwrap().unwrap()
+    ));
+    retire::finish(&setup, fresh, Ok(())).unwrap();
+    retire::finish(&setup, catalog, Ok(())).unwrap();
+    retire::finish(&setup, captured, Ok(())).unwrap();
+    retire::finish(&setup, unbound, Ok(())).unwrap();
+    retire::finish(&setup, coordinates, Ok(())).unwrap();
+    retire::finish(&setup, data, Ok(())).unwrap();
 }

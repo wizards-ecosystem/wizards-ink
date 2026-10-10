@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::Ty;
@@ -495,6 +495,9 @@ impl Outline {
         other: &Self,
     ) -> Result<bool, CompilerError> {
         budget.work(1)?;
+        if std::ptr::eq(self, other) {
+            return Ok(true);
+        }
         if self.atoms.len() != other.atoms.len() {
             return Ok(false);
         }
@@ -544,12 +547,51 @@ pub(in crate::check) struct Version {
     pub(in crate::check) index: u32,
 }
 
-pub(in crate::check) struct Catalog {
+pub(in crate::check) struct CatalogFacts {
     pub(in crate::check) keys: DefinitionKeys,
     versions: Vec<Arc<Version>>,
     buckets: HashMap<u64, (Vec<usize>, u64)>,
+    initial_types: Vec<Ty>,
+    namespace: Option<Weak<crate::check::world::World>>,
+}
+
+pub(in crate::check) struct Catalog {
+    facts: Arc<CatalogFacts>,
+    replacements: HashMap<usize, Arc<Version>>,
+    replacement_capacity: u64,
     evaluations: RefCell<Option<super::dependencies::Evaluations>>,
     mappings: super::identity::Mappings<usize>,
+}
+
+impl std::ops::Deref for Catalog {
+    type Target = CatalogFacts;
+    fn deref(&self) -> &Self::Target {
+        &self.facts
+    }
+}
+
+pub(in crate::check) struct InitialCatalog {
+    facts: Arc<CatalogFacts>,
+    coordinates: Weak<super::components::CoordinateData>,
+}
+
+pub(super) fn bind_namespace(
+    budget: &dyn Budget,
+    world: Option<&Arc<crate::check::world::World>>,
+) -> Result<Option<Weak<crate::check::world::World>>, CompilerError> {
+    budget.nodes(1)?;
+    let owner = RetirementPermit::new(budget, 1)?;
+    let namespace = match world {
+        Some(world) => {
+            budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+            let weak = RetirementPermit::new(budget, 1)?;
+            budget.poll()?;
+            Some(weak.create(|| Arc::downgrade(world)).into_inner())
+        }
+        None => None,
+    };
+    budget.poll()?;
+    Ok(owner.create(|| namespace).into_inner())
 }
 
 impl Catalog {
@@ -588,9 +630,8 @@ impl Catalog {
         let mut slot = None;
         for candidate in indices {
             budget.work(1)?;
-            if self.versions[*candidate].index as usize == index
-                && self.versions[*candidate].key.same(budget, key)?
-            {
+            let version = self.version(budget, *candidate)?;
+            if version.index as usize == index && version.key.same(budget, key)? {
                 slot = Some(*candidate);
                 break;
             }
@@ -616,20 +657,58 @@ impl Catalog {
         let next = super::dependencies::Evaluations::new(budget)?;
         retire::finish(budget, previous, Ok(()))?;
         *self.evaluations.get_mut() = Some(next);
-        let old = std::mem::replace(&mut self.versions[slot], version);
+        budget.lookup(std::mem::size_of::<usize>() as u64)?;
+        let new_entry = !self.replacements.contains_key(&slot);
+        if new_entry {
+            let needed = self
+                .replacements
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            reserve_map(
+                budget,
+                &mut self.replacements,
+                &mut self.replacement_capacity,
+                needed,
+            )?;
+        }
+        budget.nodes(1)?;
+        let entry = RetirementPermit::new(budget, 1)?;
+        budget.poll()?;
+        let (slot, version) = entry.create(|| (slot, version)).into_inner();
+        let old = self.replacements.insert(slot, version);
         retire::finish(budget, old, Ok(()))
     }
 
+    #[cfg(test)]
     pub(in crate::check) fn create(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         sources: &[SourceModule<'_>],
         const_tys: &[Ty],
     ) -> Result<Self, CompilerError> {
+        Self::create_in(budget, world, sources, const_tys, None)
+    }
+
+    pub(in crate::check) fn create_bound(
+        budget: &dyn Budget,
+        world: &Arc<crate::check::world::World>,
+        sources: &[SourceModule<'_>],
+        const_tys: &[Ty],
+    ) -> Result<Self, CompilerError> {
+        Self::create_in(budget, world, sources, const_tys, Some(world))
+    }
+
+    fn create_in(
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        sources: &[SourceModule<'_>],
+        const_tys: &[Ty],
+        namespace: Option<&Arc<crate::check::world::World>>,
+    ) -> Result<Self, CompilerError> {
         budget.nodes(4)?;
         let owner = RetirementPermit::new(budget, 1)?;
-        let evaluations = super::dependencies::Evaluations::new(budget)?;
-        let mappings = super::identity::Mappings::new(budget)?;
+        let namespace = bind_namespace(budget, namespace)?;
         let keys = DefinitionKeys::create(budget, world, sources)?;
         let mut versions = retire::admit(budget, 1, Vec::new)?;
         let mut buckets = retire::admit(budget, 1, HashMap::new)?;
@@ -746,16 +825,122 @@ impl Catalog {
                 u32::try_from(index).map_err(|_| budget.overflow_error())?,
             )?;
         }
+        let mut initial_types = retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut initial_types, &mut 0, const_tys.len())?;
+        for ty in const_tys {
+            budget.work(1)?;
+            initial_types.push(ty.copy_in(budget)?);
+        }
+        budget.nodes(1)?;
+        budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        let handle = RetirementPermit::new(budget, 2)?;
         budget.poll()?;
-        Ok(owner
-            .create(|| Self {
+        let facts = owner
+            .create(|| CatalogFacts {
                 keys,
                 versions,
                 buckets,
+                initial_types,
+                namespace,
+            })
+            .into_inner();
+        let facts = handle.create(|| Arc::new(facts)).into_inner();
+        Self::from_facts(budget, facts)
+    }
+
+    fn from_facts(budget: &dyn Budget, facts: Arc<CatalogFacts>) -> Result<Self, CompilerError> {
+        budget.nodes(2)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let replacements = retire::admit(budget, 1, HashMap::new)?;
+        let evaluations = super::dependencies::Evaluations::new(budget)?;
+        let mappings = super::identity::Mappings::new(budget)?;
+        budget.poll()?;
+        Ok(owner
+            .create(|| Self {
+                facts,
+                replacements,
+                replacement_capacity: 0,
                 evaluations: RefCell::new(Some(evaluations)),
                 mappings,
             })
             .into_inner())
+    }
+
+    fn version(&self, budget: &dyn Budget, index: usize) -> Result<&Arc<Version>, CompilerError> {
+        budget.lookup(std::mem::size_of::<usize>() as u64)?;
+        if let Some(version) = self.replacements.get(&index) {
+            return Ok(version);
+        }
+        budget.lookup(1)?;
+        self.facts
+            .versions
+            .get(index)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
+    }
+
+    pub(in crate::check) fn capture_initial(
+        &self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        coordinates: &super::components::Coordinates,
+    ) -> Result<Option<InitialCatalog>, CompilerError> {
+        budget.nodes(1)?;
+        let option = RetirementPermit::new(budget, 1)?;
+        if !self.facts.matches_world(budget, world)? {
+            return Ok(None);
+        }
+        budget.nodes(1)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let facts = CatalogFacts::share(budget, &self.facts)?;
+        let coordinates = coordinates.weak_data(budget)?;
+        budget.poll()?;
+        Ok(option
+            .create(|| {
+                Some(
+                    owner
+                        .create(|| InitialCatalog { facts, coordinates })
+                        .into_inner(),
+                )
+            })
+            .into_inner())
+    }
+
+    pub(super) fn share_namespace(
+        &self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+    ) -> Result<Option<Weak<crate::check::world::World>>, CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        budget.nodes(1)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let namespace = match &self.namespace {
+            Some(anchor) if anchor.strong_count() != 0 && std::ptr::eq(anchor.as_ptr(), world) => {
+                budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+                let weak = RetirementPermit::new(budget, 1)?;
+                budget.poll()?;
+                Some(weak.create(|| Weak::clone(anchor)).into_inner())
+            }
+            _ => None,
+        };
+        budget.poll()?;
+        Ok(owner.create(|| namespace).into_inner())
+    }
+
+    pub(super) fn same_namespace(
+        &self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        captured: &Option<Weak<crate::check::world::World>>,
+    ) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        Ok(
+            matches!((&self.namespace, captured), (Some(current), Some(previous))
+            if current.strong_count() != 0
+                && Weak::ptr_eq(current, previous)
+                && std::ptr::eq(current.as_ptr(), world)),
+        )
     }
 
     pub(in crate::check) fn dependency_closure<'a>(
@@ -844,9 +1029,9 @@ impl Catalog {
         budget: &dyn Budget,
         key: &Identity,
     ) -> Result<Option<&Arc<Version>>, CompilerError> {
-        Ok(self
-            .find_position(budget, key)?
-            .map(|index| &self.versions[index]))
+        self.find_position(budget, key)?
+            .map(|index| self.version(budget, index))
+            .transpose()
     }
 
     pub(in crate::check) fn find_shared(
@@ -857,7 +1042,7 @@ impl Catalog {
         let index = self
             .mappings
             .resolve(budget, key, || self.find_position(budget, key))?;
-        Ok(index.map(|index| &self.versions[index]))
+        index.map(|index| self.version(budget, index)).transpose()
     }
 
     fn find_position(
@@ -872,7 +1057,7 @@ impl Catalog {
         let mut found = None;
         for index in candidates {
             budget.lookup(1)?;
-            let version = &self.versions[*index];
+            let version = self.version(budget, *index)?;
             if key.same(budget, &version.key)? {
                 if found.is_some() {
                     return Ok(None);
@@ -903,9 +1088,8 @@ impl Retirement for Catalog {
         let result = retire::record(
             budget,
             [
-                &self.keys as &dyn Retirement,
-                &self.versions,
-                &self.buckets,
+                &self.facts as &dyn Retirement,
+                &self.replacements,
                 &evaluations,
                 &self.mappings,
             ],
@@ -924,5 +1108,105 @@ impl Version {
         let handle = RetirementPermit::new(budget, 2)?;
         budget.poll()?;
         Ok(handle.create(|| Arc::clone(version)).into_inner())
+    }
+}
+
+impl CatalogFacts {
+    fn share(budget: &dyn Budget, facts: &Arc<Self>) -> Result<Arc<Self>, CompilerError> {
+        budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        let handle = RetirementPermit::new(budget, 2)?;
+        budget.poll()?;
+        Ok(handle.create(|| Arc::clone(facts)).into_inner())
+    }
+
+    fn matches_world(
+        &self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+    ) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        Ok(
+            matches!(&self.namespace, Some(anchor) if anchor.strong_count() != 0 && std::ptr::eq(anchor.as_ptr(), world)),
+        )
+    }
+}
+
+impl InitialCatalog {
+    pub(in crate::check) fn retained_owners(
+        &self,
+        budget: &dyn Budget,
+        counts: &mut super::RetainedSemanticOwners,
+    ) -> Result<(), CompilerError> {
+        super::count_owner(budget, &mut counts.initial_catalogs)?;
+        super::count_owner(budget, &mut counts.catalog_facts)?;
+        for _ in &self.facts.versions {
+            super::count_owner(budget, &mut counts.initial_catalog_versions)?;
+        }
+        budget.work(1)?;
+        budget.poll()?;
+        if self.facts.namespace.is_some() {
+            super::count_owner(budget, &mut counts.catalog_world_anchors)?;
+        }
+        super::count_owner(budget, &mut counts.catalog_coordinate_anchors)
+    }
+
+    pub(in crate::check) fn reuse(
+        &self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        coordinates: &Arc<super::components::CoordinateData>,
+        initial_types: &[Ty],
+    ) -> Result<Option<Catalog>, CompilerError> {
+        if !self.facts.matches_world(budget, world)?
+            || !super::components::CoordinateData::same_allocation(
+                budget,
+                coordinates,
+                &self.coordinates,
+            )?
+        {
+            return Ok(None);
+        }
+        budget.work(1)?;
+        budget.poll()?;
+        if initial_types.len() != self.facts.initial_types.len() {
+            return Ok(None);
+        }
+        for (current, original) in initial_types.iter().zip(&self.facts.initial_types) {
+            budget.work(1)?;
+            if !current.equal_for(
+                original,
+                &crate::check::types::materialize::Controlled(budget),
+            )? {
+                return Ok(None);
+            }
+        }
+        let facts = CatalogFacts::share(budget, &self.facts)?;
+        Catalog::from_facts(budget, facts).map(Some)
+    }
+}
+
+impl Retirement for CatalogFacts {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(
+            budget,
+            [
+                &self.keys as &dyn Retirement,
+                &self.versions,
+                &self.buckets,
+                &self.initial_types,
+                &self.namespace,
+            ],
+        )
+    }
+}
+impl Retirement for Arc<CatalogFacts> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+    }
+}
+impl Retirement for InitialCatalog {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.facts as &dyn Retirement, &self.coordinates])
     }
 }

@@ -63,7 +63,7 @@ per operation for the fast gate's 2,000 alternating edits, about 2 bytes per ope
 for a 100,000-operation soak workload and about 8 for a 25,000-operation one. A leak
 below that rate is invisible to this gate, and a failure message states the rate.
 
-The same rule covers each of the twelve owner dimensions the session reports, the arenas'
+The same rule covers each of the thirty-eight owner dimensions the session reports, the arenas'
 logical capacity among them, with no allowance: the smallest value over the second half
 may not exceed the smallest over the first, so one record more on the floor is growth.
 `an_owner_count_that_rises_inside_its_bound_fails_the_floor_rule` pins a count that rises
@@ -80,8 +80,47 @@ changes. Those bounds are what caught a reviewer's control in which a freed prog
 its modules: the leaked versions are keyed by content, so the leak saturated during the
 warmup and every floor stayed flat
 (`a_leak_that_stopped_before_the_first_sample_is_caught_by_a_bound`).
-`every_retained_owner_dimension_is_gated` pins that growth in each of the twelve
+`every_retained_owner_dimension_is_gated` pins that growth in each of the thirty-eight
 dimensions fails and names the owner.
+
+The twenty-six semantic dimensions count owned occurrences reachable from the active and
+spare compiler roots: archives, stored inference bodies, frozen body results, stored
+linearity, effect, reach and determinism results, stored shape results, assembly inputs,
+coordinate data, identity bindings, projection records, assembly World weak anchors and
+namespace weak anchors, each projection's World and coordinate weak anchors, retained
+initial catalogs, their immutable facts and initial version-vector handles, and their
+World and coordinate weak anchors. Initial version handles count the actual vector's
+owned entries; evaluated request replacements are outside retained initial facts.
+Each frozen inference body also owns one admitted scalar retirement bill. Its count
+equals the inference-body and frozen-body counts, including nested diagnostic handles.
+Each stored linearity, effect, reach and determinism record also owns an admitted scalar
+retirement bill, counted once per occurrence and equal to that phase's result count.
+A shared payload counts once for every owned occurrence; these
+are not counts of unique allocations. Determinism records also own stored inference
+bodies, whose frozen results, projections and namespace anchors count again along that
+path. Caller-held result snapshots are outside the compiler-root count.
+
+`retained_counts_with_request` admits the existing active and spare result handles under
+the database's state locks, then walks their immutable archives after releasing the locks.
+The walk charges and polls every counted occurrence and checks arithmetic. Its failure,
+limit refusal, cancellation or panic cannot publish or remove a version. Semantic bounds
+allow the occurrences of two versions of the first warmed project; archive roots also
+have an explicit bound of two. Every new dimension participates in the zero-allowance
+floor check, the bounds and raw JSON. The original module, trait-table and arena counters
+keep their meanings.
+
+The current generated libraries use canonical `step0`, `step1`, and subsequent function
+names. Each library also declares a `StepValue` record with its module index and constructs
+it to read the input value in every function. This preserves the arithmetic behavior
+while exercising stored shape results. A diagnostic-free program and nonzero stored
+linearity, effect, reach, determinism and shape counts are required by the workload
+control. The earlier generator used names such as `step0_0`, which now produce
+`noncanonical-name` errors and suppress stored global phases; its historical observations
+therefore do not establish retention of those later phase owners.
+
+These observations cover the current semantic owners. The October 3 soak records twelve
+older dimensions and remains evidence for that named revision; the expanded ordinary
+gate does not refresh its soak qualification or measure total process residency.
 
 ## Running it
 

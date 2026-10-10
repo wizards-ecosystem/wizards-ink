@@ -13,7 +13,9 @@ use crate::check::types::{
 use crate::compiler_control::materialize::{
     Budget, Prepaid, RetirementPermit, format_text, reserve_vec,
 };
-use crate::compiler_control::{CompilerError, CompilerUsage, LOGICAL_NODE_BYTES};
+use crate::compiler_control::{
+    CompilerError, CompilerUsage, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES,
+};
 use crate::diagnostics::{Applicability, Diagnostic, FixIt, Label, Severity, TextEdit};
 use crate::span::Span;
 
@@ -791,6 +793,25 @@ pub(in crate::check) fn record<const N: usize>(
         work = add(budget, work, value.retirement_work_in(budget)?)?;
     }
     Ok(work)
+}
+
+pub(in crate::check) fn prepare_frozen_work<const N: usize>(
+    budget: &dyn Budget,
+    fields: [&dyn Retirement; N],
+) -> Result<u64, CompilerError> {
+    budget.storage(LOGICAL_SLOT_BYTES)?;
+    let owner = RetirementPermit::new(budget, 1)?;
+    let work = add(budget, record(budget, fields)?, 1)?;
+    budget.work(1)?;
+    budget.poll()?;
+    Ok(owner.create(|| work).into_inner())
+}
+
+pub(in crate::check) fn frozen_work(budget: &dyn Budget, work: &u64) -> Result<u64, CompilerError> {
+    budget.work(1)?;
+    work.retirement_work_in(budget)?;
+    budget.poll()?;
+    Ok(*work)
 }
 
 macro_rules! scalars {

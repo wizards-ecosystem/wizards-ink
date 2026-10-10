@@ -341,6 +341,28 @@ impl NativeState {
         mem::take(&mut self.started)
     }
 
+    pub(super) fn start_task(&mut self, dst: Reg, src: Reg, pc: u32) -> i32 {
+        let mut depth = CallDepth::new(self.task_profile);
+        let Ok(permit) = depth.admit() else {
+            return HELPER_FALLBACK;
+        };
+        let Some(spawn) = self.take_spawn(dst, src) else {
+            depth.retire(permit);
+            return HELPER_FALLBACK;
+        };
+        let handle = self.publish_spawn(spawn.dst);
+        self.started.push(NativeStartedTask {
+            body: spawn.body,
+            captures: spawn.captures,
+            caller_body: spawn.caller_body,
+            pc,
+            handle,
+            depth,
+            ownership: CallOwnership::Guest(permit),
+        });
+        HELPER_SUCCESS
+    }
+
     pub(crate) fn take_spawn(&mut self, dst: Reg, src: Reg) -> Option<NativeSpawn> {
         if [dst, src]
             .into_iter()
@@ -363,12 +385,19 @@ impl NativeState {
             captures: closure.captures,
             caller_body: self.body,
             pc: self.pc,
-            dst,
+            dst: NativeSpawnDestination {
+                register: dst,
+                result_scalar: closure.plan.result_scalar,
+            },
         })
     }
 
-    pub(crate) fn publish_spawn(&mut self, dst: Reg) -> NativePendingHandle {
-        if self.materialize_elided_allocations {
+    pub(crate) fn publish_spawn(
+        &mut self,
+        destination: NativeSpawnDestination,
+    ) -> NativePendingHandle {
+        let dst = destination.register;
+        if self.materialize_elided_allocations || destination.result_scalar.is_none() {
             let handle = Heap::new(RefCell::new(TaskResult::Cancelled));
             self.write_object(dst, GuestValue::Task(handle.clone()));
             NativePendingHandle::Heap(handle)
@@ -493,25 +522,7 @@ pub(super) unsafe extern "C" fn start_task(
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
-    let mut depth = CallDepth::new(state.task_profile);
-    let Ok(permit) = depth.admit() else {
-        return HELPER_FALLBACK;
-    };
-    let Some(spawn) = state.take_spawn(dst, src) else {
-        depth.retire(permit);
-        return HELPER_FALLBACK;
-    };
-    let handle = state.publish_spawn(dst);
-    state.started.push(NativeStartedTask {
-        body: spawn.body,
-        captures: spawn.captures,
-        caller_body: spawn.caller_body,
-        pc,
-        handle,
-        depth,
-        ownership: CallOwnership::Guest(permit),
-    });
-    HELPER_SUCCESS
+    state.start_task(dst, src, pc)
 }
 
 /// One frame of a direct call chain that is leaving compiled code, handed

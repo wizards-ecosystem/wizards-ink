@@ -484,6 +484,7 @@ fn wrapped_chain(count: i64) -> Program {
         ],
         4,
     );
+    program.enum_variant_arities = vec![vec![1, 0]];
     let body = &mut program.bodies[0];
     body.name = "chain".into();
     body.scalar = vec![false, true, true, false];

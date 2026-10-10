@@ -1,0 +1,430 @@
+use super::*;
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
+
+#[cfg(test)]
+mod tests;
+
+struct Arena<'a> {
+    source: &'a str,
+    module: &'a Module,
+    budget: &'a dyn Budget,
+}
+
+impl Arena<'_> {
+    fn span(&self, span: Span) -> Result<bool, CompilerError> {
+        self.budget.work(1)?;
+        Ok(crate::syntax::invariants::span(self.source, span))
+    }
+
+    fn name(&self, name: &Name) -> Result<bool, CompilerError> {
+        self.span(name.span)
+    }
+
+    fn names(&self, names: &[Name]) -> Result<bool, CompilerError> {
+        for name in names {
+            if !self.name(name)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn expr(&self, id: ExprId) -> Result<bool, CompilerError> {
+        self.budget.work(1)?;
+        Ok((id.0 as usize) < self.module.exprs.len())
+    }
+
+    fn pat(&self, id: PatId) -> Result<bool, CompilerError> {
+        self.budget.work(1)?;
+        Ok((id.0 as usize) < self.module.pats.len())
+    }
+
+    fn ty(&self, id: TypeId) -> Result<bool, CompilerError> {
+        self.budget.work(1)?;
+        Ok((id.0 as usize) < self.module.types.len())
+    }
+
+    fn types(&self, types: &[TypeId]) -> Result<bool, CompilerError> {
+        for ty in types {
+            if !self.ty(*ty)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn generics(&self, generics: &[GenericParam]) -> Result<bool, CompilerError> {
+        for generic in generics {
+            if !self.name(&generic.name)? || !self.types(&generic.bounds)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn uses(&self, uses: &Option<UsesClause>) -> Result<bool, CompilerError> {
+        if let Some(uses) = uses {
+            if !self.span(uses.span)? {
+                return Ok(false);
+            }
+            for effect in &uses.effects {
+                if !self.span(effect.span)? || !self.names(&effect.segments)? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn params(&self, params: &[Param]) -> Result<bool, CompilerError> {
+        for param in params {
+            if !self.pat(param.pattern)? || !self.ty(param.ty)? {
+                return Ok(false);
+            }
+            if let Some(default) = param.default
+                && !self.expr(default)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn optional_type(&self, ty: Option<TypeId>) -> Result<bool, CompilerError> {
+        match ty {
+            Some(ty) => self.ty(ty),
+            None => Ok(true),
+        }
+    }
+
+    fn item(&self, item: &Item) -> Result<bool, CompilerError> {
+        self.budget.work(1)?;
+        Ok(match item {
+            Item::Import(item) => {
+                self.span(item.span)?
+                    && self.names(&item.path)?
+                    && match &item.binding {
+                        Some(name) => self.name(name)?,
+                        None => true,
+                    }
+            }
+            Item::Struct(item) => {
+                if !self.span(item.span)?
+                    || !self.name(&item.name)?
+                    || !self.generics(&item.generics)?
+                {
+                    return Ok(false);
+                }
+                for field in &item.fields {
+                    if !self.name(&field.name)? || !self.ty(field.ty)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            Item::Enum(item) => {
+                if !self.span(item.span)?
+                    || !self.name(&item.name)?
+                    || !self.generics(&item.generics)?
+                {
+                    return Ok(false);
+                }
+                for variant in &item.variants {
+                    if !self.name(&variant.name)? || !self.types(&variant.payload)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            Item::Fn(item) => {
+                self.span(item.span)?
+                    && self.name(&item.name)?
+                    && self.generics(&item.generics)?
+                    && self.params(&item.params)?
+                    && self.optional_type(item.ret)?
+                    && self.uses(&item.uses)?
+                    && self.expr(item.body)?
+                    && (item.sig_end as usize <= self.source.len()
+                        && self.source.is_char_boundary(item.sig_end as usize))
+                    && item.conformance.is_none_or(|index| {
+                        matches!(
+                            self.module.items.get(index as usize),
+                            Some(Item::Conform(_))
+                        )
+                    })
+            }
+            Item::Const(item) => {
+                self.span(item.span)?
+                    && self.name(&item.name)?
+                    && self.optional_type(item.ty)?
+                    && self.expr(item.value)?
+            }
+            Item::Test(item) => self.span(item.span)? && self.expr(item.body)?,
+            Item::Effect(item) => self.span(item.span)? && self.names(&item.path)?,
+            Item::Conform(item) => {
+                self.span(item.span)?
+                    && self.names(&item.target)?
+                    && self.generics(&item.generics)?
+                    && self.ty(item.interface)?
+            }
+            Item::Interface(item) => {
+                if !self.span(item.span)?
+                    || !self.name(&item.name)?
+                    || !self.generics(&item.generics)?
+                {
+                    return Ok(false);
+                }
+                for requirement in &item.requirements {
+                    if !self.span(requirement.span)?
+                        || !self.name(&requirement.name)?
+                        || !self.generics(&requirement.generics)?
+                        || !self.params(&requirement.params)?
+                        || !self.optional_type(requirement.ret)?
+                        || !self.uses(&requirement.uses)?
+                    {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+        })
+    }
+
+    fn expression(&self, index: usize, expr: &Expr) -> Result<bool, CompilerError> {
+        if !self.span(expr.span)? {
+            return Ok(false);
+        }
+        if !self
+            .module
+            .expression_children_valid_in(self.budget, ExprId(index as u32))?
+        {
+            return Ok(false);
+        }
+        Ok(match &expr.kind {
+            ExprKind::Field { name, .. } => self.name(name)?,
+            ExprKind::Call {
+                type_args, args, ..
+            }
+            | ExprKind::MethodCall {
+                type_args, args, ..
+            } => {
+                if !self.types(type_args)? {
+                    return Ok(false);
+                }
+                for arg in args {
+                    if let Some(label) = &arg.label
+                        && !self.name(label)?
+                    {
+                        return Ok(false);
+                    }
+                }
+                if let ExprKind::MethodCall {
+                    name,
+                    access_span,
+                    open_paren_span,
+                    ..
+                } = &expr.kind
+                {
+                    if !self.name(name)? {
+                        return Ok(false);
+                    }
+                    for span in [access_span, open_paren_span].into_iter().flatten() {
+                        if !self.span(*span)? {
+                            return Ok(false);
+                        }
+                    }
+                }
+                true
+            }
+            ExprKind::Match { arms, .. } => {
+                for arm in arms {
+                    if !self.pat(arm.pat)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            ExprKind::Closure { params, ret, .. } => {
+                for param in params {
+                    if !self.pat(param.pattern)? || !self.optional_type(param.ty)? {
+                        return Ok(false);
+                    }
+                }
+                self.optional_type(*ret)?
+                    && self.module.closure_ids.contains_key(&ExprId(index as u32))
+            }
+            ExprKind::Block(block) => {
+                for stmt in &block.stmts {
+                    if !self.span(stmt.span)? {
+                        return Ok(false);
+                    }
+                    match &stmt.kind {
+                        StmtKind::Let { target, ty, .. } => {
+                            if !self.pat(*target)? || !self.optional_type(*ty)? {
+                                return Ok(false);
+                            }
+                        }
+                        StmtKind::Loop(LoopKind::Iter { pat, .. }) => {
+                            if !self.pat(*pat)? {
+                                return Ok(false);
+                            }
+                        }
+                        StmtKind::Assign { .. }
+                        | StmtKind::Expr(_)
+                        | StmtKind::Assert { .. }
+                        | StmtKind::Loop(LoopKind::While { .. } | LoopKind::Infinite { .. }) => {}
+                    }
+                }
+                true
+            }
+            ExprKind::Missing
+            | ExprKind::Hole
+            | ExprKind::Break
+            | ExprKind::Continue
+            | ExprKind::Return(_)
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Str(_)
+            | ExprKind::Name(_)
+            | ExprKind::Index { .. }
+            | ExprKind::Range { .. }
+            | ExprKind::Unary { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::If { .. }
+            | ExprKind::Try(_)
+            | ExprKind::Spawn(_)
+            | ExprKind::Scope { .. }
+            | ExprKind::List(_)
+            | ExprKind::MapLit(_)
+            | ExprKind::Tuple(_) => true,
+        })
+    }
+
+    fn pattern(&self, index: usize, pat: &Pat) -> Result<bool, CompilerError> {
+        if !self.span(pat.span)? {
+            return Ok(false);
+        }
+        match &pat.kind {
+            PatKind::Wildcard(children) | PatKind::Tuple(children) | PatKind::Or(children) => {
+                for child in children {
+                    if !self.pat(*child)? || child.0 as usize >= index {
+                        return Ok(false);
+                    }
+                }
+            }
+            PatKind::Path { segments, args } => {
+                if !self.names(segments)? {
+                    return Ok(false);
+                }
+                if let Some(args) = args {
+                    for arg in &args.args {
+                        if !self.pat(arg.pat)? || arg.pat.0 as usize >= index {
+                            return Ok(false);
+                        }
+                        if let Some(label) = &arg.label
+                            && !self.name(label)?
+                        {
+                            return Ok(false);
+                        }
+                    }
+                }
+            }
+            PatKind::Missing
+            | PatKind::LitInt(_)
+            | PatKind::LitBool(_)
+            | PatKind::LitStr(_)
+            | PatKind::Range { .. } => {}
+        }
+        Ok(true)
+    }
+
+    fn type_ref(&self, index: usize, ty: &TypeRef) -> Result<bool, CompilerError> {
+        if !self.span(ty.span)? {
+            return Ok(false);
+        }
+        let children = match &ty.kind {
+            TypeRefKind::Missing => return Ok(true),
+            TypeRefKind::Path { segments, args } => {
+                if !self.names(segments)? {
+                    return Ok(false);
+                }
+                args.as_slice()
+            }
+            TypeRefKind::Tuple(children) => children.as_slice(),
+            TypeRefKind::Optional(child) => std::slice::from_ref(child),
+            TypeRefKind::Fn { params, ret, uses } => {
+                if !self.uses(uses)? {
+                    return Ok(false);
+                }
+                if let Some(ret) = ret
+                    && (!self.ty(*ret)? || ret.0 as usize >= index)
+                {
+                    return Ok(false);
+                }
+                params.as_slice()
+            }
+        };
+        for child in children {
+            if !self.ty(*child)? || child.0 as usize >= index {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+pub(crate) fn check(
+    source: &str,
+    module: &Module,
+    budget: &dyn Budget,
+) -> Result<bool, CompilerError> {
+    budget.work(1)?;
+    let arena = Arena {
+        source,
+        module,
+        budget,
+    };
+    for item in &module.items {
+        if !arena.item(item)? {
+            return Ok(false);
+        }
+    }
+    for (index, expr) in module.exprs.iter().enumerate() {
+        if !arena.expression(index, expr)? {
+            return Ok(false);
+        }
+    }
+    for (index, pat) in module.pats.iter().enumerate() {
+        if !arena.pattern(index, pat)? {
+            return Ok(false);
+        }
+    }
+    for (index, ty) in module.types.iter().enumerate() {
+        if !arena.type_ref(index, ty)? {
+            return Ok(false);
+        }
+    }
+    if module.closure_ids.len() != module.closure_exprs.len() {
+        return Ok(false);
+    }
+    for (&expr, &id) in &module.closure_ids {
+        budget.lookup(4)?;
+        budget.lookup(9)?;
+        if !arena.expr(expr)?
+            || !matches!(module.exprs[expr.0 as usize].kind, ExprKind::Closure { .. })
+            || module.closure_exprs.get(&id) != Some(&expr)
+            || matches!(id.owner, ItemId::Item(index) if index as usize >= module.items.len())
+        {
+            return Ok(false);
+        }
+    }
+    for truncated in &module.truncated {
+        if !arena.expr(*truncated)? {
+            return Ok(false);
+        }
+    }
+    budget.poll()?;
+    Ok(true)
+}

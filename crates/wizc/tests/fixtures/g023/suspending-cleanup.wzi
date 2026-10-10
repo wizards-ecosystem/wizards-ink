@@ -1,0 +1,57 @@
+let should_panic: Bool = true
+let close_failure: Bool = false
+
+resource Waiting {
+    name: String
+    cleanup: Channel<Int>
+}
+
+fn close(value: Waiting) uses io {
+    match value {
+        Waiting(name: name, cleanup: cleanup) => {
+            scope {
+                let _ = spawn {
+                    print("cleanup helper sending")
+                    cleanup.send(1)
+                    var checkpoints = 0
+                    while checkpoints < 8001 {
+                        checkpoints += 1
+                    }
+                    print("cleanup helper done")
+                }
+                print("cleanup receive")
+                let _ = cleanup.receive()
+                print("cleanup received")
+            }
+            print("closed {name}")
+            if close_failure {
+                panic("close failed")
+            }
+        }
+    }
+}
+
+fn main() uses io {
+    let ready: Channel<Int> = channel(0)
+    let hold: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn {
+            let cleanup: Channel<Int> = channel(0)
+            let waiting = Waiting(name: "sibling", cleanup: cleanup)
+            ready.send(1)
+            var checkpoints = 0
+            while checkpoints < 8001 {
+                checkpoints += 1
+            }
+            let _ = hold.receive()
+        }
+        let _ = ready.receive()
+        let _ = spawn {
+            if should_panic {
+                panic("boom")
+            } else {
+                hold.send(1)
+            }
+        }
+    }
+}

@@ -746,3 +746,22 @@ sitting takes up each accepted part before its stage merges.
       elsewhere would show the type's hidden fields through `Show`.
     - Status: it decides which programs compile, so it freezes when stage 3 reaches `main`
       (`tested` by `whether_a_type_conforms_is_one_answer_in_every_module`).
+
+## 2026-10-09 acceptance evidence clarification
+
+A read-only source audit at `b8b4a942b2280f1aa3c75d97173c2b9860c5d62e` maps all eight
+crucibles to their positive and refusal fixtures and asserted outputs. The fixtures,
+`traits.rs`, Core rules and corpus golden are unchanged from the three-stream task's
+base. Two earlier descriptions need narrower evidence boundaries.
+
+The mock refusal in `a_mock_conforms_beside_the_real_implementation` asserts the ordered
+`unknown-requirement` and `missing-requirement` codes. It does not assert their messages;
+the other seven crucibles use the helper that asserts one code and a message phrase.
+The mock's guest test blocks run on the tree walker and plain VM.
+
+The corpus agreement helper for `examples/v0.3/interfaces.wzi` selects the tree walker
+and plain VM, not a native tier. The eight dedicated crucibles separately select a
+native-enabled VM and compare output, exit code and failure. That selection permits
+regional fallback and does not prove complete native compilation. These distinctions
+correct the earlier prose; no test or expectation changed for the audit. Fresh combined
+qualification and G-046's hold dependencies and owner declaration remain outstanding.

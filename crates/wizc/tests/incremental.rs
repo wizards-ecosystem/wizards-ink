@@ -43,6 +43,16 @@ fn open(source: &str) -> Session {
 }
 
 fn assert_summaries_match_fresh(session: &Session, fresh: &Session) {
+    for current in [session, fresh] {
+        let owners = current.retained().semantic;
+        assert_eq!(owners.linearity_retirement_bills, owners.linearity_results);
+        assert_eq!(owners.effect_retirement_bills, owners.effect_results);
+        assert_eq!(owners.reach_retirement_bills, owners.reach_results);
+        assert_eq!(
+            owners.determinism_retirement_bills,
+            owners.determinism_results
+        );
+    }
     assert_eq!(session.checked.effects().fns, fresh.checked.effects().fns);
     assert_eq!(
         session.checked.effects().tests,
@@ -828,25 +838,33 @@ fn constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change
         "fixtures/embedded/layout-inputs/incremental/constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change-03.wzi"
     );
     let mut session = open(first);
+    let previous = std::sync::Arc::clone(&session.checked);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.to_owned()).unwrap();
+    assert!(!std::ptr::eq(previous.world(), session.checked.world()));
     assert_eq!(
         session.semantic_query_counts().inference_executions - before.inference_executions,
         1
     );
+    let fresh = open(second);
+    assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
         session.checked.module_tables(),
-        open(second).checked.module_tables()
+        fresh.checked.module_tables()
     );
+    let previous = std::sync::Arc::clone(&session.checked);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", third.to_owned()).unwrap();
+    assert!(!std::ptr::eq(previous.world(), session.checked.world()));
     assert_eq!(
         session.semantic_query_counts().inference_executions - before.inference_executions,
         3
     );
+    let fresh = open(third);
+    assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
         session.checked.module_tables(),
-        open(third).checked.module_tables()
+        fresh.checked.module_tables()
     );
 }
 
@@ -1407,5 +1425,102 @@ fn transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics() {
         assert!(before.determinism_identity.is_some());
         assert!(after.determinism_identity.is_some());
         assert_ne!(before.determinism_identity, after.determinism_identity);
+    }
+}
+
+#[test]
+fn same_width_conformance_body_edit_matches_fresh_assembly() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let first =
+        include_str!("fixtures/embedded/programs/incremental/unchanged_module_assembly-01.wzi");
+    let second =
+        include_str!("fixtures/embedded/programs/incremental/unchanged_module_assembly-02.wzi");
+    assert_eq!(first.len(), second.len());
+    let mut session = open(first);
+    let metadata = session.retained().semantic;
+    assert!(metadata.linearity_retirement_bills > 0);
+    assert_eq!(
+        metadata.linearity_retirement_bills,
+        metadata.linearity_results
+    );
+    assert!(metadata.effect_retirement_bills > 0);
+    assert_eq!(metadata.effect_retirement_bills, metadata.effect_results);
+    assert!(metadata.reach_retirement_bills > 0);
+    assert_eq!(metadata.reach_retirement_bills, metadata.reach_results);
+    assert!(metadata.determinism_retirement_bills > 0);
+    assert_eq!(
+        metadata.determinism_retirement_bills,
+        metadata.determinism_results
+    );
+    assert!(metadata.inference_retirement_bills > 0);
+    assert_eq!(
+        metadata.inference_retirement_bills,
+        metadata.inference_bodies
+    );
+    assert!(
+        !session.checked.has_errors(),
+        "{:?}",
+        session.diagnostics().unwrap()
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let counts = session.query_counts();
+    session.edit("main.wzi", second.to_owned()).unwrap();
+    let metadata = session.retained().semantic;
+    assert!(metadata.linearity_retirement_bills > 0);
+    assert_eq!(
+        metadata.linearity_retirement_bills,
+        metadata.linearity_results
+    );
+    assert!(metadata.effect_retirement_bills > 0);
+    assert_eq!(metadata.effect_retirement_bills, metadata.effect_results);
+    assert!(metadata.reach_retirement_bills > 0);
+    assert_eq!(metadata.reach_retirement_bills, metadata.reach_results);
+    assert!(metadata.determinism_retirement_bills > 0);
+    assert_eq!(
+        metadata.determinism_retirement_bills,
+        metadata.determinism_results
+    );
+    assert_eq!(
+        metadata.inference_retirement_bills,
+        metadata.inference_bodies
+    );
+    assert_eq!(metadata.inference_retirement_bills, metadata.frozen_bodies);
+    let fresh = open(second);
+    assert!(
+        !fresh.checked.has_errors(),
+        "{:?}",
+        fresh.diagnostics().unwrap()
+    );
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert_summaries_match_fresh(&session, &fresh);
+    assert_eq!(
+        delta(session.query_counts(), counts),
+        QueryCounts {
+            lex: 1,
+            parse: 1,
+            lower: 1,
+            analyze: 1,
+            check: 1
+        }
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let current = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    for name in ["independent", "main"] {
+        let old = old
+            .iter()
+            .find(|result| result.module == "main" && result.name == name)
+            .unwrap();
+        let current = current
+            .iter()
+            .find(|result| result.module == "main" && result.name == name)
+            .unwrap();
+        assert_eq!(old.identity, current.identity);
     }
 }

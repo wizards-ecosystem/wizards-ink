@@ -1,0 +1,43 @@
+resource Marker {
+    name: String
+}
+
+fn close(value: Marker) uses io {
+    match value {
+        Marker(name: name) => print("closed {name}")
+    }
+}
+
+fn leaf() -> Int {
+    7
+}
+
+fn trigger() -> Int {
+    leaf()
+}
+
+fn main() uses io {
+    let root = Marker(name: "root")
+    let ready: Channel<Int> = channel(0)
+    let hold: Channel<Int> = channel(0)
+    let finished: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn {
+            let waiting = Marker(name: "waiting")
+            ready.send(1)
+            var checkpoints = 0
+            while checkpoints < 8001 {
+                checkpoints += 1
+            }
+            let _ = hold.receive()
+        }
+        let _ = ready.receive()
+        let _ = spawn {
+            let failing = Marker(name: "failing")
+            let _ = trigger()
+            finished.send(1)
+        }
+        let _ = finished.receive()
+        hold.send(1)
+    }
+}

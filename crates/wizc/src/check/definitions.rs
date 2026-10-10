@@ -215,10 +215,91 @@ impl WorldReuse<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct RetainedSemanticOwners {
+    pub archives: u64,
+    pub inference_bodies: u64,
+    pub inference_retirement_bills: u64,
+    pub frozen_bodies: u64,
+    pub linearity_results: u64,
+    pub linearity_retirement_bills: u64,
+    pub effect_results: u64,
+    pub effect_retirement_bills: u64,
+    pub reach_results: u64,
+    pub reach_retirement_bills: u64,
+    pub determinism_results: u64,
+    pub determinism_retirement_bills: u64,
+    pub shape_results: u64,
+    pub assembly_inputs: u64,
+    pub coordinate_data: u64,
+    pub identity_bindings: u64,
+    pub projections: u64,
+    pub assembly_world_anchors: u64,
+    pub namespace_anchors: u64,
+    pub projection_world_anchors: u64,
+    pub projection_coordinate_anchors: u64,
+    pub initial_catalogs: u64,
+    pub catalog_facts: u64,
+    pub initial_catalog_versions: u64,
+    pub catalog_world_anchors: u64,
+    pub catalog_coordinate_anchors: u64,
+}
+
+pub(super) fn count_owner(budget: &dyn Budget, count: &mut u64) -> Result<(), CompilerError> {
+    budget.work(1)?;
+    budget.poll()?;
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    Ok(())
+}
+
 pub(crate) struct InferenceArchive {
     bodies: Vec<BodyEntry>,
     shapes: Vec<Arc<globals::StoredShape>>,
     buckets: HashMap<u64, (Vec<usize>, u64)>,
+    pub(super) assembly: Option<Arc<super::assembly::AssemblyInputs>>,
+}
+
+impl InferenceArchive {
+    pub(crate) fn retained_owners(
+        &self,
+        budget: &dyn Budget,
+        counts: &mut RetainedSemanticOwners,
+    ) -> Result<(), CompilerError> {
+        count_owner(budget, &mut counts.archives)?;
+        for entry in &self.bodies {
+            entry.result.retained_owners(budget, counts)?;
+            budget.work(4)?;
+            budget.poll()?;
+            if let Some(stored) = &entry.linearity {
+                stored.retained_owners(budget, counts)?;
+            }
+            if let Some(stored) = &entry.effects {
+                stored.retained_owners(budget, counts)?;
+            }
+            if let Some(stored) = &entry.reach {
+                stored.retained_owners(budget, counts)?;
+            }
+            if let Some(determinism) = &entry.determinism {
+                determinism.retained_owners(budget, counts)?;
+            }
+        }
+        for _ in &self.shapes {
+            count_owner(budget, &mut counts.shape_results)?;
+        }
+        budget.work(1)?;
+        budget.poll()?;
+        if let Some(assembly) = &self.assembly {
+            count_owner(budget, &mut counts.assembly_inputs)?;
+            count_owner(budget, &mut counts.coordinate_data)?;
+            count_owner(budget, &mut counts.identity_bindings)?;
+            count_owner(budget, &mut counts.assembly_world_anchors)?;
+            assembly.retained_catalog_owners(budget, counts)?;
+        }
+        Ok(())
+    }
 }
 
 struct BodyEntry {
@@ -557,7 +638,7 @@ impl InferenceArchive {
             budget.nodes(6)?;
             let record = RetirementPermit::new(budget, 7)?;
             let identity_owner = RetirementPermit::new(budget, 1)?;
-            let key = &entry.result.key;
+            let key = entry.result.key();
             let kind = match key.kind {
                 identity::Kind::Function => InferenceKind::Function,
                 identity::Kind::Constant => InferenceKind::Constant,
@@ -644,8 +725,9 @@ impl InferenceArchive {
         budget.poll()
     }
     fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        budget.nodes(4)?;
+        budget.nodes(5)?;
         let record = RetirementPermit::new(budget, 1)?;
+        let assembly = retire::admit(budget, 1, || None)?;
         let bodies = retire::admit(budget, 1, Vec::new)?;
         let shapes = retire::admit(budget, 1, Vec::new)?;
         let buckets = retire::admit(budget, 1, HashMap::new)?;
@@ -654,6 +736,7 @@ impl InferenceArchive {
                 bodies,
                 shapes,
                 buckets,
+                assembly,
             })
             .into_inner())
     }
@@ -681,7 +764,7 @@ impl InferenceArchive {
         for index in indices {
             budget.work(1)?;
             let body = &self.bodies[*index].result;
-            if body.key.same(budget, key)? {
+            if body.key().same(budget, key)? {
                 if found.is_some() {
                     return Ok(None);
                 }
@@ -699,7 +782,7 @@ impl InferenceArchive {
         span: crate::span::Span,
         capacities: &mut [u64; 2],
     ) -> Result<(), CompilerError> {
-        let fingerprint = body.key.fingerprint;
+        let fingerprint = body.key().fingerprint;
         let needed = self
             .bodies
             .len()
@@ -757,7 +840,12 @@ impl Retirement for InferenceArchive {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::record(
             budget,
-            [&self.bodies as &dyn Retirement, &self.buckets, &self.shapes],
+            [
+                &self.bodies as &dyn Retirement,
+                &self.buckets,
+                &self.shapes,
+                &self.assembly,
+            ],
         )
     }
 }
@@ -839,6 +927,7 @@ impl<'a> InferencePass<'a> {
                 self.world,
                 catalog,
                 self.coordinates,
+                self.identity,
                 source,
                 span,
                 target,
@@ -971,12 +1060,38 @@ pub(super) mod globals {
     }
 
     pub(super) struct StoredLinear {
-        pub(super) result: Arc<linear::AnalysisResult>,
+        result: Arc<linear::AnalysisResult>,
         projection: components::Projection,
         module: usize,
+        retirement_work: u64,
     }
 
     impl StoredLinear {
+        #[cfg(test)]
+        pub(super) fn fields(&self) -> [&dyn Retirement; 2] {
+            [&self.result as &dyn Retirement, &self.projection]
+        }
+
+        #[cfg(test)]
+        pub(super) fn captured_work(&self) -> u64 {
+            self.retirement_work
+        }
+
+        #[cfg(test)]
+        pub(super) fn result(&self) -> &Arc<linear::AnalysisResult> {
+            &self.result
+        }
+
+        pub(super) fn retained_owners(
+            &self,
+            budget: &dyn Budget,
+            counts: &mut super::RetainedSemanticOwners,
+        ) -> Result<(), CompilerError> {
+            super::count_owner(budget, &mut counts.linearity_results)?;
+            super::count_owner(budget, &mut counts.linearity_retirement_bills)?;
+            self.projection.retained_owners(budget, counts)
+        }
+
         #[allow(clippy::too_many_arguments)]
         pub(super) fn prepare(
             budget: &dyn Budget,
@@ -998,13 +1113,14 @@ pub(super) mod globals {
                 observer: Some(&observer),
             };
             let assembly = result.rebound(&rebinding)?;
-            let projection =
-                collector.finish(budget, world, &catalog.keys, coordinates, key, span)?;
+            let projection = collector.finish(budget, world, catalog, coordinates, key, span)?;
             budget.nodes(1)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let result = RetirementPermit::new(budget, 2)?
                 .create(|| Arc::new(result))
                 .into_inner();
+            let retirement_work =
+                retire::prepare_frozen_work(budget, [&result as &dyn Retirement, &projection])?;
             budget.nodes(2)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let record = RetirementPermit::new(budget, 1)?;
@@ -1014,6 +1130,7 @@ pub(super) mod globals {
                     result,
                     projection,
                     module,
+                    retirement_work,
                 })
                 .into_inner();
             budget.poll()?;
@@ -1034,12 +1151,38 @@ pub(super) mod globals {
     }
 
     pub(super) struct StoredReach {
-        pub(super) result: Arc<crate::check::determinism::ReachResult>,
+        result: Arc<crate::check::determinism::ReachResult>,
         projection: components::Projection,
         module: usize,
+        retirement_work: u64,
     }
 
     impl StoredReach {
+        #[cfg(test)]
+        pub(super) fn fields(&self) -> [&dyn Retirement; 2] {
+            [&self.result as &dyn Retirement, &self.projection]
+        }
+
+        #[cfg(test)]
+        pub(super) fn captured_work(&self) -> u64 {
+            self.retirement_work
+        }
+
+        #[cfg(test)]
+        pub(super) fn result(&self) -> &Arc<crate::check::determinism::ReachResult> {
+            &self.result
+        }
+
+        pub(super) fn retained_owners(
+            &self,
+            budget: &dyn Budget,
+            counts: &mut super::RetainedSemanticOwners,
+        ) -> Result<(), CompilerError> {
+            super::count_owner(budget, &mut counts.reach_results)?;
+            super::count_owner(budget, &mut counts.reach_retirement_bills)?;
+            self.projection.retained_owners(budget, counts)
+        }
+
         #[allow(clippy::too_many_arguments)]
         pub(super) fn prepare(
             budget: &dyn Budget,
@@ -1061,13 +1204,14 @@ pub(super) mod globals {
                 observer: Some(&observer),
             };
             let assembly = result.rebound(&rebinding)?;
-            let projection =
-                collector.finish(budget, world, &catalog.keys, coordinates, key, span)?;
+            let projection = collector.finish(budget, world, catalog, coordinates, key, span)?;
             budget.nodes(1)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let result = RetirementPermit::new(budget, 2)?
                 .create(|| Arc::new(result))
                 .into_inner();
+            let retirement_work =
+                retire::prepare_frozen_work(budget, [&result as &dyn Retirement, &projection])?;
             budget.nodes(2)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let record = RetirementPermit::new(budget, 1)?;
@@ -1077,6 +1221,7 @@ pub(super) mod globals {
                     result,
                     projection,
                     module,
+                    retirement_work,
                 })
                 .into_inner();
             budget.poll()?;
@@ -1097,16 +1242,46 @@ pub(super) mod globals {
     }
 
     pub(super) struct StoredEffects {
-        pub(in crate::check) result: Arc<crate::check::effect_check::BodyEffects>,
+        result: Arc<crate::check::effect_check::BodyEffects>,
         dependencies: Vec<(
             crate::check::types::FnId,
             crate::check::effect_check::FnEffects,
         )>,
         projection: components::Projection,
         module: usize,
+        retirement_work: u64,
     }
 
     impl StoredEffects {
+        #[cfg(test)]
+        pub(super) fn fields(&self) -> [&dyn Retirement; 3] {
+            [
+                &self.result as &dyn Retirement,
+                &self.dependencies,
+                &self.projection,
+            ]
+        }
+
+        #[cfg(test)]
+        pub(super) fn captured_work(&self) -> u64 {
+            self.retirement_work
+        }
+
+        #[cfg(test)]
+        pub(super) fn result(&self) -> &Arc<crate::check::effect_check::BodyEffects> {
+            &self.result
+        }
+
+        pub(super) fn retained_owners(
+            &self,
+            budget: &dyn Budget,
+            counts: &mut super::RetainedSemanticOwners,
+        ) -> Result<(), CompilerError> {
+            super::count_owner(budget, &mut counts.effect_results)?;
+            super::count_owner(budget, &mut counts.effect_retirement_bills)?;
+            self.projection.retained_owners(budget, counts)
+        }
+
         #[allow(clippy::too_many_arguments)]
         pub(super) fn prepare(
             budget: &dyn Budget,
@@ -1138,13 +1313,16 @@ pub(super) mod globals {
                 let copied = summary.rebound(&rebinding)?;
                 retire::finish(budget, copied, Ok(()))?;
             }
-            let projection =
-                collector.finish(budget, world, &catalog.keys, coordinates, key, span)?;
+            let projection = collector.finish(budget, world, catalog, coordinates, key, span)?;
             budget.nodes(1)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let result = RetirementPermit::new(budget, 2)?
                 .create(|| Arc::new(result))
                 .into_inner();
+            let retirement_work = retire::prepare_frozen_work(
+                budget,
+                [&result as &dyn Retirement, &dependencies, &projection],
+            )?;
             budget.nodes(2)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let record = RetirementPermit::new(budget, 1)?;
@@ -1155,6 +1333,7 @@ pub(super) mod globals {
                     dependencies,
                     projection,
                     module,
+                    retirement_work,
                 })
                 .into_inner();
             budget.poll()?;
@@ -1180,18 +1359,13 @@ pub(super) mod globals {
     }
     impl Retirement for StoredEffects {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-            retire::record(
-                budget,
-                [
-                    &self.result as &dyn Retirement,
-                    &self.dependencies,
-                    &self.projection,
-                ],
-            )
+            retire::frozen_work(budget, &self.retirement_work)
         }
     }
+
     impl Retirement for Arc<StoredEffects> {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            budget.work(1)?;
             retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
         }
     }
@@ -1262,10 +1436,13 @@ pub(super) mod globals {
             let Some(stored) = &previous.effects else {
                 return Ok(None);
             };
-            let Some(bindings) =
-                stored
-                    .projection
-                    .bindings(budget, self.catalog, self.coordinates)?
+            let Some(bindings) = stored.projection.resolve_bindings(
+                budget,
+                self.world,
+                self.catalog,
+                self.coordinates,
+                self.bindings,
+            )?
             else {
                 return Ok(None);
             };
@@ -1377,12 +1554,13 @@ pub(super) mod globals {
 
     impl Retirement for StoredLinear {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-            retire::record(budget, [&self.result as &dyn Retirement, &self.projection])
+            retire::frozen_work(budget, &self.retirement_work)
         }
     }
 
     impl Retirement for Arc<StoredLinear> {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            budget.work(1)?;
             retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
         }
     }
@@ -1395,18 +1573,19 @@ pub(super) mod globals {
 
     impl Retirement for StoredReach {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-            retire::record(budget, [&self.result as &dyn Retirement, &self.projection])
+            retire::frozen_work(budget, &self.retirement_work)
         }
     }
 
     impl Retirement for Arc<StoredReach> {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            budget.work(1)?;
             retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
         }
     }
 
     pub(super) struct StoredDiagnostics {
-        pub(super) result: Arc<crate::check::determinism::BodyDiagnostics>,
+        result: Arc<crate::check::determinism::BodyDiagnostics>,
         bodies: Vec<(crate::check::types::FnId, Arc<body::StoredBody>)>,
         effects: Vec<(
             crate::check::types::FnId,
@@ -1414,9 +1593,44 @@ pub(super) mod globals {
         )>,
         projection: components::Projection,
         module: usize,
+        retirement_work: u64,
     }
 
     impl StoredDiagnostics {
+        #[cfg(test)]
+        pub(super) fn fields(&self) -> [&dyn Retirement; 4] {
+            [
+                &self.result as &dyn Retirement,
+                &self.bodies,
+                &self.effects,
+                &self.projection,
+            ]
+        }
+
+        #[cfg(test)]
+        pub(super) fn captured_work(&self) -> u64 {
+            self.retirement_work
+        }
+
+        #[cfg(test)]
+        pub(super) fn result(&self) -> &Arc<crate::check::determinism::BodyDiagnostics> {
+            &self.result
+        }
+
+        pub(super) fn retained_owners(
+            &self,
+            budget: &dyn Budget,
+            counts: &mut super::RetainedSemanticOwners,
+        ) -> Result<(), CompilerError> {
+            super::count_owner(budget, &mut counts.determinism_results)?;
+            super::count_owner(budget, &mut counts.determinism_retirement_bills)?;
+            self.projection.retained_owners(budget, counts)?;
+            for (_, body) in &self.bodies {
+                body.retained_owners(budget, counts)?;
+            }
+            Ok(())
+        }
+
         #[allow(clippy::too_many_arguments)]
         pub(super) fn prepare(
             budget: &dyn Budget,
@@ -1448,13 +1662,16 @@ pub(super) mod globals {
                 let copied = summary.rebound(&rebinding)?;
                 retire::finish(budget, copied, Ok(()))?;
             }
-            let projection =
-                collector.finish(budget, world, &catalog.keys, coordinates, key, span)?;
+            let projection = collector.finish(budget, world, catalog, coordinates, key, span)?;
             budget.nodes(1)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let result = RetirementPermit::new(budget, 2)?
                 .create(|| Arc::new(result))
                 .into_inner();
+            let retirement_work = retire::prepare_frozen_work(
+                budget,
+                [&result as &dyn Retirement, &bodies, &effects, &projection],
+            )?;
             budget.nodes(2)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let record = RetirementPermit::new(budget, 1)?;
@@ -1466,6 +1683,7 @@ pub(super) mod globals {
                     effects,
                     projection,
                     module,
+                    retirement_work,
                 })
                 .into_inner();
             budget.poll()?;
@@ -1489,19 +1707,13 @@ pub(super) mod globals {
     }
     impl Retirement for StoredDiagnostics {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-            retire::record(
-                budget,
-                [
-                    &self.result as &dyn Retirement,
-                    &self.bodies,
-                    &self.effects,
-                    &self.projection,
-                ],
-            )
+            retire::frozen_work(budget, &self.retirement_work)
         }
     }
+
     impl Retirement for Arc<StoredDiagnostics> {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            budget.work(1)?;
             retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
         }
     }
@@ -1735,10 +1947,13 @@ pub(super) mod globals {
             let Some(stored) = &old.determinism else {
                 return Ok(None);
             };
-            let Some(bindings) =
-                stored
-                    .projection
-                    .bindings(budget, self.catalog, self.coordinates)?
+            let Some(bindings) = stored.projection.resolve_bindings(
+                budget,
+                self.world,
+                self.catalog,
+                self.coordinates,
+                self.bindings,
+            )?
             else {
                 return Ok(None);
             };
@@ -1883,10 +2098,13 @@ pub(super) mod globals {
                 && let Some(index) = previous.find_position(budget, key)?
                 && Arc::ptr_eq(&entry.result, &previous.bodies[index].result)
                 && let Some(stored) = &previous.bodies[index].reach
-                && let Some(bindings) =
-                    stored
-                        .projection
-                        .bindings(budget, self.catalog, self.coordinates)?
+                && let Some(bindings) = stored.projection.resolve_bindings(
+                    budget,
+                    self.world,
+                    self.catalog,
+                    self.coordinates,
+                    self.bindings,
+                )?
             {
                 let rebinding = rebind::Rebinding {
                     budget,
@@ -1962,10 +2180,13 @@ pub(super) mod globals {
                 && let Some(index) = previous.find_position(budget, key)?
                 && Arc::ptr_eq(&entry.result, &previous.bodies[index].result)
                 && let Some(stored) = &previous.bodies[index].linearity
-                && let Some(bindings) =
-                    stored
-                        .projection
-                        .bindings(budget, self.catalog, self.coordinates)?
+                && let Some(bindings) = stored.projection.resolve_bindings(
+                    budget,
+                    self.world,
+                    self.catalog,
+                    self.coordinates,
+                    self.bindings,
+                )?
             {
                 let rebinding = rebind::Rebinding {
                     budget,

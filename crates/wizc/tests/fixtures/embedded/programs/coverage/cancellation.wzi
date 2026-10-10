@@ -1,0 +1,36 @@
+resource Waiting {
+    cleanup: Channel<Int>
+}
+
+fn close(value: Waiting) uses io {
+    match value {
+        Waiting(cleanup: cleanup) => {
+            scope {
+                let _ = spawn cleanup.send(1)
+                let _ = cleanup.receive()
+            }
+            print("shielded close completed")
+        }
+    }
+}
+
+fn worker(ready: Channel<Int>, blocked: Channel<Int>) uses io {
+    let cleanup: Channel<Int> = channel(0)
+    let value = Waiting(cleanup: cleanup)
+    ready.send(1)
+    let _ = blocked.receive()
+}
+
+fn fail() {
+    panic("cancel sibling")
+}
+
+test "cancellation shields cleanup that suspends" {
+    let ready: Channel<Int> = channel(0)
+    let blocked: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn worker(ready, blocked)
+        let _ = ready.receive()
+        let _ = spawn fail()
+    }
+}

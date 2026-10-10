@@ -124,3 +124,19 @@ Keep carrier and record definitions, `Workspace`, construction, and final retire
 Each extraction is a standalone structural checkpoint. It changes no accounting constant
 or behavior, and it must retain the exact phase-composition, one-unit-short, cancellation,
 panic, and full workspace gates before the next extraction begins.
+
+## Test runner ownership 2026 10 09
+
+The CLI test command is `implemented` in `crates/wzi/src/testing.rs`, including
+its Clap arguments, selected-test authority checks and output. `main.rs` flattens
+those arguments and dispatches to that module. The VM test runner is `implemented`
+in `crates/wizc/src/vm/testing.rs`; `vm` re-exports the existing `run_tests` and
+`run_tests_with_profile` functions. The extraction changes imports, visibility and
+dispatch while preserving the runner bodies.
+
+These boundaries support the three-stream implementation authorized on 2026-10-09.
+The [lane registry](../lanes.md) assigns execution and test reporting to G-058,
+compiler-state assembly to the spine, and bytecode compilation, validation and
+ownership transformations to G-023. Exact task contracts grant prospective files
+that existing lane prefixes do not cover. Compiler-origin failure metadata is a
+single-writer handoff from compilation to execution reporting.

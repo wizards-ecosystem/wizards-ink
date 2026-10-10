@@ -1479,3 +1479,256 @@ production binary stay unchanged across the run, and independent review checks a
 workload results and exact client/repeat pairs. Earlier failed, instrumented and
 contended samples remain evidence for their original revisions. Runtime ownership
 migration costs and the final integration merge gate are separate qualifications.
+
+### 2026-10-09: retained coordinate and identity assembly inputs
+
+A diagnostic probe of original base `508da58c52bd3c23d576a6aa3b943422d55e0598`
+separates assembly work before changing its representation. On regular 100K
+input, the first edit takes 0.8610905s. Coordinate and catalog preparation takes
+114.6283ms; inference reuse, dependency checks and table rebinding take 367.3919ms;
+linearity takes 62.5665ms, effects 130.7416ms, determinism 85.397ms and temporary
+retirement 54.7697ms. Two module-copy paths take 0.2049ms and 0.4455ms. These
+are instrumented, contended diagnostic observations, not gate evidence. The
+ignored `build/compiler-spine-reports/assembly-probe-base` receipt retains source
+hashes, the temporary probe, raw output and exact restoration of production
+sources. Published thresholds and earlier revision qualifications do not change.
+
+The checker now retains immutable coordinate owners and identity bindings in the
+inference archive. Reuse requires the existing declaration-world proof: unchanged
+module identity or a body-only edit with unchanged declaration text, node counts,
+node spans and declaration coordinates. The retained inputs also name that exact
+world through a weak handle. A changed signature, import, source coordinate or
+world uses fresh construction. Source validation, body dependency validation,
+per-body projection and all five semantic analyses still run. This is
+`implemented`; latency qualification remains required.
+
+Coordinate lookup mappings remain private to each request. Retained coordinate
+data contains no mutable lookup cache, and bindings are immutable. Every new
+record and retained handle admits its storage and abnormal retirement before
+ownership. Normal retirement still measures the complete reachable payload.
+This changes ownership and construction work, not source acceptance or the
+public lifetime of checked results.
+
+The narrower instrumented diagnostic at committed stage `a4a04629` records
+181.7248ms for inference source and dependency validation, 118.4301ms for
+projection construction across the five body phases, 110.9714ms for inference
+table copying and 58.7173ms for catalog construction on its first regular 100K
+edit. Coordinate construction is absent on that edit. First edit latency is
+0.8869708s, completion 1.3478559s and rename 3.0971342s. The stage-1 probe receipt
+retains the raw captures and exact restoration under
+`build/compiler-spine-reports/assembly-probe-stage-1`. Instrumentation and host
+contention prevent these observations from qualifying published thresholds.
+
+Conformance identity uses the registered header span, from its target through
+its interface type, rather than the complete block. A same-width implementation
+edit inside that block keeps coordinate and identity inputs valid. Private
+assembly controls compare actual retained handles, every owner identity and node
+coordinate, and all binding maps with fresh construction. The public incremental
+control compares complete tables, diagnostics, summaries, phase counts and
+unrelated body identities. New owner controls pin exact and one-under work and
+storage and inject failure, cancellation and panic at every admission and poll.
+
+### 2026-10-09: namespace proofs name their actual immutable World
+
+The diagnostic above attributes 181.7248ms of the first 100K edit to source and
+dependency validation. A catalog now records the immutable World allocation
+from which it was constructed. Captured dependencies retain a weak anchor only
+when that catalog names the actual World used for their capture. Validation
+reuses the namespace facts when both catalog and capture name the same live
+allocation; a changed World, absent binding or mismatched capture takes the
+complete lookup reconstruction path. Weak handles retain allocation identity
+without retaining the World payload, so a dead allocation cannot become an
+address-equality proof for a later World.
+
+The complete catalog-version loop remains after this proof. Inferred constant
+types can change through `Catalog::update_constant` while the World remains
+identical, and their recorded versions still invalidate consumers. Ordinary
+source initializer edits rebuild the World; the public incremental control now
+pins that actual identity separately from direct constant-version mutation and
+compares complete tables and summaries with fresh checking. Body source bytes
+still compare in full before reuse.
+
+The catalog and each dependency record admit their optional weak owner before
+construction. An unbound option admits one record and one retirement work unit;
+a bound option also admits its logical handle slot and weak retirement unit.
+Normal retirement walks both fields when present. The focused bound/unbound
+construction, sharing, three proof queries and retirement control pins 23 work
+and 272 storage, exact and one-under work/storage, and ordinary failure,
+cancellation and panic at every admission and poll. Additional controls pin
+constant-version invalidation, new-World negative lookups, mismatched capture,
+unbound fallback and a dead old anchor. All 26 public incremental controls pass.
+
+This removes repeated namespace reconstruction under an established immutable
+identity proof. It does not cache whole-program checking, change source
+admission or retire less payload. A fresh cost breakdown and the coordinated
+quiet Tier A/B matrix remain separate evidence.
+
+## 2026-10-09 request-scoped projection bindings
+
+A retained projection now records weak allocation identities for its original World and
+coordinate data. World capture uses the catalog's guard: a catalog built for another
+World, or an unbound catalog, yields no World anchor. Weak coordinate capture is metered;
+its guard requires a live original allocation and the current coordinate data's exact
+allocation. Pointer addresses alone do not establish identity after expiration.
+
+When both guards hold, the five checker reuse sites borrow the current request's identity
+bindings. Those bindings come from the fresh identity producer or the already proven
+assembly inputs. The borrowed carrier's Rust lifetime ends with those bindings; retained
+projections own weak anchors rather than per-body copies or strong bindings handles.
+Inference still compares complete body source and validates every captured version before
+resolving bindings. Effect, reach, linearity and determinism retain their existing body
+and summary dependency checks. A new World, different or expired coordinates, expired
+World, unbound catalog or absent stable definition takes the complete owned projection
+mapping path, including its current stable-key and coordinate checks.
+
+The public tables and phase outputs remain independently owned. Only the temporary
+mapping carrier is borrowed. Normal retirement charges its own bounded record; the
+request's identity bindings still retire their complete payload at their existing owner
+boundary. The owned mapping carrier admits its boxed fallback payload and retains the
+full mapping retirement walk. This avoids storing a strong global bindings payload per
+body or retiring that payload once
+for every borrowed projection.
+
+A direct full-module control compares borrowed and owned reconstruction with fresh table
+results, including a conformance implementation. New allocation, expiration and unbound
+controls pin the fallback; capture, transfer and retirement controls stop at every
+admission and poll on ordinary failure, cancellation and panic. Empty-projection capture,
+resolution and retirement cost 29 work/464 storage on the bound borrowed path and 55
+work/1,104 storage on the unbound owned path, with exact and one-under controls. The
+retention query observes projection World and coordinate weak anchors as two additional
+owned-occurrence dimensions and consumes them in the ordinary bounds, floors and raw JSON.
+
+This is compiler assembly engineering. Quiet release Tier A and Tier B qualification,
+remaining public table materialization and retirement costs, applicable retained nightly
+evidence and the owner's weekly declaration remain outstanding.
+
+## 2026-10-09 immutable initial catalog facts
+
+A catalog separates immutable initial facts from evaluated request state. The facts own
+definition keys, initial definition versions, lookup buckets, the complete initial
+constant-type vector and the World weak anchor. A request owns its evaluated version
+replacements, evaluation epoch and mapping cache. Updating a constant replaces only its
+request's version and resets that request's evaluation state; it leaves initial facts
+unchanged. Lookup checks the request replacement before the initial version at the same
+slot, with both lookups metered.
+
+Retained assembly inputs capture initial facts only from a catalog constructed for
+their actual live World. Reuse requires that World, the exact live coordinate allocation
+and equality of every initial constant type, including nested types. Length changes,
+type changes, a different or expired allocation, or an unbound catalog take the complete
+constructor path. The existing declaration proof still establishes source acceptance
+before attempting this reuse. Body source validation and every captured dependency
+version remain checked. An identical immutable outline allocation can establish outline
+equality directly; other allocations retain the complete atom comparison.
+
+Fresh request construction admits its own replacements, evaluations and mappings and a
+shared facts handle. Capturing, sharing, replacement and normal retirement retain full
+accounting for the immutable payload and each request-owned replacement. No public table
+or query result borrows the request. A conformance implementation edit compares actual
+retained key and version allocations with fresh construction, alongside the existing
+coordinate, binding and complete public table comparisons.
+
+The ordinary retention query adds five owned-occurrence dimensions: initial catalogs,
+catalog facts, initial version-vector handles, catalog World weak anchors and catalog
+coordinate weak anchors. The walk counts actual reachable entries and weak handles even
+after payload expiration, outside state locks, with checked increments and charged polls.
+All thirty-three ordinary owner dimensions feed bounds, zero-allowance floors and raw
+JSON. This source observation remains separate from applicable unattended qualification
+and the owner's weekly declaration.
+
+The [scale results](../../benchmarks/scale/RESULTS.md) retain the instrumented cost
+diagnostics that motivated this split. Public table materialization, retirement and the
+coordinated quiet Tier A/B matrix remain outstanding.
+
+## 2026-10-09 checked map entry transfer
+
+Table rebinding uses a single map entry probe to check whether a rebound key already
+exists and, if it is vacant, insert its new value. Complete source key rebinding and range
+checks remain before that probe. The temporary entry owns the key, so its key/pair
+retirement is admitted before construction. Only a vacant entry constructs a value;
+duplicate keys still refuse with invalidation. Capacity admission, metered key lookup,
+value construction and full normal payload retirement remain in place.
+
+The entry borrows a request-private map while constructing its value; no shared state
+lock covers that work. A refused, cancelled or panicking value callback drops the vacant
+carrier without inserting a key or value. Direct controls pin those outcomes, duplicate
+target preservation and success at exact and one-under work/storage. The existing
+rebinding admission/poll controls and fresh incremental comparisons cover the production
+callers. The [scale results](../../benchmarks/scale/RESULTS.md) record the narrowed
+diagnostic that motivates this change. Quiet Tier A/B qualification remains pending.
+
+## 2026-10-09 scalar retirement producer
+
+The next measured editor-preparation cost is retirement of body owners. The diagnostic
+at `2dc0fac79cdde3f107005ec4c692f7e3755f48b0` separates 110 to 119ms of body retirement
+from 21 to 26ms of retained assembly retirement on regular 100K input. Inspecting a
+standalone scalar type had constructed and retired a temporary vector despite having no
+children. The scalar producer now visits that type directly, charges the visit, polls
+and returns its unchanged full payload retirement bill. Each owning consumer continues
+to charge that bill. Complete container traversal and source/dependency validation keep
+their existing paths.
+
+The [budget record](compiler-budgets-2026-09-06.md#2026-10-09-scalar-type-retirement-inspection)
+owns the exact scalar costs and failure controls. This change adds no retained graph
+owner or public API. Existing assembly, definitions, transaction and fresh incremental
+controls pass with the producer; public table materialization and the coordinated quiet
+Tier A/B acceptance remain outstanding. The [scale record](../../benchmarks/scale/RESULTS.md)
+owns the diagnostic conditions and raw attribution.
+
+## 2026-10-09 immutable body retirement metadata
+
+The producer derives a frozen inference body's complete normal retirement bill once,
+before that body can publish, from the existing full walk of its identity, source,
+frozen tables, projection, dependencies and optional constant type. One admitted scalar
+slot stores that bill plus its own retirement unit. All fields stay private, with a
+readonly key getter, and the record exposes no mutation after freezing.
+
+Every retained body occurrence still pays the complete normal payload bill. Repeated
+inspection now reads the immutable scalar with charged visits and a cancellation poll;
+sharing a body never removes its payload charge. The actual final-retirement consumer,
+one-under refusal and retained siblings are tested alongside producer capture, live
+failure/cancellation/panic, overflow, coordinate fallback and fresh compilation. The
+[budget record](compiler-budgets-2026-09-06.md#2026-10-09-immutable-inference-retirement-bill)
+owns the precise producer and consumer arithmetic.
+
+The added scalar is observed per occurrence under the existing active/spare archive
+domain, after state locks are released. Its counter equals the inference-body and
+frozen-body counters, including nested determinism handles and expired anchors. All
+twenty-two semantic dimensions feed thirty-four ordinary floors, bounds and raw JSON.
+The doc-hidden public counter struct gains that one field; its explicit literal and
+active/spare comparison consumers require the corresponding field value. Historical
+soak observations retain their original revisions. Public table materialization and
+the coordinated quiet Tier A/B pass requirements remain outstanding.
+
+## 2026-10-09 immutable phase retirement metadata
+
+The four frozen linearity, effect, reach and determinism owners now use the inference
+body's admitted scalar mechanism. Their producers derive the scalar from every existing
+canonical field before publishing an Arc; their results and captured fields are private
+and immutable. The [budget record](compiler-budgets-2026-09-06.md#2026-10-09-immutable-phase-retirement-bills)
+owns the field order, scalar admission and complete per-occurrence retirement arithmetic.
+
+Repeated archive inspection reads these scalars while normal retirement continues to
+charge each full payload, including shared results and nested diagnostic body handles.
+Source, World, coordinate and semantic dependency proofs still govern reuse. This change
+does not reuse completed public module tables or change their public lifetime.
+
+The active/spare observer adds four actual scalar counters outside state locks. Each
+equals its phase owner count; all twenty-six semantic and thirty-eight ordinary dimensions
+participate in floors, bounds and JSON. Exhaustive callers of the doc-hidden public
+counter struct must add those fields. Historical observations stay revision-bound.
+Public table production and the coordinated quiet Tier A/B matrix remain acceptance work.
+
+## 2026-10-10 final integrated Tier A qualification
+
+The clean integrated compiler at `0476ae39` completed all four release shapes and met
+every regular 100K Tier A bound. The
+[current compiler matrix](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
+owns the timings, memory, semantic reuse and identity counts, repeated edits, concurrent
+clients, input checks, host conditions and retained record identities. The run exercises
+the final immutable retirement metadata and retained owner observations; the independent
+semantic controls remain their correctness evidence.
+
+Earlier contended attempts remain separate non-qualifying records. Current Tier B and
+applicable unattended qualification remain due. This record does not declare G-024 or
+G-028 held; the owner makes those declarations in a batch.

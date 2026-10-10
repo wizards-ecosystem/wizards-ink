@@ -60,14 +60,46 @@ fn compile_validated(
     checked: &Checked,
     units: &[ModuleUnit],
 ) -> Result<Program, crate::interp::ExecutionError> {
-    let mut program = lower(checked, units);
+    let mut program = lower(checked, units)?;
+    validate_enum_variant_arities(checked, &program)?;
     crate::vm::verify::verify(&program)?;
     crate::vm::memory::optimize(&mut program);
+    validate_enum_variant_arities(checked, &program)?;
     crate::vm::verify::verify(&program)?;
     Ok(program)
 }
 
-fn lower(checked: &Checked, units: &[ModuleUnit]) -> Program {
+fn validate_enum_variant_arities(
+    checked: &Checked,
+    program: &Program,
+) -> Result<(), crate::interp::ExecutionError> {
+    let valid = program.enum_variant_arities.len() == checked.world.enums.len()
+        && program
+            .enum_variant_arities
+            .iter()
+            .zip(&checked.world.enums)
+            .all(|(arities, info)| {
+                arities.len() == info.variants.len()
+                    && arities
+                        .iter()
+                        .zip(&info.variants)
+                        .all(|(&arity, (_, payload))| arity as usize == payload.len())
+            });
+    if valid {
+        Ok(())
+    } else {
+        Err(crate::interp::ExecutionError::InvalidBytecode {
+            body: None,
+            pc: None,
+            invariant: "enum variant arities match every checked declaration",
+        })
+    }
+}
+
+fn lower(
+    checked: &Checked,
+    units: &[ModuleUnit],
+) -> Result<Program, crate::interp::ExecutionError> {
     // The checker adds the prelude to what it checks whether or not a caller
     // did, so a caller that then runs the program is one module short of the
     // code it compiled: a silent index off the end, once.
@@ -81,6 +113,24 @@ fn lower(checked: &Checked, units: &[ModuleUnit]) -> Program {
         units,
         program: Program {
             paths: vec![Vec::new()],
+            enum_variant_arities: checked
+                .world
+                .enums
+                .iter()
+                .map(|info| {
+                    info.variants
+                        .iter()
+                        .map(|(_, payload)| {
+                            u32::try_from(payload.len()).map_err(|_| {
+                    crate::interp::ExecutionError::InvalidBytecode {
+                        body: None, pc: None,
+                        invariant: "enum payload arities fit the bytecode representation",
+                    }
+                })
+                        })
+                        .collect()
+                })
+                .collect::<Result<_, _>>()?,
             builtins: checked
                 .world
                 .builtins
@@ -148,7 +198,8 @@ fn lower(checked: &Checked, units: &[ModuleUnit]) -> Program {
     }
     compiler.program.finish_places();
     crate::vm::memory::annotate_vacancies(&mut compiler.program, &mut compiler.plans);
-    compiler.program
+    compiler.program.complete_failure_metadata();
+    Ok(compiler.program)
 }
 
 /// Everything one body needs to be compiled. `info_key` is the checker's key
@@ -217,6 +268,7 @@ enum LoopLimit {
 
 /// The code being built for one body.
 struct FrameBuilder {
+    failure_metadata: FailureMetadata,
     module: ModuleId,
     param_bounds: Vec<TraitSet>,
     captures: Vec<CaptureDecl>,
@@ -276,6 +328,7 @@ impl<'a> Compiler<'a> {
 
     fn reserve(&mut self, name: String, module: ModuleId, span: Span) -> BodyId {
         self.program.bodies.push(Body {
+            failure_metadata: None,
             name,
             module,
             span,
@@ -631,6 +684,7 @@ impl<'a> Compiler<'a> {
         }
         let frame = self.frame();
         frame.code.push(op);
+        frame.failure_metadata.instructions.push(Vec::new());
         frame.spans.push(span);
         frame.unwind.push(plan);
         frame.scalar_results.push(scalar_result);
@@ -646,6 +700,15 @@ impl<'a> Compiler<'a> {
             });
         }
         frame.code.len() - 1
+    }
+
+    fn failure_site(&mut self, kind: FailureSiteKind, span: Span) -> FailureSiteId {
+        let module = self.module();
+        self.frame().failure_metadata.source(kind, module, span)
+    }
+
+    fn failure_probe(&mut self, pc: usize, site: FailureSiteId, phase: FailureProbePhase) {
+        self.frame().failure_metadata.instructions[pc].push(FailureProbe { site, phase });
     }
 
     fn here(&mut self) -> u32 {
@@ -968,6 +1031,7 @@ impl<'a> Compiler<'a> {
             })
             .unwrap_or_default();
         self.frames.push(FrameBuilder {
+            failure_metadata: FailureMetadata::default(),
             captures: self.program.bodies[id.0 as usize].captures.clone(),
             slot_ownership,
             module,
@@ -1030,6 +1094,7 @@ impl<'a> Compiler<'a> {
         let frame = self.frames.pop().expect("frame");
         let closure_site = closure.map(|expr| self.ast(module).closure_id(expr));
         let target = &mut self.program.bodies[id.0 as usize];
+        target.failure_metadata = Some(frame.failure_metadata);
         target.params = params;
         target.registers = frame.max_reg.max(slots);
         target.scalar = frame
@@ -1357,6 +1422,90 @@ impl<'a> Compiler<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn enum_arities_match_all_checked_declarations_before_and_after_optimization() {
+        let source = include_str!(
+            "../../tests/fixtures/embedded/programs/check/bare_variants_are_local_values_and_constructors-01.wzi"
+        );
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.has_errors());
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let mut program = super::lower(&checked, &units).unwrap();
+        let expected: Vec<Vec<u32>> = checked
+            .world
+            .enums
+            .iter()
+            .map(|info| {
+                info.variants
+                    .iter()
+                    .map(|(_, payload)| u32::try_from(payload.len()).unwrap())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(program.enum_variant_arities, expected);
+        for (name, arities) in [
+            ("Option", vec![1, 0]),
+            ("Desc", vec![1]),
+            ("Color", vec![0, 1]),
+        ] {
+            let id = checked
+                .world
+                .enums
+                .iter()
+                .position(|info| info.name == name)
+                .unwrap();
+            assert_eq!(program.enum_variant_arities[id], arities);
+        }
+        assert_eq!(
+            super::validate_enum_variant_arities(&checked, &program),
+            Ok(())
+        );
+        crate::vm::memory::optimize(&mut program);
+        assert_eq!(program.enum_variant_arities, expected);
+        assert_eq!(
+            super::validate_enum_variant_arities(&checked, &program),
+            Ok(())
+        );
+        let index = checked
+            .world
+            .enums
+            .iter()
+            .position(|info| info.name == "Option")
+            .unwrap();
+        program.enum_variant_arities[index][0] = 0;
+        assert!(super::validate_enum_variant_arities(&checked, &program).is_err());
+        program.enum_variant_arities = expected;
+        program.enum_variant_arities.pop();
+        assert!(super::validate_enum_variant_arities(&checked, &program).is_err());
+    }
+
+    #[test]
+    fn finite_scalar_fixture_validates_before_and_after_optimization() {
+        let source = include_str!("../../tests/fixtures/g023/native-translation.wzi");
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.has_errors());
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let mut program = super::lower(&checked, &units).unwrap();
+        assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+        for body in program
+            .bodies
+            .iter()
+            .filter(|body| body.name == "unit_value")
+        {
+            assert!(matches!(body.code.as_slice(), [Op::Unit(0), Op::Return(0)]));
+            assert_eq!(body.scalar_results[0], Some(ScalarType::Unit));
+        }
+        crate::vm::memory::optimize(&mut program);
+        assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+    }
     use super::*;
     use crate::project;
 
@@ -1382,7 +1531,7 @@ fn main() uses io {
         let checked = project::check_modules(&modules, 0).unwrap();
         assert!(!checked.has_errors());
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-        let mut program = lower(&checked, &units);
+        let mut program = lower(&checked, &units).unwrap();
         for optimized in [false, true] {
             if optimized {
                 crate::vm::memory::optimize(&mut program);
@@ -1545,7 +1694,7 @@ fn main() uses io {
             let checked = project::check_modules(&modules, 0).unwrap();
             assert!(!checked.has_errors(), "{name}");
             let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-            let mut program = lower(&checked, &units);
+            let mut program = lower(&checked, &units).unwrap();
             for optimized in [false, true] {
                 if optimized {
                     crate::vm::memory::optimize(&mut program);
@@ -1990,7 +2139,7 @@ fn main() {
         let checked = project::check_modules(&modules, 0).unwrap();
         assert!(!checked.has_errors());
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-        let mut program = lower(&checked, &units);
+        let mut program = lower(&checked, &units).unwrap();
         for optimized in [false, true] {
             if optimized {
                 crate::vm::memory::optimize(&mut program);
@@ -2048,7 +2197,7 @@ fn main() {
         let checked = project::check_modules(&modules, 0).unwrap();
         assert!(!checked.has_errors());
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-        let mut program = lower(&checked, &units);
+        let mut program = lower(&checked, &units).unwrap();
         for optimized in [false, true] {
             if optimized {
                 crate::vm::memory::optimize(&mut program);
@@ -2090,7 +2239,7 @@ fn main() {
         assert!(!checked.has_errors());
         let main_module = checked.world.fns[checked.main_fn().unwrap().0 as usize].module;
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-        let mut program = lower(&checked, &units);
+        let mut program = lower(&checked, &units).unwrap();
         for optimized in [false, true] {
             if optimized {
                 crate::vm::memory::optimize(&mut program);
@@ -2127,6 +2276,33 @@ fn main() {
                 }
             }
             assert!(preloads > 0, "optimized={optimized}");
+        }
+    }
+
+    #[test]
+    fn scalar_inout_calls_retain_typed_arguments_before_and_after_optimization() {
+        let source = include_str!("../../../../examples/v0.1/inout.wzi");
+        let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
+        let modules = project::with_prelude(vec![module]).unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.has_errors());
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let mut program = lower(&checked, &units).unwrap();
+        for optimized in [false, true] {
+            if optimized {
+                crate::vm::memory::optimize(&mut program);
+            }
+            assert_eq!(
+                crate::vm::verify::verify(&program),
+                Ok(()),
+                "optimized={optimized}: {:?}",
+                (
+                    &program.bodies[2].code,
+                    &program.bodies[2].scalar_results,
+                    &program.bodies[2].scalar_types,
+                    &program.writebacks
+                )
+            );
         }
     }
 }

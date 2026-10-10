@@ -75,7 +75,7 @@ fn hidden(c: char) -> Option<(&'static str, &'static str)> {
 pub(crate) fn lex_with_meter(source: &str, meter: &PhaseMeter<'_>) -> Result<Lexed, CompilerError> {
     meter.poll()?;
     u32::try_from(source.len()).map_err(|_| meter.overflow_error())?;
-    Lexer {
+    let lexed = Lexer {
         source,
         meter,
         token_capacity: 0,
@@ -86,7 +86,13 @@ pub(crate) fn lex_with_meter(source: &str, meter: &PhaseMeter<'_>) -> Result<Lex
         diagnostics: Vec::new(),
         stack: Vec::new(),
     }
-    .run()
+    .run()?;
+    #[cfg(debug_assertions)]
+    assert!(
+        super::invariants::lexed(source, &lexed, meter)?,
+        "lossless lexer invariant"
+    );
+    Ok(lexed)
 }
 
 struct Lexer<'s, 'm, 'db> {

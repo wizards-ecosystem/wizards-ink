@@ -16,6 +16,8 @@ use serde::Serialize;
 
 use crate::RootDatabase;
 use crate::ast::{self, ExprId};
+#[doc(hidden)]
+pub use crate::check::RetainedSemanticOwners;
 use crate::check::traits::TraitSet;
 use crate::check::types::{EnumId, FnId, ModuleId, StructId, Ty};
 use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
@@ -73,14 +75,15 @@ pub struct Session {
 }
 
 /// Application-owned session counts exposed to retention measurements: the
-/// session's module inputs, its trait tables, and its database's arenas, which
-/// hold its active and spare versions.
+/// module inputs, trait tables, database arenas and semantic owners reachable
+/// from its active and spare versions. Shared payloads count per owned occurrence.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[doc(hidden)]
 pub struct RetainedCounts {
     pub module_inputs: usize,
     pub trait_tables: usize,
     pub arenas: ArenaCounts,
+    pub semantic: RetainedSemanticOwners,
 }
 
 /// Source-shaped input retained by a session's active and spare versions.
@@ -489,11 +492,54 @@ impl Session {
 
     #[doc(hidden)]
     pub fn retained(&self) -> RetainedCounts {
-        RetainedCounts {
-            module_inputs: self.module_files.len(),
-            trait_tables: self.checked.world().trait_table_entries(),
-            arenas: self.db.arena_counts(),
+        publish_unbounded(|request| self.retained_counts_with_request(request))
+            .expect("a session retains published compiler roots")
+    }
+
+    #[doc(hidden)]
+    pub fn retained_counts_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<RetainedCounts, CompilerError> {
+        self.retained_counts_in(request.control())
+    }
+
+    fn retained_counts_in(&self, budget: &dyn Budget) -> Result<RetainedCounts, CompilerError> {
+        budget.poll()?;
+        budget.nodes(2)?;
+        let semantic_owner =
+            crate::compiler_control::materialize::RetirementPermit::new(budget, 1)?;
+        let result_owner = crate::compiler_control::materialize::RetirementPermit::new(budget, 1)?;
+        let published = self.versions.published(budget)?;
+        let spare = self.versions.spare(budget)?;
+        let mut semantic = semantic_owner
+            .create(RetainedSemanticOwners::default)
+            .into_inner();
+        budget.work(2)?;
+        budget.poll()?;
+        if let Some(inference) = &published.inference {
+            inference.retained_owners(budget, &mut semantic)?;
         }
+        if let Some(inference) = spare
+            .as_ref()
+            .and_then(|version| version.inference.as_ref())
+        {
+            inference.retained_owners(budget, &mut semantic)?;
+        }
+        budget.work(3)?;
+        budget.poll()?;
+        let module_inputs = self.module_files.len();
+        let trait_tables = self.checked.world().trait_table_entries();
+        let arenas = self.db.arena_counts();
+        budget.poll()?;
+        Ok(result_owner
+            .create(|| RetainedCounts {
+                module_inputs,
+                trait_tables,
+                arenas,
+                semantic,
+            })
+            .into_inner())
     }
 
     pub fn view(&self) -> ProgramView<'_> {

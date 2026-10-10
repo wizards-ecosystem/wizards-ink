@@ -18,8 +18,8 @@ scoped, revocable delegation [GOVERNANCE.md](../GOVERNANCE.md) already describes
 
 The **integrator**, the only contributor who updates `main`
 ([ADR-0150](decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md)), is the
-owner. For the three-stream implementation authorized on 2026-10-07, the Codex
-overseer is the delegated integrator. Naming a contributor here delegates that role.
+owner. For the three-stream implementations authorized on 2026-10-07 and 2026-10-09,
+the Codex overseer is the delegated integrator. Naming a contributor here delegates that role.
 
 Run `python scripts/lanes.py` for the report: which rows are ready, which lane owns each,
 and what is blocked behind what. Run `python scripts/lanes.py --check` for the gate, which
@@ -47,12 +47,13 @@ anything; the prefixes bound what it may write.
 
 | Lane | Owns | Rows | Holds | Exit |
 | --- | --- | --- | --- | --- |
-| oracles | crates/wizc/tests/core_oracle.rs crates/wizc/tests/scalar_oracle.rs crates/wizc/tests/differential.rs crates/wizc/tests/properties.rs crates/wizc/tests/call_depth_oracle.rs crates/wizc/tests/core_reference/ crates/wizc/tests/shrink/ scripts/scalar_oracle_vectors.py docs/research/semantic-oracles-2026-09-05.md crates/wizc/src/vm/ crates/wizc/src/native.rs crates/wizc/src/native/ crates/wizc/src/artifact.rs crates/wizc/src/repl.rs crates/wizc/src/inventory.rs crates/wizc/tests/memory/ | G-023 | value walker-parts | G-023 is held |
-| spine | crates/wizc/src/db.rs crates/wizc/src/db/ crates/wizc/src/api.rs crates/wizc/src/api/ crates/wizc/src/compiler_control.rs crates/wizc/src/compiler_control/ crates/wzi/src/ crates/wizc/tests/incremental.rs crates/wizc/tests/retention.rs crates/wizc/tests/resilience.rs crates/wizc/tests/queries.rs scripts/compiler_memory_gate.py scripts/test_compiler_memory_gate.py benchmarks/scale/ docs/research/compiler-budgets-2026-09-06.md docs/research/compiler-owned-query-spine-2026-09-12.md docs/research/module-structure-plan-2026-09-12.md crates/wizc/src/check/ crates/wizc/src/project.rs crates/wizc/tests/traits.rs crates/wizc/examples/scale_bench.rs benchmarks/editor-retention/ | G-024, G-028 | rename-api projection-api | G-024 and G-028 are both held |
+| oracles | crates/wizc/tests/core_oracle.rs crates/wizc/tests/scalar_oracle.rs crates/wizc/tests/differential.rs crates/wizc/tests/properties.rs crates/wizc/tests/call_depth_oracle.rs crates/wizc/tests/core_reference/ crates/wizc/tests/shrink/ scripts/scalar_oracle_vectors.py docs/research/semantic-oracles-2026-09-05.md crates/wizc/src/vm/code.rs crates/wizc/src/vm/compile.rs crates/wizc/src/vm/compile/ crates/wizc/src/vm/memory.rs crates/wizc/src/vm/memory/ crates/wizc/src/vm/verify.rs crates/wizc/src/vm/verify/ crates/wizc/src/native.rs crates/wizc/src/native/ crates/wizc/src/artifact.rs crates/wizc/src/repl.rs crates/wizc/src/inventory.rs crates/wizc/tests/memory/ crates/wizc/tests/call_depth_reference/ | G-023 | value walker-parts syntax ast-driver ast-parts lowering lowering-driver | G-023 is held |
+| spine | crates/wizc/src/db.rs crates/wizc/src/db/ crates/wizc/src/api.rs crates/wizc/src/api/ crates/wizc/src/compiler_control.rs crates/wizc/src/compiler_control/ crates/wzi/src/ crates/wizc/tests/incremental.rs crates/wizc/tests/retention.rs crates/wizc/tests/resilience.rs crates/wizc/tests/queries.rs scripts/compiler_memory_gate.py scripts/test_compiler_memory_gate.py benchmarks/scale/ docs/research/compiler-budgets-2026-09-06.md docs/research/compiler-owned-query-spine-2026-09-12.md docs/research/module-structure-plan-2026-09-12.md crates/wizc/src/check/ crates/wizc/src/project.rs crates/wizc/tests/traits.rs crates/wizc/examples/scale_bench.rs benchmarks/editor-retention/ crates/wizc/src/project/analysis.rs crates/wizc/src/project/materialize.rs crates/wizc/src/project/provenance.rs crates/wizc/src/project/provenance/ docs/research/compiler-owned-spine-2026-10-02.md | G-024, G-028 | rename-api projection-api | G-024 and G-028 are both held |
 | runtime-tcb | crates/wizc/src/interp/ crates/wizc/src/project/loading/access/directory/ crates/wizrt/ crates/wizc/tests/memory.rs crates/wizc/tests/in_place.rs crates/wizc/tests/type_drop.rs benchmarks/memory/ | G-026 | allocator allocator-parts ci-workflow | G-026 is held |
 | audit | evals/ docs/research/audit-suite-integration-2026-09-05.md | G-110 | none | G-110 is held |
-| surface | crates/wizc/src/syntax/ crates/wizc/src/ast.rs crates/wizc/src/ast/ crates/wizc/src/fmt/ crates/wizc/src/docgen.rs crates/wizc/src/explain.rs crates/wizc/src/naming.rs crates/wizc/src/naming/ crates/wizc/src/prelude.wzi crates/wizc/tests/fmt.rs crates/wizc/tests/explain.rs crates/wizc/tests/prelude.rs crates/wizc/tests/rename.rs crates/wizc/tests/vocabulary.rs crates/wizc/tests/fixtures/embedded/programs/fmt/ examples/ | G-046 | lowering lowering-driver walker | G-046 is held |
+| surface | crates/wizc/src/syntax/ crates/wizc/src/ast.rs crates/wizc/src/ast/ crates/wizc/src/fmt/ crates/wizc/src/docgen.rs crates/wizc/src/explain.rs crates/wizc/src/naming.rs crates/wizc/src/naming/ crates/wizc/src/prelude.wzi crates/wizc/tests/fmt.rs crates/wizc/tests/explain.rs crates/wizc/tests/prelude.rs crates/wizc/tests/rename.rs crates/wizc/tests/vocabulary.rs crates/wizc/tests/fixtures/embedded/programs/fmt/ examples/ | G-046 | walker | G-046 is held |
 | capability-model | crates/wizc/tests/capabilities.rs crates/wizc/tests/authority.rs | G-072 | none | G-072 is held |
+| coverage | crates/wizc/src/runtime.rs crates/wizc/src/vm/mod.rs crates/wizc/src/vm/testing.rs crates/wizc/src/vm/exec.rs crates/wizc/src/vm/exec/ | G-058 | cli-testing | G-058 is held |
 
 The fuzzing lane retired on 2026-09-22 when G-025 held
 ([declaration](research/milestone-declarations-2026-09-22.md)); `fuzz/`, its runner and its
@@ -68,6 +69,16 @@ fixture files. The compiler architecture page, specification chapters and Core d
 the integrator for the round's combined documentation update. These transfers leave the remaining surface paths with their
 existing lane; no transfer declares a roadmap row held.
 
+The next round, authorized on 2026-10-09, assigns G-023 source and transformation
+invariants to oracles, compiler-state assembly and editor preparation to spine, and
+G-058 execution coverage and the single-fault matrix to coverage. The test command
+and VM test runner have separate modules. Oracles remains the single writer of
+bytecode declarations, compilation and metadata remapping; coverage consumes the
+compiler-origin failure catalogue. Execution defects found by an independent oracle
+are handed to the execution owner for correction. Contracts keep exact file paths.
+New coverage and reference files outside existing prefixes are granted by their
+exact task contracts; the registry records them when their implementations land.
+
 ## Shared surfaces
 
 A surface is a path two lanes would otherwise both write. One lane holds it at a time.
@@ -80,8 +91,8 @@ released loan is deleted, because a loan nobody holds changes no grant.
 | Surface | Path | Why shared | Held by | For |
 | --- | --- | --- | --- | --- |
 | value | crates/wizc/src/interp/value.rs | G-023 migrates explicit operand moves and their value operations while runtime-tcb owns the heap beside them | oracles | G-023 |
-| lowering | crates/wizc/src/lower/ | G-024 meters the lowering phases, G-023 adds per-pass invariant hooks to the same passes, and each surface row lowers its construct through them | surface | G-046 |
-| lowering-driver | crates/wizc/src/lower.rs | The lowering driver, for the same rows as the passes it drives | surface | G-046 |
+| lowering | crates/wizc/src/lower/ | G-024 meters the lowering phases, G-023 adds per-pass invariant hooks to the same passes, and each surface row lowers its construct through them | oracles | G-023 |
+| lowering-driver | crates/wizc/src/lower.rs | The lowering driver, for the same rows as the passes it drives | oracles | G-023 |
 | allocator | crates/wizc/src/compiler_control/allocation.rs | Every budgeted path in the compiler charges through it, and G-026 owns its invariants and fault injection | runtime-tcb | G-026 |
 | allocator-parts | crates/wizc/src/compiler_control/allocation/ | The allocator internals, for the same row | runtime-tcb | G-026 |
 | ci-workflow | .github/workflows/ci.yml | G-026 adds the Miri and sanitizer jobs; the fuzz matrix jobs are the owner's since G-025 held | runtime-tcb | G-026 |
@@ -89,6 +100,10 @@ released loan is deleted, because a loan nobody holds changes no grant.
 | walker-parts | crates/wizc/src/interp/eval/ | G-023 aligns failed-writeback cleanup with the same delivery ownership state on the reference backend | oracles | G-023 |
 | rename-api | crates/wizc/src/api/rename.rs | Rename matches every item and bound exhaustively, so each surface row that adds one edits it, while the spine lane owns the rest of the API layer | spine | G-028 |
 | projection-api | crates/wizc/src/api/projection.rs | Hover and definition match every call target exhaustively, for the same rows | spine | G-028 |
+| syntax | crates/wizc/src/syntax/ | G-023 checks source and lossless-tree invariants before publication | oracles | G-023 |
+| ast-driver | crates/wizc/src/ast.rs | G-023 checks arena references and structural integrity | oracles | G-023 |
+| ast-parts | crates/wizc/src/ast/ | The arena invariant implementation and iterative traversal | oracles | G-023 |
+| cli-testing | crates/wzi/src/testing.rs | G-058 owns test command arguments and output; spine owns other CLI services | coverage | G-058 |
 
 ### Requesting and releasing one
 
@@ -107,7 +122,7 @@ left unaccounted for.
 
 | Rows | Why parked |
 | --- | --- |
-| G-053, G-054, G-058 | Tooling and diagnostics rows that report through the query surfaces the spine lane is rebuilding; they land after it |
+| G-053, G-054 | Tooling and diagnostics rows that report through the query surfaces the spine lane is rebuilding; they land after it |
 | G-081, G-082, G-098 | Host, OS-seam and benchmark rows whose first evidence run is an owner-operated qualification rather than a contributor task |
 | G-120 | Extending Core before a construct ships is a standing duty of the row that ships it, not a lane of its own |
 | G-135 | The lane mechanism itself is owner work outside every lane; it holds when the owner declares it |

@@ -243,8 +243,8 @@ results with validated semantic dependencies. Dirty recursive summary components
 are solved together. The unifier shares canonical composite types while expanded
 type size still obeys ADR-0121. These mechanisms are `implemented` and `tested` in
 the [spine record](../research/compiler-owned-spine-2026-10-02.md). The
-[final integrated matrix](../../benchmarks/scale/RESULTS.md#2026-10-09-final-integrated-compiler-matrix)
-meets Tier A; Tier B retains its edit, completion and rename misses.
+[current compiler matrix](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
+meets Tier A; current Tier B qualification remains due.
 [STATUS.md](../../STATUS.md) states the invalidation limit and
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) owns
 the finer invalidation, at the tiers
@@ -279,6 +279,53 @@ returns identities of the real retained results. Those observations and comparis
 of complete diagnostics and summaries establish the reuse boundary; they do not
 substitute for the row's latency and memory measurements.
 
+Assembly retains immutable coordinate and identity-binding inputs. Reuse requires the
+existing source/declaration-coordinate proof and the same retained World allocation;
+request-local coordinate mappings stay private. Namespace dependencies similarly use
+the actual live immutable World allocation to avoid reconstructing unchanged lookups.
+Unbound, mismatched or expired anchors reconstruct them, and the full per-definition
+version comparison remains in place. These paths are `implemented` and `tested` in
+the [spine record](../research/compiler-owned-spine-2026-10-02.md).
+
+Initial declaration keys, version handles, lookup buckets and constant types share an
+immutable catalogue only when the live World, exact coordinate allocation and complete
+initial type vector match. Each request keeps its evaluated replacements and mapping
+cache private; replacements leave the retained initial versions intact. Admission and
+full payload retirement apply even when the catalogue is shared. These paths and their
+failure, cancellation and panic controls are `tested` in the
+[initial catalogue record](../research/compiler-owned-spine-2026-10-02.md#2026-10-09-immutable-initial-catalog-facts).
+
+Per-body projections record weak World and coordinate identities. When both allocations
+are live and exactly match, they borrow the current request's identity bindings for that
+request's lifetime. Full source and dependency validation still precedes reuse. Other
+requests reconstruct the complete owned mapping, and public tables remain independently
+owned. Borrowed carriers retire their bounded record; the request still retires its
+bindings payload at the existing owner boundary. These paths and their budget refusal,
+cancellation and panic controls are `tested` in the
+[projection record](../research/compiler-owned-spine-2026-10-02.md#2026-10-09-request-scoped-projection-bindings).
+
+Each immutable stored inference, linearity, effect, reach and determinism result captures
+its complete normal-retirement bill during preparation. One producer mechanism admits the
+scalar owner and derives the bill by walking the record's canonical owned fields before
+the result can publish; the fields remain private after freezing. Repeated inspection
+charges and polls the record and scalar instead of walking those immutable fields again.
+Normal retirement still charges the complete payload for every owned occurrence,
+including shared and nested diagnostic handles. This changes neither reuse validation nor
+public table ownership. The five producers, inspection, observation and actual retirement
+boundaries are `tested` in the
+[inference](../research/compiler-budgets-2026-09-06.md#2026-10-09-immutable-inference-retirement-bill)
+and [phase](../research/compiler-budgets-2026-09-06.md#2026-10-09-immutable-phase-retirement-bills)
+records. Applicable unattended qualification remains outstanding.
+
+The controlled retention query snapshots active and spare handles, releases state locks,
+then counts semantic owners reachable from those immutable archives. It counts owned
+occurrences rather than unique allocations, including nested determinism bodies and weak
+allocation identities. Each increment charges work, polls cancellation and checks
+arithmetic; refused or panicking observations preserve the published roots. The
+[owner observation controls](../research/compiler-budgets-2026-09-06.md#2026-10-09-semantic-archive-owner-observations)
+are `tested`; their ordinary plateau does not qualify the earlier soak for these new
+owners or replace process resident-memory measurements.
+
 Editor queries retain source-coordinate and expression/pattern interval indices.
 Each semantic projection validates the complete public source snapshot, metadata and
 phase identities before using an immutable borrowed view. Completion and rename prepare
@@ -286,7 +333,7 @@ isolated candidates on the session's database, retaining unchanged module inputs
 altering its published versions. Request-local source admission shares genuine immutable
 owners after validation; full-value collision checks and source limits remain enforced.
 These paths are `implemented` and `tested`; their full-source validation cost remains
-inside the [final scale measurements](../../benchmarks/scale/RESULTS.md#2026-10-09-final-integrated-compiler-matrix),
+inside the [current scale measurements](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix),
 alongside repeated edits, concurrent clients and process resident memory.
 
 Execution is a fallible transition, not a convention between those queries and a backend.
@@ -455,7 +502,7 @@ a recovered program and not a semantic verdict.
 
 | Pass | Preconditions | Preserved observations | Permitted changes | Refusal or fallback | Evidence owner |
 | --- | --- | --- | --- | --- | --- |
-| Source to lossless tree and arena AST | A source admitted under the declared compiler profile (`source_bytes` and the other limits); a request above the ceiling is refused with `compiler-unsupported-limits` before any work | For an operation that completes: the bytes reconstruct, and literal meaning and the surface evaluation order are preserved | Recoverable mistakes become diagnostics, error nodes and marks, including the parser's nesting limit and ADR-0121's type ceiling, each reported once | A recoverable mistake never stops the tree ([ADR-0029](../decisions/0029-marked-core.md)); an operation that exceeds its budget, is cancelled, cannot allocate or is invalidated stops with the typed `compiler-budget-exceeded`, `compiler-cancelled`, `compiler-allocation-failed` or `compiler-invalidated` outcome and publishes no tree | G-023, with the formatter and reconstruction gates; G-024 for the typed stops |
+| Source to lossless tree and arena AST | A source admitted under the declared compiler profile (`source_bytes` and the other limits); a request above the ceiling is refused with `compiler-unsupported-limits` before any work | For an operation that completes: the bytes reconstruct, and literal meaning and the surface evaluation order are preserved | Recoverable mistakes become diagnostics, error nodes and marks, including the parser's nesting limit and ADR-0121's type ceiling, each reported once | A recoverable mistake never stops the tree ([ADR-0029](../decisions/0029-marked-core.md)); an operation that exceeds its budget, is cancelled, cannot allocate or is invalidated stops with the typed `compiler-budget-exceeded`, `compiler-cancelled`, `compiler-allocation-failed` or `compiler-invalidated` outcome and publishes no tree | G-023, with the formatter and reconstruction gates. Debug inspection of lexer partitions, lossless-tree structure and arena references before return is `implemented`; bounded success, corruption, refusal, cancellation and panic controls are `tested` in the [source-boundary record](../research/semantic-oracles-2026-09-05.md#2026-10-09-source-and-arena-boundaries). Those checks establish structural consistency, not literal meaning or evaluation order; G-024 owns the typed stops |
 | Checked program to WIR-M bytecode | A diagnostic-free check bound to the exact analyzed modules ([ADR-0100](../decisions/0100-only-bound-clean-programs-execute.md)) | Resolved calls, evaluation order, places and writebacks, ownership metadata, cleanup plans and their order, source attribution | Type-specialized opcodes, register assignment, explicit duplicates | A structured preparation error | G-023: the Core and scalar models (the Core model also admits bounded `for` and `while` loops and direct calls with `inout` writeback between generated functions: 96 programs match it on the tree walker and the VM, and it rejects both backends when a range's lowering is made wrong in an isolated copy, `tested`), the bytecode validator, and the metamorphic relations: renaming a binding, trading independent statements or functions, inlining a pure `let` read once, extracting statements into a function with `inout` writebacks and adding a dead branch leave the VM's output, panic message and exit unchanged on 720 generated programs per rewrite (`tested`), and each relation catches a deliberately wrong rewrite of its class applied in an isolated copy (`tested`) |
 | Ownership optimization (WIR-M) | Structurally valid bytecode with explicit duplicates and unwind metadata | Observable values; every cleanup obligation and its order; for a linear resource, exactly one owner and exactly one close; for an ordinary value, which any number of counted references may share, every retain matched by one release and no read of a released reference; aligned metadata | Last-use transfers, projection borrows of stable bases, release placement on CFG edges | None needed: a shape the pass cannot prove keeps its explicit duplicate | G-023: the relational ownership model on both sides of the pass, validation before and after. The validator's place-hole and capture-window checks are `implemented`: no read, projection or transfer reaches a hole a `TakePlace`, `TupleWrite` or consuming iteration left unfilled, and every closure capture window covers the captures its body uses. Declared capture arity and storage, parameter modes, exact direct-call writebacks and inout initialization at return are also checked (ADR-0145 migration step 2, `implemented` and `tested`). Explicit operand modes supply transfer operations from which the independent ownership validator derives live-owner, moved-path, vacancy and resolved writeback-delivery state. Its analysis is `implemented` and its reviewed source controls are `tested`; corrected stage-5 corpus, codec, runtime-counter and compiler-cost evidence is `tested` in the [semantic-oracle record](../research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs). Pointwise classes remain trusted typed facts, and cleanup order is tested separately by ordered traces. The metamorphic relations move last uses, call boundaries and writebacks around the pass, and the VM's observations do not change (`tested`, 720 generated programs per rewrite) |
 | WIR-M to native (Cranelift) | Pointwise representation facts and hot-path eligibility ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)) | Results, traps and defined signals; the order of guest-visible effects; cleanup obligations and their specified order; logical call admission under the declared profile ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)); the source attribution the language promises; the live state a tier exit transports; and, as [ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md)'s differential obligation on the tier rather than a guest-observable fact, agreement with the VM on driver observations and memory counters for every operation the lowering implements, with scheduler turns kept at the fuel checkpoints where cancellation is delivered | Representation specialization, register allocation, local optimization | An eligibility refusal, or a fallback to the VM that transfers live values, cleanup and permits without replay or recharge | G-023 and G-027: scalar vectors, the differential gate, the transition reference, the Core reference's 96 loop-and-call programs on the VM with native regions, where runs start a native region 67 times, in 32 of the programs (in the other 64 no native code runs), and native code compiles none of their generated functions whole (`tested`), and all five metamorphic relations natively on 96 generated programs each (`tested`), extraction since the repair of the native miscompilation of a `match` passed as a call argument that it exposed ([native correctness record](../research/native-correctness-2026-09-26.md#a-match-passed-as-a-call-argument-2026-10-03); [oracle record](../research/semantic-oracles-2026-09-05.md#metamorphic-relations-2026-10-02)) |
@@ -493,6 +540,54 @@ contract: a deliberately wrong transformation, applied in an isolated checkout a
 retained sensitivity experiments were, must be caught by the independent expectations,
 and no production pass is weakened to show it. Alive2 and VeriISLE are precedents for the
 bounded native check, not validators for WIR or for this frontend.
+
+### Bounded semantic references
+
+The [2026-10-09 reference extension](../research/semantic-oracles-2026-09-05.md#2026-10-09-wider-core-references-and-complete-native-domain)
+adds independent observations beside the pass-contract table. Standard-library-only
+models admit 57 capture cases and 14 owner-delivery cases, including ordered
+cleanup on ordinary and abnormal exits. Typed primary and suppressed failures and output
+are compared with the tree walker, VM and native-enabled VM, `tested`. The latter may
+fall back to VM execution and supplies no complete-native claim for those cases.
+
+A finite scheduler model enumerates legal blocking, wakeup, shielded cleanup and nested
+join transitions. Declared-depth and cleanup profiles run under FIFO and four seeds on
+both VM paths. The suspension adapter also records actual runnable queues and the selected
+task while cleanup parks at receive and join, and requires helper completion before close
+returns, `tested`. This certifies the named protocols through observable projections;
+it does not inspect every private task slot or prove general scheduler quiescence.
+
+The separate translation domain requires complete native admission for 2,521 finite
+arithmetic and control cases, plus three declared-depth profiles. Int answers use wider
+integer arithmetic; Float answers reject non-finite results and compare result bits.
+Incomplete native exits fail the comparison, and floating remainder is explicitly outside
+the lowering domain. These checks are `tested` validation of that named domain, not a
+proof for arbitrary native code. Isolated wrong source, WIR, ownership, native-transfer,
+Core, depth and arithmetic transformations are detected by unchanged expectations;
+the corrected suspension observation separately detects a deliberately omitted join.
+
+### Failure declarations
+
+Source compilation gives each bytecode body a catalogue of semantic failure sites:
+`try` propagation, panic, assertion, host error, cleanup, cancellation, resource
+limit and child-task failure. A site has a body-local identity and a source origin,
+or an explicit host-entry origin. Entry and instruction probes reference those
+identities and distinguish outcome branches, signals and boundary consultations.
+The catalogue declares possible failures; counting an instruction does not establish
+that its failure occurred.
+
+Try and assertion outcome probes share an identity with their completed signals.
+Ownership insertion preserves identities and carries applicable cancellation,
+child-task and cleanup boundary probes onto continuation instructions. It does not
+copy outcome or signal probes onto those instructions. The validator checks
+alignment, origins, probe compatibility and required declarations after the existing
+structural, initialization, ownership and borrow checks. This producer contract is
+`implemented`, with bounded controls `tested` in the
+[failure-origin record](../research/semantic-oracles-2026-09-05.md#2026-10-09-compiler-failure-origins).
+Constructed and portable programs may execute without a source catalogue. Runtime
+observations and CLI failure-path reporting are `tested` through the
+[test coverage and fault matrix](tooling.md#test-coverage-and-fault-matrix); G-058 still
+awaits the owner's declaration.
 
 ## Diagnostics are data
 

@@ -6,6 +6,7 @@
 //! will work without any assembly ([docs/design/concurrency.md]).
 
 use crate::interp::value::ValueProjection;
+use crate::runtime::RuntimeDriver;
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 use std::cell::RefCell;
@@ -161,6 +162,9 @@ struct Frame {
     heap: FrameContext,
     ownership: CallOwnership,
     body: BodyId,
+    observed_anchor: Option<super::coverage::CodeAnchor>,
+    observed_call: Option<super::coverage::CodeAnchor>,
+    cleanup_observation: Option<u64>,
     base: usize,
     pc: usize,
     /// Where the caller wants this frame's value, in the caller's window.
@@ -204,6 +208,9 @@ struct Frame {
 struct Cleanup {
     pc: usize,
     leaves: VecDeque<(FnId, Value)>,
+    observations: VecDeque<Option<u64>>,
+    pending_call: Option<super::coverage::CodeAnchor>,
+    pending_signal: Option<super::coverage::CodeAnchor>,
     shield_depth: usize,
     site: Site,
     arg: Reg,
@@ -232,6 +239,7 @@ struct Unwind {
 }
 
 struct UnwindContext {
+    observed_failure: Option<usize>,
     target_depth: usize,
     resume: UnwindResume,
     cursor: FrameUnwind,
@@ -246,10 +254,12 @@ enum UnwindResume {
 
 struct FrameUnwind {
     site: Site,
+    anchor: Option<super::coverage::CodeAnchor>,
     vacancies: Vec<Place>,
     drops: Vec<CleanupDrop>,
     next: usize,
     leaves: VecDeque<(FnId, Value)>,
+    observations: VecDeque<Option<u64>>,
     arg: u32,
 }
 
@@ -435,8 +445,11 @@ impl Scope {
 pub struct Vm<'a> {
     program: &'a Program,
     ownership: Vec<super::memory::OwnershipFlow>,
+    coverage: Option<super::coverage::Collector>,
+    observed_dispatch: Option<super::coverage::CodeAnchor>,
+    matrix_control: Option<super::fault_matrix::Control>,
     checked: &'a Checked,
-    driver: &'a mut dyn crate::runtime::RuntimeDriver,
+    driver: super::coverage::Driver<'a>,
     consts: Vec<Option<Value>>,
     /// Each program string's rooted literal, resolved by its first load.
     literals: Vec<Option<Value>>,
@@ -537,7 +550,10 @@ impl<'a> Vm<'a> {
                 .collect(),
             program,
             checked,
-            driver,
+            driver: super::coverage::Driver::new(driver),
+            coverage: None,
+            observed_dispatch: None,
+            matrix_control: None,
             consts: vec![None; checked.world.consts.len()],
             literals: vec![None; program.strings.len()],
             stack: Rc::new(Vec::new()),
@@ -620,6 +636,93 @@ impl<'a> Vm<'a> {
         let mut vm = Self::new_with_profile(program, checked, driver, profile)?;
         vm.native = Some(native);
         Ok(vm)
+    }
+
+    pub fn bound_matrix(
+        &mut self,
+        options: super::fault_matrix::MatrixOptions,
+    ) -> Result<(), String> {
+        #[cfg(not(target_family = "wasm"))]
+        if self.native.is_some() {
+            return Err("native execution does not provide matrix step accounting".to_string());
+        }
+        if self.matrix_control.is_some() {
+            return Err("matrix quota is already configured".to_string());
+        }
+        self.matrix_control = Some(super::fault_matrix::Control::new(options)?);
+        Ok(())
+    }
+
+    fn unfinished_bodies(&self) -> Vec<u32> {
+        let mut bodies: Vec<_> = self.frames.iter().map(|frame| frame.body.0).collect();
+        for task in self.tasks.iter().flatten() {
+            match &task.state {
+                TaskState::Ready(saved)
+                | TaskState::Blocked(saved, _)
+                | TaskState::Waiting(saved, _) => {
+                    bodies.extend(saved.frames.iter().map(|frame| frame.body.0))
+                }
+                TaskState::ReadyStart(pending) => bodies.push(pending.body.0),
+                #[cfg(not(target_family = "wasm"))]
+                TaskState::ReadyNative(pending) => bodies.push(pending.body.0),
+                TaskState::Running | TaskState::Exiting(_) => {}
+            }
+        }
+        bodies
+    }
+
+    pub fn matrix_usage(&self) -> Option<super::fault_matrix::MatrixUsage> {
+        self.matrix_control
+            .as_ref()
+            .map(super::fault_matrix::Control::usage)
+    }
+
+    pub fn matrix_refusal(&self) -> Option<&super::fault_matrix::MatrixLimit> {
+        self.matrix_control
+            .as_ref()
+            .and_then(super::fault_matrix::Control::refusal)
+    }
+
+    pub fn enable_coverage(&mut self) -> Result<(), String> {
+        #[cfg(not(target_family = "wasm"))]
+        if self.native.is_some() {
+            return Err("native execution does not provide bytecode coverage".to_string());
+        }
+        if !self.program.has_failure_metadata() {
+            return Err("compiler failure metadata is unavailable for coverage".to_string());
+        }
+        super::verify::verify(self.program).map_err(|error| error.to_string())?;
+        if self.coverage.is_some() {
+            return Err("coverage is already enabled".to_string());
+        }
+        if !self.unfinished_bodies().is_empty() {
+            return Err("coverage requires quiescent execution before a new session".to_string());
+        }
+        self.coverage = Some(super::coverage::Collector::new(self.program));
+        Ok(())
+    }
+
+    pub fn take_coverage(
+        &mut self,
+        units: &[crate::interp::ModuleUnit<'_>],
+    ) -> Result<Option<super::coverage::Report>, crate::interp::ExecutionError> {
+        if self.coverage.is_none() {
+            return Ok(None);
+        }
+        crate::interp::validate_execution(self.checked, units)?;
+        if let Some(collector) = &mut self.coverage {
+            for outcome in std::mem::take(&mut self.driver.outcomes) {
+                collector.host(outcome);
+            }
+        }
+        self.driver.anchor = None;
+        let unfinished_bodies = self.unfinished_bodies();
+        Ok(self.coverage.take().map(|collector| {
+            let mut report = collector.report(self.program, units);
+            report.cleanup_complete &= unfinished_bodies.is_empty();
+            report.unfinished_bodies = unfinished_bodies;
+            report
+        }))
     }
 
     pub fn call_named_fn(&mut self, id: FnId) -> Trap<Value> {
@@ -718,6 +821,9 @@ impl<'a> Vm<'a> {
             heap: FrameContext::new(self.program.body(body).reuse_capacity as usize),
             ownership,
             body,
+            observed_anchor: None,
+            observed_call: None,
+            cleanup_observation: None,
             base: 0,
             pc: from,
             dst: 0,
@@ -798,10 +904,31 @@ impl<'a> Vm<'a> {
             Ok(ownership) => (ownership, None),
             Err(refusal) => (CallOwnership::Refused, Some(refusal)),
         };
+        if admission == CallAdmission::Guest {
+            let anchor = if ret.caller_base == usize::MAX {
+                Some(super::coverage::CodeAnchor {
+                    body: body.0,
+                    pc: None,
+                })
+            } else {
+                self.frames.last().and_then(|frame| frame.observed_anchor)
+            };
+            if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
+                collector.observe(
+                    anchor,
+                    super::code::FailureSiteKind::ResourceLimit,
+                    "boundary",
+                    if refusal.is_some() { "failed" } else { "clear" },
+                );
+            }
+        }
         if refusal.is_none() {
             self.fuel = self.fuel.saturating_sub(1);
         }
         self.push_owned_frame(body, args, captures, ret, site, ownership);
+        if admission == CallAdmission::Cleanup {
+            self.frames.last_mut().expect("close frame").observed_call = None;
+        }
         if let Some(refusal) = refusal {
             return Err(self.depth_failure(refusal, self.current_key(), body, failure_site));
         }
@@ -838,6 +965,13 @@ impl<'a> Vm<'a> {
             heap: FrameContext::new(info.reuse_capacity as usize),
             ownership,
             body,
+            observed_anchor: None,
+            observed_call: if self.coverage.is_some() && caller_base != usize::MAX {
+                self.frames.last().and_then(|frame| frame.observed_anchor)
+            } else {
+                None
+            },
+            cleanup_observation: None,
             base,
             pc: 0,
             dst,
@@ -1316,7 +1450,23 @@ impl<'a> Vm<'a> {
             if let Some(panic) = self.root_failure.take() {
                 return Err(panic);
             }
-            match self.step() {
+            let step = self.step();
+            if self
+                .matrix_refusal()
+                .is_some_and(|refusal| refusal.cleanup_incomplete)
+            {
+                let bodies = self.unfinished_bodies();
+                self.matrix_control
+                    .as_mut()
+                    .expect("matrix control")
+                    .unfinished(bodies);
+                return Err(self.raise_boxed(
+                    root_site.module,
+                    root_site.span,
+                    "matrix cleanup step limit reached".to_string(),
+                ));
+            }
+            match step {
                 Ok(Some(value)) if self.frames.is_empty() => {
                     if self.current == 0 {
                         return Ok(value);
@@ -1439,11 +1589,13 @@ impl<'a> Vm<'a> {
             .iter()
             .rposition(|frame| frame.cleanup.is_some())
             .map(|index| index + 1);
+        let mut observed_failure = None;
         let (primary, target_depth, resume) = match cleanup_owner {
             Some(depth) => {
                 let owner = &mut self.frames[depth - 1];
                 let primary = match owner.deferred.take() {
                     Some(mut primary) => {
+                        observed_failure = self.coverage.as_ref().map(|_| primary.suppressed.len());
                         primary.suppressed.push(*panic);
                         primary
                     }
@@ -1457,6 +1609,7 @@ impl<'a> Vm<'a> {
         self.unwind = Some(Unwind {
             primary,
             contexts: vec![UnwindContext {
+                observed_failure,
                 target_depth,
                 resume,
                 cursor,
@@ -1486,6 +1639,13 @@ impl<'a> Vm<'a> {
             .collect();
         FrameUnwind {
             site,
+            anchor: frame.observed_anchor.or(frame.observed_call).or_else(|| {
+                self.coverage.as_ref().map(|_| super::coverage::CodeAnchor {
+                    body: frame.body.0,
+                    pc: None,
+                })
+            }),
+            observations: VecDeque::new(),
             vacancies: self.program.cleanups[frame.plan as usize].vacancies.clone(),
             drops,
             next: 0,
@@ -1509,6 +1669,15 @@ impl<'a> Vm<'a> {
         {
             Some((base, count)) => FrameUnwind {
                 site,
+                anchor: self.frames.last().and_then(|frame| {
+                    frame.observed_call.or_else(|| {
+                        self.coverage.as_ref().map(|_| super::coverage::CodeAnchor {
+                            body: frame.body.0,
+                            pc: None,
+                        })
+                    })
+                }),
+                observations: VecDeque::new(),
                 vacancies: Vec::new(),
                 drops: parameter_drops(&self.regs[base..base + count]),
                 next: 0,
@@ -1524,20 +1693,69 @@ impl<'a> Vm<'a> {
             module: failure.unwind_module,
             span: failure.unwind_span,
         };
-        self.unwind
-            .as_mut()
-            .expect("active unwind")
-            .primary
-            .suppressed
-            .push(failure);
+        let unwind = self.unwind.as_mut().expect("active unwind");
+        let observed_failure = self
+            .coverage
+            .as_ref()
+            .map(|_| unwind.primary.suppressed.len());
+        unwind.primary.suppressed.push(failure);
         let cursor = self.entry_unwind_cursor(site);
         let unwind = self.unwind.as_mut().expect("active unwind");
         unwind.contexts.push(UnwindContext {
+            observed_failure,
             target_depth,
             resume: UnwindResume::Cursor,
             cursor,
         });
         unwind.waiting = None;
+    }
+
+    fn cleanup_observations(
+        &mut self,
+        anchor: Option<super::coverage::CodeAnchor>,
+        mode: super::coverage::CleanupMode,
+        leaves: &VecDeque<(FnId, Value)>,
+    ) -> VecDeque<Option<u64>> {
+        if self.coverage.is_none() {
+            return VecDeque::new();
+        }
+        leaves
+            .iter()
+            .map(|(close, _)| {
+                if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
+                    Some(collector.cleanup_queued(anchor, mode, self.program.fns[close.0 as usize]))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    fn call_cleanup(
+        &mut self,
+        frame: usize,
+        base: usize,
+        call: Invocation,
+        site: Site,
+        observation: Option<u64>,
+    ) -> Trap<Option<Value>> {
+        if let (Some(collector), Some(id)) = (&mut self.coverage, observation) {
+            collector.cleanup_entered(id);
+        }
+        let depth = self.frames.len();
+        let result = self.call(frame, base, call, site, CallAdmission::Cleanup);
+        if self.frames.len() > depth {
+            self.frames
+                .last_mut()
+                .expect("close frame")
+                .cleanup_observation = observation;
+        } else if let (Some(collector), Some(id)) = (&mut self.coverage, observation) {
+            match &result {
+                Ok(_) => collector.cleanup_completed(id),
+                Err(failure) => collector.cleanup_failed(id, failure.message.clone()),
+            }
+        }
+        result
     }
 
     fn drive_unwind(&mut self) -> Trap<Option<Value>> {
@@ -1551,6 +1769,12 @@ impl<'a> Vm<'a> {
                 return match self.step_instruction() {
                     Ok(_) => Ok(None),
                     Err(failure) => {
+                        if self
+                            .matrix_refusal()
+                            .is_some_and(|refusal| refusal.cleanup_incomplete)
+                        {
+                            return Err(failure);
+                        }
                         self.suppress_unwind(*failure, owner_depth);
                         Ok(None)
                     }
@@ -1568,6 +1792,17 @@ impl<'a> Vm<'a> {
                 .leaves
                 .pop_front();
             if let Some((close, value)) = leaf {
+                let observation = self
+                    .unwind
+                    .as_mut()
+                    .expect("unwind")
+                    .contexts
+                    .last_mut()
+                    .expect("cursor")
+                    .cursor
+                    .observations
+                    .pop_front()
+                    .flatten();
                 let context = self
                     .unwind
                     .as_ref()
@@ -1582,7 +1817,7 @@ impl<'a> Vm<'a> {
                 let base = self.frames[frame].base;
                 self.set_reg(base, arg, value);
                 self.unwind.as_mut().expect("active unwind").waiting = Some(owner);
-                match self.call(
+                match self.call_cleanup(
                     frame,
                     base,
                     Invocation {
@@ -1593,7 +1828,7 @@ impl<'a> Vm<'a> {
                         writebacks: 0,
                     },
                     site,
-                    CallAdmission::Cleanup,
+                    observation,
                 ) {
                     Ok(_) => return Ok(None),
                     Err(failure) => {
@@ -1659,6 +1894,28 @@ impl<'a> Vm<'a> {
                 }
                 let value = self.take_cleanup_reg(base, drop.slot);
                 let leaves = cleanup_plan(value, &self.checked.world, &drop.moved);
+                let anchor = self
+                    .unwind
+                    .as_ref()
+                    .expect("unwind")
+                    .contexts
+                    .last()
+                    .expect("cursor")
+                    .cursor
+                    .anchor;
+                let observations = self.cleanup_observations(
+                    anchor,
+                    super::coverage::CleanupMode::Unwind,
+                    &leaves,
+                );
+                self.unwind
+                    .as_mut()
+                    .expect("unwind")
+                    .contexts
+                    .last_mut()
+                    .expect("cursor")
+                    .cursor
+                    .observations = observations;
                 self.unwind
                     .as_mut()
                     .expect("active unwind")
@@ -1702,6 +1959,23 @@ impl<'a> Vm<'a> {
                 (context.target_depth, context.resume)
             };
             let frame = self.pop_frame();
+            if let Some(collector) = &mut self.coverage {
+                let unwind = self.unwind.as_ref().expect("unwind");
+                let failure = unwind
+                    .contexts
+                    .last()
+                    .expect("unwind context")
+                    .observed_failure
+                    .map_or(unwind.primary.as_ref(), |index| {
+                        &unwind.primary.suppressed[index]
+                    });
+                if let Some(anchor) = frame.observed_call {
+                    collector.observe_panic(anchor, "boundary", Some(&failure.cause));
+                }
+                if let Some(id) = frame.cleanup_observation {
+                    collector.cleanup_failed(id, failure.message.clone());
+                }
+            }
             frame
                 .ownership
                 .retire(&mut self.task_mut(self.current).depth);
@@ -1736,13 +2010,14 @@ impl<'a> Vm<'a> {
     }
 
     fn drive_frame_cleanup(&mut self, index: usize) -> Trap<Option<Value>> {
-        let (leaf, site, arg, rewind) = {
+        let (leaf, observation, site, arg, rewind) = {
             let cleanup = self.frames[index]
                 .cleanup
                 .as_mut()
                 .expect("active frame cleanup");
             (
                 cleanup.leaves.pop_front(),
+                cleanup.observations.pop_front().flatten(),
                 cleanup.site,
                 cleanup.arg,
                 matches!(&cleanup.after, CleanupAfter::Instruction),
@@ -1759,7 +2034,7 @@ impl<'a> Vm<'a> {
             }
             let base = self.frames[index].base;
             self.set_reg(base, arg, value);
-            return self.call(
+            return self.call_cleanup(
                 index,
                 base,
                 Invocation {
@@ -1770,7 +2045,7 @@ impl<'a> Vm<'a> {
                     writebacks: 0,
                 },
                 site,
-                CallAdmission::Cleanup,
+                observation,
             );
         }
         if self.frames[index].deferred.is_some() {
@@ -1786,6 +2061,16 @@ impl<'a> Vm<'a> {
             if let Some(value) = pending {
                 let leaves = cleanup_values(vec![value], &self.checked.world);
                 if !leaves.is_empty() {
+                    let observations = self.cleanup_observations(
+                        self.frames[index].observed_anchor,
+                        super::coverage::CleanupMode::Delivery,
+                        &leaves,
+                    );
+                    self.frames[index]
+                        .cleanup
+                        .as_mut()
+                        .expect("cleanup")
+                        .observations = observations;
                     self.frames[index]
                         .cleanup
                         .as_mut()
@@ -1799,6 +2084,27 @@ impl<'a> Vm<'a> {
             .cleanup
             .take()
             .expect("active frame cleanup");
+        if let Some(collector) = &mut self.coverage {
+            let failed = self.frames[index].deferred.is_some();
+            if let Some(anchor) = cleanup.pending_call {
+                collector.observe_panic(
+                    anchor,
+                    "boundary",
+                    self.frames[index]
+                        .deferred
+                        .as_ref()
+                        .map(|failure| &failure.cause),
+                );
+            }
+            if !failed && let Some(anchor) = cleanup.pending_signal {
+                collector.observe(
+                    anchor,
+                    super::code::FailureSiteKind::TryPropagation,
+                    "signal",
+                    "failed",
+                );
+            }
+        }
         if let Some(panic) = self.frames[index].deferred.take() {
             if let CleanupAfter::Delivery { ownership, .. } = cleanup.after {
                 ownership.retire(&mut self.task_mut(self.current).depth);
@@ -1830,6 +2136,12 @@ impl<'a> Vm<'a> {
         match self.step_instruction() {
             Ok(value) => Ok(value),
             Err(panic) => {
+                if self
+                    .matrix_refusal()
+                    .is_some_and(|refusal| refusal.cleanup_incomplete)
+                {
+                    return Err(panic);
+                }
                 self.begin_unwind(panic);
                 self.drive_unwind()
             }
@@ -1838,6 +2150,73 @@ impl<'a> Vm<'a> {
 
     /// Executes one instruction. `Some(value)` means a frame returned.
     fn step_instruction(&mut self) -> Trap<Option<Value>> {
+        if self.coverage.is_none() {
+            return self.step_instruction_inner();
+        }
+        self.observed_dispatch = None;
+        let depth = self.frames.len();
+        let result = self.step_instruction_inner();
+        if let Some(anchor) = self.observed_dispatch.take() {
+            let op = self.program.body(BodyId(anchor.body)).code
+                [anchor.pc.expect("dispatch pc") as usize];
+            let pending_call =
+                matches!(op, Op::Call(..) | Op::CallDefault(..)) && self.frames.len() > depth;
+            if pending_call
+                && self
+                    .frames
+                    .last()
+                    .is_some_and(|frame| frame.cleanup_observation.is_some())
+                && let Some(cleanup) = &mut self.frames[depth - 1].cleanup
+                && matches!(cleanup.after, CleanupAfter::Delivery { .. })
+            {
+                cleanup.pending_call = Some(anchor);
+            }
+            if let Err(failure) = &result
+                && let Some(id) = self
+                    .frames
+                    .iter()
+                    .rev()
+                    .find_map(|frame| frame.cleanup_observation)
+            {
+                self.coverage
+                    .as_mut()
+                    .expect("collector")
+                    .cleanup_failed(id, failure.message.clone());
+            }
+            if !pending_call && !matches!(op, Op::Return(..)) {
+                self.coverage.as_mut().expect("collector").observe_panic(
+                    anchor,
+                    "boundary",
+                    result.as_ref().err().map(|failure| &failure.cause),
+                );
+            }
+            if matches!(op, Op::Panic(..))
+                && result
+                    .as_ref()
+                    .err()
+                    .is_some_and(|failure| failure.cause == FailureCause::Panic)
+            {
+                self.coverage.as_mut().expect("collector").observe(
+                    anchor,
+                    super::code::FailureSiteKind::Assertion,
+                    "signal",
+                    "failed",
+                );
+                self.coverage.as_mut().expect("collector").observe_panic(
+                    anchor,
+                    "signal",
+                    result.as_ref().err().map(|failure| &failure.cause),
+                );
+            }
+        }
+        for outcome in std::mem::take(&mut self.driver.outcomes) {
+            self.coverage.as_mut().expect("collector").host(outcome);
+        }
+        self.driver.anchor = None;
+        result
+    }
+
+    fn step_instruction_inner(&mut self) -> Trap<Option<Value>> {
         let index = self.frames.len() - 1;
         let (body, base, pc) = {
             let frame = &self.frames[index];
@@ -1856,6 +2235,28 @@ impl<'a> Vm<'a> {
         if !delivering && !continuing_cleanup {
             self.frames[index].plan = info.unwind[pc];
             self.frames[index].taken.clear();
+        }
+        if self.coverage.is_some() {
+            self.frames[index].observed_anchor = Some(super::coverage::CodeAnchor {
+                body: body.0,
+                pc: Some(pc as u32),
+            });
+        }
+        let shielded = self
+            .matrix_control
+            .as_ref()
+            .map(|_| self.cleanup_shielded());
+        let matrix_refused = self
+            .matrix_control
+            .as_mut()
+            .zip(shielded)
+            .is_some_and(|(control, shielded)| !control.admit(shielded));
+        if matrix_refused {
+            return Err(self.raise_boxed(
+                module,
+                span,
+                "matrix execution step limit reached".to_string(),
+            ));
         }
         if self.fuel == 0 {
             self.fuel = FUEL;
@@ -1897,6 +2298,17 @@ impl<'a> Vm<'a> {
         }
         self.frames[index].entry_params = None;
         let op = info.code[pc];
+        if let Some(collector) = &mut self.coverage {
+            collector.instruction(body, pc);
+            self.observed_dispatch = Some(super::coverage::CodeAnchor {
+                body: body.0,
+                pc: Some(pc as u32),
+            });
+            self.driver.anchor = Some(super::coverage::CodeAnchor {
+                body: body.0,
+                pc: Some(pc as u32),
+            });
+        }
         self.frames[index].pc += 1;
 
         match op {
@@ -2288,17 +2700,29 @@ impl<'a> Vm<'a> {
                 self.frames[index].pc = target as usize;
             }
             Op::JumpIfFalse(cond, target) => {
-                if !self.read_bool(base, cond) {
+                let taken = !self.read_bool(base, cond);
+                if let Some(collector) = &mut self.coverage {
+                    collector.branch(body, pc, taken);
+                }
+                if taken {
                     self.frames[index].pc = target as usize;
                 }
             }
             Op::JumpIfTrue(cond, target) => {
-                if self.read_bool(base, cond) {
+                let taken = self.read_bool(base, cond);
+                if let Some(collector) = &mut self.coverage {
+                    collector.branch(body, pc, taken);
+                }
+                if taken {
                     self.frames[index].pc = target as usize;
                 }
             }
             Op::JumpIfIntGe(value, limit, target) => {
-                if self.read_int(base, value) >= self.read_int(base, limit) {
+                let taken = self.read_int(base, value) >= self.read_int(base, limit);
+                if let Some(collector) = &mut self.coverage {
+                    collector.branch(body, pc, taken);
+                }
+                if taken {
                     self.frames[index].pc = target as usize;
                 }
             }
@@ -2336,9 +2760,17 @@ impl<'a> Vm<'a> {
                         leaves.extend(cleanup_plan(value, &self.checked.world, &drop.moved));
                     }
                     let shield_depth = self.task(self.current).open.len();
+                    let observations = self.cleanup_observations(
+                        self.frames[index].observed_anchor,
+                        super::coverage::CleanupMode::Normal,
+                        &leaves,
+                    );
                     self.frames[index].cleanup = Some(Cleanup {
                         pc,
                         leaves,
+                        observations,
+                        pending_call: None,
+                        pending_signal: None,
                         shield_depth,
                         site: Site { module, span },
                         arg: src,
@@ -3150,6 +3582,52 @@ impl<'a> Vm<'a> {
     }
 
     fn finish_frame_slot(&mut self, value: Slot) -> Trap<Value> {
+        let frame = self.frames.last().expect("returning frame");
+        let call = frame.observed_call;
+        let signal = frame.observed_anchor;
+        let cleanup = frame.cleanup_observation;
+        let result = self.finish_frame_slot_inner(value);
+        let deferred = if let Ok((_, Some(owner))) = &result {
+            let delivery = self.frames[*owner]
+                .cleanup
+                .as_mut()
+                .expect("delivery retains its actual owner");
+            delivery.pending_call = call;
+            delivery.pending_signal = signal;
+            true
+        } else {
+            false
+        };
+        if let Some(collector) = &mut self.coverage {
+            if result.is_ok()
+                && !deferred
+                && let Some(anchor) = signal
+            {
+                collector.observe(
+                    anchor,
+                    super::code::FailureSiteKind::TryPropagation,
+                    "signal",
+                    "failed",
+                );
+            }
+            if let Some(anchor) = call.filter(|_| !deferred) {
+                collector.observe_panic(
+                    anchor,
+                    "boundary",
+                    result.as_ref().err().map(|failure| &failure.cause),
+                );
+            }
+            if let Some(id) = cleanup {
+                match &result {
+                    Ok(_) => collector.cleanup_completed(id),
+                    Err(failure) => collector.cleanup_failed(id, failure.message.clone()),
+                }
+            }
+        }
+        result.map(|(value, _)| value)
+    }
+
+    fn finish_frame_slot_inner(&mut self, value: Slot) -> Trap<(Value, Option<usize>)> {
         let frame = self.frames.last().expect("a frame");
         let (base, dst, caller_base, writebacks, cache_const) = (
             frame.base,
@@ -3172,7 +3650,7 @@ impl<'a> Vm<'a> {
             retired
                 .ownership
                 .retire(&mut self.task_mut(self.current).depth);
-            return Ok(value);
+            return Ok((value, None));
         }
         let mut finals = finals.into_iter();
         while let Some((writeback, final_value)) = finals.next() {
@@ -3209,14 +3687,14 @@ impl<'a> Vm<'a> {
                     retired.ownership,
                 )?;
                 debug_assert!(cleanup.is_none(), "a failed delivery has no value");
-                return Ok(Value::Unit);
+                return Ok((Value::Unit, Some(frame)));
             }
         }
         self.set_slot(caller_base, dst, value);
         retired
             .ownership
             .retire(&mut self.task_mut(self.current).depth);
-        Ok(Value::Unit)
+        Ok((Value::Unit, None))
     }
 
     /// Empties the argument window into the call.
@@ -4173,9 +4651,17 @@ impl<'a> Vm<'a> {
             return Ok(None);
         }
         let shield_depth = self.task(self.current).open.len();
+        let observations = self.cleanup_observations(
+            self.frames[target.frame].observed_anchor,
+            super::coverage::CleanupMode::Delivery,
+            &leaves,
+        );
         self.frames[target.frame].cleanup = Some(Cleanup {
             pc: self.frames[target.frame].pc,
             leaves,
+            observations,
+            pending_call: None,
+            pending_signal: None,
             shield_depth,
             site: target.site,
             arg: target.dst,
@@ -4528,7 +5014,29 @@ impl<'a> Vm<'a> {
             if !self.run_ready(id, task_state) {
                 continue;
             }
-            if cancelling && !self.cleanup_shielded() {
+            let shielded = cancelling && self.cleanup_shielded();
+            if let (Some(collector), Some(frame)) = (&mut self.coverage, self.frames.last_mut())
+                && frame.pc < self.program.body(frame.body).code.len()
+            {
+                let anchor = super::coverage::CodeAnchor {
+                    body: frame.body.0,
+                    pc: Some(frame.pc as u32),
+                };
+                frame.observed_anchor = Some(anchor);
+                collector.observe(
+                    anchor,
+                    super::code::FailureSiteKind::Cancellation,
+                    "boundary",
+                    if !cancelling {
+                        "clear"
+                    } else if shielded {
+                        "deferred"
+                    } else {
+                        "failed"
+                    },
+                );
+            }
+            if cancelling && !shielded {
                 let site = self.current_site(site);
                 self.begin_unwind(self.cancellation(site));
             }
@@ -4780,7 +5288,23 @@ impl<'a> Vm<'a> {
     fn prepare_task(&mut self, body: BodyId, site: Site) -> Trap<PreparedTask> {
         let key = self.task_slot();
         let mut depth = CallDepth::new(self.task(self.current).depth.profile());
-        match depth.admit() {
+        let admission = depth.admit();
+        if let (Some(collector), Some(anchor)) = (
+            &mut self.coverage,
+            self.frames.last().and_then(|frame| frame.observed_anchor),
+        ) {
+            collector.observe(
+                anchor,
+                super::code::FailureSiteKind::ResourceLimit,
+                "boundary",
+                if admission.is_err() {
+                    "failed"
+                } else {
+                    "clear"
+                },
+            );
+        }
+        match admission {
             Ok(permit) => Ok(PreparedTask {
                 key,
                 depth,
@@ -4973,22 +5497,59 @@ impl<'a> Vm<'a> {
     /// its owner at the owner's *next* checkpoint, not only at scope exit, so
     /// a thread parked somewhere else still learns about it.
     fn pending_failure(&mut self, site: Site) -> Option<Box<Panic>> {
-        if self.task(self.current).cancelling && !self.cleanup_shielded() {
+        let cancelling = self.task(self.current).cancelling;
+        let shielded = cancelling && self.cleanup_shielded();
+        let anchor = self.frames.last().and_then(|frame| frame.observed_anchor);
+        if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
+            collector.observe(
+                anchor,
+                super::code::FailureSiteKind::Cancellation,
+                "boundary",
+                if !cancelling {
+                    "clear"
+                } else if shielded {
+                    "deferred"
+                } else {
+                    "failed"
+                },
+            );
+        }
+        if cancelling && !shielded {
             return Some(self.cancellation(site));
         }
         let open = self.task(self.current).open.clone();
         let floor = self.cleanup_floor().min(open.len());
         let hit = open[floor..]
             .iter()
-            .position(|scope| self.scope(*scope).failure.is_some())?;
-        let hit = floor + hit;
+            .position(|scope| self.scope(*scope).failure.is_some());
+        if hit.is_none() {
+            if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
+                collector.observe(
+                    anchor,
+                    super::code::FailureSiteKind::ChildTaskFailure,
+                    "boundary",
+                    "clear",
+                );
+            }
+            return None;
+        }
+        let hit = floor + hit.expect("failed scope");
         // Leaving through a failed scope abandons everything nested in it.
         for scope in &open[hit..] {
             for child in self.scope(*scope).living_children() {
                 self.cancel_task(child);
             }
         }
-        if open[hit..].iter().any(|scope| self.scope(*scope).live > 0) {
+        let deferred = open[hit..].iter().any(|scope| self.scope(*scope).live > 0);
+        if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
+            collector.observe(
+                anchor,
+                super::code::FailureSiteKind::ChildTaskFailure,
+                "boundary",
+                if deferred { "deferred" } else { "failed" },
+            );
+        }
+        if deferred {
             return None;
         }
         let current = self.current;
@@ -5607,7 +6168,7 @@ impl<'a> Host for Vm<'a> {
     }
 
     fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver {
-        self.driver
+        &mut self.driver
     }
 
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
@@ -5823,7 +6384,21 @@ mod tests {
         )
         .unwrap();
         let mut reached = false;
+        let predecessor = pc.checked_sub(1).expect("the Copy follows owner seating");
+        assert!(matches!(
+            info.code[predecessor],
+            Op::Store(
+                Place { root: Root::Local(owner), path: 0 },
+                Operand { place: Place { root: Root::Local(_), path: 0 }, mode: OperandMode::Move }
+            ) if owner == source
+        ));
         for _ in 0..2000 {
+            if vm.frames.len() == 1
+                && vm.frames[0].pc == predecessor
+                && vm.frames[0].native.is_none()
+            {
+                vm.frames[0].native_suppressed_pc = Some(predecessor);
+            }
             if let Some(state) = &vm.frames.last().unwrap().native
                 && state.current() == (root, pc as u32)
             {
@@ -6046,7 +6621,7 @@ mod tests {
         for shared in [false, true] {
             crate::memory::reset_runtime_counters();
             let initial_live = crate::memory::runtime_counters().live;
-            let mut staged = Vm::new_native(&program, &checked, vm.driver, &native).unwrap();
+            let mut staged = Vm::new_native(&program, &checked, &mut vm.driver, &native).unwrap();
             staged
                 .push_frame(
                     root,
@@ -6688,5 +7263,583 @@ mod tests {
         assert!(vm.tasks[1..].iter().all(Option::is_none));
         assert_eq!(vm.scope(0).live, 0);
         assert!(vm.scopes[1..].iter().all(Option::is_none));
+    }
+    #[test]
+    fn cancellation_aborts_call_consultations_without_panic_credit() {
+        let modules = project::with_prelude(vec![
+            project::analyze_source(
+                "main",
+                "main.wzi",
+                include_str!("../../tests/fixtures/embedded/programs/coverage/depth_limit.wzi")
+                    .to_string(),
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&checked, &units).unwrap();
+        let recurse = FnId(
+            checked
+                .world
+                .fns
+                .iter()
+                .position(|info| info.module == checked.entry && info.name == "recurse")
+                .unwrap() as u32,
+        );
+        let recursive_body = program.fns[recurse.0 as usize];
+        let call = program
+            .body(recursive_body)
+            .code
+            .iter()
+            .position(|op| matches!(op, Op::Call(_, Callee::Fn(id), ..) if *id == recurse))
+            .unwrap();
+        let mut executions = Vec::new();
+        for observed in [false, true] {
+            let mut driver = crate::runtime::SimulationDriver::new(41);
+            let failure = {
+                let mut vm = Vm::new(&program, &checked, &mut driver).unwrap();
+                if observed {
+                    vm.enable_coverage().unwrap();
+                }
+                let root = program.tests[0];
+                let site = Site {
+                    module: program.body(root).module,
+                    span: program.body(root).span,
+                };
+                vm.push_frame(
+                    root,
+                    Vec::new(),
+                    Vec::new(),
+                    Ret {
+                        dst: 0,
+                        caller_base: usize::MAX,
+                        writebacks: 0,
+                        named: false,
+                        cache_const: None,
+                    },
+                    site,
+                    CallAdmission::Guest,
+                )
+                .unwrap();
+                for _ in 0..100 {
+                    if vm
+                        .frames
+                        .last()
+                        .is_some_and(|frame| frame.body == recursive_body && frame.pc == call)
+                    {
+                        break;
+                    }
+                    vm.step().unwrap();
+                }
+                assert_eq!(vm.frames.len(), 2);
+                assert_eq!(vm.frames[1].pc, call);
+                vm.cancel_task(TaskKey::ROOT);
+                vm.fuel = 0;
+                let failure = vm
+                    .run_scheduled(site)
+                    .expect_err("the actual checkpoint cancels");
+                assert_eq!(failure.cause, FailureCause::Cancellation);
+                assert!(failure.suppressed.is_empty());
+                if observed {
+                    let report = vm.take_coverage(&units).unwrap().unwrap();
+                    assert!(report.cleanup_complete && report.origin_errors.is_empty());
+                    assert!(
+                        report
+                            .failure_kinds
+                            .iter()
+                            .filter(|summary| matches!(
+                                summary.kind.as_str(),
+                                "panic" | "assertion"
+                            ))
+                            .all(|summary| summary.failed == 0)
+                    );
+                    assert!(
+                        report
+                            .failure_kinds
+                            .iter()
+                            .any(|summary| summary.kind == "cancellation" && summary.failed > 0)
+                    );
+                    assert!(
+                        report
+                            .observations
+                            .iter()
+                            .any(|event| event.outcome == "aborted"
+                                && event.failure_kind == Some("cancellation"))
+                    );
+                    assert!(report.cleanups.iter().all(|cleanup| cleanup.entered
+                        && cleanup.completed
+                        && cleanup.failed.is_none()));
+                }
+                failure.to_json()
+            };
+            crate::runtime::RuntimeDriver::finish(&mut driver);
+            assert_eq!(driver.stdout, "closed depth 3\n");
+            executions.push((failure, driver.stdout.clone(), driver.recording()));
+        }
+        assert_eq!(executions[0], executions[1]);
+    }
+
+    #[test]
+    fn cleanup_helper_panics_keep_their_cause_under_abnormal_primary_failures() {
+        let modules = project::with_prelude(vec![
+            project::analyze_source(
+                "main",
+                "main.wzi",
+                include_str!("../../tests/fixtures/embedded/programs/coverage/cleanup_failure.wzi")
+                    .to_string(),
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&checked, &units).unwrap();
+        let close = checked
+            .world
+            .structs
+            .iter()
+            .find(|info| info.module == checked.entry && info.name == "Fragile")
+            .unwrap()
+            .close
+            .unwrap();
+        let helper = FnId(
+            checked
+                .world
+                .fns
+                .iter()
+                .position(|info| info.module == checked.entry && info.name == "fail_cleanup")
+                .unwrap() as u32,
+        );
+        let close_body = program.fns[close.0 as usize];
+        let call_pc = program
+            .body(close_body)
+            .code
+            .iter()
+            .position(|op| matches!(op, Op::Call(_, Callee::Fn(id), ..) if *id == helper))
+            .unwrap() as u32;
+        for cancellation in [false, true] {
+            let mut executions = Vec::new();
+            for observed in [false, true] {
+                let profile = crate::execution::ExecutionOptions { max_call_depth: 3 }
+                    .validate()
+                    .unwrap();
+                let mut driver = crate::runtime::SimulationDriver::with_profile(41, profile);
+                let failure = {
+                    let mut vm =
+                        Vm::new_with_profile(&program, &checked, &mut driver, profile).unwrap();
+                    if observed {
+                        vm.enable_coverage().unwrap();
+                    }
+                    let failure = if cancellation {
+                        let root = program.tests[0];
+                        let body = program.body(root);
+                        let loop_pc = body
+                            .code
+                            .iter()
+                            .enumerate()
+                            .find_map(|(pc, op)| match op {
+                                Op::Jump(target) if *target as usize <= pc => Some(pc),
+                                _ => None,
+                            })
+                            .unwrap();
+                        let site = Site {
+                            module: body.module,
+                            span: body.span,
+                        };
+                        vm.push_frame(
+                            root,
+                            Vec::new(),
+                            Vec::new(),
+                            Ret {
+                                dst: 0,
+                                caller_base: usize::MAX,
+                                writebacks: 0,
+                                named: false,
+                                cache_const: None,
+                            },
+                            site,
+                            CallAdmission::Guest,
+                        )
+                        .unwrap();
+                        for _ in 0..100 {
+                            if vm
+                                .frames
+                                .last()
+                                .is_some_and(|frame| frame.body == root && frame.pc == loop_pc)
+                            {
+                                break;
+                            }
+                            vm.step().unwrap();
+                        }
+                        assert_eq!(vm.frames.last().unwrap().pc, loop_pc);
+                        vm.cancel_task(TaskKey::ROOT);
+                        vm.fuel = 0;
+                        vm.run_scheduled(site).unwrap_err()
+                    } else {
+                        vm.call_test(3).unwrap_err()
+                    };
+                    if cancellation {
+                        assert_eq!(failure.cause, FailureCause::Cancellation);
+                    } else {
+                        assert!(matches!(failure.cause, FailureCause::ResourceLimit(_)));
+                    }
+                    assert_eq!(failure.suppressed.len(), 1);
+                    assert_eq!(failure.suppressed[0].cause, FailureCause::Panic);
+                    assert_eq!(failure.suppressed[0].message, "cleanup failed");
+                    if observed {
+                        let report = vm.take_coverage(&units).unwrap().unwrap();
+                        assert!(report.cleanup_complete && report.origin_errors.is_empty());
+                        let helper_call = report
+                            .failures
+                            .iter()
+                            .find(|site| {
+                                site.body == close_body.0
+                                    && site.kind == "panic"
+                                    && site.bindings.contains(&Some(call_pc))
+                            })
+                            .unwrap();
+                        assert_eq!(helper_call.counts.consultations, 1);
+                        assert_eq!(helper_call.counts.failed_boundaries, 1);
+                        assert!(report.observations.iter().any(|event| event.anchor.body
+                            == close_body.0
+                            && event.site == helper_call.site
+                            && event.outcome == "failed"
+                            && event.failure_kind == Some("panic")));
+                        assert!(report.cleanups.iter().any(|cleanup| cleanup.entered
+                            && !cleanup.completed
+                            && cleanup.failed.as_deref() == Some("cleanup failed")));
+                        if !cancellation {
+                            assert!(
+                                report
+                                    .observations
+                                    .iter()
+                                    .any(|event| event.outcome == "aborted"
+                                        && event.failure_kind == Some("resource-limit"))
+                            );
+                        }
+                    }
+                    failure.to_json()
+                };
+                crate::runtime::RuntimeDriver::finish(&mut driver);
+                assert_eq!(
+                    driver.stdout,
+                    if cancellation {
+                        "closed loop\n"
+                    } else {
+                        "closed depth\n"
+                    }
+                );
+                executions.push((failure, driver.stdout.clone(), driver.recording()));
+            }
+            assert_eq!(executions[0], executions[1]);
+        }
+    }
+
+    #[test]
+    fn raw_linear_host_entry_reports_real_cleanup_without_a_source_pc() {
+        let modules = project::with_prelude(vec![
+            project::analyze_source(
+                "main",
+                "main.wzi",
+                include_str!("../../tests/fixtures/embedded/programs/coverage/cleanup_paths.wzi")
+                    .to_string(),
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.has_errors());
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&checked, &units).unwrap();
+        let marker = crate::check::types::StructId(
+            checked
+                .world
+                .structs
+                .iter()
+                .position(|info| info.module == checked.entry && info.name == "Tracked")
+                .unwrap() as u32,
+        );
+        let close = checked.world.structs[marker.0 as usize].close.unwrap();
+        let body = program.fns[close.0 as usize];
+        for limit in [0, 1] {
+            let mut executions = Vec::new();
+            for observed in [false, true] {
+                let profile = crate::execution::ExecutionOptions {
+                    max_call_depth: limit,
+                }
+                .validate()
+                .unwrap();
+                let mut driver = crate::runtime::SimulationDriver::with_profile(41, profile);
+                let failure = {
+                    let mut vm =
+                        Vm::new_with_profile(&program, &checked, &mut driver, profile).unwrap();
+                    if observed {
+                        vm.enable_coverage().unwrap();
+                    }
+                    let result = vm.call_named_fn_with(
+                        close,
+                        vec![Value::Struct {
+                            id: marker,
+                            fields: Heap::new(vec![Value::str("entry")]),
+                        }],
+                    );
+                    if limit == 0 {
+                        assert!(matches!(
+                            result.as_ref().unwrap_err().cause,
+                            FailureCause::ResourceLimit(_)
+                        ));
+                    } else {
+                        assert!(result.is_ok());
+                    }
+                    assert_eq!(vm.task(0).depth.active(), 0);
+                    let report = vm.take_coverage(&units).unwrap();
+                    if observed {
+                        let report = report.unwrap();
+                        assert!(
+                            report.origin_errors.is_empty(),
+                            "{:?}",
+                            report.origin_errors
+                        );
+                        assert!(report.cleanup_complete);
+                        let entry = report
+                            .failures
+                            .iter()
+                            .find(|site| {
+                                site.body == body.0
+                                    && site.kind == "cleanup"
+                                    && site.bindings == [None]
+                            })
+                            .unwrap();
+                        assert_eq!(entry.module, None);
+                        assert_eq!(entry.span, None);
+                        assert_eq!(entry.counts.consultations, u64::from(limit == 0));
+                        let cleanups: Vec<_> = report
+                            .cleanups
+                            .iter()
+                            .filter(|cleanup| {
+                                cleanup.anchor.body == body.0 && cleanup.anchor.pc.is_none()
+                            })
+                            .collect();
+                        assert_eq!(cleanups.len(), usize::from(limit == 0));
+                        for cleanup in cleanups {
+                            assert_eq!(cleanup.mode, super::super::coverage::CleanupMode::Unwind);
+                            assert!(
+                                cleanup.entered && cleanup.completed && cleanup.failed.is_none()
+                            );
+                        }
+                        assert!(report.observations.iter().any(|event| {
+                            event.anchor.body == body.0
+                                && event.anchor.pc.is_none()
+                                && event.outcome == if limit == 0 { "failed" } else { "clear" }
+                        }));
+                    } else {
+                        assert!(report.is_none());
+                    }
+                    result.err().map(|failure| failure.to_json())
+                };
+                crate::runtime::RuntimeDriver::finish(&mut driver);
+                assert_eq!(driver.stdout, "closed entry\n");
+                executions.push((failure, driver.stdout.clone(), driver.recording()));
+            }
+            assert_eq!(executions[0], executions[1]);
+        }
+    }
+
+    #[test]
+    fn coverage_sessions_require_quiescence_and_allow_completed_session_reuse() {
+        for unfinished in [false, true] {
+            let source = if unfinished {
+                include_str!("../../tests/fixtures/embedded/programs/coverage/cleanup_failure.wzi")
+            } else {
+                include_str!("../../tests/fixtures/embedded/programs/coverage/cleanup_paths.wzi")
+            };
+            let modules = project::with_prelude(vec![
+                project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+            ])
+            .unwrap();
+            let checked = project::check_modules(&modules, 0).unwrap();
+            let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+            let program = crate::vm::compile(&checked, &units).unwrap();
+            let mut driver = crate::runtime::SimulationDriver::new(41);
+            let mut vm = Vm::new(&program, &checked, &mut driver).unwrap();
+            if unfinished {
+                vm.bound_matrix(super::super::fault_matrix::MatrixOptions {
+                    steps_per_phase: 200,
+                })
+                .unwrap();
+                vm.enable_coverage().unwrap();
+                vm.call_test(1)
+                    .expect_err("the looping cleanup cannot finish");
+                let report = vm.take_coverage(&units).unwrap().unwrap();
+                assert!(!report.cleanup_complete);
+                assert!(!report.unfinished_bodies.is_empty());
+                assert!(vm.enable_coverage().unwrap_err().contains("quiescent"));
+                assert!(vm.coverage.is_none());
+            } else {
+                for _ in 0..2 {
+                    vm.enable_coverage().unwrap();
+                    vm.call_test(0).unwrap();
+                    assert!(vm.take_coverage(&units).unwrap().unwrap().cleanup_complete);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_return_delivery_uses_the_actual_owner_activation() {
+        let source =
+            include_str!("../../tests/fixtures/embedded/programs/coverage/cleanup_paths.wzi");
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        assert!(
+            !checked.has_errors(),
+            "{:?}",
+            checked
+                .module_tables()
+                .iter()
+                .flat_map(|tables| &tables.diagnostics)
+                .collect::<Vec<_>>()
+        );
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&checked, &units).unwrap();
+        assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+        let transfer = FnId(
+            checked
+                .world
+                .fns
+                .iter()
+                .position(|info| info.name == "transfer_marker")
+                .unwrap() as u32,
+        );
+        let recursive = FnId(
+            checked
+                .world
+                .fns
+                .iter()
+                .position(|info| info.name == "recursive_return")
+                .unwrap() as u32,
+        );
+        let recursive_body = program.fns[recursive.0 as usize];
+        let (pc, list_slot) = program
+            .body(recursive_body)
+            .code
+            .iter()
+            .enumerate()
+            .find_map(|(pc, op)| {
+                if let Op::Call(_, Callee::Fn(id), _, _, table) = *op
+                    && id == transfer
+                {
+                    let Root::Local(slot) = program.writebacks[table as usize][0].source.place.root
+                    else {
+                        panic!("local list owns the writeback");
+                    };
+                    return Some((pc, slot));
+                }
+                None
+            })
+            .unwrap();
+        for test in [5, 6] {
+            let mut records = Vec::new();
+            for observed in [false, true] {
+                let mut stdout = Vec::new();
+                let mut stderr = Vec::new();
+                let mut driver =
+                    crate::runtime::ProductionDriver::new(Vec::new(), 41, &mut stdout, &mut stderr);
+                let (failure, report) = {
+                    let mut vm = Vm::new(&program, &checked, &mut driver).unwrap();
+                    if observed {
+                        vm.enable_coverage().unwrap();
+                    }
+                    let body = program.tests[test];
+                    let info = program.body(body);
+                    let site = Site {
+                        module: info.module,
+                        span: info.spans[0],
+                    };
+                    vm.push_frame(
+                        body,
+                        Vec::new(),
+                        Vec::new(),
+                        Ret {
+                            dst: 0,
+                            caller_base: usize::MAX,
+                            writebacks: 0,
+                            named: false,
+                            cache_const: None,
+                        },
+                        site,
+                        CallAdmission::Guest,
+                    )
+                    .unwrap();
+                    let mut invalidations = 0;
+                    let failure = loop {
+                        if vm.frames.last().is_some_and(|frame| {
+                            frame.body == program.fns[transfer.0 as usize]
+                                && frame.entry_params.is_some()
+                        }) {
+                            let caller = vm.frames.len() - 2;
+                            assert_eq!(vm.frames[caller].body, recursive_body);
+                            let base = vm.frames[caller].base;
+                            vm.set_reg(
+                                base,
+                                list_slot,
+                                Value::List(WzList::from_values(std::iter::empty())),
+                            );
+                            invalidations += 1;
+                        }
+                        match vm.step() {
+                            Ok(Some(value)) if vm.frames.is_empty() && vm.current != 0 => {
+                                vm.finish_task(value, site).unwrap();
+                            }
+                            Ok(_) => {}
+                            Err(failure) => break failure,
+                        }
+                    };
+                    assert_eq!(invalidations, 4);
+                    assert!(failure.message.contains("out of bounds"), "{failure:?}");
+                    let report = vm.take_coverage(&units).unwrap();
+                    (failure.to_json(), report)
+                };
+                driver.finish();
+                let recording = driver.effect_trace().to_vec();
+                drop(driver);
+                records.push((failure, stdout, recording));
+                if let Some(report) = report {
+                    assert!(
+                        report.origin_errors.is_empty(),
+                        "{:?}",
+                        report.origin_errors
+                    );
+                    assert!(report.cleanup_complete, "{:?}", report.cleanups);
+                    let call = report
+                        .failures
+                        .iter()
+                        .find(|site| {
+                            site.body == recursive_body.0
+                                && site.kind == "panic"
+                                && site.bindings.contains(&Some(pc as u32))
+                        })
+                        .unwrap();
+                    assert_eq!(call.counts.consultations, 4);
+                    assert_eq!(call.counts.failed_boundaries, 4);
+                    let propagation = report
+                        .failures
+                        .iter()
+                        .find(|site| {
+                            site.body == program.fns[transfer.0 as usize].0
+                                && site.kind == "tryPropagation"
+                                && site.counts.attempts > 0
+                        })
+                        .unwrap();
+                    assert_eq!(propagation.counts.attempts, 4);
+                    assert_eq!(propagation.counts.signals, 0);
+                }
+            }
+            assert_eq!(records[0], records[1]);
+        }
     }
 }

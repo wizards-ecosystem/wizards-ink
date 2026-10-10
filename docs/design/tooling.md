@@ -101,8 +101,9 @@ Check, format and compile do not consume it. Existing convenience entrypoints se
 supported; larger values may be supported, without clamping, environment overrides or
 backend-dependent defaults. The [G-027 implementation](../research/guest-depth-runtime-2026-09-05.md)
 supports exactly 0 through 65,536, with typed host profiles and the CLI option on current
-`run`, `test` and `repl` commands. Simulation/replay uses its host API; no simulation or
-replay CLI command is implemented. [STATUS.md](../../STATUS.md) states what holds today.
+`run`, `test` and `repl` commands. Simulation/replay uses its host API. The test command
+owns the current fault-matrix surface; there is no standalone simulation or replay CLI
+command. [STATUS.md](../../STATUS.md) states what holds today.
 
 Each selected test is a fresh execution. A REPL entry charges one root while active;
 saved locals hold no permit between entries. Failure cannot resume a partially executed
@@ -111,6 +112,43 @@ call, and saved-main rollback/ownership rules remain. Host/JSON output exposes t
 through the existing abnormal carrier; text failure fields may remain compatibility
 projections. Simulation/replay binds the immutable limit and refuses a mismatch. Starting
 over with another limit is an explicit fresh host operation, never hidden replay.
+
+## Test coverage and fault matrix
+
+`wzi test --coverage` runs the selected tests on the VM and reports execution at bytecode
+instruction and branch sites mapped back to source spans. It also reports the compiler's
+eight declared failure kinds: `tryPropagation`, `panic`, `assertion`, `hostError`,
+`cleanup`, `cancellation`, `resourceLimit`, and `childTaskFailure`. Each summary separates
+declared, consulted, and failed sites. Actual host requests and outcomes, cleanup entry and
+completion, unfinished bodies, and failures whose compiler-declared origin could not be
+matched remain explicit. Coverage does not use line visitation.
+
+`wzi test --fault-matrix` first runs each selected test through `ProductionDriver`, so the
+ordinary run can perform its authorized host effects. It then runs a separate simulated
+matrix: one fresh baseline followed, if it succeeds and its replay completes, by one case
+for every fallible host occurrence recorded in that baseline. Every case is replayed
+independently with the recorded seed and compares the complete guest facts: test failure,
+output streams, host
+occurrences, files, input, time, scheduling decisions, effect trace, requested exits,
+quota, refusal, and coverage. `--simulation <path>` supplies the matrix's initial JSON
+world; it does not configure the ordinary run. Its supported fields are `files`,
+`directories`, `stdin`, `env`, `args`, and `nowMs`. Unknown or duplicate fields are
+refused. `--matrix-steps-per-phase N` sets separate ordinary-execution and
+shielded-cleanup quotas from 1 through 100,000,000; the default is 1,000,000 for each
+phase.
+
+Both observation modes conflict with `--tree-walk`; an unsupported backend is refused
+rather than reported as zero coverage. `--simulation` and `--matrix-steps-per-phase`
+require `--fault-matrix`. Human output adds coverage and case summaries. With `--json`,
+an executed test run produces a schema-version 1 object containing `backend`, `seed`,
+`executionProfile`, the unchanged ordinary `results`, `coverage`, and `matrices`.
+Configuration and compilation refusals retain their command-level error forms. Incomplete
+cleanup, an origin mismatch, an incomplete matrix, or an ordinary test failure makes the
+command fail.
+The matrix retains post-fault file changes but marks publication `unassessed`: no generic
+CLI run has a program-specific contract that says which writes a failed operation may
+publish. With neither observation flag, selection, scheduling, output and failure behavior
+stay on the ordinary test path.
 
 ## v0.2 commands
 

@@ -205,6 +205,6 @@ fn an_inout_loop_releases_its_elements_inline() {
                 .filter_map(move |(pc, op)| (!native[pc]).then_some((body.name.as_str(), pc, op)))
         })
         .collect();
-    assert_eq!(transitions.region_starts, 1, "{transitions:?}: {refused:?}");
+    assert_eq!(transitions.region_starts, 2, "{transitions:?}: {refused:?}");
     assert_eq!(RELEASE_CALLS.get(), 20);
 }

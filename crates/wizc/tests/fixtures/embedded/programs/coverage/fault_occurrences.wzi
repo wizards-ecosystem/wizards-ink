@@ -1,0 +1,21 @@
+import std.fs as fs
+
+test "each occurrence is independent" {
+    match fs.write_text("a", "one") {
+        Ok(_) => {}
+        Err(_) => {}
+    }
+    match fs.write_text("a", "one") {
+        Ok(_) => {}
+        Err(_) => {}
+    }
+}
+
+test "retry remains bounded" {
+    loop {
+        match fs.read_text("missing") {
+            Ok(_) => break
+            Err(_) => {}
+        }
+    }
+}

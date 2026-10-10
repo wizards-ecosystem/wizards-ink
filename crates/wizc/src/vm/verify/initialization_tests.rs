@@ -9,6 +9,7 @@ use super::super::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
 
 fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
     Body {
+        failure_metadata: None,
         name: "fixture".into(),
         module: ModuleId(0),
         span: Span::new(0, 0),
@@ -121,7 +122,7 @@ fn backward_edge_can_remove_an_entry_initialization_fact() {
                     mode: OperandMode::Copy,
                 },
             ),
-            Op::Unit(0),
+            Op::Bool(0, true),
             Op::JumpIfTrue(1, 0),
             Op::Return(1),
         ],

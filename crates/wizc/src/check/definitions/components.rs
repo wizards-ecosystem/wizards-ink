@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use crate::ast::{ExprId, PatId};
 use crate::check::transaction::retire::{self, Retirement};
@@ -46,10 +46,34 @@ pub(in crate::check) struct ModuleCoordinates {
     pattern_ids: HashMap<Coordinate, PatId>,
 }
 
-pub(in crate::check) struct Coordinates {
+pub(in crate::check) struct CoordinateData {
     pub(in crate::check) modules: Vec<ModuleCoordinates>,
     owners: HashMap<u64, (Vec<(usize, usize)>, u64)>,
+}
+
+pub(in crate::check) struct Coordinates {
+    data: Arc<CoordinateData>,
     mappings: super::identity::Mappings<(usize, usize)>,
+}
+
+impl std::ops::Deref for Coordinates {
+    type Target = CoordinateData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+
+impl CoordinateData {
+    pub(in crate::check) fn same_allocation(
+        budget: &dyn Budget,
+        current: &Arc<Self>,
+        captured: &Weak<Self>,
+    ) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        Ok(captured.strong_count() != 0 && std::ptr::eq(captured.as_ptr(), Arc::as_ptr(current)))
+    }
 }
 
 impl ModuleCoordinates {
@@ -241,6 +265,24 @@ impl ModuleCoordinates {
 }
 
 impl Coordinates {
+    pub(in crate::check) fn weak_data(
+        &self,
+        budget: &dyn Budget,
+    ) -> Result<Weak<CoordinateData>, CompilerError> {
+        budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        budget.poll()?;
+        Ok(owner.create(|| Arc::downgrade(&self.data)).into_inner())
+    }
+
+    fn same_data(
+        &self,
+        budget: &dyn Budget,
+        captured: &Weak<CoordinateData>,
+    ) -> Result<bool, CompilerError> {
+        CoordinateData::same_allocation(budget, &self.data, captured)
+    }
+
     pub(in crate::check) fn create(
         budget: &dyn Budget,
         world: &World,
@@ -375,14 +417,41 @@ impl Coordinates {
                 positions.push(retire::admit(budget, 3, || (module_index, owner_index))?);
             }
         }
-        Ok(owner
-            .create(|| Self {
-                modules,
-                owners,
-                mappings,
-            })
-            .into_inner())
+        budget.nodes(2)?;
+        budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        let data_owner = RetirementPermit::new(budget, 1)?;
+        let handle = RetirementPermit::new(budget, 2)?;
+        budget.poll()?;
+        let data = data_owner
+            .create(|| CoordinateData { modules, owners })
+            .into_inner();
+        let data = handle.create(|| Arc::new(data)).into_inner();
+        Ok(owner.create(|| Self { data, mappings }).into_inner())
     }
+    pub(in crate::check) fn share_data(
+        &self,
+        budget: &dyn Budget,
+    ) -> Result<Arc<CoordinateData>, CompilerError> {
+        budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        let owner = RetirementPermit::new(budget, 2)?;
+        budget.poll()?;
+        Ok(owner.create(|| Arc::clone(&self.data)).into_inner())
+    }
+
+    pub(in crate::check) fn from_data(
+        budget: &dyn Budget,
+        data: &Arc<CoordinateData>,
+    ) -> Result<Self, CompilerError> {
+        budget.nodes(1)?;
+        let record = RetirementPermit::new(budget, 1)?;
+        let mappings = super::identity::Mappings::new(budget)?;
+        budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        let handle = RetirementPermit::new(budget, 2)?;
+        budget.poll()?;
+        let data = handle.create(|| Arc::clone(data)).into_inner();
+        Ok(record.create(|| Self { data, mappings }).into_inner())
+    }
+
     pub(in crate::check) fn find_shared_owner(
         &self,
         budget: &dyn Budget,
@@ -439,16 +508,21 @@ impl Retirement for ModuleCoordinates {
         )
     }
 }
+impl Retirement for CoordinateData {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.modules as &dyn Retirement, &self.owners])
+    }
+}
+
+impl Retirement for Arc<CoordinateData> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+    }
+}
+
 impl Retirement for Coordinates {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(
-            budget,
-            [
-                &self.modules as &dyn Retirement,
-                &self.owners,
-                &self.mappings,
-            ],
-        )
+        retire::record(budget, [&self.data as &dyn Retirement, &self.mappings])
     }
 }
 
@@ -469,11 +543,11 @@ mod projection {
     use std::cell::{Cell, RefCell};
     use std::collections::{HashMap, HashSet};
     use std::hash::Hash;
-    use std::sync::Arc;
+    use std::sync::{Arc, Weak};
 
-    use super::{Coordinates, Node};
+    use super::{CoordinateData, Coordinates, Node};
     use crate::ast::{ExprId, PatId};
-    use crate::check::definitions::identity::{DefinitionKeys, Identity, Kind};
+    use crate::check::definitions::identity::{Identity, Kind};
     use crate::check::definitions::outline::Catalog;
     use crate::check::definitions::rebind::{
         BindingUse, Bindings, FunctionBinding, ModuleBinding, SpanBinding,
@@ -517,6 +591,36 @@ mod projection {
 
     pub(in crate::check) struct Projection {
         uses: Vec<Projected>,
+        world: Option<Weak<World>>,
+        coordinates: Weak<CoordinateData>,
+    }
+
+    pub(in crate::check) enum ProjectionBindings<'a> {
+        Borrowed(&'a Bindings),
+        Owned(Box<Bindings>),
+    }
+
+    impl std::ops::Deref for ProjectionBindings<'_> {
+        type Target = Bindings;
+        fn deref(&self) -> &Self::Target {
+            match self {
+                Self::Borrowed(bindings) => bindings,
+                Self::Owned(bindings) => bindings,
+            }
+        }
+    }
+
+    impl Retirement for ProjectionBindings<'_> {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            match self {
+                Self::Borrowed(_) => retire::record(budget, []),
+                Self::Owned(bindings) => {
+                    budget.work(1)?;
+                    let work = retire::record(budget, [bindings.as_ref()])?;
+                    retire::add(budget, 1, work)
+                }
+            }
+        }
     }
 
     pub(in crate::check) struct BindingCollector {
@@ -597,13 +701,14 @@ mod projection {
             self,
             budget: &dyn Budget,
             world: &World,
-            keys: &DefinitionKeys,
+            catalog: &Catalog,
             coordinates: &Coordinates,
             body_key: &Arc<Identity>,
             body_span: Span,
         ) -> Result<Projection, CompilerError> {
             budget.work(1)?;
             budget.poll()?;
+            let keys = &catalog.keys;
             let mut observed = self.uses.into_inner();
             budget.nodes(1)?;
             let mut ordered = retire::admit(budget, 1, Vec::new)?;
@@ -725,11 +830,39 @@ mod projection {
                 Ok(())
             })();
             retire::finish(budget, ordered, outcome)?;
-            Ok(owner.create(|| Projection { uses }).into_inner())
+            let world = catalog.share_namespace(budget, world)?;
+            let coordinates = coordinates.weak_data(budget)?;
+            budget.poll()?;
+            Ok(owner
+                .create(|| Projection {
+                    uses,
+                    world,
+                    coordinates,
+                })
+                .into_inner())
         }
     }
 
     impl Projection {
+        pub(in crate::check) fn retained_owners(
+            &self,
+            budget: &dyn Budget,
+            counts: &mut crate::check::RetainedSemanticOwners,
+        ) -> Result<(), CompilerError> {
+            crate::check::definitions::count_owner(budget, &mut counts.projections)?;
+            budget.work(1)?;
+            budget.poll()?;
+            if self.world.is_some() {
+                crate::check::definitions::count_owner(
+                    budget,
+                    &mut counts.projection_world_anchors,
+                )?;
+            }
+            crate::check::definitions::count_owner(
+                budget,
+                &mut counts.projection_coordinate_anchors,
+            )
+        }
         fn insert<K: Copy + Eq + Hash + Retirement, V>(
             budget: &dyn Budget,
             map: &mut HashMap<K, V>,
@@ -876,6 +1009,42 @@ mod projection {
             }
             budget.poll()?;
             Ok(bindings)
+        }
+
+        pub(in crate::check) fn resolve_bindings<'a>(
+            &self,
+            budget: &dyn Budget,
+            world: &World,
+            catalog: &Catalog,
+            coordinates: &Coordinates,
+            current_identity: &'a Bindings,
+        ) -> Result<Option<ProjectionBindings<'a>>, CompilerError> {
+            budget.nodes(1)?;
+            let owner = RetirementPermit::new(budget, 1)?;
+            if catalog.same_namespace(budget, world, &self.world)?
+                && coordinates.same_data(budget, &self.coordinates)?
+            {
+                budget.poll()?;
+                return Ok(Some(
+                    owner
+                        .create(|| ProjectionBindings::Borrowed(current_identity))
+                        .into_inner(),
+                ));
+            }
+            let Some(bindings) = self.bindings(budget, catalog, coordinates)? else {
+                budget.poll()?;
+                return Ok(None);
+            };
+            budget.nodes(1)?;
+            budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+            let payload = RetirementPermit::new(budget, 1)?;
+            budget.poll()?;
+            let bindings = payload.create(|| Box::new(bindings)).into_inner();
+            Ok(Some(
+                owner
+                    .create(|| ProjectionBindings::Owned(bindings))
+                    .into_inner(),
+            ))
         }
 
         pub(in crate::check) fn bindings(
@@ -1133,7 +1302,14 @@ mod projection {
     }
     impl Retirement for Projection {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-            retire::record(budget, [&self.uses])
+            retire::record(
+                budget,
+                [
+                    &self.uses as &dyn Retirement,
+                    &self.world,
+                    &self.coordinates,
+                ],
+            )
         }
     }
 }

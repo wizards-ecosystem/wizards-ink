@@ -44,6 +44,7 @@ fn a_resolved_dynamic_place_borrow_keeps_its_original_owner() {
 
 fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
     Body {
+        failure_metadata: None,
         name: "borrow fixture".into(),
         module: ModuleId(0),
         span: Span::new(0, 0),

@@ -342,7 +342,7 @@ fn a_guarded_write_copies_a_list_native_code_shared_like_the_vm() {
             transitions.exports,
             transitions.yields
         ),
-        (1, 1, 1, 20_000 / 4_000),
+        (4, 4, 4, 20_000 / 4_000),
         "{transitions:?}"
     );
 }
@@ -508,7 +508,7 @@ fn a_trap_through_a_borrow_exported_across_a_copy_of_its_owner_matches_the_vm() 
             transitions.vm_fallbacks,
             transitions.exports
         ),
-        (1, 1, 1),
+        (2, 2, 2),
         "{transitions:?}"
     );
 }

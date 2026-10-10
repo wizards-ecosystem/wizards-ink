@@ -1174,3 +1174,535 @@ Corpus review, explicit codec identities and host observation are retained as
 [The WIR-M record](wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence)
 owns the mechanism and source-law disposition. Wider Core and native semantic
 preservation work remains within the open G-023 roadmap scope.
+
+## 2026-10-09 compiler failure origins
+
+Source compilation now supplies an optional failure catalogue on each bytecode body,
+before ownership optimization. Dense body-local site identifiers bind explicit source
+origins or a host-entry anchor to entry and instruction probes. The eight kinds cover
+try propagation, assertion, panic, host error, cleanup, cancellation, guest-depth
+refusal and child-task failure. Try and assertion decisions share their identifiers
+with the instruction that completes propagation or raises the assertion failure.
+
+Ownership insertion preserves original probes and gives inserted Releases and edge
+Jumps only their continuation's cleanup and scheduler boundary probes. It neither
+copies outcome decisions nor allocates duplicate declarations. Validation checks
+alignment, references, legal phases and boundaries, required capabilities, declaration
+use and paired semantic decisions and signals. Existing bytecode, initialization,
+ownership and borrow checks still run before these checks.
+
+Host error names an actual fallible driver operation: stdout, stderr, line input,
+text read, text write or directory listing. The guest's Result, Option or panic
+mapping does not change that meaning. Synthetic default evaluation has no guest-depth
+probe. Constructed and portable programs can lack origins; their ordinary execution
+remains available, while coverage must explicitly refuse that absence.
+
+`cargo test -p wizc --lib --locked vm::verify::failure_tests` passed four controls using
+the unchanged `examples/v0.2/resources.wzi`: all eight catalogue kinds, shared semantic
+identities through insertion, entry anchors and seven metadata corruptions. These are
+producer validation controls. They do not establish runtime coverage, the remaining
+G-023 ladder, new sanitizer evidence or a held roadmap row.
+
+## 2026-10-09 source and arena boundaries
+
+Debug builds inspect lexer output, the parser's completed lossless tree and the
+lowerer's completed arena before returning them, `implemented`. Token inspection
+requires contiguous UTF-8 source ranges and a final empty EOF token. An iterative
+tree walk requires every token exactly once, every node reachable through one
+parent, valid source ranges and the significant-token hull at each node. Arena
+inspection uses the existing exhaustive child traversal without allocating child
+lists. It checks older-child expression, pattern and type references, item roots,
+auxiliary references, source ranges and the closure indexes' bijection. Recovery
+nodes remain admitted. These structural checks do not establish literal meaning or
+semantic preservation; the independent references remain separate evidence.
+
+The checks consume the existing compiler work, storage and cancellation controls.
+Release builds omit these inspections and keep their prior bills. Debug empty-source
+exclusive bills are lexer work 3/storage 160, parser work 17/storage 1056 and lowering
+work 3/storage 128. The lexer adds one visit per token. The empty tree adds five
+visits (entry, node, token, pop, reachability) and 256 storage bytes (three 64-byte
+records and two four-slot vectors). Empty arena inspection adds one visit and no
+storage. Exact and one-under owner tests preserve refusal assertions, `tested`.
+
+The owning modules pass 78 syntax tests, 34 lowering tests and five arena controls,
+including all 17 v0.1/v0.2 example sources and the prelude. Corrupt source ranges,
+indices, cycles, duplicate tokens, item roots and closure mappings are refused.
+Cancellation returns a typed stop; deliberately asserted corrupt unpublished results
+panic without returning a value, after which valid source still lowers. These bounded
+controls do not inject a fault into a published database memo.
+
+Database consumer bills still need their separately owned update at the shared
+integration base. The empty parse DAG changes from work 26/storage 1088 to work
+32/storage 1344; the empty lower DAG changes from work 34/storage 1280 to work
+41/storage 1536. The three exact database assertions exposed those changes and remain
+pending, with their original release formulas preserved. This source stage does not
+complete G-023 or declare a held row.
+
+## 2026-10-09 WIR and native pass inspections
+
+Bytecode validation now derives pointwise primitive representations from intrinsic
+instructions, flat copies and reachable control flow, `implemented`. Sparse block
+states retain conflicting known representations at joins. Typed primitive operands,
+direct-call parameters, returns and scalar annotations must agree with those facts.
+Unknown projected, dynamic and producer-classified values remain a trusted boundary:
+this inspection is not an independent source typechecker or a translation proof.
+Existing initialization, ownership, borrow and failure-origin checks remain active.
+
+Debug ownership rewrites check that only permitted copy-to-move or copy-to-borrow
+changes occur and retain writeback parameter, destination and delivery facts.
+Insertion compares original instructions and aligned facts, normalizes branch targets
+through one continuation map, and requires inserted Releases and Jumps to use their
+actual continuation's unwind plans and boundary probes. Float literals compare their
+bits, including signed zero and NaN payloads. These relational checks preserve the
+rewrite skeleton; existing independent initialization, ownership and borrow analyses
+still decide whether the resulting transfers and cleanup claims are legal.
+
+Debug native preparation permits only scalar claims present in the input body.
+The shared native dataflow solver checks that a join's reported change equals its
+actual state change, then independently checks leader and reachable-entry shape.
+These checks do not replay every native transfer or prove native translation.
+They add debug inspection work and state; release builds omit them.
+
+Writing controls pass the original four representation cases, all 163 validator tests, four
+relational-memory controls, 19 memory tests, four independent memory-oracle controls,
+three native invariant controls, 11 native dataflow tests and four preparation tests,
+`tested`. The existing backward-edge initialization positive fixture now overwrites
+its Boolean loop condition with Bool rather than Unit. Its initialization experiment,
+Release mutation and refusal-at-PC-0 assertions remain unchanged.
+
+The first touched tier passed 429 of 430 selected tests; the native unchecked-access
+guard control exposed a new inspection error in unchanged `examples/v0.1/inout.wzi`.
+At main's call PC 24, the first argument window still holds an earlier String.
+The VM seats its Int inout parameter from the declared Local(1) writeback place
+immediately before dispatch. Pointwise validation now inspects that actual taken place,
+which independently carries Int(90), and ordinary arguments still inspect their
+window values. The exact example validates before and after optimization and the
+unchanged native guard control passes. A separate control admits stale and uninitialized
+inout windows and refuses a known Float taken place at the call. Seating is sequential:
+a sparse temporary state applies every ordered writeback before checking the final
+argument window. An earlier seating can overwrite a later source; this remains visible
+even when the earlier parameter has no scalar annotation. The admitted overlap control
+uses a declared cell; an ordinary consumed window slot is already refused by existing
+initializedness. Disjoint windows and lawful cell overlap pass beside wrong-dispatch
+typing and ordinary-argument refusals, with six focused representation controls and
+12 seating cases, `tested`. No fact is
+replaced with Unknown to admit the source call.
+
+Three failure-origin controls pin scalar-only fast-path admission and linear facts
+from parameters, captures, calls, defaults, projections and literals. Nonempty cleanup
+entries, vacancy-only plans, map cleanup and writeback return plans remain declared
+even when the body has no linear producer fact. These are capability checks, not
+runtime coverage. The widened Core references, finite native translation domain and
+isolated wrong transformations remain separate completion requirements for G-023.
+
+## 2026-10-09 Wider Core references and complete native domain
+
+The standard-library-only Core references now model snapshot captures, shared
+cells, copied ordinary arguments, taken inout owners, unpublished results and
+ordered resource cleanup, `implemented`. Their bounded domains contain 57 capture
+cases and 14 ownership-delivery cases. The delivery cases include failing `try`,
+panic, ordinary return, structural close failures and abandoned block or builtin
+results. Each case compares stdout and typed primary and suppressed failures
+with actual tree, VM and native-enabled VM execution, `tested`. Native-enabled
+VM execution here permits regional fallback and is not complete-native evidence.
+
+The mutating-iteration reference admits limits zero through three with ordinary
+and failing cleanup helpers. Its checked fixtures mutate the taken binder before
+a leaf-call refusal, then independently require that binder and every remaining
+list owner to close in order. All eight profiles compare against the three
+backends, including host-entry, source-call and cleanup-helper depth identities,
+`tested`. The initial native-enabled run exposed an ordinary production
+regression: preserved-register transfer seated a moving result and then cleared
+its source. A self Store lost its linear owner's preservation, so native handback
+published Uninit before a legitimate unwind. Transfer now consumes inputs before
+seating the result. Eighteen self and distinct scalar, counted and linear move
+controls and seven overlapping producer controls retain independent expectations.
+Seven corresponding verifier-admitted producers also permit their following
+scalar-loop native region. Copy and Borrow preservation remain distinct; TaskJoin
+and ordered writeback handling retain their existing rules. This discovered
+regression is not an isolated deliberate mutation.
+
+A separate finite scheduler reference enumerates legal high-level task steps,
+rendezvous blocking and wakeups, shielded cleanup, nested join and retirement.
+Depth and cleanup fixtures use FIFO and seeds 1, 7, 41 and 97 on both VM backends:
+four depth/cleanup profiles and four panic/close-failure profiles, 80 actual runs,
+`tested`. A finite waiting loop creates competing runnable tasks. The adapter
+records the actual selected queue index; SimulationDriver's ordinary recording
+contains task ids instead. FIFO selects the front, and the admitted seeded
+population includes a non-front choice. Production observations must belong to
+the reference's legal terminal set. The reference checks that all started tasks
+retire, owners close and waits clear. Production evidence is structured return
+and the exact cleanup/failure observations; it does not inspect every internal
+task slot. This is a projection of the named protocols, not an instruction-level
+scheduler model or a general quiescence proof.
+
+The complete-native reference exhausts Int endpoints and -2 through 2, and eleven
+finite Float values containing both signed zeros, positive and negative
+subnormals, minimum normal magnitudes, 0.5, 1 and both maximum magnitudes.
+Int covers five binary arithmetic operations, six comparisons and negation.
+Float covers addition, subtraction, multiplication, division, six comparisons
+and negation. Independent Int answers use wider integer arithmetic; Float answers
+use finite IEEE operations, reject non-finite results and compare result bits.
+The control domain adds Boolean operations, two typed selections, five Int
+immediates, bounded while and break/continue loops, nested calls, skipped and
+executed division failures, and Unit equality. All 2,521 cases require complete
+native admission and direct native results or typed traps at the owning body and
+instruction, `tested`. Three additional profiles pin host-entry refusal, nested
+source-call refusal and successful admission at depth zero, one and two.
+Incomplete native exits cannot pass these comparisons. Floating remainder has
+no native lowering and is explicitly refused outside this domain; the resource
+fixture's root is separately refused. These finite checks are translation
+validation for this named domain, not a proof for arbitrary native code.
+
+Optimized scalar arguments can use flat Borrow loads. Direct-call candidate
+selection now admits those only when both registers are declared scalar, while
+existing pointwise representation validation and lowering guards remain active.
+Opaque and cell candidates are refused, as is a known Float producer preceding
+an Int-annotated borrow even when the source later receives Int. Complete nested
+calls independently pass the return, arithmetic-trap and depth controls.
+
+The Unit domain found a second producer discrepancy: explicit `()` emitted a
+physical empty heap tuple although its typed result promised Unit. The tree and
+source-bytecode producers now select existing Value::unit and Op::Unit.
+Checked literal/empty-block equality returns true across all three backends;
+direct native Unit return and equality pass. Constructed legacy Tuple with zero
+fields remains a counted, non-scalar value: actual VM execution returns an empty
+Value::Tuple, and an added Unit result annotation is refused. The pointwise guard
+was not broadened to relabel that physical value.
+
+Failure metadata now also declares a HostEntry Cleanup capability when a body
+has declared Linear parameters, `implemented`. Raw root arguments can require
+cleanup after depth refusal before any instruction; this entry has no source
+span or PC. Source-call cleanup keeps its source continuation. Metadata validation
+requires the exact entry capability, unique kinds and Boundary phases and refuses
+missing, duplicate, source-origin, signal-phase and unowned entry claims,
+`tested`. The consumer must observe actual owned obligations and cleanup outcomes;
+an entry capability alone is not execution coverage.
+
+The combined writing selection passes 108 tests, including the new references,
+depth profiles, metadata refusals, Unit and native transfer controls. Earlier
+fixture syntax, reference-continuation and admission failures remain diagnostic
+history; they do not establish a frozen revision's acceptance. The immutable
+source and WIR/native stages and their failed receipts remain retained. This
+stage still needs its frozen commit tier, isolated wrong transformations for
+the remaining ladder levels, independent cumulative review and final integration.
+No nightly or sanitizer evidence, general translation proof or held-row claim
+is supplied by these results.
+
+The first frozen commit tier stopped at Clippy's needless-range-loop refusal in
+the independent mutating-iteration reference. The corrected reference iterates
+its existing mutable element holes directly; taking and restoring owners and
+all independent expectations remain unchanged. That failed manifest is retained
+and supplies no test-tier credit.
+
+The replacement tier stopped at two capture-reference Clippy refusals before
+testing: a fixed single slot used Vec, and a mathematically erased return term
+was written as multiplication by zero. The reference now uses an array and
+returns its already-copied argument value directly after restoring the taken
+caller owner. Fixture programs and independent expected observations are unchanged.
+That second failed manifest is retained separately.
+
+The next tier retained a third Clippy refusal for a leftover unused local; no
+tests ran. After that correction, the frozen library selection passed 437 of
+438 tests in 357.08 seconds. The existing native-trap handback control stopped
+at its physical dispatch expectation: the admitted relay reached its division
+trap in one dispatch, where the control expected two. Its later VM frame and
+plan assertions were not reached, so this failed tier does not certify them.
+The ordinary large-frame control passed in that run; no individual baseline
+duration is claimed. The following complete integration selection was not run.
+
+An owning native continuation control separately confirms complete direct
+relay/divide admission, one charged child entry, fuel exhaustion at the child's
+entry, and resumed division failure without a repeated admission charge. Both
+paths retain the exact relay/divide continuation, original call and resume PCs,
+the division instruction and depth ownership retired to zero, `tested`.
+
+The Core delivery reference's failing-inout case covers abnormal callee cleanup,
+not a host-invalidated ordinary return destination. The existing VM plan control
+uses the legal `guest_depth_vm/return-delivery-01.wzi` fixture, dispatches its
+callee, then invalidates the caller's list through the host before publication.
+That runtime boundary remains separate from the reference's admitted cases;
+neither a guest alias nor a failed publication is inferred from callee cleanup.
+
+## 2026-10-09 Suspension observations and isolated controls
+
+Independent review found an evidence gap in the first suspension fixture: its
+helper only sent a value. A machine could lose that helper after the rendezvous
+and still match the old close output. This was a reference-observation gap, not
+an observed production defect. The helper now records its post-send completion
+after a finite loop, and close brackets its receive with events. The finite
+reference requires helper completion before close completion and all started
+tasks retired with no owners or waits left at its terminal states.
+
+The production adapter retains the complete runnable queue and selected task
+index at the actual driver choice, with its event number and the active cleanup
+actor's identity. In each panic/close-failure variant, both VM backends observe
+receive and join choices with that actor absent from the queue. Distinct receive
+and join events, both receive markers and the helper-before-close trace are
+checked. The unchanged typed primary and suppressed failure comparisons still
+apply. These output, queue and return facts certify the named bounded protocol;
+they do not inspect private task slots or establish a general scheduler proof.
+
+Isolated WIR and memory controls use the reviewed immutable 92e40b06 baseline.
+Their unchanged tests pass before mutation. Emitting Float addition for Int
+addition is refused by the pointwise WIR operand rule before and after
+optimization. Changing an Int literal during release insertion is refused at
+the actual insertion-relation publication boundary. Separate targets, exact
+source revisions, patches, commands and terminal logs are retained externally.
+
+The immutable 1c51c0e3 baseline separately passes the capture and mutating-depth
+comparisons. A wrong Int-literal producer is detected by the independent capture
+reference's unchanged output. Reversing native preservation's consume/seat order
+is caught by the unchanged mutated-inout depth control at native handback. Its
+earlier failed edit attempt left the isolated source unchanged and provides no
+mutation evidence; the corrected experiment changes only native preservation.
+The discovered original transfer defect remains ordinary regression evidence.
+The same immutable baseline passes the depth and finite arithmetic controls.
+Eliding the source leaf-call boundary incorrectly succeeds at limit two and
+changes cleanup order; the unchanged independent depth reference detects both.
+Lowering Int addition as checked subtraction returns zero for MIN plus MIN
+instead of the independently required addition-overflow trap; complete native
+admission remains mandatory and that comparison detects the wrong translation.
+The seven original ladder levels now have their isolated controls. The unresolved
+combined tier remains pending; none of these results declares G-023 held.
+
+The corrected suspension stage's full Core and depth selection passes 22 tests,
+including its actual queue/completion observations; Clippy passes. The default
+all-tests selection would replay the retained coverage-owned physical dispatch
+failure on this fixed base. The integrator must close that control and pass the
+complete combined tier. The original failed receipts and the independent review
+finding remain retained beside this subsequent correction.
+
+The immutable 76d88eb5 baseline passes the corrected suspension comparison before
+two additional isolated compiler mutations. Removing both scope instructions
+from close reaches the VM's enclosing-scope assertion before the new observation;
+that result supplies no join-observer sensitivity. Preserving ScopeEnter while
+omitting close's ScopeExit instead reaches actual execution: FIFO VM output has
+both receive markers and close completion, but lacks helper completion and join
+parking. The unchanged independent terminal-observation comparison rejects it,
+`tested`. Its recorded receive choice has cleanup actor 1 absent from the actual
+runnable queue; no join choice is observed. This demonstrates sensitivity to that
+specific lost join, not arbitrary scheduler corruption. Both exact compiler
+patches, the passing baseline and raw failed runs remain retained externally;
+production code, metadata and independent expectations were unchanged.
+
+## 2026-10-09 Native entries, representations and abnormal publication
+
+The native consumer corrections pass the unchanged native agreement selection,
+including both corpus controls, and the complete finite translation selection,
+`tested`. Their source-bound terminal receipt retains the actual executable
+hashes, raw streams, commands, all 2,012 compiler and guest source bindings and
+all 1,182 corpus inputs. This qualifies the named source and controls. Corpus
+agreement uses regional native-enabled execution and permits VM continuation;
+it does not demonstrate complete native admission for every corpus program.
+The separately named finite translation controls require complete admission.
+No general translation proof, refreshed sanitizer evidence, scale result or
+held-row declaration follows from this stage.
+
+### Native computation entries and continuation dispatch
+
+A scalar-Borrow improvement exposed a redundant caller region containing a
+native call followed by unsupported interpolation. The observed transition was
+one region start, one export and one VM fallback where the unchanged schema
+control required none. The direct callee remained useful. Fresh Fn and
+Dictionary caller entries now require an immediately supported continuation;
+this preserves direct callee admission instead of hiding fallback counters.
+That first correction then refused an unchanged acyclic match control before
+execution. Its actual supported control-flow graph contained useful arithmetic
+and selection before an unsupported continuation, so the immediate-call rule
+alone was insufficient.
+
+The general supported-graph entry mechanism walks reachable native computation
+components back to their frontiers. Constant and local Copy/Move staging alone
+does not create a fresh region. Flat Local Borrow is a computation anchor because
+its alias and owner handoff have an observable boundary. Component entry union
+requires a known capture preload layout, including Some([]); an unknown layout
+and cell prefixes retain their previous admission boundary. Existing direct,
+complete, closure, cycle and Spawn admission remains distinct from these added
+frontiers. Body-end successors are terminal edges, not instruction nodes;
+entry graph traversal filters them. Owning native compilation and public
+verifier controls pin accepted body-end metadata and refused out-of-range
+metadata, without claiming executable native Jump-to-end support.
+
+An already-supported Fn or Dictionary call with no writebacks also needs its
+own internal resume dispatch point. Adding that point fixes a manually seated
+continuation without making it a fresh region entry. A separate computation
+anchor covers a nonempty canonical set of ByValue Counted callee parameters
+only when every corresponding checked call-window index names an exact
+ByValue Counted caller parameter. It uses the original Program::call_params
+contract, including dictionary erasure. This is eligibility evidence; current
+runtime tag, owner, fuel and depth guards still decide execution. Unchanged
+Copy/Move local staging negatives remain refused. Mixed and multiple parameters,
+a single mismatch, dictionary erasure, moved opaque owners, zero/low fuel and
+depth refusal are pinned by owning controls. No name, literal or count threshold
+selects these regions.
+
+### Enum and tree representation premises
+
+The labelled corpus diagnostic found an owned tree passed to ListPush being
+classified as though every owned value had an object-table handle. Compact-task
+classification now consults a handle only when one exists. The existing generic
+owned-tree transfer stays available, and pre-consumption refusal preserves the
+list, value and writeback source. Its actual typed-empty-list and tree controls
+pin both successful transfer and atomic fallback.
+
+The same diagnostic found payload-bearing VariantRef being lowered as an enum
+value with zero fields. VM semantics distinguish a payload-free Value::Enum
+from a payload-bearing Value::VariantCtor. Program now carries private canonical
+enum variant arities produced from the checked World. Compilation checks the
+complete table against that source before and after optimization; bytecode
+validation checks declared enum/variant indices and variant-call arity. Native
+admission consumes that premise: a known nullary reference retains enum-value
+lowering, while a constructor or unknown reference continues honestly on the
+VM. There is no unknown-to-zero inference. The synthetic wrapped-chain control
+supplies its exact nullary premise and retains its original assertions.
+
+The function-value and sort divergences share that constructor representation
+cause; no independent sort or function-value semantics was changed. Owning
+controls retain nullary success, payload and unknown fallback, malformed known
+indices and arities, and source-derived premise checks. There is no existing
+Program byte/weight estimator or serializer for this new nested pool: checked
+program cache accounting owns checked handles/modules, and portable lowering
+consumes Program. That bounded source audit supplies no general accounting
+claim and introduces no new accounting surface.
+
+### Ordinary writeback and abnormal cleanup
+
+The inout divergence lost an initialized parameter at native handback. Normal
+return and resumable continuation publication now retain initialized InOut
+values even when ordinary scalar liveness no longer needs them. Terminal panic,
+resource refusal, cancellation, termination and primitive traps still never
+write back InOut, as specified by the resources chapter. The unchanged trap
+controls retain owned cleanup while excluding InOut-only scalar copy-out.
+
+The next full qualification at native source 38e6658a failed after 543.85 seconds:
+16 of 17 agreement controls passed, while the runtime corpus reported two
+remaining divergences. Translation was not executed in that failed command.
+The failed mutating-turn fixture closed only its first owner before a host
+panic because terminal native spill omitted an index needed by the active
+vacancy cleanup plan. Terminal spill now uses a separate mask: preserved owners
+plus initialized Index, Key and Slice operands from that exact instruction's
+unwind plan. It walks mixed paths directly, ignores Field steps and clearly
+refuses missing, out-of-range, moved or uninitialized applicable dependencies.
+An initialized unrelated scalar remains excluded. Ordinary publication masks
+and abnormal no-writeback rules stay separate.
+
+The corrected unchanged fixture produces both close events in order and the
+same typed division failure on plain and native-enabled VM. Its actual compiled
+trap is body 1, PC 17, entry 16, unwind plan 37, with vacancy Local(0), path 5,
+Index(7). The owning export control observes Int(0) in register 7 and the typed
+trap at that body/PC. This is a specific active-plan publication control, not a
+proof of arbitrary scheduler or ownership behaviour.
+
+### Task result shape and retained qualification
+
+The second divergence returned String from a task whose compact handle promised
+a scalar. Scalar captures do not imply a scalar result. ScalarClosurePlan now
+copies exactly Body.result_scalar and carries that immutable premise with the
+destination through NativeSpawnDestination. Both direct start_task and deferred
+VM publication consume the same descriptor. Unknown results use the existing
+heap handle; Int, Float, Bool and Unit retain compact handles when allocation
+elision is enabled, and materialized allocation uses heap handles. Child-root
+admission precedes consuming the closure or publishing any handle. The extern
+wrapper and controls share one safe start_task operation; its existing pointer
+validation remains the only unsafe conversion. No VM execution or helper ABI
+change was needed.
+
+The unchanged concurrency example now has identical full output and outcomes
+on both VM configurations, with an observed Spawn-specific transition. Owning
+handle controls cover every declared scalar kind, unknown and materialized
+results, direct/deferred descriptor publication, depth refusal with no
+publication, and cancellation with permit retirement. The unchanged continuation
+selection supplies actual deferred Spawn refusal, typed primary/suppressed
+ResourceLimit, suspension/resume, child failure, cancellation and trap cleanup.
+These observations qualify the named paths; they do not infer task quiescence
+from ordinary output alone.
+
+The first new remaining-control build failed on a private verifier reference
+and an incorrect Rust string constructor; no tests executed. That failed raw
+receipt is retained. Removing the out-of-scope verifier test and using the
+existing guest string constructor corrected the controls. Four focused controls
+then passed. The final corrected focused group passes 102 tests, including the
+new direct refusal/cancellation control and unchanged continuation/helper,
+InOut, ListPush, entry, counted-boundary and direct-call controls.
+
+The corrected full command passes in 537.68 seconds: call-depth oracle 3/3,
+guest-depth boundaries 6/6, native agreement 17/17 in 492.79 seconds and native
+translation 4/4 in 0.89 seconds. Both corpus controls pass with 1,172 sources,
+734 admitted programs, 20 module groups, and 556 programs actually run on both
+tiers; 178 have no main. The corpus retains 12 syntax, 399 checker and 27 module
+group refusals. The named finite translation domain remains the previously
+recorded 2,521 cases, with explicit incomplete-body and Float remainder refusal;
+regional fallback is never counted as complete validation. Postflight verifies
+all frozen source, input and diff hashes unchanged. Historical failed tiers,
+isolated diagnostics and restored temporary instrumentation remain separate
+from this corrected pass. The touched commit tier and independent combined
+integration remain required before this stage reaches main.
+
+## 2026-10-10 Retained caller ownership and native qualification
+
+Native source `4d4f1727` admits an already-supported zero-writeback Fn or
+Dictionary call from retained cleanup work when its immediate continuation is
+unsupported. The existing ownership analysis must identify an actual Linear
+drop in the canonical after-dispatch Scope plan, outside the checked transferred
+argument window. A PendingCall contributes only its validated resume Scope;
+pending operands, delivery obligations, vacancies and transferred arguments are
+not admission evidence. Runtime tags, ownership, fuel and depth still decide
+execution. Owning controls cover both callees, missing or mismatched premises,
+zero and low fuel, depth refusal and opaque-owner handback.
+
+The isolated six-control trace identified useful computation islands after
+unsupported operations. The implementation transition assertions now retain
+the observed totals two, four and two in the borrowed-list trap, guarded copy
+and InOut release controls. Typed outcomes, guard sensitivity, five yields,
+copy-on-write observations and the exact twenty release-helper calls remain
+unchanged. These are regional execution controls, not a performance result or
+complete-native admission. The projection observer now suppresses only its
+computed flat Move Store predecessor once, in test setup, so it observes the
+original Copy with an actual NativeGuestStruct owner, one retain and zero
+copies. VM execution and fuel semantics are unchanged.
+
+The coverage owner transferred two narrow handback-test corrections. The trap
+control preserves its bounded loop and strengthens logical fuel, depth,
+physical frame seating, original call metadata, typed failure location and
+cleanup observations instead of equating physical dispatch steps with chain
+length. The synthetic terminal-panic rewrite now preserves its source site and
+all other metadata while changing the existing Panic probe from Boundary to
+Signal. It verifies the resolved builtin, absence of ResourceLimit at that PC,
+exact source origin and complete metadata equality after that one phase change.
+The verifier and all execution assertions remain active.
+
+The failed stages remain separate evidence. The earlier touched tier at native
+`5e7c57da` had six failures; its isolated observation and restoration records
+bound the reviewed repairs. The first unchanged relay handback then failed its
+old physical-step equality. A new owning control initially inspected its
+opaque root after destructive retirement; correcting only that control to
+export first and retire transferred permits innermost-first preserves the
+ownership boundary. It pins depth one before retiring the external root once,
+then depth zero; refused ownership contributes no permit. The next touched
+suite passed 497 of 498 controls and correctly refused the synthetic Panic
+rewrite at body 1, PC 17 because its probe still declared Boundary. The exact
+owner-transferred phase correction passed that unchanged control before the
+final touched tier. None of these failed runs is a qualification pass.
+
+The final source-bound touched tier passes in 433.37 seconds: format, Clippy,
+498 unit controls in 390.86 seconds and seven documentation integration
+executables. The unchanged four-executable native qualification then passes
+in 480.84 seconds: call-depth oracle 3/3, guest-depth boundaries 6/6, native
+agreement 17/17 in 463.65 seconds and finite translation 4/4 in 1.07 seconds.
+Both corpus controls pass with 1,172 sources, 734 admitted programs including
+20 module groups, and 556 programs run on both tiers; 178 have no main.
+The retained refusals are 12 syntax, 399 checker and 27 module-group cases.
+Postflight verifies all 2,012 compiled and guest source bindings, all 1,182
+input bindings and the author diff unchanged, and records the four executed
+binary hashes. Full streams, commands, source copies, failed dispositions and
+terminal receipts are retained under
+`build/overseer-m1-20261009/delivery/reports/semantic-validation/native-caller-entry-repair/consolidated-correctness/touched-minimal`
+and its sibling `touched-six-observation`.
+
+This is implemented and tested evidence for the named ownership and execution
+paths. Corpus native-enabled execution permits regional VM fallback; complete
+native validation remains the named 2,521-case finite domain with explicit
+incomplete-body and Float remainder refusal. No nightly, scale, sanitizer,
+Miri, soak, general quiescence or owner-declaration result follows. Independent
+cumulative review and combined integration qualification remain required.

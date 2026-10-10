@@ -744,7 +744,8 @@ fn a_native_trap_hands_the_frames_back_with_their_resume_plans() {
             true,
             staged(root, call.pc),
             |vm, root_site| {
-                // The native region runs the rest of the chain in one step.
+                let fuel = vm.fuel;
+                assert_eq!(vm.task(0).depth.active(), 1);
                 let mut steps = 0;
                 let failure = loop {
                     steps += 1;
@@ -753,10 +754,43 @@ fn a_native_trap_hands_the_frames_back_with_their_resume_plans() {
                         Err(failure) => break failure,
                     }
                 };
-                assert_eq!(steps, chain.len());
+                assert_eq!(failure.cause, FailureCause::Panic);
                 assert_eq!(failure.message, "division by zero");
+                assert!(failure.suppressed.is_empty());
+                assert_eq!(vm.fuel, fuel - chain.len() as u32);
+                assert_eq!(vm.task(0).depth.active(), chain.len() as u32 + 1);
                 assert_eq!(vm.frames.len(), chain.len() + 1);
-                assert!(vm.frames.iter().all(|frame| !frame.native_resident));
+                let bodies = std::iter::once(root)
+                    .chain(
+                        chain
+                            .iter()
+                            .map(|name| program.fns[named(&checked, name).0 as usize]),
+                    )
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    vm.frames.iter().map(|frame| frame.body).collect::<Vec<_>>(),
+                    bodies
+                );
+                assert!(vm.frames.iter().all(|frame| {
+                    !frame.native_resident && matches!(frame.ownership, CallOwnership::Guest(_))
+                }));
+                for (index, pair) in bodies.windows(2).enumerate() {
+                    let original = call_sites(&program, &checked, pair[0], chain[index]);
+                    assert_eq!(original.len(), 1);
+                    let pc = original[0];
+                    let parent = &vm.frames[index];
+                    let child = &vm.frames[index + 1];
+                    assert_eq!(parent.pc, pc + 1);
+                    assert_eq!(child.caller_base, parent.base);
+                    assert_eq!(child.call_site.module, program.body(parent.body).module);
+                    assert_eq!(child.call_site.span, program.body(parent.body).spans[pc]);
+                    let Op::Call(dst, _, _, _, writebacks) = program.body(parent.body).code[pc]
+                    else {
+                        panic!("the retained caller instruction is its original call")
+                    };
+                    assert_eq!(child.dst, dst);
+                    assert_eq!(child.writebacks, writebacks);
+                }
                 assert_eq!(
                     vm.frames[0].plan,
                     resume_plan(&program.cleanups, program.body(root).unwind[call.pc])
@@ -768,7 +802,13 @@ fn a_native_trap_hands_the_frames_back_with_their_resume_plans() {
                     assert_eq!(frame.plan, resume_plan(&program.cleanups, call));
                 }
                 let active = vm.frames.last().expect("the trapping frame");
+                assert!(matches!(
+                    program.body(active.body).code[active.pc],
+                    Op::DivInt(..)
+                ));
                 assert_eq!(active.plan, program.body(active.body).unwind[active.pc]);
+                assert_eq!(failure.module, program.body(active.body).module);
+                assert_eq!(failure.span, program.body(active.body).spans[active.pc]);
                 unwind(vm, root_site, failure)
             },
         );
@@ -1630,8 +1670,37 @@ fn main() uses io {
         program.builtins[builtin.0 as usize].kind,
         crate::check::world::Builtin::Panic
     );
+    use crate::vm::code::{FailureOrigin, FailureProbePhase, FailureSiteKind};
+    let original = body
+        .failure_metadata
+        .as_ref()
+        .expect("compiled origins")
+        .clone();
+    assert!(original.instructions[panic].iter().all(|probe| {
+        original.sites[probe.site.0 as usize].kind != FailureSiteKind::ResourceLimit
+    }));
+    let probes: Vec<_> = original.instructions[panic]
+        .iter()
+        .enumerate()
+        .filter(|(_, probe)| original.sites[probe.site.0 as usize].kind == FailureSiteKind::Panic)
+        .collect();
+    assert_eq!(probes.len(), 1);
+    let (index, probe) = probes[0];
+    assert_eq!(probe.phase, FailureProbePhase::Boundary);
+    assert_eq!(
+        original.sites[probe.site.0 as usize].origin,
+        FailureOrigin::Source {
+            module: body.module,
+            span: body.spans[panic],
+        }
+    );
     body.code[panic] = Op::Panic(message);
     body.result_ownership[panic] = crate::vm::code::OwnershipClass::None;
+    body.failure_metadata.as_mut().unwrap().instructions[panic][index].phase =
+        FailureProbePhase::Signal;
+    let mut expected = original;
+    expected.instructions[panic][index].phase = FailureProbePhase::Signal;
+    assert_eq!(body.failure_metadata.as_ref().unwrap(), &expected);
     crate::vm::verify::verify(&program)
         .expect("the equivalent terminal panic remains valid bytecode");
     let call = call(&program, &checked, root, "dive");

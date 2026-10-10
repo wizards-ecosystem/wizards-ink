@@ -1,0 +1,14 @@
+fn hit(count: inout Int) -> Bool {
+    count += 1
+    true
+}
+
+test "short circuit branches preserve side effects" {
+    var count = 0
+    let first = false && hit(&count)
+    let second = true || hit(&count)
+    let third = true && hit(&count)
+    let fourth = false || hit(&count)
+    assert (count == 2)
+    assert (!first && second && third && fourth)
+}

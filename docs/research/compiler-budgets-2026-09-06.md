@@ -504,3 +504,213 @@ These fixed connection-lifetime ceilings do not alter this record's per-operatio
 accounting units or the meaning of `--compiler-limits`. A server still creates a fresh
 compiler budget for each request. It now has a separate, explicit admission rule for the
 state that survives that request.
+
+## G-024 acceptance inventory, 2026-10-09
+
+The Salsa lifecycle gap is closed in the implementation. G-024's qualifications
+remain bound to the revisions that ran them; the new semantic assembly owners
+and persistent frontend admission do not acquire qualification from an earlier
+memory, fuzz or retention run. This inventory records the evidence available at
+the reviewed combined base `98b729cb` without declaring the row held.
+
+| Acceptance clause | Implementation and retained evidence | Remaining boundary |
+| --- | --- | --- |
+| Declared operation budgets, bounded diagnostics and typed refusal or cancellation | Compiler controls, producer admission, normal retirement and publication cover lexing, parsing, lowering, analysis, checking, formatting and editor queries. The preceding lifecycle sections own their exact and one-under limits and abnormal-exit controls. The [spine record](compiler-owned-spine-2026-10-02.md#2026-10-09-retained-coordinate-and-identity-assembly-inputs) records the new retained coordinate and binding owners. | Source controls establish the named boundaries, not a bound on total process residency. New owners require applicable retained qualification. |
+| One frontend profile control on CLI, LSP and MCP | The validated `--compiler-limits` profile reaches check, fmt, fix, serve, LSP and both MCP eras; `crates/wzi/tests/compiler_limits.rs` pins these actual command paths. [ADR-0154](../decisions/0154-persistent-frontends-bound-state-before-publication.md) separately bounds connection-lifetime state before publication. | Resident ceilings preserve per-operation accounting; they do not replace it or the retention plateau. |
+| Compiler-owned input, result-cell, session-version and database lifetimes | The source, module and program arenas, phase/check cells and active/spare roots replaced Salsa on 2026-10-03. Their admission and owner-by-owner retirement are in the [spine implementation record](compiler-owned-spine-2026-10-02.md). | Salsa removal is implemented. Later semantic archive owners still need their own applicable retained-state evidence. |
+| A nightly memory-ceiling job on the approved CI-equivalent runner | The checked-in `compiler-memory` job runs `scripts/compiler_memory_gate.py`, retains `target/compiler-memory-gate/`, and is selected by scheduled or requested nightly runs. The runner executes graph growth, inferred-type growth and declared refusal twice under Linux `RLIMIT_AS`. Local passes are recorded at `e912df1` and `d44141f`; the [September declaration](milestone-declarations-2026-09-22.md#the-gate) records the memory nightly among the Linux gates at `d44141f`. | The declaration names WSL2 Linux with the pinned toolchain as CI-equivalent and excludes hosted runners by the owner's decision. The nightly memory logs are in the private records mirror, not copied into this checkout. Windows checks do not reproduce `RLIMIT_AS`; no new memory run is inferred. |
+| G-025's fuzzed deterministic budget-diagnostic matrix | Source qualification ran at `b12c8fe` on 2026-09-13. The [retained nightly manifest](artifacts/fuzz-nightly-d44141f/manifest.json) binds the 2026-09-17 local run to `d44141f7efe9bac60f2845b5a167b047b224cfb5`, its sources, runner and toolchain. `compiler_budgets` passed deterministic seed replay and corpus minimization with 13,150 executions, 198 corpus entries and no saved crash or hang. | Five minutes per target is a finite nightly window. The target is delivered and G-025 is held by the September declaration; those reports do not qualify later source bytes. |
+| Retained state plateaus at fixed live project size | The [2026-10-03 retention run](../../benchmarks/editor-retention/RESULTS.md#soak-2026-10-03json) at `82d34b2077ef71f387caa7b672875f2af0bccbb7` covers alternating edits, discarded candidates, budget failures, cancellation, file cycling, buffer open/close and session cycling. All seven first/second-half live-byte floors are equal; twelve owner dimensions and logical capacity hold one value. | The run predates semantic assembly retention and ADR-0154. Byte sensitivity is about 1.9 to 7.5 bytes per operation depending on workload; owner floors have zero allowance. A finite plateau cannot see growth below that sensitivity or growth that stopped before sampling, and live bytes are not RSS. |
+| Declaration from retained evidence | The owner reviews applicability and declares rows in a weekly batch under ADR-0148. | No G-024 declaration is made here. |
+
+The named remaining gaps are retained memory and retained-state applicability for
+the integrated semantic archive and persistent frontend changes, followed by
+the owner's declaration. The historical memory raw logs also remain a private
+artifact dependency for that review. This audit identifies no remaining Salsa
+migration or missing frontend profile control. Unattended memory, fuzz and soak
+jobs supply their own source-bound evidence; ordinary checks are not relabeled
+as those qualifications.
+
+The shared base also adds debug-only source inspections. The database's empty
+parse dependency bill is therefore 32 work and 1,344 storage in debug, retaining
+26 work and 1,088 storage in release. Its lowering dependency bill is 41 work
+and 1,536 storage in debug, retaining 34 work and 1,280 storage in release;
+exclusive empty lowering is 3 work and 128 storage in debug, 2 and 128 in
+release. The consumer formulas include the lexer's EOF visit, the parser's five
+inspection work units and three records plus two four-slot vectors, and the
+lowerer's root inspection. Existing cold, warm, spare and one-under controls
+continue to exercise these bills without changing production limits.
+
+
+### 2026-10-09 semantic archive owner observations
+
+The first semantic-owner stage, `93ba2770`, added fourteen semantic dimensions from the actual active
+and spare compiler roots, in addition to the existing twelve input, trait and arena
+dimensions. The [retention reference](../../benchmarks/editor-retention/README.md#the-rule)
+defines their owned-occurrence domain. Shared artifacts count per owned occurrence,
+including bodies retained inside determinism records; caller-held result snapshots are
+excluded. Assembly and namespace weak handles count as owners of their allocation
+identity, even when the corresponding payload has expired.
+
+The query snapshots admitted published and spare handles before walking the graph,
+releases state locks before traversal, charges and polls counted occurrences and uses
+checked increments. The existing bounded result-handle retirement remains unchanged;
+this observation does not add another retirement of the compiler payload. Success,
+exact and one-under work/storage, ordinary failure, cancellation and panic controls
+cover both one-root and two-root queries. Separate edit controls retain active/spare
+counts through refused, cancelled and discarded preparations, and exclude external
+snapshots. Every new dimension feeds the ordinary gate's bounds, floors and raw JSON.
+
+This closes the source-level observation gap for these semantic owners. Applicable
+retained memory and soak evidence for the integrated changes and the owner's weekly
+declaration remain outstanding; the October 3 plateau and private historical memory
+artifacts keep the revisions and limitations stated above.
+
+
+The added validity control found that the older retention generator's `step0_0` and
+similar names produce `noncanonical-name` errors on the current compiler, suppressing
+stored global phases. The generator now uses canonical module-scoped `step0`, `step1`
+and subsequent names and requires a diagnostic-free program. Its functions construct
+and read a module's `StepValue` record, preserving arithmetic behavior while exercising
+stored shape results. A focused workload control requires nonzero stored linearity,
+effect, reach, determinism and shape owners. This changes the fixture being measured;
+its results are not attributed to the October 3 source or compared as the same workload.
+
+The request-scoped projection stage also counts each retained projection's World and
+coordinate weak anchors, bringing the ordinary owner inventory to twenty-eight
+dimensions. These handles preserve allocation identity without retaining World or
+coordinate payloads. They are admitted before capture, observed per owned projection
+occurrence, bounded by the projection count, and included in normal retirement and the
+ordinary gate's zero-allowance floors and raw JSON. The source-bound ordinary controls
+remain distinct from unattended memory and soak qualification.
+
+The initial-catalog stage separates admitted immutable keys, initial versions, buckets,
+initial constant types and weak World identity from each request's evaluated replacements,
+evaluation epoch and mapping cache. Reuse compares the complete initial type vector
+under exact live World and coordinate allocation guards. Every request replacement is
+admitted before insertion and fully retired; sharing facts does not omit their payload
+from normal retirement. Constructor, capture, reuse and replacement controls exercise
+exact and one-under work/storage and ordinary failure, cancellation and panic at each
+admission and poll. A refused or aborted request leaves retained initial versions intact.
+
+Five new initial-catalog owner dimensions bring the ordinary inventory to thirty-three.
+They count actual retained initial records, facts payload occurrences, initial vector
+version handles and World/coordinate weak anchors, not unique allocations or total
+process residency. The complete retained query, floor, bounds, growth and JSON controls
+consume them. Expired anchors remain owned occurrences. This extends source observation;
+historical nightly, fuzz and soak records keep their original revisions and limitations.
+
+A rebinding map's temporary entry carrier admits its key/pair retirement before it takes
+ownership of the rebound key. Its vacant case constructs the independently admitted
+value and transfers the pair to the existing map; its occupied case preserves duplicate
+refusal. The controlled key lookup, capacity and value bills remain. Direct callback
+failure, cancellation and panic controls keep the target unchanged, alongside the
+existing all-admission/all-poll rebinding controls and normal payload retirement.
+
+### 2026-10-09 scalar type retirement inspection
+
+Standalone scalar type retirement visits the existing type directly, without creating a
+scratch workspace. `Int`, `Float`, `Bool`, `Str`, `Never`, `Error`, `Param` and `Var`
+each charge one inspection work unit, poll cancellation and return the complete payload
+retirement bill of one. The owning consumer still charges that bill: inspection plus
+normal retirement costs two work units and zero inspection storage. Previously the same
+payload bill required four inspection work units, 160 storage bytes and two temporary
+workspace owners. Construction of the type itself keeps its original admission.
+
+Containers retain the iterative workspace producer, including empty tuples, structs and
+enums. The existing exact composite and workspace controls remain; workspace abnormal
+controls now use a unit tuple that actually constructs that workspace. Scalar controls
+pin all eight variants, one-under inspection and final-retirement refusal, pre-cancel,
+charge and poll failure/cancellation/panic, unchanged sources and equality of the scalar
+payload weight with the complete composite walk. The source is `implemented` and these
+controls are `tested`; the retained ordinary owner graph remains the thirty-three
+dimensions observed at the initial-catalog stage, without refreshed unattended evidence.
+
+### 2026-10-09 immutable inference retirement bill
+
+Each frozen `StoredBody` owns one scalar containing its complete normal retirement bill.
+Before constructing that record or its `Arc`, its producer walks all six owned fields in
+the existing order: identity key, source, frozen tables, projection, dependencies and
+optional constant type. The full child walks retain their charges, scratch admission and
+cancellation polls. If their record sum is `P`, the producer checked-adds one for the new
+scalar's own retirement. That scalar admits an actual eight-byte logical slot and one
+abnormal-retirement unit before construction, and charges its derivation. Relative to
+the full field walk, capture adds two work units and eight storage bytes. Refusal or an
+abnormal exit leaves already admitted pending fields outside publication.
+
+The frozen record exposes its key through a readonly getter and no field can be mutated
+after capture. Repeated inspection visits the record and scalar, charges two work units,
+polls and returns `P+1`, with zero inspection storage. An owned `Arc` occurrence inspects
+its handle too: three work units and the complete `P+3` payload. Normal retirement still
+charges that returned payload on every occurrence, including shared and nested diagnostic
+body handles. No reference count removes a charge. Source, World, coordinate, constant
+version and summary invalidation still govern reuse independently of this scalar.
+
+Complete-field comparisons cover constants, defaults, nominal calls, coordinate fallback,
+same-World body reuse and expired anchors. Producer, observer, inspection and actual final
+retirement controls cover exact and one-under limits, ordinary failure, cancellation,
+panic and checked arithmetic overflow. The added `inference_retirement_bills` field on
+the doc-hidden public `RetainedSemanticOwners` is an additive Rust consumer change. It
+counts actual slots per owned body occurrence, equals the inference and frozen-body
+counts, and participates in all twenty-two semantic and thirty-four ordinary dimensions.
+This is `implemented` source with `tested` controls. Applicable unattended qualification
+and the coordinated quiet scale matrix remain separate acceptance work.
+
+### 2026-10-09 immutable phase retirement bills
+
+Stored linearity, reach, effect and determinism records now capture their complete normal
+retirement bill before freezing. They use the same two plain producer and inspection
+functions as the inference body. The canonical ordered fields remain result/projection
+for linearity and reach, result/dependencies/projection for effects, and
+result/bodies/effects/projection for determinism. The existing treatment of the module
+index is unchanged. Nested bodies and every shared payload occurrence remain in that
+walk; the bill records no reference-count discount.
+
+For each canonical record sum `P`, capture admits eight logical bytes and one scalar
+liability before constructing `P+1`, adds two work units to the full field walk, checks
+arithmetic and polls. The private fields expose no mutation after capture. Record
+inspection consumes two work and zero storage; each Arc adds an actual charged handle
+visit, for three inspection work and the full `P+3` payload. Existing normal retirement
+consumers still charge that complete payload on every owned occurrence.
+
+Four additive doc-hidden public counters count these actual slots:
+`linearity_retirement_bills`, `effect_retirement_bills`, `reach_retirement_bills` and
+`determinism_retirement_bills`. Exhaustive Rust struct literals must supply them. Each
+equals its phase result count in the unchanged active/spare compiler-root domain. The
+charged, polled observer walks outside state locks. All twenty-six semantic dimensions
+feed thirty-eight ordinary dimensions; the retention record owns their current evidence.
+The preceding twenty-two/thirty-four observation and unattended results retain their
+original source and applicability. Quiet production Tier A and Tier B remain required.
+
+### 2026-10-10 scalar retirement consumer controls
+
+Standalone scalar retirement inspection still returns the full normal payload bill,
+which the owning consumer charges. Inspection no longer constructs a traversal
+workspace: each scalar root removes three inspection work units, 160 storage bytes and
+two scratch-owner admissions. Composite roots retain their workspace and abnormal-exit
+controls.
+
+The determinism phase fixture now directly counts thirty-three scalar roots; removing
+the prelude cursor leaves thirty-two. Their tested retirement bills are 10,648/3,360 and
+10,634/3,136 work/storage, with integrated totals 68,663/690,276 and 68,512/688,380.
+Exact and one-under work, storage and diagnostic limits retain their typed refusals.
+Cleanup controls pin the actual scalar/container bills and all sixty-nine admissions
+in the nested resource fixture. Final-boundary cancellation fires at work 21/storage
+352 and remains sticky. Receiver controls pin admission totals 209, 86 and 164 for
+viable, mismatched and missing-bound candidates, and continue sweeping every actual
+admission and poll for failure, cancellation and panic.
+
+These are source-bound ordinary controls for the repaired consumer tests. The preserved
+failed integrated run remains failed; historical measurements retain their revisions.
+Final combined qualification, quiet Tier A and Tier B, and unattended applicability
+remain separate acceptance work.
+
+### 2026-10-10 final integrated Tier A qualification
+
+The clean compiler at `0476ae39` completed all four release shapes with before/after
+input identity and met every regular 100K Tier A limit. The
+[current compiler matrix](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
+owns the measurements and retained external record identities. This qualifies the
+coordinated Tier A scale requirement at that revision. It does not refresh the historical
+unattended memory, soak, fuzz or hosted-runner evidence. Current Tier B and the
+applicability judgment ADR-0143 requires remain due, so G-024 is not declared held.

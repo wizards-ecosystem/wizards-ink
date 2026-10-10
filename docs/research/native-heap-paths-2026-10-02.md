@@ -302,3 +302,47 @@ gives all four with their classes. The row stays open until the owner declares i
   wall-clock figures are that host's, not a bound for a hosted runner, and no hosted runner has
   executed the `miri` or `asan` job with these steps. The scoped Miri command took 47 minutes
   against the job's 360-minute limit and `nightly.py`'s 4-hour deadline for one command.
+
+## Source applicability 2026 10 09
+
+The three retained log hashes still match their manifest: the unsafe-coverage gate and
+Miri run at `bea738bf4434420209c995a3f95b0ebda0006613`, and both AddressSanitizer steps at
+`c5c49eb1b39f7daa261e4568c1674506e3e1093d`. Each completed successfully. These remain
+`tested` results at those revisions, with the limits above.
+
+A source comparison against `c627f1a523fa55beb7e4e8e4c9577cf2fc0c8283`, the next
+three-stream task's base, finds changes in `native.rs`, its helper tests, continuation
+tests, preparation and dataflow. The retained runs therefore do not establish a
+sanitizer result for that base or for the later combined candidate. The heap and
+compiler-allocator files named by the scope are unchanged in this comparison; that
+does not make the changed native paths source-identical.
+
+This audit reads retained evidence and compares source; it runs no nightly job.
+G-026 remains open. Its declaration still binds the chosen revision to its evidence
+under [governance](../../GOVERNANCE.md#releases-and-publication).
+
+### Combined-source audit 2026 10 09
+
+The later read-only audit binds `59c48bace1425983db05e0fafeb93a1f36e1a13e`; its 31
+scope and configuration paths remain byte-identical at
+`b8b4a942b2280f1aa3c75d97173c2b9860c5d62e`. All six repository-retained raw artifacts
+in this record and the [runtime record](runtime-tcb-sanitizers-2026-09-22.md) match their
+manifests. Native AddressSanitizer has two successful terminal results, 74 interpreter
+tests and 185 native tests. Its source and zero exits come from the manifest's two
+steps; the raw log has no source or exit trailer. This explains the absent aggregate
+exit field without manufacturing a terminal result.
+
+Static parsing of the scope finds 51 required blocks, five JIT-only exemptions and two
+unsafe impl items at both the task base and this candidate, compared with 50 required
+blocks at the retained native runs. The additional block predates this task:
+`select_field_object` uses two guarded blocks where `take_project_object` used one.
+All current gated site lines are unchanged since the task base. Changed surrounding
+native transformations, preparation and dataflow still require applicable execution
+evidence; source counts do not measure block reach or establish sanitizer qualification.
+
+The heap, allocation, unifier and scope-parser files remain identical to the retained
+native source. `value.rs` changed before the task base. The parser gates only its named
+files; unsafe helper and continuation-test code outside that set gains no coverage
+credit from these counts. External-only nightly and fake-stack control hashes named
+earlier in the record were unavailable for independent verification. No job or test ran
+for this audit, and no current sanitizer result or held-row declaration follows from it.
