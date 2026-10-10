@@ -1,6 +1,7 @@
 # ADR-0134: Systems numerics and bytes are ordinary types
 
 - Status: accepted
+- Amended on 2026-10-10 by [ADR-0155](0155-milestone-evidence-follows-delivery-stages.md) for delivery timing and [ADR-0157](0157-numeric-domains-preserve-their-values.md) for literal domains, precedence and raw NaN behavior. M1 qualifies current execution paths; actual native and component ABI qualification remains G-077/G-078.
 - Date: 2026-09-04
 - Extends: [ADR-0013](0013-numeric-semantics.md) (fixed-width numeric families beside
   `Int` and finite `Float`)

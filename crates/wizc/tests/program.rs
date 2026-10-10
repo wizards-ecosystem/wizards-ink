@@ -181,8 +181,12 @@ struct Stage {
 }
 
 fn stages(text: &str) -> Vec<Stage> {
+    stage_rows(text, "| M2-S")
+}
+
+fn stage_rows(text: &str, prefix: &str) -> Vec<Stage> {
     text.lines()
-        .filter(|line| line.starts_with("| M2-S"))
+        .filter(|line| line.starts_with(prefix))
         .map(|line| {
             let cells: Vec<&str> = line.trim_matches('|').split(" | ").map(str::trim).collect();
             assert_eq!(cells.len(), 5, "stage row has the wrong shape: {line}");
@@ -198,6 +202,89 @@ fn stages(text: &str) -> Vec<Stage> {
             }
         })
         .collect()
+}
+
+fn milestone_order_defect(text: &str) -> Option<String> {
+    let m1 = stage_rows(text, "| M1-S");
+    if m1.is_empty() {
+        return Some("the M1 stages are missing".to_owned());
+    }
+    let mut graph = m1;
+    graph.extend(stages(text));
+    let mut later = BTreeSet::new();
+    let mut after_m1 = false;
+    for line in text.lines() {
+        if line.starts_with("### M2:") {
+            after_m1 = true;
+        }
+        if !line.starts_with("| G-") {
+            continue;
+        }
+        let cells: Vec<_> = line.trim_matches('|').split(" | ").map(str::trim).collect();
+        if cells.len() != 6 || !matches!(cells[1], "open" | "held") {
+            continue;
+        }
+        if after_m1 {
+            later.insert(cells[0].to_owned());
+        }
+        graph.push(Stage {
+            id: cells[0].to_owned(),
+            delivers: cells[2].to_owned(),
+            requires: if after_m1 {
+                Vec::new()
+            } else {
+                cells[3]
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty() && *id != "none")
+                    .map(|id| id.strip_suffix(" (hold)").unwrap_or(id).to_owned())
+                    .collect()
+            },
+        });
+    }
+    later.extend(
+        graph
+            .iter()
+            .filter(|s| s.id.starts_with("M2-"))
+            .map(|s| s.id.clone()),
+    );
+    if let Some(defect) = stage_order_defect(&graph, &BTreeSet::new()) {
+        return Some(defect);
+    }
+    for stage in graph.iter().filter(|s| s.id.starts_with("M1-")) {
+        for target in &later {
+            if stage_reaches(&graph, &stage.id, target, &mut BTreeSet::new()) {
+                return Some(format!("{} requires later delivery {target}", stage.id));
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn m1_delivery_has_no_dependency_on_later_milestones() {
+    let roadmap = std::fs::read_to_string(root().join("ROADMAP.md")).expect("roadmap");
+    assert_eq!(milestone_order_defect(&roadmap), None);
+
+    let table = |first: &str, second: &str| {
+        format!(
+            "### M1: Current execution\n\
+             | G-048 | open | Numerics | none | law | current execution |\n\
+             | M1-S1 | Numerics | G-048 | {first} | current boundaries |\n\
+             | M1-S2 | Declaration | gate | {second} | evidence |\n\
+             ### M2: Foreign boundaries\n\
+             | G-077 | open | Native ABI | G-048 | law | foreign library |\n\
+             | M2-S1 | ABI integration | G-077 | G-077 | foreign witness |\n"
+        )
+    };
+    assert_eq!(milestone_order_defect(&table("G-048", "M1-S1")), None);
+    assert!(milestone_order_defect(&table("G-077", "M1-S1")).is_some());
+    assert!(milestone_order_defect(&table("M2-S1", "M1-S1")).is_some());
+    assert!(milestone_order_defect(&table("M1-S2", "M1-S1")).is_some());
+    assert!(milestone_order_defect(&table("G-999", "M1-S1")).is_some());
+    let indirect =
+        table("G-048", "M1-S1").replace("Numerics | none | law", "Numerics | G-077 (hold) | law");
+    assert!(milestone_order_defect(&indirect).is_some());
 }
 
 fn roadmap_rows(text: &str) -> BTreeSet<String> {

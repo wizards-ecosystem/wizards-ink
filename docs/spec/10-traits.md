@@ -243,6 +243,12 @@ it declares. A conformance between a standard type and a standard interface is
 `foreign-conformance`; the program wraps the type in a struct it declares and conforms
 that.
 
+The accepted G-057 extension permits a conformance owned by a local nominal interface
+argument, such as a standard error's `ConvertsTo<AppError>` where `AppError` is local.
+Aliases do not manufacture ownership and overlap is still rejected. This extension is
+specified by [ADR-0158](../decisions/0158-a-local-interface-argument-owns-its-conformance.md)
+and is not yet implemented; the current rule above continues to apply.
+
 ### One conformance per type and interface
 
 A type conforms to an interface in at most one place in a program. A second conformance
@@ -339,3 +345,15 @@ The prelude declares one interface, `ConvertsTo<Target>`, whose one requirement,
 authority. An error type conforms to it for each error type it converts into. `try`
 converts through it under G-057 ([chapter 7](07-errors.md)); until then a conversion is
 an ordinary call through a bound.
+
+### Planned derived JSON
+
+`Json` remains accepted M1 work, not an implemented bound. It has one encoding per
+admitted type. `None` is `null`; `Some(value)` is the payload when the inner codec
+cannot emit `null`, and `{"Some": payload}` otherwise. Thus nested optionals retain
+all their states without a mode setting. Integers remain exact, `Bytes` uses octet
+arrays, and raw floats need explicit finite conversion. Ordinary Wizzy `std.json`
+parsing and writing use private checked codecs; external field names are consumed at
+introduction, duplicate names are rejected, unknown fields are ignored, and missing
+optional fields read as `None`. [ADR-0027](../decisions/0027-serialization.md) and
+[ADR-0159](../decisions/0159-json-preserves-optional-states.md) own that contract.

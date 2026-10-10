@@ -1,6 +1,7 @@
 # ADR-0136: Six ergonomic changes close the syntax faucet
 
 - Status: accepted
+- Amended on 2026-10-10 by [ADR-0156](0156-struct-updates-start-with-the-base.md): the reserved struct-update spelling is `Type(..base, field: replacement)`, with constructor layout and the base first. The six forms still land as one M1 package.
 - Date: 2026-09-04
 - Supersedes: [ADR-0052](0052-imports-name-their-binding.md) decision (mandatory `as`)
 - Supersedes: [ADR-0061](0061-loops-and-matching-stand.md) decision 2 (no `if let`, no

@@ -60,3 +60,11 @@ crashes and scheduler failures deliberately remain process failures.
 Every row is either prevention, defined behavior, or an explicit trust boundary. An
 accepted feature that makes a row incomplete cannot ship until the row and its executable
 acceptance evidence are updated.
+
+The specified M1 delivery boundary is recorded by
+[ADR-0155](../decisions/0155-milestone-evidence-follows-delivery-stages.md).
+IX-02 first qualifies current tasks, channels and resources; later capability delegation,
+foreign resources, supervision and actor mailboxes extend the same ownership model.
+IX-04 first qualifies current callable storage and interface calls; package and foreign
+callback consumers add their boundary evidence when they ship. Neither current-path
+qualification establishes those later claims.

@@ -29,6 +29,14 @@ unsigned integer types, including `Int32` and `Uint32`, are accepted M1 work und
 [ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md) and do not
 exist in v0.1.
 
+Their accepted M1 contract is specified by
+[ADR-0157](../decisions/0157-numeric-domains-preserve-their-values.md): context resolves
+an exact integer magnitude before representation, an unconstrained integer defaults to
+`Int`, and typed numeric values still require explicit conversion. `Int` aliases `Int64`
+and `Byte` aliases `Uint8`. Raw `Float32`/`Float64` preserve bits in transport and use
+canonical arithmetic NaNs; finite `Float` keeps the meaning in the table above. These
+rules are not yet implemented for the new domains.
+
 Because they never mix, they never *print* alike either: `Show` for `Float` is the shortest
 decimal text that parses back to the same value, and always contains a decimal point or an
 exponent. Thus `"{2.0}"` is `2.0`, never `2`, while a large magnitude is `1e300` rather
@@ -99,6 +107,12 @@ No reference is implicitly nullable. Absence is `T?` (the canonical spelling of
 `Option<T>`), and failure is `Result<T, E>`, both ordinary enums (below).
 
 ## Structs
+
+M1 also specifies `Type(..base, field: replacement)` under
+[ADR-0156](../decisions/0156-struct-updates-start-with-the-base.md). The base is evaluated
+once before replacements, which evaluate left to right. Ordinary opacity, ownership and
+cleanup apply. This update form remains unimplemented; construction below describes the
+current surface.
 
 ```wzi
 struct User {

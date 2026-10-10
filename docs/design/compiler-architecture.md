@@ -39,6 +39,21 @@ leaves that representation for the VM, the portable image, or Cranelift. This pa
 what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements
 today.
 
+### Planned M1 standard-source loading
+
+The embedded standard-source registry is specified for the ordinary Wizzy `std.json`
+implementation and is not yet implemented. It enters with that consumer, resolves
+standard module identities through the compiler's normal source-loading boundary, and
+uses the same checking, query identity, budgets and cancellation contracts as ordinary
+source. Parsing, writing, escaping and path-aware errors remain library source. Private
+derived codecs use checked calls and the existing witness machinery; they expose neither
+general reflection nor an encoding-mode configuration surface.
+[ADR-0159](../decisions/0159-json-preserves-optional-states.md) owns the encoding contract.
+This boundary supports later implementation of the compiler in Wizzy without moving
+production self-hosting into M1.
+
+### Ownership declarations
+
 Each WIR-M body declares its parameters' passing modes and ownership classes and its
 captures' storage and ownership classes. Structural validation checks capture arity
 and storage, exact callee `inout` writebacks, and initialized `inout` parameters at

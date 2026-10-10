@@ -4,6 +4,7 @@
   [ADR-0071](0071-identity-payloads-require-data.md)
 - Date: 2026-08-24
 - Extends: [ADR-0024](0024-derived-traits.md)
+- Amended on 2026-10-10 by [ADR-0159](0159-json-preserves-optional-states.md): optional layers whose payload codec can emit `null` use a tag; integers remain exact, bytes are octet arrays, and raw floats require finite conversion. Derived JSON remains unimplemented.
 
 ## Problem
 

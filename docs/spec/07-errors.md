@@ -62,6 +62,10 @@ fn load_config(path: String) -> Result<Config, ConfigError> {
   declares the interface it converts through, `ConvertsTo<Target>`
   ([chapter 10](10-traits.md#what-interfaces-do-not-have)); until `try` uses it under
   G-057, a conversion is a call, `error.convert()`.
+  [ADR-0158](../decisions/0158-a-local-interface-argument-owns-its-conformance.md)
+  specifies the pending behavior: same-type propagation stays direct, differing errors
+  invoke one coherent authority-free conversion on `Err` only, and the error transfers
+  once. A locally owned nominal target can establish conformance ownership.
 - Scanning the left edge of a function shows every failure point, which is why the prefix
   form won over postfix `?`.
 

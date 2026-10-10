@@ -310,6 +310,11 @@ chains (`a < b <= c`, with `b` evaluated once) are accepted for M1 under
 [ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) and stay
 refused until that lands.
 
+The accepted M1 bit operators are also unimplemented. Their specified order is addition,
+shifts, `&`, `^`, `|`, comparisons, from tighter to looser; other precedence relationships
+above stay unchanged. Prefix `~` is unary, and nested generic closers keep their type
+context ([ADR-0157](../decisions/0157-numeric-domains-preserve-their-values.md)).
+
 **Operators never run user-written code**
 ([ADR-0021](../decisions/0021-calls-and-constants.md)): arithmetic operators are
 built-in and purely numeric; comparison operators are structural, supplied by the

@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-08-25
 - Amends: [ADR-0056](0056-reserved-ledger.md)
+- Amended on 2026-10-10 by [ADR-0156](0156-struct-updates-start-with-the-base.md): the third-job revisit admits `..base` in the first constructor position for the accepted M1 struct update, subject to program and reader validation.
 
 ## Problem
 
