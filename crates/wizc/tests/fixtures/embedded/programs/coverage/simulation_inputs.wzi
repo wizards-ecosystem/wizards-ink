@@ -1,0 +1,37 @@
+import std.env as env
+import std.fs as fs
+import std.io as io
+import std.time as time
+
+test "inferred directories preserve nested file boundaries" {
+    assert (fs.exists("/work"))
+    assert (fs.exists("/work/nested"))
+    assert (fs.list_dir("/work").unwrap() == ["nested"])
+    assert (fs.list_dir("/work/nested").unwrap() == ["a"])
+    assert (fs.read_text("/work/nested/a").unwrap() == "value")
+    assert (fs.write_text("/work", "bad").is_err())
+    assert (fs.write_text("/work/nested/a/child", "bad").is_err())
+    assert (fs.write_text("/missing/child", "bad").is_err())
+    assert (!fs.exists("/missing"))
+    fs.write_text("/work/new", "valid").unwrap()
+    assert (fs.list_dir("/work").unwrap() == ["nested", "new"])
+}
+
+test "stdin and clock changes remain replay facts" {
+    let _ = io.read_line()
+    time.sleep_ms(5)
+    let _ = fs.read_text("/absent")
+    time.sleep_ms(3)
+    let _ = io.read_line()
+}
+
+test "configured world reaches the guest" {
+    print("{env.args()}")
+    print("{env.var("MODE")}")
+    print("{fs.read_text("work/input")}")
+    print("{fs.list_dir("empty")}")
+    print("{io.read_line()}")
+    print("{time.now_ms()}")
+    time.sleep_ms(5)
+    let _ = fs.write_text("work/output", "saved")
+}

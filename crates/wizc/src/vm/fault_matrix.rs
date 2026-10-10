@@ -283,6 +283,10 @@ pub struct CaseFacts {
     pub host_occurrences: Vec<crate::runtime::HostOccurrence>,
     pub files: BTreeMap<String, String>,
     pub fault_files: Option<BTreeMap<String, String>>,
+    pub stdin: Vec<String>,
+    pub now_ms: i64,
+    pub fault_stdin: Option<Vec<String>>,
+    pub fault_now_ms: Option<i64>,
     pub post_fault_file_changes: Vec<FileChange>,
     pub decisions: Vec<usize>,
     pub effects: Vec<crate::runtime::EffectEvent>,
@@ -302,6 +306,8 @@ pub struct CaseReport {
     pub replay_divergence: Option<String>,
     pub publication_assessment: PublicationAssessment,
     pub execution_replay_complete: bool,
+    pub complete: bool,
+    pub incomplete_reasons: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -314,6 +320,7 @@ pub struct MatrixReport {
     pub baseline: CaseReport,
     pub cases: Vec<CaseReport>,
     pub execution_replay_complete: bool,
+    pub complete: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -360,7 +367,9 @@ pub fn run(
         && baseline.facts.failure.is_none()
         && cases.len() == baseline.facts.host_occurrences.len()
         && cases.iter().all(|case| case.execution_replay_complete);
+    let complete = baseline.complete && cases.iter().all(|case| case.complete);
     Ok(MatrixReport {
+        complete,
         seed: request.seed,
         max_call_depth: request.profile.max_call_depth(),
         options,
@@ -411,13 +420,49 @@ fn run_case(
             .assess_publication
             .map_or_else(Vec::new, |assess| assess(&facts)),
     };
-    let execution_replay_complete = facts.refusal.is_none()
+    let execution_replay_complete = facts.coverage.cleanup_complete
+        && replay.coverage.cleanup_complete
+        && facts.coverage.origin_errors.is_empty()
+        && replay.coverage.origin_errors.is_empty()
+        && facts.refusal.is_none()
         && replay.refusal.is_none()
         && applied_fault_matches(target.as_ref(), &facts)
         && applied_fault_matches(target.as_ref(), &replay)
         && replay_divergence.is_none()
         && publication_assessment.violations.is_empty();
+    let mut incomplete_reasons = Vec::new();
+    if target.is_none() && facts.failure.is_some() {
+        incomplete_reasons.push("baseline-guest-failure".to_string());
+    }
+    if facts.refusal.is_some() || replay.refusal.is_some() {
+        incomplete_reasons.push("matrix-execution-limit".to_string());
+    }
+    if !facts.coverage.cleanup_complete || !replay.coverage.cleanup_complete {
+        incomplete_reasons.push("cleanup-incomplete".to_string());
+    }
+    incomplete_reasons.extend(
+        facts
+            .coverage
+            .origin_errors
+            .iter()
+            .chain(&replay.coverage.origin_errors)
+            .cloned(),
+    );
+    if !applied_fault_matches(target.as_ref(), &facts)
+        || !applied_fault_matches(target.as_ref(), &replay)
+    {
+        incomplete_reasons.push("fault-not-applied-at-target".to_string());
+    }
+    if replay_divergence.is_some() {
+        incomplete_reasons.push("replay-divergence".to_string());
+    }
+    if !publication_assessment.violations.is_empty() {
+        incomplete_reasons.push("publication-contract-violation".to_string());
+    }
+    let complete = incomplete_reasons.is_empty();
     Ok(CaseReport {
+        complete,
+        incomplete_reasons,
         target,
         facts,
         replay,
@@ -505,6 +550,10 @@ fn execute(
         host_occurrences: driver.host_occurrences().to_vec(),
         files: driver.files.clone(),
         fault_files: driver.fault_files().cloned(),
+        stdin: driver.stdin.iter().cloned().collect(),
+        now_ms: driver.now_ms,
+        fault_stdin: driver.fault_stdin().map(<[String]>::to_vec),
+        fault_now_ms: driver.fault_now_ms(),
         post_fault_file_changes,
         decisions: driver.decisions().to_vec(),
         effects: driver.effect_trace().to_vec(),

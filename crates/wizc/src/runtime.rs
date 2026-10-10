@@ -354,6 +354,8 @@ pub struct SimulationDriver {
     host_occurrences: Vec<HostOccurrence>,
     host_counts: BTreeMap<String, u64>,
     fault_files: Option<BTreeMap<String, String>>,
+    fault_stdin: Option<Vec<String>>,
+    fault_now_ms: Option<i64>,
     task_priorities: BTreeMap<usize, u64>,
     pct_changes: BTreeSet<u64>,
     last_task: Option<usize>,
@@ -392,6 +394,8 @@ impl SimulationDriver {
             host_occurrences: Vec::new(),
             host_counts: BTreeMap::new(),
             fault_files: None,
+            fault_stdin: None,
+            fault_now_ms: None,
             task_priorities: BTreeMap::new(),
             pct_changes: BTreeSet::new(),
             last_task: None,
@@ -429,6 +433,14 @@ impl SimulationDriver {
 
     pub fn fault_files(&self) -> Option<&BTreeMap<String, String>> {
         self.fault_files.as_ref()
+    }
+
+    pub fn fault_stdin(&self) -> Option<&[String]> {
+        self.fault_stdin.as_deref()
+    }
+
+    pub fn fault_now_ms(&self) -> Option<i64> {
+        self.fault_now_ms
     }
 
     pub fn applied_faults(&self) -> usize {
@@ -557,6 +569,8 @@ impl SimulationDriver {
             {
                 self.faults[index].fired = true;
                 self.fault_files = Some(self.files.clone());
+                self.fault_stdin = Some(self.stdin.iter().cloned().collect());
+                self.fault_now_ms = Some(self.now_ms);
                 self.host_occurrences
                     .last_mut()
                     .expect("a host occurrence")
@@ -568,6 +582,31 @@ impl SimulationDriver {
             }
         }
         None
+    }
+
+    fn is_directory(&self, path: &str) -> bool {
+        path == "/"
+            || self.directories.contains(path)
+            || self
+                .files
+                .keys()
+                .chain(self.directories.iter())
+                .any(|entry| {
+                    entry
+                        .strip_prefix(path)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                })
+    }
+
+    fn file_ancestor(&self, path: &str) -> bool {
+        let mut parent = path;
+        while let Some((prefix, _)) = parent.rsplit_once('/') {
+            if self.files.contains_key(prefix) {
+                return true;
+            }
+            parent = prefix;
+        }
+        false
     }
 
     fn path(path: &str) -> String {
@@ -665,8 +704,11 @@ impl RuntimeDriver for SimulationDriver {
         let request = host.operation();
         let result = match self.fault(&request, host) {
             Some(error) => Err(error),
-            None if path == "/" || self.directories.contains(&path) => {
+            None if self.is_directory(&path) => {
                 Err(io::Error::new(io::ErrorKind::IsADirectory, path))
+            }
+            None if self.file_ancestor(&path) => {
+                Err(io::Error::new(io::ErrorKind::NotADirectory, path))
             }
             None => self
                 .files
@@ -688,8 +730,17 @@ impl RuntimeDriver for SimulationDriver {
         let request = host.operation();
         let result = match self.fault(&request, host) {
             Some(error) => Err(error),
-            None if path == "/" || self.directories.contains(&path) => {
+            None if self.is_directory(&path) => {
                 Err(io::Error::new(io::ErrorKind::IsADirectory, path))
+            }
+            None if self.file_ancestor(&path) => {
+                Err(io::Error::new(io::ErrorKind::NotADirectory, path))
+            }
+            None if path
+                .rsplit_once('/')
+                .is_some_and(|(parent, _)| !parent.is_empty() && !self.is_directory(parent)) =>
+            {
+                Err(io::Error::new(io::ErrorKind::NotFound, path))
             }
             None => {
                 self.files.insert(path, text.to_string());
@@ -703,8 +754,7 @@ impl RuntimeDriver for SimulationDriver {
 
     fn fs_exists(&mut self, path: &str) -> bool {
         let path = Self::path(path);
-        let exists =
-            path == "/" || self.files.contains_key(&path) || self.directories.contains(&path);
+        let exists = self.files.contains_key(&path) || self.is_directory(&path);
         self.event(format!("fs.exists:{path:?}=>{exists}"));
         exists
     }
@@ -716,7 +766,10 @@ impl RuntimeDriver for SimulationDriver {
         let result = match self.fault(&request, host) {
             Some(error) => Err(error),
             None => (|| {
-                if path != "/" && !self.directories.contains(&path) {
+                if self.files.contains_key(&path) || self.file_ancestor(&path) {
+                    return Err(io::Error::new(io::ErrorKind::NotADirectory, path.clone()));
+                }
+                if !self.is_directory(&path) {
                     return Err(io::Error::new(io::ErrorKind::NotFound, path.clone()));
                 }
                 let prefix = if path == "/" {
@@ -1015,6 +1068,18 @@ mod tests {
             driver.fs_list_dir("\\work\\").expect("directory"),
             ["alpha", "nested", "zeta"]
         );
+    }
+
+    #[test]
+    fn production_writes_do_not_create_missing_parent_directories() {
+        let root = std::env::temp_dir().join(format!("wizzy-parent-{}", std::process::id()));
+        let missing = root.join("missing").join("child");
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = ProductionDriver::new(Vec::new(), 1, &mut stdout, &mut stderr);
+        let result = driver.fs_write_text(missing.to_str().unwrap(), "bad");
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert!(!root.exists());
     }
 
     #[test]

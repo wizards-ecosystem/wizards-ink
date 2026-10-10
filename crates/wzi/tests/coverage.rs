@@ -1,0 +1,294 @@
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new(source: &str) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "wizzy-coverage-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("main.wzi"), source).unwrap();
+        Self(root)
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_wzi"))
+            .current_dir(&self.0)
+            .args(args)
+            .output()
+            .unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn json(output: &Output) -> serde_json::Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "{error}: {} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    })
+}
+
+#[test]
+fn coverage_preserves_plain_results_filters_permissions_and_typed_failures() {
+    let fixture = Fixture::new(include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/coverage/panic_and_assertion.wzi"
+    ));
+    for filter in ["assertion succeeds", "assertion signals"] {
+        let plain = fixture.run(&[
+            "test", "main.wzi", "--seed", "47", "--filter", filter, "--json",
+        ]);
+        let covered = fixture.run(&[
+            "test",
+            "main.wzi",
+            "--seed",
+            "47",
+            "--filter",
+            filter,
+            "--json",
+            "--coverage",
+        ]);
+        assert_eq!(plain.status.code(), covered.status.code());
+        let report = json(&covered);
+        assert_eq!(report["schemaVersion"], 1);
+        assert_eq!(report["backend"], "vm");
+        assert_eq!(report["seed"], 47);
+        assert_eq!(report["results"], json(&plain));
+        assert_eq!(
+            report["coverage"]["failureKinds"].as_array().unwrap().len(),
+            8
+        );
+        assert_eq!(report["coverage"]["originErrors"], serde_json::json!([]));
+        assert!(report["coverage"]["cleanupComplete"].as_bool().unwrap());
+    }
+    let depth = fixture.run(&[
+        "test",
+        "main.wzi",
+        "--coverage",
+        "--json",
+        "--max-call-depth",
+        "0",
+        "--filter",
+        "assertion succeeds",
+    ]);
+    assert!(!depth.status.success());
+    let report = json(&depth);
+    assert_eq!(report["coverage"]["executedInstructions"], 0);
+    assert_eq!(
+        report["results"][0]["failure_detail"]["kind"],
+        "resource-limit"
+    );
+    assert!(
+        report["coverage"]["observations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["anchor"]["pc"].is_null() && event["outcome"] == "failed")
+    );
+    let host = Fixture::new(include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/coverage/fault_occurrences.wzi"
+    ));
+    let refused = host.run(&[
+        "test",
+        "main.wzi",
+        "--coverage",
+        "--fault-matrix",
+        "--deny-all",
+        "--json",
+    ]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("authority-withheld"));
+    assert!(!host.0.join("a").exists());
+}
+
+#[test]
+fn matrix_cli_replays_fresh_cases_and_marks_publication_unassessed() {
+    let fixture = Fixture::new(include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/coverage/fault_occurrences.wzi"
+    ));
+    let args = [
+        "test",
+        "main.wzi",
+        "--fault-matrix",
+        "--filter",
+        "each occurrence",
+        "--seed",
+        "47",
+        "--json",
+    ];
+    let first = fixture.run(&args);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stdout)
+    );
+    let second = fixture.run(&args);
+    assert_eq!(first.stdout, second.stdout);
+    let report = json(&first);
+    let matrix = &report["matrices"][0]["matrix"];
+    assert!(matrix["complete"].as_bool().unwrap());
+    assert_eq!(matrix["cases"].as_array().unwrap().len(), 2);
+    for case in matrix["cases"].as_array().unwrap() {
+        assert_eq!(case["facts"], case["replay"]);
+        assert_eq!(case["publicationAssessment"]["assessed"], false);
+        assert_eq!(case["facts"]["appliedFaults"], 1);
+    }
+    let text = fixture.run(&[
+        "test",
+        "main.wzi",
+        "--fault-matrix",
+        "--filter",
+        "each occurrence",
+        "--seed",
+        "47",
+    ]);
+    assert!(String::from_utf8_lossy(&text.stdout).contains("publication: unassessed"));
+    assert!(String::from_utf8_lossy(&text.stdout).contains("post-fault file"));
+}
+
+#[test]
+fn simulation_flags_and_unknown_or_duplicate_world_fields_are_refused_before_guest() {
+    let fixture = Fixture::new(include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/coverage/fault_occurrences.wzi"
+    ));
+    for args in [
+        vec!["test", "main.wzi", "--tree-walk", "--coverage"],
+        vec!["test", "main.wzi", "--simulation", "world.json"],
+        vec!["test", "main.wzi", "--matrix-steps-per-phase", "1"],
+    ] {
+        assert!(!fixture.run(&args).status.success());
+    }
+    for input in [
+        r#"{"unknown":true}"#,
+        r#"{"files":{"/a":"one","/a":"two"}}"#,
+        r#"{"directories":["/a","/a"]}"#,
+        r#"{"env":{"A":"one","A":"two"}}"#,
+        r#"{"files":{"/":"bad"}}"#,
+    ] {
+        std::fs::write(fixture.0.join("world.json"), input).unwrap();
+        let refused = fixture.run(&[
+            "test",
+            "main.wzi",
+            "--fault-matrix",
+            "--simulation",
+            "world.json",
+            "--json",
+        ]);
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stdout).contains("simulation-configuration"));
+    }
+    for quota in ["0", "100000001"] {
+        let refused = fixture.run(&[
+            "test",
+            "main.wzi",
+            "--fault-matrix",
+            "--matrix-steps-per-phase",
+            quota,
+            "--json",
+        ]);
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stdout).contains("matrix-configuration"));
+    }
+}
+
+#[test]
+fn bounded_cli_returns_typed_incomplete_cleanup_and_consumes_phase_quota() {
+    let fixture = Fixture::new(include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/coverage/fault_occurrences.wzi"
+    ));
+    std::fs::write(fixture.0.join("missing"), "production prerequisite").unwrap();
+    let output = fixture.run(&[
+        "test",
+        "main.wzi",
+        "--fault-matrix",
+        "--filter",
+        "retry",
+        "--matrix-steps-per-phase",
+        "100",
+        "--seed",
+        "47",
+        "--json",
+    ]);
+    assert!(!output.status.success());
+    let report = json(&output);
+    let matrix = &report["matrices"][0]["matrix"];
+    assert_eq!(matrix["options"]["stepsPerPhase"], 100);
+    assert_eq!(matrix["complete"], false);
+    assert_eq!(
+        matrix["baseline"]["facts"]["refusal"]["code"],
+        "matrix-execution-limit"
+    );
+    assert_eq!(
+        matrix["baseline"]["facts"]["quota"]["maximumTotalSteps"],
+        200
+    );
+}
+
+#[test]
+fn simulation_cli_consumes_every_world_field_and_replays_actual_guest_facts() {
+    let fixture = Fixture::new(include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/coverage/simulation_inputs.wzi"
+    ));
+    std::fs::create_dir(fixture.0.join("work")).unwrap();
+    std::fs::create_dir(fixture.0.join("empty")).unwrap();
+    std::fs::write(fixture.0.join("work/input"), "production").unwrap();
+    std::fs::write(
+        fixture.0.join("world.json"),
+        r#"{
+        "files":{"work/input":"configured"},"directories":["empty"],
+        "stdin":["line","remaining"],"env":{"MODE":"matrix"},
+        "args":["matrix-arg"],"nowMs":17
+    }"#,
+    )
+    .unwrap();
+    let output = fixture.run(&[
+        "test",
+        "main.wzi",
+        "--fault-matrix",
+        "--filter",
+        "configured world",
+        "--simulation",
+        "world.json",
+        "--seed",
+        "47",
+        "--json",
+    ]);
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = json(&output);
+    let matrix = &report["matrices"][0]["matrix"];
+    assert_eq!(matrix["complete"], true);
+    assert_eq!(matrix["world"]["args"], serde_json::json!(["matrix-arg"]));
+    assert_eq!(matrix["world"]["env"]["MODE"], "matrix");
+    let facts = &matrix["baseline"]["facts"];
+    assert_eq!(facts["files"]["work/input"], "configured");
+    assert_eq!(facts["files"]["work/output"], "saved");
+    assert_eq!(facts["stdin"], serde_json::json!(["remaining"]));
+    assert_eq!(facts["nowMs"], 22);
+    let stdout = facts["stdout"].as_str().unwrap();
+    for observed in ["matrix-arg", "matrix", "configured", "line", "17"] {
+        assert!(stdout.contains(observed), "{stdout}");
+    }
+    assert_eq!(facts, &matrix["baseline"]["replay"]);
+    for case in matrix["cases"].as_array().unwrap() {
+        assert_eq!(case["facts"], case["replay"]);
+        assert_eq!(case["publicationAssessment"]["assessed"], false);
+    }
+}

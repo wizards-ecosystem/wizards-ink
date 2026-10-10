@@ -156,3 +156,70 @@ fn simulated_root_and_declared_directories_have_consistent_file_boundaries() {
     assert!(driver.fs_exists("/work/a"));
     assert_eq!(driver.fs_list_dir("/work").unwrap(), ["a"]);
 }
+
+#[test]
+fn inferred_directories_and_missing_parents_match_host_boundaries() {
+    let world = SimulationWorld::from_json(r#"{"files":{"/work/nested/a":"value"}}"#).unwrap();
+    let mut driver = world.driver(1, ExecutionProfile::default());
+    for (path, names) in [
+        ("/", vec!["work"]),
+        ("/work", vec!["nested"]),
+        ("/work/nested", vec!["a"]),
+    ] {
+        assert!(driver.fs_exists(path));
+        assert_eq!(driver.fs_list_dir(path).unwrap(), names);
+        assert_eq!(
+            driver.fs_read_text(path).unwrap_err().kind(),
+            std::io::ErrorKind::IsADirectory
+        );
+        assert_eq!(
+            driver.fs_write_text(path, "bad").unwrap_err().kind(),
+            std::io::ErrorKind::IsADirectory
+        );
+    }
+    assert_eq!(
+        driver
+            .fs_write_text("/work/nested/a/child", "bad")
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::NotADirectory
+    );
+    assert_eq!(
+        driver.fs_list_dir("/work/nested/a").unwrap_err().kind(),
+        std::io::ErrorKind::NotADirectory
+    );
+    assert_eq!(
+        driver
+            .fs_write_text("/missing/child", "bad")
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert!(!driver.fs_exists("/missing"));
+    driver.fs_write_text("/work/new", "valid").unwrap();
+    driver.fs_write_text("relative", "valid").unwrap();
+    assert_eq!(driver.fs_list_dir("/work").unwrap(), ["nested", "new"]);
+    assert_eq!(driver.files["/work/nested/a"], "value");
+}
+
+#[test]
+fn injection_snapshots_capture_mutable_stdin_and_clock_before_the_failure() {
+    let world =
+        SimulationWorld::from_json(r#"{"stdin":["first","remaining"],"nowMs":17}"#).unwrap();
+    let mut driver = world.driver(1, ExecutionProfile::default());
+    driver.read_line().unwrap();
+    driver.sleep_ms(5);
+    driver.script_fault(ScriptedFault::new(
+        "stdin.read_line",
+        1,
+        std::io::ErrorKind::Other,
+        "injected",
+    ));
+    assert!(driver.read_line().is_err());
+    assert_eq!(driver.fault_stdin().unwrap(), ["remaining"]);
+    assert_eq!(driver.fault_now_ms(), Some(22));
+    driver.sleep_ms(3);
+    assert_eq!(driver.read_line().unwrap().as_deref(), Some("remaining"));
+    assert_eq!(driver.now_ms, 25);
+    assert!(driver.stdin.is_empty());
+}

@@ -1,0 +1,11 @@
+import std.fs as fs
+import std.io as io
+
+test "all six actual host boundaries" {
+    print("stdout")
+    io.eprint("stderr")
+    let _ = io.read_line()
+    let _ = fs.read_text("/input")
+    let _ = fs.write_text("/output", "saved")
+    let _ = fs.list_dir("/")
+}

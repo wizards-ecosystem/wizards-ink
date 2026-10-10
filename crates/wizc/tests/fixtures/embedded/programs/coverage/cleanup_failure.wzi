@@ -1,3 +1,7 @@
+fn fail_cleanup() {
+    panic("cleanup failed")
+}
+
 resource Fragile {
     name: String
 }
@@ -6,7 +10,7 @@ fn close(value: Fragile) uses io {
     match value {
         Fragile(name: name) => {
             print("closed {name}")
-            panic("cleanup failed")
+            fail_cleanup()
         }
     }
 }
@@ -48,4 +52,15 @@ test "bounded task cleanup cannot finish" {
         let _ = ready.receive()
         loop {}
     }
+}
+
+fn reach_depth_limit(depth: Int) {
+    if depth > 0 {
+        reach_depth_limit(depth - 1)
+    }
+}
+
+test "depth refusal preserves actual cleanup panic" {
+    let value = Fragile(name: "depth")
+    reach_depth_limit(4)
 }

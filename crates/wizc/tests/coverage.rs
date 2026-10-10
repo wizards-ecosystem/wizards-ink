@@ -105,6 +105,50 @@ fn every_site_joins_its_canonical_source_including_other_modules_and_prelude() {
             "site {site:?} has a source-aligned UTF-8 span"
         );
     }
+    assert_eq!(
+        report.failures.len(),
+        program
+            .bodies()
+            .iter()
+            .map(|body| body.failure_metadata.as_ref().unwrap().sites.len())
+            .sum::<usize>()
+    );
+    for declaration in &report.failures {
+        let metadata = program.bodies()[declaration.body as usize]
+            .failure_metadata
+            .as_ref()
+            .unwrap();
+        let origin = metadata.sites[declaration.site as usize].origin;
+        match origin {
+            vm::code::FailureOrigin::Source { module, span } => {
+                assert_eq!(declaration.module, Some(module.0));
+                assert_eq!(declaration.span, Some(span));
+                let source = report
+                    .sources
+                    .iter()
+                    .find(|source| source.module == module.0)
+                    .unwrap();
+                assert!(
+                    source
+                        .source
+                        .get(span.start as usize..span.end as usize)
+                        .is_some()
+                );
+            }
+            vm::code::FailureOrigin::HostEntry => {
+                assert_eq!(declaration.module, None);
+                assert_eq!(declaration.span, None);
+                assert!(declaration.bindings.contains(&None));
+            }
+        }
+        for pc in &declaration.bindings {
+            let probes = match pc {
+                Some(pc) => &metadata.instructions[*pc as usize],
+                None => &metadata.entry_probes,
+            };
+            assert!(probes.iter().any(|probe| probe.site.0 == declaration.site));
+        }
+    }
     for name in ["main", "recursive_calls"] {
         let source = report
             .sources
@@ -193,4 +237,268 @@ fn coverage_refuses_foreign_stale_and_reordered_units_without_losing_counts() {
         )
         .is_err()
     );
+}
+
+fn observed_fixture(
+    source: &str,
+    test: usize,
+    profile: ExecutionProfile,
+) -> (bool, vm::coverage::Report, String) {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = vm::compile(&checked, &units).unwrap();
+    let mut plain = SimulationDriver::with_profile(47, profile);
+    let plain_failure = Vm::new_with_profile(&program, &checked, &mut plain, profile)
+        .unwrap()
+        .call_test(test)
+        .err();
+    let mut driver = SimulationDriver::with_profile(47, profile);
+    let (failure, report) = {
+        let mut machine = Vm::new_with_profile(&program, &checked, &mut driver, profile).unwrap();
+        machine.enable_coverage().unwrap();
+        let failure = machine.call_test(test).err();
+        (failure, machine.take_coverage(&units).unwrap().unwrap())
+    };
+    plain.finish();
+    driver.finish();
+    assert_eq!(plain.recording(), driver.recording());
+    assert_eq!(plain.stdout, driver.stdout);
+    assert_eq!(
+        plain_failure.as_ref().map(|p| p.to_json()),
+        failure.as_ref().map(|p| p.to_json())
+    );
+    assert!(
+        report.origin_errors.is_empty(),
+        "{:?}",
+        report.origin_errors
+    );
+    assert!(report.cleanup_complete, "{:?}", report.cleanups);
+    (failure.is_some(), report, driver.stdout)
+}
+
+#[test]
+fn compiler_try_and_assertion_origins_distinguish_attempts_from_signals() {
+    let (_, report, _) = observed_fixture(
+        include_str!("fixtures/embedded/programs/coverage/try_paths.wzi"),
+        0,
+        Default::default(),
+    );
+    let observed: Vec<_> = report
+        .failures
+        .iter()
+        .filter(|site| site.kind == "tryPropagation" && site.counts.attempts > 0)
+        .collect();
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0].counts.attempts, 2);
+    assert_eq!(observed[0].counts.clear_attempts, 1);
+    assert_eq!(observed[0].counts.failed_attempts, 1);
+    assert_eq!(observed[0].counts.signals, 1);
+    assert!(observed[0].bindings.len() >= 2);
+    let source = include_str!("fixtures/embedded/programs/coverage/panic_and_assertion.wzi");
+    for test in 0..4 {
+        let (failed, report, _) = observed_fixture(source, test, Default::default());
+        assert_eq!(failed, test != 0);
+        let category = if test < 2 { "assertion" } else { "panic" };
+        assert!(report.failures.iter().any(|site| site.kind == category
+            && if test == 0 {
+                site.counts.clear_attempts > 0
+            } else {
+                site.counts.signals > 0 || site.counts.failed_boundaries > 0
+            }));
+        assert_eq!(report.failure_kinds.len(), 8);
+        assert!(
+            report
+                .failures
+                .iter()
+                .any(|site| site.counts == Default::default())
+        );
+    }
+}
+
+#[test]
+fn cleanup_reports_actual_normal_unwind_and_delivery_lifecycle() {
+    let source = include_str!("fixtures/embedded/programs/coverage/cleanup_paths.wzi");
+    for (test, mode) in [
+        (0, vm::coverage::CleanupMode::Normal),
+        (1, vm::coverage::CleanupMode::Unwind),
+        (2, vm::coverage::CleanupMode::Delivery),
+    ] {
+        let (failed, report, output) = observed_fixture(source, test, Default::default());
+        assert_eq!(failed, test != 0);
+        assert_eq!(report.cleanups.len(), 1, "{:?}", report.cleanups);
+        let cleanup = &report.cleanups[0];
+        assert_eq!(cleanup.mode, mode);
+        assert!(cleanup.entered && cleanup.completed && cleanup.failed.is_none());
+        assert!(cleanup.anchor.pc.is_some());
+        assert!(output.starts_with("closed "));
+    }
+}
+
+#[test]
+fn scheduler_child_cancellation_and_depth_checkpoints_keep_actual_origins() {
+    for source in [
+        include_str!("fixtures/embedded/programs/coverage/child_failure.wzi"),
+        include_str!("fixtures/embedded/programs/coverage/cancellation.wzi"),
+    ] {
+        let (failed, report, output) = observed_fixture(source, 0, Default::default());
+        assert!(failed);
+        for category in ["childTaskFailure", "cancellation"] {
+            assert!(
+                report
+                    .failures
+                    .iter()
+                    .any(|site| site.kind == category && site.counts.failed_boundaries > 0),
+                "missing {category}: {:?}",
+                report.observations
+            );
+        }
+        assert!(
+            report
+                .cleanups
+                .iter()
+                .any(|cleanup| cleanup.mode == vm::coverage::CleanupMode::Unwind
+                    && cleanup.completed)
+        );
+        assert!(!output.is_empty());
+    }
+    let source = include_str!("fixtures/embedded/programs/coverage/depth_limit.wzi");
+    for limit in [0, 2, 8] {
+        let (failed, report, _) = observed_fixture(
+            source,
+            0,
+            wizc::execution::ExecutionOptions {
+                max_call_depth: limit,
+            }
+            .validate()
+            .unwrap(),
+        );
+        assert_eq!(failed, limit != 8);
+        assert!(
+            report
+                .failure_kinds
+                .iter()
+                .filter(|summary| matches!(summary.kind.as_str(), "panic" | "assertion"))
+                .all(|summary| summary.failed == 0)
+        );
+        if limit == 2 {
+            assert!(
+                report
+                    .observations
+                    .iter()
+                    .any(|event| event.outcome == "aborted"
+                        && event.failure_kind == Some("resource-limit"))
+            );
+        }
+        assert!(
+            report
+                .failures
+                .iter()
+                .any(|site| site.kind == "resourceLimit"
+                    && if failed {
+                        site.counts.failed_boundaries > 0
+                    } else {
+                        site.counts.clear_boundaries > 0
+                    })
+        );
+        if limit == 0 {
+            assert!(
+                report
+                    .observations
+                    .iter()
+                    .any(|observation| observation.anchor.pc.is_none()
+                        && observation.outcome == "failed")
+            );
+            assert_eq!(report.executed_instructions, 0);
+        }
+    }
+}
+
+#[test]
+fn short_circuit_and_seeded_scheduling_preserve_flags_off_behavior() {
+    for source in [
+        include_str!("fixtures/embedded/programs/coverage/short_circuit.wzi"),
+        include_str!("fixtures/embedded/programs/coverage/seeded_schedule.wzi"),
+    ] {
+        let (failed, first, output) = observed_fixture(source, 0, Default::default());
+        let (repeated_failed, repeated, repeated_output) =
+            observed_fixture(source, 0, Default::default());
+        assert!(!failed && !repeated_failed);
+        assert_eq!(first, repeated);
+        assert_eq!(output, repeated_output);
+    }
+}
+
+#[test]
+fn recursive_delivery_with_repeated_source_anchors_preserves_each_cleanup_activation() {
+    let source = include_str!("fixtures/embedded/programs/coverage/cleanup_paths.wzi");
+    for test in [3, 4] {
+        let (failed, report, output) = observed_fixture(source, test, Default::default());
+        assert!(failed);
+        assert_eq!(output, "entered 3\nentered 2\nentered 1\nentered 0\n");
+        assert_eq!(report.cleanups.len(), 4);
+        assert!(report.cleanups.iter().all(|cleanup| cleanup.mode
+            == vm::coverage::CleanupMode::Delivery
+            && cleanup.entered
+            && !cleanup.completed
+            && cleanup.failed.is_some()));
+        let repeated = report.cleanups[1].anchor;
+        assert_eq!(
+            report
+                .cleanups
+                .iter()
+                .filter(|cleanup| cleanup.anchor == repeated)
+                .count(),
+            3
+        );
+        let ids: std::collections::BTreeSet<_> =
+            report.cleanups.iter().map(|cleanup| cleanup.id).collect();
+        assert_eq!(ids.len(), 4);
+        assert!(
+            report
+                .cleanups
+                .iter()
+                .any(|cleanup| cleanup.failed.as_deref() == Some("leaf cleanup failed"))
+        );
+    }
+}
+
+#[test]
+fn termination_is_an_aborted_panic_consultation_and_real_panics_still_count() {
+    let source = include_str!("fixtures/embedded/programs/coverage/panic_and_assertion.wzi");
+    let (failed, report, _) = observed_fixture(source, 4, Default::default());
+    assert!(failed);
+    assert!(
+        report
+            .failure_kinds
+            .iter()
+            .filter(|summary| matches!(summary.kind.as_str(), "panic" | "assertion"))
+            .all(|summary| summary.failed == 0)
+    );
+    assert!(
+        report
+            .observations
+            .iter()
+            .any(|event| event.outcome == "aborted" && event.failure_kind == Some("termination"))
+    );
+    for test in [2, 3] {
+        let (failed, report, _) = observed_fixture(source, test, Default::default());
+        assert!(failed);
+        assert!(
+            report
+                .failure_kinds
+                .iter()
+                .any(|summary| summary.kind == "panic" && summary.failed > 0)
+        );
+        assert!(
+            report
+                .observations
+                .iter()
+                .any(|event| event.outcome == "failed" && event.failure_kind == Some("panic"))
+        );
+    }
 }
