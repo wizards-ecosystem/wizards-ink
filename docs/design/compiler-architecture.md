@@ -304,6 +304,17 @@ bindings payload at the existing owner boundary. These paths and their budget re
 cancellation and panic controls are `tested` in the
 [projection record](../research/compiler-owned-spine-2026-10-02.md#2026-10-09-request-scoped-projection-bindings).
 
+Each immutable stored inference body captures its complete normal-retirement bill
+during preparation. The producer admits the scalar owner and derives the bill by
+walking every owned field before the body can publish; its fields remain private,
+and its key has a readonly getter. Repeated inspection charges and polls the record
+and scalar instead of walking those immutable fields again. Normal retirement still
+charges the complete payload for every owned occurrence, including shared and nested
+diagnostic handles. This changes neither reuse validation nor public table ownership.
+The producer, inspection, observer and actual retirement boundaries are `tested` in
+the [immutable-body record](../research/compiler-budgets-2026-09-06.md#2026-10-09-immutable-inference-retirement-bill);
+quiet scale and applicable unattended qualification remain outstanding.
+
 The controlled retention query snapshots active and spare handles, releases state locks,
 then counts semantic owners reachable from those immutable archives. It counts owned
 occurrences rather than unique allocations, including nested determinism bodies and weak
