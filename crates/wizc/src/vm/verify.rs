@@ -57,6 +57,7 @@ impl Site {
 }
 
 pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
+    verify_enum_variant_arities(program)?;
     let site = Site::default();
     site.require(
         u32::try_from(program.bodies.len()).is_ok(),
@@ -166,6 +167,55 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
             },
         }
         .failure_metadata()?;
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_enum_variant_arities(program: &Program) -> Result<(), ExecutionError> {
+    let site = Site::default();
+    site.require(
+        u32::try_from(program.enum_variant_arities.len()).is_ok()
+            && program
+                .enum_variant_arities
+                .iter()
+                .all(|variants| u32::try_from(variants.len()).is_ok()),
+        "enum and variant indices fit the bytecode representation",
+    )?;
+    if program.enum_variant_arities.is_empty() && program.checked_identity.is_none() {
+        return Ok(());
+    }
+    for (body, code) in program.bodies.iter().enumerate() {
+        for (pc, op) in code.code.iter().enumerate() {
+            let (id, variant, count) = match *op {
+                Op::VariantRef(_, id, variant) | Op::IsVariant(_, _, id, variant) => {
+                    (id, variant, None)
+                }
+                Op::Call(_, Callee::Variant(id, variant), _, count, _) => {
+                    (id, variant, Some(count))
+                }
+                _ => continue,
+            };
+            let site = Site {
+                body: Some(body as u32),
+                pc: Some(pc as u32),
+            };
+            let variants = site.get(
+                &program.enum_variant_arities,
+                id.0,
+                "an enum reference names a declared enum",
+            )?;
+            let &arity = site.get(
+                variants,
+                variant,
+                "an enum reference names a declared variant",
+            )?;
+            if let Some(count) = count {
+                site.require(
+                    count == arity,
+                    "a variant call supplies its declared payload arity",
+                )?;
+            }
+        }
     }
     Ok(())
 }

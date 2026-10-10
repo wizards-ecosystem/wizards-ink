@@ -87,6 +87,77 @@ fn accepts_body_end_empty_windows_and_compact_masks() {
 }
 
 #[test]
+fn unreachable_branches_accept_only_the_body_end_sentinel() {
+    let mut program = program(vec![Op::Unit(0), Op::Return(0), Op::Jump(3)]);
+    assert_eq!(verify_program(&program), Ok(()));
+    program.bodies[0].code[2] = Op::Jump(4);
+    assert_eq!(
+        verify_program(&program),
+        Err(ExecutionError::InvalidBytecode {
+            body: Some(0),
+            pc: Some(2),
+            invariant: "a branch names an instruction or the body end",
+        })
+    );
+}
+
+#[test]
+fn enum_references_and_calls_obey_known_declarations() {
+    use crate::check::types::EnumId;
+    let mut program = program(vec![Op::VariantRef(0, EnumId(0), 0), Op::Return(0)]);
+    assert_eq!(verify_program(&program), Ok(()));
+    program.enum_variant_arities = vec![vec![1, 0]];
+    assert_eq!(verify_program(&program), Ok(()));
+    for (op, invariant) in [
+        (
+            Op::VariantRef(0, EnumId(1), 0),
+            "an enum reference names a declared enum",
+        ),
+        (
+            Op::VariantRef(0, EnumId(0), 2),
+            "an enum reference names a declared variant",
+        ),
+        (
+            Op::IsVariant(0, 0, EnumId(0), 2),
+            "an enum reference names a declared variant",
+        ),
+        (
+            Op::Call(0, Callee::Variant(EnumId(0), 0), 1, 0, 0),
+            "a variant call supplies its declared payload arity",
+        ),
+    ] {
+        program.bodies[0].code[0] = op;
+        assert_eq!(
+            verify_program(&program),
+            Err(ExecutionError::InvalidBytecode {
+                body: Some(0),
+                pc: Some(0),
+                invariant
+            })
+        );
+    }
+    program.bodies[0].code[0] = Op::Call(0, Callee::Variant(EnumId(0), 1), 1, 0, 0);
+    assert_eq!(verify_program(&program), Ok(()));
+    program.enum_variant_arities = vec![Vec::new()];
+    assert!(matches!(
+        verify_program(&program),
+        Err(ExecutionError::InvalidBytecode {
+            invariant: "an enum reference names a declared variant",
+            ..
+        })
+    ));
+    program.enum_variant_arities.clear();
+    program.checked_identity = Some(std::sync::Arc::new(()));
+    assert!(matches!(
+        verify_program(&program),
+        Err(ExecutionError::InvalidBytecode {
+            invariant: "an enum reference names a declared enum",
+            ..
+        })
+    ));
+}
+
+#[test]
 fn constant_and_test_entries_cannot_assume_unsupplied_parameters() {
     for constant in [false, true] {
         let mut program = program(vec![Op::Unit(0), Op::Return(0)]);

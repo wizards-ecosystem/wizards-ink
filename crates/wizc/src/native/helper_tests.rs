@@ -75,6 +75,7 @@ fn plan(captures: Vec<(Reg, bool, ScalarKind)>) -> Rc<ScalarClosurePlan> {
         module: ModuleId(0),
         site: ClosureId::new(ItemId::Main, 0),
         captures,
+        result_scalar: Some(ScalarType::Int),
     })
 }
 

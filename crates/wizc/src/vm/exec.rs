@@ -5945,7 +5945,21 @@ mod tests {
         )
         .unwrap();
         let mut reached = false;
+        let predecessor = pc.checked_sub(1).expect("the Copy follows owner seating");
+        assert!(matches!(
+            info.code[predecessor],
+            Op::Store(
+                Place { root: Root::Local(owner), path: 0 },
+                Operand { place: Place { root: Root::Local(_), path: 0 }, mode: OperandMode::Move }
+            ) if owner == source
+        ));
         for _ in 0..2000 {
+            if vm.frames.len() == 1
+                && vm.frames[0].pc == predecessor
+                && vm.frames[0].native.is_none()
+            {
+                vm.frames[0].native_suppressed_pc = Some(predecessor);
+            }
             if let Some(state) = &vm.frames.last().unwrap().native
                 && state.current() == (root, pc as u32)
             {

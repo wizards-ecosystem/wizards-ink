@@ -1485,3 +1485,224 @@ runnable queue; no join choice is observed. This demonstrates sensitivity to tha
 specific lost join, not arbitrary scheduler corruption. Both exact compiler
 patches, the passing baseline and raw failed runs remain retained externally;
 production code, metadata and independent expectations were unchanged.
+
+## 2026-10-09 Native entries, representations and abnormal publication
+
+The native consumer corrections pass the unchanged native agreement selection,
+including both corpus controls, and the complete finite translation selection,
+`tested`. Their source-bound terminal receipt retains the actual executable
+hashes, raw streams, commands, all 2,012 compiler and guest source bindings and
+all 1,182 corpus inputs. This qualifies the named source and controls. Corpus
+agreement uses regional native-enabled execution and permits VM continuation;
+it does not demonstrate complete native admission for every corpus program.
+The separately named finite translation controls require complete admission.
+No general translation proof, refreshed sanitizer evidence, scale result or
+held-row declaration follows from this stage.
+
+### Native computation entries and continuation dispatch
+
+A scalar-Borrow improvement exposed a redundant caller region containing a
+native call followed by unsupported interpolation. The observed transition was
+one region start, one export and one VM fallback where the unchanged schema
+control required none. The direct callee remained useful. Fresh Fn and
+Dictionary caller entries now require an immediately supported continuation;
+this preserves direct callee admission instead of hiding fallback counters.
+That first correction then refused an unchanged acyclic match control before
+execution. Its actual supported control-flow graph contained useful arithmetic
+and selection before an unsupported continuation, so the immediate-call rule
+alone was insufficient.
+
+The general supported-graph entry mechanism walks reachable native computation
+components back to their frontiers. Constant and local Copy/Move staging alone
+does not create a fresh region. Flat Local Borrow is a computation anchor because
+its alias and owner handoff have an observable boundary. Component entry union
+requires a known capture preload layout, including Some([]); an unknown layout
+and cell prefixes retain their previous admission boundary. Existing direct,
+complete, closure, cycle and Spawn admission remains distinct from these added
+frontiers. Body-end successors are terminal edges, not instruction nodes;
+entry graph traversal filters them. Owning native compilation and public
+verifier controls pin accepted body-end metadata and refused out-of-range
+metadata, without claiming executable native Jump-to-end support.
+
+An already-supported Fn or Dictionary call with no writebacks also needs its
+own internal resume dispatch point. Adding that point fixes a manually seated
+continuation without making it a fresh region entry. A separate computation
+anchor covers a nonempty canonical set of ByValue Counted callee parameters
+only when every corresponding checked call-window index names an exact
+ByValue Counted caller parameter. It uses the original Program::call_params
+contract, including dictionary erasure. This is eligibility evidence; current
+runtime tag, owner, fuel and depth guards still decide execution. Unchanged
+Copy/Move local staging negatives remain refused. Mixed and multiple parameters,
+a single mismatch, dictionary erasure, moved opaque owners, zero/low fuel and
+depth refusal are pinned by owning controls. No name, literal or count threshold
+selects these regions.
+
+### Enum and tree representation premises
+
+The labelled corpus diagnostic found an owned tree passed to ListPush being
+classified as though every owned value had an object-table handle. Compact-task
+classification now consults a handle only when one exists. The existing generic
+owned-tree transfer stays available, and pre-consumption refusal preserves the
+list, value and writeback source. Its actual typed-empty-list and tree controls
+pin both successful transfer and atomic fallback.
+
+The same diagnostic found payload-bearing VariantRef being lowered as an enum
+value with zero fields. VM semantics distinguish a payload-free Value::Enum
+from a payload-bearing Value::VariantCtor. Program now carries private canonical
+enum variant arities produced from the checked World. Compilation checks the
+complete table against that source before and after optimization; bytecode
+validation checks declared enum/variant indices and variant-call arity. Native
+admission consumes that premise: a known nullary reference retains enum-value
+lowering, while a constructor or unknown reference continues honestly on the
+VM. There is no unknown-to-zero inference. The synthetic wrapped-chain control
+supplies its exact nullary premise and retains its original assertions.
+
+The function-value and sort divergences share that constructor representation
+cause; no independent sort or function-value semantics was changed. Owning
+controls retain nullary success, payload and unknown fallback, malformed known
+indices and arities, and source-derived premise checks. There is no existing
+Program byte/weight estimator or serializer for this new nested pool: checked
+program cache accounting owns checked handles/modules, and portable lowering
+consumes Program. That bounded source audit supplies no general accounting
+claim and introduces no new accounting surface.
+
+### Ordinary writeback and abnormal cleanup
+
+The inout divergence lost an initialized parameter at native handback. Normal
+return and resumable continuation publication now retain initialized InOut
+values even when ordinary scalar liveness no longer needs them. Terminal panic,
+resource refusal, cancellation, termination and primitive traps still never
+write back InOut, as specified by the resources chapter. The unchanged trap
+controls retain owned cleanup while excluding InOut-only scalar copy-out.
+
+The next full qualification at native source 38e6658a failed after 543.85 seconds:
+16 of 17 agreement controls passed, while the runtime corpus reported two
+remaining divergences. Translation was not executed in that failed command.
+The failed mutating-turn fixture closed only its first owner before a host
+panic because terminal native spill omitted an index needed by the active
+vacancy cleanup plan. Terminal spill now uses a separate mask: preserved owners
+plus initialized Index, Key and Slice operands from that exact instruction's
+unwind plan. It walks mixed paths directly, ignores Field steps and clearly
+refuses missing, out-of-range, moved or uninitialized applicable dependencies.
+An initialized unrelated scalar remains excluded. Ordinary publication masks
+and abnormal no-writeback rules stay separate.
+
+The corrected unchanged fixture produces both close events in order and the
+same typed division failure on plain and native-enabled VM. Its actual compiled
+trap is body 1, PC 17, entry 16, unwind plan 37, with vacancy Local(0), path 5,
+Index(7). The owning export control observes Int(0) in register 7 and the typed
+trap at that body/PC. This is a specific active-plan publication control, not a
+proof of arbitrary scheduler or ownership behaviour.
+
+### Task result shape and retained qualification
+
+The second divergence returned String from a task whose compact handle promised
+a scalar. Scalar captures do not imply a scalar result. ScalarClosurePlan now
+copies exactly Body.result_scalar and carries that immutable premise with the
+destination through NativeSpawnDestination. Both direct start_task and deferred
+VM publication consume the same descriptor. Unknown results use the existing
+heap handle; Int, Float, Bool and Unit retain compact handles when allocation
+elision is enabled, and materialized allocation uses heap handles. Child-root
+admission precedes consuming the closure or publishing any handle. The extern
+wrapper and controls share one safe start_task operation; its existing pointer
+validation remains the only unsafe conversion. No VM execution or helper ABI
+change was needed.
+
+The unchanged concurrency example now has identical full output and outcomes
+on both VM configurations, with an observed Spawn-specific transition. Owning
+handle controls cover every declared scalar kind, unknown and materialized
+results, direct/deferred descriptor publication, depth refusal with no
+publication, and cancellation with permit retirement. The unchanged continuation
+selection supplies actual deferred Spawn refusal, typed primary/suppressed
+ResourceLimit, suspension/resume, child failure, cancellation and trap cleanup.
+These observations qualify the named paths; they do not infer task quiescence
+from ordinary output alone.
+
+The first new remaining-control build failed on a private verifier reference
+and an incorrect Rust string constructor; no tests executed. That failed raw
+receipt is retained. Removing the out-of-scope verifier test and using the
+existing guest string constructor corrected the controls. Four focused controls
+then passed. The final corrected focused group passes 102 tests, including the
+new direct refusal/cancellation control and unchanged continuation/helper,
+InOut, ListPush, entry, counted-boundary and direct-call controls.
+
+The corrected full command passes in 537.68 seconds: call-depth oracle 3/3,
+guest-depth boundaries 6/6, native agreement 17/17 in 492.79 seconds and native
+translation 4/4 in 0.89 seconds. Both corpus controls pass with 1,172 sources,
+734 admitted programs, 20 module groups, and 556 programs actually run on both
+tiers; 178 have no main. The corpus retains 12 syntax, 399 checker and 27 module
+group refusals. The named finite translation domain remains the previously
+recorded 2,521 cases, with explicit incomplete-body and Float remainder refusal;
+regional fallback is never counted as complete validation. Postflight verifies
+all frozen source, input and diff hashes unchanged. Historical failed tiers,
+isolated diagnostics and restored temporary instrumentation remain separate
+from this corrected pass. The touched commit tier and independent combined
+integration remain required before this stage reaches main.
+
+## 2026-10-10 Retained caller ownership and native qualification
+
+Native source `4d4f1727` admits an already-supported zero-writeback Fn or
+Dictionary call from retained cleanup work when its immediate continuation is
+unsupported. The existing ownership analysis must identify an actual Linear
+drop in the canonical after-dispatch Scope plan, outside the checked transferred
+argument window. A PendingCall contributes only its validated resume Scope;
+pending operands, delivery obligations, vacancies and transferred arguments are
+not admission evidence. Runtime tags, ownership, fuel and depth still decide
+execution. Owning controls cover both callees, missing or mismatched premises,
+zero and low fuel, depth refusal and opaque-owner handback.
+
+The isolated six-control trace identified useful computation islands after
+unsupported operations. The implementation transition assertions now retain
+the observed totals two, four and two in the borrowed-list trap, guarded copy
+and InOut release controls. Typed outcomes, guard sensitivity, five yields,
+copy-on-write observations and the exact twenty release-helper calls remain
+unchanged. These are regional execution controls, not a performance result or
+complete-native admission. The projection observer now suppresses only its
+computed flat Move Store predecessor once, in test setup, so it observes the
+original Copy with an actual NativeGuestStruct owner, one retain and zero
+copies. VM execution and fuel semantics are unchanged.
+
+The coverage owner transferred two narrow handback-test corrections. The trap
+control preserves its bounded loop and strengthens logical fuel, depth,
+physical frame seating, original call metadata, typed failure location and
+cleanup observations instead of equating physical dispatch steps with chain
+length. The synthetic terminal-panic rewrite now preserves its source site and
+all other metadata while changing the existing Panic probe from Boundary to
+Signal. It verifies the resolved builtin, absence of ResourceLimit at that PC,
+exact source origin and complete metadata equality after that one phase change.
+The verifier and all execution assertions remain active.
+
+The failed stages remain separate evidence. The earlier touched tier at native
+`5e7c57da` had six failures; its isolated observation and restoration records
+bound the reviewed repairs. The first unchanged relay handback then failed its
+old physical-step equality. A new owning control initially inspected its
+opaque root after destructive retirement; correcting only that control to
+export first and retire transferred permits innermost-first preserves the
+ownership boundary. It pins depth one before retiring the external root once,
+then depth zero; refused ownership contributes no permit. The next touched
+suite passed 497 of 498 controls and correctly refused the synthetic Panic
+rewrite at body 1, PC 17 because its probe still declared Boundary. The exact
+owner-transferred phase correction passed that unchanged control before the
+final touched tier. None of these failed runs is a qualification pass.
+
+The final source-bound touched tier passes in 433.37 seconds: format, Clippy,
+498 unit controls in 390.86 seconds and seven documentation integration
+executables. The unchanged four-executable native qualification then passes
+in 480.84 seconds: call-depth oracle 3/3, guest-depth boundaries 6/6, native
+agreement 17/17 in 463.65 seconds and finite translation 4/4 in 1.07 seconds.
+Both corpus controls pass with 1,172 sources, 734 admitted programs including
+20 module groups, and 556 programs run on both tiers; 178 have no main.
+The retained refusals are 12 syntax, 399 checker and 27 module-group cases.
+Postflight verifies all 2,012 compiled and guest source bindings, all 1,182
+input bindings and the author diff unchanged, and records the four executed
+binary hashes. Full streams, commands, source copies, failed dispositions and
+terminal receipts are retained under
+`build/overseer-m1-20261009/delivery/reports/semantic-validation/native-caller-entry-repair/consolidated-correctness/touched-minimal`
+and its sibling `touched-six-observation`.
+
+This is implemented and tested evidence for the named ownership and execution
+paths. Corpus native-enabled execution permits regional VM fallback; complete
+native validation remains the named 2,521-case finite domain with explicit
+incomplete-body and Float remainder refusal. No nightly, scale, sanitizer,
+Miri, soak, general quiescence or owner-declaration result follows. Independent
+cumulative review and combined integration qualification remain required.

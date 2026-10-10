@@ -1350,6 +1350,7 @@ struct ScalarClosurePlan {
     module: ModuleId,
     site: ClosureId,
     captures: Vec<(Reg, bool, ScalarKind)>,
+    result_scalar: Option<ScalarType>,
 }
 
 #[derive(Clone)]
@@ -1594,12 +1595,18 @@ pub(crate) enum NativeSlot {
     Borrowed { frame: usize, reg: Reg },
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct NativeSpawnDestination {
+    register: Reg,
+    result_scalar: Option<ScalarType>,
+}
+
 pub(crate) struct NativeSpawn {
     pub body: BodyId,
     pub captures: Vec<NativeValue>,
     pub caller_body: BodyId,
     pub pc: u32,
-    pub dst: Reg,
+    pub dst: NativeSpawnDestination,
 }
 
 /// A task compiled code started: its thunk, its handle in the parent, and the
@@ -3337,13 +3344,12 @@ unsafe extern "C" fn list_push(
         if !state.owned(value) || !state.sync_object(handle) {
             return HELPER_FALLBACK;
         }
-        let compact_task = matches!(
-            state.objects[state
-                .object_handle(value)
-                .expect("an owned value has a handle")]
-            .as_ref(),
-            Some(NativeObject::ScalarTask(_))
-        );
+        let compact_task = state.object_handle(value).is_some_and(|handle| {
+            matches!(
+                state.objects[handle].as_ref(),
+                Some(NativeObject::ScalarTask(_))
+            )
+        });
         let compact_list = matches!(
             state.objects[handle].as_ref(),
             Some(NativeObject::IntList(items)) if items.values().is_empty()
@@ -4139,8 +4145,7 @@ struct NativeRegisters {
     /// The registers an exit at each instruction publishes: every live register
     /// and every register that may own a value.
     published: Vec<Vec<bool>>,
-    /// The registers that may own a value at each instruction.
-    owners: Vec<Vec<bool>>,
+    unwind: Vec<Vec<bool>>,
     /// Whether this is a direct call's entry, which returns its result in
     /// machine registers and marks every other exit with an opaque tag.
     direct_entry: bool,
@@ -4153,7 +4158,7 @@ struct NativeRegisterInit<'a> {
     body_id: BodyId,
     count: u32,
     published: Vec<Vec<bool>>,
-    owners: Vec<Vec<bool>>,
+    unwind: Vec<Vec<bool>>,
     direct_entry: Option<DirectEntry<'a>>,
 }
 
@@ -4173,7 +4178,7 @@ impl NativeRegisters {
             body_id,
             count,
             published,
-            owners,
+            unwind,
             direct_entry,
         } = init;
         let mut values = Vec::with_capacity(count as usize);
@@ -4241,7 +4246,7 @@ impl NativeRegisters {
             fuel,
             body_id,
             published,
-            owners,
+            unwind,
             direct_entry: direct_entry.is_some(),
             handoffs: RefCell::new(Vec::new()),
         }
@@ -4451,6 +4456,9 @@ impl NativeProgram {
         observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
         max_direct_frame: usize,
     ) -> Result<Self, String> {
+        program
+            .validate_enum_variant_arities()
+            .map_err(|error| error.to_string())?;
         let mut excluded = vec![false; program.bodies.len()];
         loop {
             match Self::compile_excluding(program, observe, &excluded, max_direct_frame)? {
@@ -4553,7 +4561,7 @@ impl NativeProgram {
         let guarded_returns = program
             .bodies
             .iter()
-            .map(|body| direct_guarded_returns(body, &tree_schemas, &tree_schema_tags))
+            .map(|body| direct_guarded_returns(body, program, &tree_schemas, &tree_schema_tags))
             .collect::<Vec<_>>();
         let mut prepared = Vec::with_capacity(program.bodies.len());
         let mut hot_loop_complete = Vec::with_capacity(program.bodies.len());
@@ -4568,6 +4576,7 @@ impl NativeProgram {
             let kinds = body_kinds[index].clone();
             let ownership = crate::vm::memory::OwnershipFlow::new(program, body);
             let mut native = vec![false; body.code.len()];
+            let mut retained_linear_calls = vec![false; body.code.len()];
             ownership.walk(program, body, |pc, classes| {
                 native[pc] = op_is_native(
                     pc,
@@ -4578,6 +4587,8 @@ impl NativeProgram {
                     direct_bodies[index],
                     classes,
                 );
+                retained_linear_calls[pc] =
+                    native[pc] && call_retains_linear_cleanup(body, program, pc, classes);
             });
             hot_loop_complete.push(
                 cyclic_instructions(body)
@@ -4608,6 +4619,16 @@ impl NativeProgram {
                     .is_some_and(|captures| !captures.is_empty())
                 && capture_preloads.is_some();
             let mut entries = native_cycle_entries(body, &native);
+            if let Some(preloads) = &capture_preloads {
+                for (entry, computation) in entries.iter_mut().zip(native_computation_entries(
+                    body,
+                    program,
+                    &native,
+                    preloads.len(),
+                )) {
+                    *entry |= computation;
+                }
+            }
             if complete || closure_complete || direct_bodies[index] {
                 entries[0] = true;
             }
@@ -4622,14 +4643,18 @@ impl NativeProgram {
                 *entry = true;
             }
             for (pc, op) in body.code.iter().enumerate() {
-                if native[pc]
-                    && matches!(
-                        op,
-                        Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..)
-                    )
-                {
+                let entry = match op {
+                    Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) => {
+                        native.get(pc + 1).copied().unwrap_or(false) || retained_linear_calls[pc]
+                    }
+                    Op::Spawn(..) => true,
+                    _ => false,
+                };
+                if native[pc] && entry {
                     entries[pc] = true;
-                    if let Some(resume) = entries.get_mut(pc + 1) {
+                    if let Some(resume) = entries.get_mut(pc + 1)
+                        && (matches!(op, Op::Spawn(..)) || native[pc + 1])
+                    {
                         *resume = true;
                     }
                 }
@@ -5331,6 +5356,7 @@ fn scalar_closure_plan(
         module,
         site,
         captures,
+        result_scalar: program.body(body).result_scalar,
     })
 }
 
@@ -5455,7 +5481,9 @@ fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
                     mode: OperandMode::Copy | OperandMode::Move,
                 },
             ) => local(dst),
-            Op::VariantRef(dst, _, _) => local(dst),
+            Op::VariantRef(dst, id, variant) => {
+                local(dst) && program.enum_variant_arity(id, variant) == Some(0)
+            }
             Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), start, count, 0) => {
                 local(dst)
                     && start
@@ -5523,7 +5551,7 @@ fn direct_tree_read_only(program: &Program, direct_bodies: &[bool]) -> Vec<bool>
                 continue;
             }
             let writes = body.code.iter().copied().any(|op| {
-                if aggregate_construction(op).is_some() {
+                if aggregate_construction(op, program).is_some() {
                     return true;
                 }
                 match op {
@@ -5736,8 +5764,10 @@ fn direct_parameter_analysis(
                         && selected_field(program, path)
                             .is_some_and(|field| projection_is_tree(body, schemas, pc, src, field));
                 }
-                Op::VariantRef(dst, _, _)
-                | Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), _, _, 0) => {
+                Op::VariantRef(dst, id, variant) => {
+                    outgoing[dst as usize] = program.enum_variant_arity(id, variant) == Some(0);
+                }
+                Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), _, _, 0) => {
                     outgoing[dst as usize] = true;
                 }
                 Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) => {
@@ -5794,8 +5824,10 @@ fn direct_parameter_analysis(
                     && parameters[body_id.0 as usize][reg as usize] == DirectParameterKind::Tree;
             };
             match op {
-                Op::VariantRef(..)
-                | Op::Call(_, Callee::Struct(_) | Callee::Variant(_, _), _, _, 0) => {
+                Op::VariantRef(_, id, variant) => {
+                    return program.enum_variant_arity(id, variant) == Some(0);
+                }
+                Op::Call(_, Callee::Struct(_) | Callee::Variant(_, _), _, _, 0) => {
                     return true;
                 }
                 Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) => {
@@ -6159,7 +6191,9 @@ fn op_is_native(
             },
             at,
         ) => local(dst) && local(src) && local(at),
-        Op::VariantRef(dst, _, _) => local(dst),
+        Op::VariantRef(dst, id, variant) => {
+            local(dst) && program.enum_variant_arity(id, variant) == Some(0)
+        }
         Op::Call(dst, Callee::Struct(_), start, count, 0) => {
             local(dst)
                 && start
@@ -6478,6 +6512,44 @@ fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
     }
 }
 
+fn call_retains_linear_cleanup(
+    body: &Body,
+    program: &Program,
+    pc: usize,
+    classes: &[crate::vm::code::OwnershipClass],
+) -> bool {
+    use crate::vm::code::{OwnershipClass, PlanKind};
+    let Some(&Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), start, count, 0)) =
+        body.code.get(pc)
+    else {
+        return false;
+    };
+    let Some(end) = start.checked_add(count) else {
+        return false;
+    };
+    let Some(plan) = body
+        .unwind
+        .get(pc)
+        .and_then(|id| program.cleanups.get(*id as usize))
+    else {
+        return false;
+    };
+    let plan = match plan.kind {
+        PlanKind::Scope => plan,
+        PlanKind::PendingCall { resume } => {
+            let Some(plan) = program.cleanups.get(resume as usize) else {
+                return false;
+            };
+            plan
+        }
+    };
+    plan.kind == PlanKind::Scope
+        && plan.entries.iter().any(|drop| {
+            !(start..end).contains(&drop.slot)
+                && classes.get(drop.slot as usize) == Some(&OwnershipClass::Linear)
+        })
+}
+
 fn native_cycle_entries(body: &Body, supported: &[bool]) -> Vec<bool> {
     let mut cycle = vec![false; supported.len()];
     for start in 0..supported.len() {
@@ -6509,6 +6581,144 @@ fn native_cycle_entries(body: &Body, supported: &[bool]) -> Vec<bool> {
         }
     }
     entries
+}
+
+fn native_computation_entries(
+    body: &Body,
+    program: &Program,
+    native: &[bool],
+    capture_prefix: usize,
+) -> Vec<bool> {
+    let successors: Vec<_> = (0..body.code.len())
+        .map(|pc| {
+            op_successors(body, pc)
+                .into_iter()
+                .filter(|&successor| successor < body.code.len())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let mut predecessors = vec![Vec::new(); body.code.len()];
+    for (pc, successors) in successors.iter().enumerate() {
+        for &successor in successors {
+            predecessors[successor].push(pc);
+        }
+    }
+    let mut reachable = vec![false; body.code.len()];
+    let mut work = vec![0];
+    while let Some(pc) = work.pop() {
+        if std::mem::replace(&mut reachable[pc], true) {
+            continue;
+        }
+        work.extend(&successors[pc]);
+    }
+    let staging = |op| match op {
+        Op::Int(..)
+        | Op::Float(..)
+        | Op::Bool(..)
+        | Op::Unit(..)
+        | Op::Release(..)
+        | Op::Jump(..)
+        | Op::Return(..) => true,
+        Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
+            use crate::vm::code::{OwnershipClass, ParamMode};
+            let Some(params) = program.call_params(callee) else {
+                return true;
+            };
+            if params.len() != count as usize {
+                return true;
+            }
+            let mut counted = false;
+            for (i, param) in params.iter().enumerate() {
+                if param.mode == ParamMode::ByValue && param.ownership == OwnershipClass::Counted {
+                    counted = true;
+                    let source = u32::try_from(i).ok().and_then(|i| start.checked_add(i));
+                    if source.and_then(|source| body.params.get(source as usize)) != Some(param) {
+                        return true;
+                    }
+                }
+            }
+            !counted
+        }
+        Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, _) => true,
+        Op::Load(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path,
+                    },
+                mode: OperandMode::Borrow,
+            },
+        ) if path_is_empty(program, path) => false,
+        Op::Assign(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path,
+                    },
+                ..
+            },
+        )
+        | Op::Load(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path,
+                    },
+                ..
+            },
+        ) => path_is_empty(program, path),
+        Op::Store(
+            Place {
+                root: Root::Local(_),
+                path: destination,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path: source,
+                    },
+                ..
+            },
+        ) => path_is_empty(program, destination) && path_is_empty(program, source),
+        _ => false,
+    };
+    let mut computation: Vec<_> = body
+        .code
+        .iter()
+        .enumerate()
+        .map(|(pc, op)| reachable[pc] && native[pc] && pc >= capture_prefix && !staging(*op))
+        .collect();
+    work.extend((0..body.code.len()).filter(|pc| computation[*pc]));
+    while let Some(pc) = work.pop() {
+        for &predecessor in &predecessors[pc] {
+            if reachable[predecessor]
+                && native[predecessor]
+                && predecessor >= capture_prefix
+                && !computation[predecessor]
+            {
+                computation[predecessor] = true;
+                work.push(predecessor);
+            }
+        }
+    }
+    computation
+        .iter()
+        .enumerate()
+        .map(|(pc, computation)| {
+            *computation
+                && (pc == capture_prefix
+                    || predecessors[pc]
+                        .iter()
+                        .any(|predecessor| reachable[*predecessor] && !native[*predecessor]))
+        })
+        .collect()
 }
 
 fn cyclic_instructions(body: &Body) -> Vec<bool> {
@@ -6808,6 +7018,42 @@ fn initialized_registers(body: &Body, program: &Program) -> Vec<Option<Vec<bool>
         changed
     };
     forward(body, entry, transfer, join).states(transfer)
+}
+
+fn abnormal_cleanup_publication(
+    body: &Body,
+    program: &Program,
+    owners: &[Vec<bool>],
+    initialized: &[Option<Vec<bool>>],
+) -> Result<Vec<Vec<bool>>, String> {
+    let mut publication = owners.to_vec();
+    for (pc, state) in initialized.iter().enumerate() {
+        let Some(state) = state else { continue };
+        let plan = body
+            .unwind
+            .get(pc)
+            .and_then(|&plan| program.cleanups.get(plan as usize))
+            .ok_or_else(|| format!("instruction {pc} has no declared unwind plan"))?;
+        for vacancy in &plan.vacancies {
+            let path = program
+                .paths
+                .get(vacancy.path as usize)
+                .ok_or_else(|| format!("instruction {pc} has no declared vacancy path"))?;
+            for projection in path {
+                let reg = match *projection {
+                    Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => reg as usize,
+                    Proj::Field(_) => continue,
+                };
+                if state.get(reg) != Some(&true) {
+                    return Err(format!(
+                        "instruction {pc} vacancy operand {reg} is not initialized"
+                    ));
+                }
+                publication[pc][reg] = true;
+            }
+        }
+    }
+    Ok(publication)
 }
 
 /// Whether a path from `producer` to `before` that keeps `reg` passes a native
@@ -7131,6 +7377,14 @@ fn native_resume_points(body: &Body, native: &[bool], entries: &[bool]) -> Vec<b
         if native[pc]
             && matches!(
                 op,
+                Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0)
+            )
+        {
+            resumable[pc] = true;
+        }
+        if native[pc]
+            && matches!(
+                op,
                 Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..)
             )
             && let Some(continuation) = resumable.get_mut(pc + 1)
@@ -7244,7 +7498,7 @@ fn fused_aggregate_pairs(
     (fused, skipped)
 }
 
-fn aggregate_construction(op: Op) -> Option<(Reg, Reg, u32, PackedKind)> {
+fn aggregate_construction(op: Op, program: &Program) -> Option<(Reg, Reg, u32, PackedKind)> {
     match op {
         Op::Call(dst, Callee::Struct(id), start, count, 0) => {
             Some((dst, start, count, PackedKind::Struct(id)))
@@ -7252,7 +7506,9 @@ fn aggregate_construction(op: Op) -> Option<(Reg, Reg, u32, PackedKind)> {
         Op::Call(dst, Callee::Variant(id, variant), start, count, 0) => {
             Some((dst, start, count, PackedKind::Enum(id, variant)))
         }
-        Op::VariantRef(dst, id, variant) => Some((dst, 0, 0, PackedKind::Enum(id, variant))),
+        Op::VariantRef(dst, id, variant) if program.enum_variant_arity(id, variant) == Some(0) => {
+            Some((dst, 0, 0, PackedKind::Enum(id, variant)))
+        }
         _ => None,
     }
 }
@@ -7265,7 +7521,7 @@ fn collect_tree_schemas(
     let mut schema_tags = Vec::new();
     for (body, kinds) in program.bodies.iter().zip(body_kinds) {
         for (pc, op) in body.code.iter().copied().enumerate() {
-            let Some((_, start, fields, kind)) = aggregate_construction(op) else {
+            let Some((_, start, fields, kind)) = aggregate_construction(op, program) else {
                 continue;
             };
             let tags = construction_tags(body, program, kinds, pc, start, fields);
@@ -7278,7 +7534,7 @@ fn collect_tree_schemas(
     for (body, kinds) in program.bodies.iter().zip(body_kinds) {
         for (pc, ops) in body.code.windows(3).enumerate() {
             let Some((inner_dst, inner_start, inner_fields, inner_kind)) =
-                aggregate_construction(ops[0])
+                aggregate_construction(ops[0], program)
             else {
                 continue;
             };
@@ -7296,7 +7552,8 @@ fn collect_tree_schemas(
             else {
                 continue;
             };
-            let Some((_, outer_start, 1, outer_kind)) = aggregate_construction(ops[2]) else {
+            let Some((_, outer_start, 1, outer_kind)) = aggregate_construction(ops[2], program)
+            else {
                 continue;
             };
             if moved != inner_dst || outer_start != intermediate {
@@ -7332,7 +7589,8 @@ fn fused_tree_wrappers(
     let mut fused = vec![None; body.code.len()];
     let mut skipped = vec![false; body.code.len()];
     for pc in 0..body.code.len().saturating_sub(2) {
-        let Some((inner_dst, start, count, inner_kind)) = aggregate_construction(body.code[pc])
+        let Some((inner_dst, start, count, inner_kind)) =
+            aggregate_construction(body.code[pc], program)
         else {
             continue;
         };
@@ -7351,7 +7609,7 @@ fn fused_tree_wrappers(
             continue;
         };
         let Some((final_dst, outer_start, 1, outer_kind)) =
-            aggregate_construction(body.code[pc + 2])
+            aggregate_construction(body.code[pc + 2], program)
         else {
             continue;
         };
@@ -7396,6 +7654,7 @@ fn fused_tree_wrappers(
 
 fn direct_guarded_returns(
     body: &Body,
+    program: &Program,
     schemas: &[TreeSchema],
     schema_tags: &[Vec<u8>],
 ) -> Vec<DirectGuardedReturn> {
@@ -7448,7 +7707,9 @@ fn direct_guarded_returns(
                 Op::Unit(dst) => {
                     state.registers[dst as usize] = DirectAbstract::Scalar(NativeValue::Unit);
                 }
-                Op::VariantRef(dst, id, variant) => {
+                Op::VariantRef(dst, id, variant)
+                    if program.enum_variant_arity(id, variant) == Some(0) =>
+                {
                     let schema = TreeAggregate::simple_schema(
                         schemas,
                         schema_tags,
@@ -8145,16 +8406,26 @@ fn compile_body(
     let live_in = crate::vm::memory::live_in(program, body);
     let preserved = preserved_registers(body, program);
     let initialized = initialized_registers(body, program);
-    let spill_at: Vec<Vec<bool>> = live_in
-        .iter()
-        .zip(&preserved)
-        .map(|(live, preserved)| {
-            live.iter()
-                .zip(preserved)
-                .map(|(live, preserved)| *live || *preserved)
-                .collect()
-        })
-        .collect();
+    let unwind = abnormal_cleanup_publication(body, program, &preserved, &initialized)?;
+    let spill_at: Vec<Vec<bool>> =
+        live_in
+            .iter()
+            .zip(&preserved)
+            .enumerate()
+            .map(|(pc, (live, preserved))| {
+                live.iter()
+                    .zip(preserved)
+                    .enumerate()
+                    .map(|(reg, (live, preserved))| {
+                        *live
+                            || *preserved
+                            || (body.params.get(reg).is_some_and(|param| {
+                                param.mode == crate::vm::code::ParamMode::Inout
+                            }) && initialized[pc].as_ref().is_some_and(|state| state[reg]))
+                    })
+                    .collect()
+            })
+            .collect();
     let pointer = module.target_config().pointer_type();
     let signature = if direct_entry {
         direct_signature(module, &direct_parameter_kinds[body_id.0 as usize])
@@ -8335,7 +8606,7 @@ fn compile_body(
                 body_id,
                 count: body.registers,
                 published: spill_at,
-                owners: preserved,
+                unwind,
                 direct_entry: direct_entry.then(|| DirectEntry {
                     fuel: params[1],
                     arguments: &params[3..params.len() - 2],
@@ -8859,6 +9130,9 @@ fn emit_op(
             next(builder)?;
         }
         Op::VariantRef(dst, id, variant) => {
+            if context.program.enum_variant_arity(id, variant) != Some(0) {
+                return Err("native VariantRef requires a declared payload-free value".into());
+            }
             if context.direct {
                 emit_tree_construct(
                     builder,
@@ -11528,9 +11802,7 @@ fn emit_checked_div(
     store_reg(builder, context.regs, dst, value, ScalarKind::Int);
 }
 
-/// Exits with a trap at `pc`, publishing what the unwind reads there: every
-/// register that may own a value. Nothing resumes at a trap, so a live scalar
-/// is not published.
+/// Terminal traps publish owners and operands of their active cleanup plan.
 fn trap_if(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -11543,7 +11815,7 @@ fn trap_if(
     let continued = builder.create_block();
     builder.ins().brif(condition, trapped, &[], continued, &[]);
     builder.switch_to_block(trapped);
-    regs.spill_live(builder, &regs.owners[pc]);
+    regs.spill_live(builder, &regs.unwind[pc]);
     regs.spill_fuel(builder, exit);
     regs.store_trap_body(builder, exit);
     let kind = builder.ins().iconst(types::I32, kind as i64);
@@ -13037,6 +13309,134 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn native_components_ignore_an_unreachable_terminal_fallthrough() {
+        let mut program = program(
+            vec![
+                Op::Int(0, 7),
+                Op::NegInt(1, 0),
+                Op::Return(1),
+                Op::Str(2, 0),
+            ],
+            3,
+        );
+        program.strings.push("unreached".into());
+        program.bodies[0].scalar[2] = false;
+        program.bodies[0].scalar_types[2] = None;
+        program.bodies[0].scalar_results =
+            vec![Some(ScalarType::Int), Some(ScalarType::Int), None, None];
+        program.bodies[0].result_ownership[3] = crate::vm::code::OwnershipClass::Counted;
+        let native = NativeProgram::compile(&program).expect("compile an unreachable tail");
+        let mut state = native
+            .start_region(BodyId(0))
+            .expect("actual computation entry");
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
+        let (chunk, _) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
+            .unwrap();
+        assert!(matches!(chunk, NativeChunk::Returned(NativeValue::Int(-7))));
+        assert_eq!(state.read(2), None);
+        depth.retire(root);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn list_push_transfers_an_owned_tree_after_an_atomic_fallback() {
+        let mut program = program(
+            vec![
+                Op::Int(5, 3),
+                Op::Call(2, Callee::Variant(EnumId(0), 0), 5, 1, 0),
+                Op::Call(
+                    3,
+                    Callee::Builtin(crate::check::types::BuiltinId(0)),
+                    1,
+                    2,
+                    1,
+                ),
+                Op::JumpIfTrue(4, 2),
+                Op::IterLen(5, 0),
+                Op::Return(5),
+            ],
+            6,
+        );
+        let body = &mut program.bodies[0];
+        body.scalar = vec![false, false, false, true, true, true];
+        body.scalar_types = vec![
+            None,
+            None,
+            None,
+            Some(ScalarType::Unit),
+            Some(ScalarType::Bool),
+            Some(ScalarType::Int),
+        ];
+        body.scalar_results = vec![
+            Some(ScalarType::Int),
+            None,
+            Some(ScalarType::Unit),
+            None,
+            Some(ScalarType::Int),
+            None,
+        ];
+        body.result_ownership[1] = crate::vm::code::OwnershipClass::Counted;
+        program.enum_variant_arities = vec![vec![1, 0]];
+        program.builtins.push(crate::vm::code::BuiltinDecl {
+            kind: Builtin::ListPush,
+            first_inout: true,
+        });
+        program.writebacks.push(vec![crate::vm::code::Writeback {
+            param: 0,
+            ownership: crate::vm::code::OwnershipClass::Counted,
+            source: Operand::local(0, OperandMode::Move),
+            span: Span::new(0, 0),
+            return_plan: 0,
+        }]);
+        let native = NativeProgram::compile(&program).expect("compile owned tree append");
+        let mut state = native
+            .start_region(BodyId(0))
+            .expect("native tree construction");
+        state.write_object(0, GuestValue::List(WzList::new(vec![GuestValue::Int(9)])));
+        state.write(4, NativeValue::Bool(false));
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
+        let (chunk, _) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 32)
+            .unwrap();
+        assert!(matches!(chunk, NativeChunk::VmFallback));
+        assert_eq!(state.pc(), 2);
+        assert!(state.owned(2));
+        assert_eq!(state.object_handle(2), None);
+        assert_eq!(state.registers[2 * 2 + 1], SLOT_TREE_OBJECT);
+        let GuestValue::List(retained) = state.take_owned(0).expect("fallback retains list") else {
+            panic!("list root")
+        };
+        assert!(matches!(retained.as_slice(), [GuestValue::Int(9)]));
+        state.write_object(0, GuestValue::List(WzList::new(Vec::new())));
+        let (chunk, _) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 32)
+            .unwrap();
+        assert!(matches!(chunk, NativeChunk::Returned(NativeValue::Int(1))));
+        assert_eq!(state.registers[2 * 2 + 1], SLOT_UNINIT);
+        let GuestValue::List(values) = state.take_owned(0).expect("appended list") else {
+            panic!("list root")
+        };
+        let [
+            GuestValue::Enum {
+                id,
+                variant,
+                payload,
+            },
+        ] = values.as_slice()
+        else {
+            panic!("the tree became one enum value")
+        };
+        assert_eq!(*id, EnumId(0));
+        assert_eq!(*variant, 0);
+        assert!(matches!(payload.as_slice(), [GuestValue::Int(3)]));
+        depth.retire(root);
+    }
+
+    #[test]
     fn reaching_writes_include_loop_backedges_and_entry_paths() {
         let loop_program = program(
             vec![
@@ -13174,6 +13574,7 @@ mod tests {
         let program = Program {
             bodies: vec![recursive, mutating, caller],
             fns: vec![BodyId(0), BodyId(1)],
+            enum_variant_arities: vec![vec![0]],
             ..Program::default()
         };
         assert_eq!(
@@ -13685,6 +14086,7 @@ mod tests {
         Program {
             bodies: vec![leaf, node],
             fns: vec![BodyId(0)],
+            enum_variant_arities: vec![vec![1, 0]],
             ..Program::default()
         }
     }
@@ -13854,6 +14256,7 @@ mod tests {
             3,
         );
         constructed.writebacks.push(Vec::new());
+        constructed.enum_variant_arities = vec![vec![1, 0]];
         let body = &constructed.bodies[0];
         let proof = |entries: &[bool]| guaranteed_tree_value(body, &constructed, entries, 2, 1);
         assert!(proof(&[true, false, false, false]));
@@ -14403,6 +14806,690 @@ mod tests {
         }
     }
 
+    fn assert_native_fixture(relative: &str, expected: &str) {
+        let source = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative),
+        )
+        .expect("checked fixture source");
+        let module = crate::project::analyze_source("main", "main.wzi", source).unwrap();
+        let session = crate::api::Session::from_modules(vec![module], 0).unwrap();
+        assert!(session.diagnostics().unwrap().is_empty());
+        let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&session.checked, &units).unwrap();
+        let native = NativeProgram::compile(&program).unwrap();
+        if relative.ends_with("inout_writes_back_on_every_way_out-01.wzi") {
+            let (id, body) = program
+                .bodies
+                .iter()
+                .enumerate()
+                .find(|(_, body)| body.name == "errs")
+                .unwrap();
+            let id = BodyId(id as u32);
+            assert!(
+                body.code
+                    .iter()
+                    .enumerate()
+                    .any(|(pc, op)| matches!(op, Op::IsVariant(..))
+                        && native.supports_region(id, pc))
+            );
+            assert!(body.code.iter().enumerate().any(|(pc, op)| matches!(op, Op::Return(..)) && !native.supports_region(id, pc)));
+        }
+        let launch = crate::authority::Launch::unflagged(&session.checked);
+        let mut observations = Vec::new();
+        for enabled in [false, true] {
+            let mut driver = crate::runtime::SimulationDriver::new(crate::interp::eval::TEST_SEED);
+            driver.strategy = crate::runtime::ScheduleStrategy::Fifo;
+            let tier = enabled.then_some(crate::vm::NativeTier {
+                program: &program,
+                native: &native,
+            });
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::vm::run_main_on(
+                    &session.checked,
+                    &units,
+                    &launch,
+                    &mut driver,
+                    ExecutionProfile::default(),
+                    tier,
+                )
+            }))
+            .map_err(|panic| {
+                panic
+                    .downcast_ref::<&str>()
+                    .map(|text| text.to_string())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_default()
+            });
+            observations.push((driver.stdout.clone(), driver.stderr.clone(), outcome));
+        }
+        assert_eq!(observations[0].0, expected);
+        assert_eq!(observations[0].1, "");
+        let outcome = observations[0]
+            .2
+            .as_ref()
+            .expect("plain VM never panics the host");
+        assert_eq!((outcome.code, &outcome.failure), (0, &None));
+        assert_eq!(observations[1], observations[0], "{relative}");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn inout_parameters_survive_an_aggregate_return_fallback() {
+        assert_native_fixture(
+            "tests/fixtures/embedded/programs/run/inout_writes_back_on_every_way_out-01.wzi",
+            "1 Err(\"no\") 2 7 3\n",
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn native_enum_references_preserve_values_and_callable_constructors() {
+        assert_native_fixture(
+            "tests/fixtures/embedded/programs/check/bare_variants_are_local_values_and_constructors-01.wzi",
+            "",
+        );
+        assert_native_fixture(
+            "tests/fixtures/embedded/programs/vm/function_values_agree-01.wzi",
+            "20\n14\n[Wrap(value: 1), Wrap(value: 2)]\n[Some(1), Some(2)]\n",
+        );
+        assert_native_fixture(
+            "tests/fixtures/embedded/programs/vm/sort_by_key_and_desc_agree-01.wzi",
+            "key Ada\nkey Lin\nkey Bea\n[Player(name: \"Lin\", score: 12), Player(name: \"Bea\", score: 12), Player(name: \"Ada\", score: 9)]\n[Player(name: \"Bea\", score: 12), Player(name: \"Lin\", score: 12), Player(name: \"Ada\", score: 9)]\n[\"c\", \"b\", \"a\"]\n[(1, 3), (1, 2), (0, 9)]\n[1, 2, 3]\nordinary enum\none\nnegative\npositive\n[1, 2]\n",
+        );
+        assert_native_fixture(
+            "tests/fixtures/embedded/programs/vm/typed_empty_collection_constructors_agree-01.wzi",
+            "",
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn native_enum_references_require_a_known_nullary_value() {
+        let mut program = program(vec![Op::VariantRef(0, EnumId(0), 0), Op::Return(0)], 1);
+        let body = &mut program.bodies[0];
+        body.scalar.fill(false);
+        body.scalar_types.fill(None);
+        body.scalar_results.fill(None);
+        body.result_scalar = None;
+        body.result_ownership[0] = crate::vm::code::OwnershipClass::Counted;
+        for declaration in [Vec::new(), vec![vec![1]]] {
+            program.enum_variant_arities = declaration;
+            let native = NativeProgram::compile(&program).unwrap();
+            assert!(!native.supports(BodyId(0)));
+            assert!(!native.supports_region(BodyId(0), 0));
+        }
+        program.enum_variant_arities = vec![vec![0]];
+        let native = NativeProgram::compile(&program).unwrap();
+        assert!(native.supports_region(BodyId(0), 0));
+        let mut state = native.start_region(BodyId(0)).unwrap();
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().unwrap();
+        let (chunk, _) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
+            .unwrap();
+        assert!(matches!(chunk, NativeChunk::VmFallback));
+        let GuestValue::Enum {
+            id,
+            variant,
+            payload,
+        } = state.take_owned(0).unwrap()
+        else {
+            panic!("nullary enum value")
+        };
+        assert_eq!(id, EnumId(0));
+        assert_eq!(variant, 0);
+        assert!(payload.is_empty());
+        depth.retire(root);
+        program.enum_variant_arities = vec![Vec::new()];
+        assert!(NativeProgram::compile(&program).is_err());
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn inout_publication_separates_resumption_from_terminal_traps() {
+        use crate::vm::code::{OwnershipClass, ParamDecl, ParamMode};
+        let mut program = program(
+            vec![
+                Op::Int(0, -9),
+                Op::NegInt(0, 0),
+                Op::Call(2, Callee::Fn(FnId(0)), 4, 0, 0),
+                Op::Str(3, 0),
+                Op::Return(2),
+            ],
+            4,
+        );
+        let body = &mut program.bodies[0];
+        body.params = vec![
+            ParamDecl {
+                mode: ParamMode::Inout,
+                ownership: OwnershipClass::None,
+            },
+            ParamDecl {
+                mode: ParamMode::Inout,
+                ownership: OwnershipClass::Counted,
+            },
+        ];
+        body.scalar[1] = false;
+        body.scalar_types[1] = None;
+        body.scalar[3] = false;
+        body.scalar_types[3] = None;
+        body.scalar_results[3..].fill(None);
+        body.result_ownership[3] = OwnershipClass::Counted;
+        program.strings.push("stop".into());
+        let child = self::program(vec![Op::Int(0, 17), Op::Return(0)], 1)
+            .bodies
+            .pop()
+            .unwrap();
+        program.bodies.push(child);
+        program.fns.push(BodyId(1));
+        let native = NativeProgram::compile(&program).unwrap();
+        for limit in [1, 2] {
+            let profile = crate::execution::ExecutionOptions {
+                max_call_depth: limit,
+            }
+            .validate()
+            .unwrap();
+            let mut depth = CallDepth::new(profile);
+            let root = depth.admit().unwrap();
+            let mut state = native.start_region(BodyId(0)).unwrap();
+            state.write(0, NativeValue::Int(5));
+            state.write_native_object(
+                1,
+                NativeObject::Guest(GuestValue::List(WzList::new(vec![GuestValue::Int(11)]))),
+            );
+            state.write(3, NativeValue::Int(99));
+            let (chunk, fuel) = native
+                .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 1)
+                .unwrap();
+            if limit == 1 {
+                assert!(matches!(chunk, NativeChunk::ResourceLimit(_)));
+                assert_eq!(fuel, 1);
+                assert_eq!(depth.active(), 1);
+                assert_eq!(state.current(), (BodyId(1), 0));
+                let mut frames = state.into_continuation().frames;
+                assert_eq!(frames.len(), 2);
+                let child = frames.pop().unwrap();
+                assert!(matches!(child.ownership, Some(CallOwnership::Refused)));
+                assert!(matches!(child.slots[0], NativeSlot::Uninit));
+                assert_eq!(child.caller.as_ref().unwrap().call_pc, 2);
+                let parent = frames.pop().unwrap();
+                assert!(matches!(
+                    parent.slots[0],
+                    NativeSlot::Scalar(NativeValue::Int(9))
+                ));
+                let NativeSlot::Owned(NativeObject::Guest(GuestValue::List(owner))) =
+                    &parent.slots[1]
+                else {
+                    panic!("refusal retains caller cleanup owner")
+                };
+                assert!(matches!(owner.as_slice(), [GuestValue::Int(11)]));
+                child.ownership.unwrap().retire(&mut depth);
+                depth.retire(root);
+                continue;
+            } else {
+                assert!(matches!(chunk, NativeChunk::Yielded));
+                assert_eq!(fuel, 0);
+                assert_eq!(depth.active(), 2);
+                let caller = &state.call_frames[0];
+                assert_eq!(&caller.registers[..2], &[9, SLOT_INT]);
+                assert_eq!(caller.registers[7], SLOT_UNINIT);
+                let (chunk, _) = native
+                    .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
+                    .unwrap();
+                assert!(matches!(chunk, NativeChunk::VmFallback));
+                assert_eq!(state.current(), (BodyId(0), 3));
+                assert_eq!(state.read(2), Some(NativeValue::Int(17)));
+                assert_eq!(state.read(0), Some(NativeValue::Int(9)));
+                assert_eq!(depth.active(), 1);
+            }
+            let GuestValue::List(owner) = state.take_owned(1).unwrap() else {
+                panic!("inout owner retained")
+            };
+            assert!(matches!(owner.as_slice(), [GuestValue::Int(11)]));
+            depth.retire(root);
+        }
+        let body = &mut program.bodies[0];
+        body.code = vec![
+            Op::Int(0, 9),
+            Op::Int(2, 7),
+            Op::DivIntImm(3, 2, 0),
+            Op::Str(3, 0),
+            Op::Return(3),
+        ];
+        body.scalar_results = vec![
+            Some(ScalarType::Int),
+            Some(ScalarType::Int),
+            Some(ScalarType::Int),
+            None,
+            None,
+        ];
+        body.result_ownership = vec![OwnershipClass::None; 5];
+        body.result_ownership[3] = OwnershipClass::Counted;
+        body.unwind = vec![0; 5];
+        body.spans = vec![Span::new(0, 0); 5];
+        let native = NativeProgram::compile(&program).unwrap();
+        let mut state = native.start_region(BodyId(0)).unwrap();
+        state.write_native_object(
+            1,
+            NativeObject::Guest(GuestValue::List(WzList::new(vec![GuestValue::Int(11)]))),
+        );
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().unwrap();
+        let (chunk, _) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
+            .unwrap();
+        assert!(matches!(
+            chunk,
+            NativeChunk::Trapped(NativeTrap {
+                kind: NativeTrapKind::DivByZero,
+                body: BodyId(0),
+                pc: 2
+            })
+        ));
+        let frame = state.into_continuation().frames.pop().unwrap();
+        assert!(matches!(frame.slots[0], NativeSlot::Uninit));
+        let NativeSlot::Owned(NativeObject::Guest(GuestValue::List(owner))) = &frame.slots[1]
+        else {
+            panic!("trap retains owner for cleanup")
+        };
+        assert!(matches!(owner.as_slice(), [GuestValue::Int(11)]));
+        assert!(frame.caller.is_none());
+        depth.retire(root);
+        let body = &mut program.bodies[0];
+        body.code = vec![
+            Op::Int(0, 9),
+            Op::NegInt(2, 0),
+            Op::Assign(2, Operand::local(0, OperandMode::Move)),
+            Op::Str(3, 0),
+            Op::Panic(3),
+        ];
+        body.scalar[3] = false;
+        body.scalar_types[3] = None;
+        body.scalar_results = vec![
+            Some(ScalarType::Int),
+            Some(ScalarType::Int),
+            Some(ScalarType::Int),
+            None,
+            None,
+        ];
+        body.result_ownership = vec![OwnershipClass::None; 5];
+        body.result_ownership[3] = OwnershipClass::Counted;
+        body.unwind = vec![0; 5];
+        body.spans = vec![Span::new(0, 0); 5];
+        let native = NativeProgram::compile(&program).unwrap();
+        let mut state = native.start_region(BodyId(0)).unwrap();
+        state.write_native_object(
+            1,
+            NativeObject::Guest(GuestValue::List(WzList::new(vec![GuestValue::Int(11)]))),
+        );
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().unwrap();
+        let (chunk, _) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
+            .unwrap();
+        assert!(matches!(chunk, NativeChunk::VmFallback));
+        assert_eq!(state.pc(), 3);
+        assert_eq!(state.read(0), None);
+        assert_eq!(state.registers[1], SLOT_UNINIT);
+        depth.retire(root);
+    }
+
+    fn remaining_fixture(
+        relative: &str,
+        stdout: &str,
+        failure: Option<&str>,
+    ) -> (Program, NativeProgram) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+        let source = std::fs::read_to_string(path).unwrap();
+        let module = crate::project::analyze_source("main", "main.wzi", source).unwrap();
+        let session = crate::api::Session::from_modules(vec![module], 0).unwrap();
+        assert!(session.diagnostics().unwrap().is_empty());
+        let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&session.checked, &units).unwrap();
+        let native = NativeProgram::compile(&program).unwrap();
+        let launch = crate::authority::Launch::unflagged(&session.checked);
+        let mut observations = Vec::new();
+        for enabled in [false, true] {
+            let mut driver = crate::runtime::SimulationDriver::new(crate::interp::eval::TEST_SEED);
+            driver.strategy = crate::runtime::ScheduleStrategy::Fifo;
+            reset_transitions();
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::vm::run_main_on(
+                    &session.checked,
+                    &units,
+                    &launch,
+                    &mut driver,
+                    ExecutionProfile::default(),
+                    enabled.then_some(crate::vm::NativeTier {
+                        program: &program,
+                        native: &native,
+                    }),
+                )
+            }));
+            let outcome = outcome.expect("neither backend panics the host");
+            assert_eq!(driver.stdout, stdout);
+            assert_eq!(driver.stderr, "");
+            match failure {
+                Some(message) => {
+                    assert_eq!(outcome.code, 1);
+                    assert!(outcome.failure.as_ref().unwrap().contains(message));
+                }
+                None => assert_eq!((outcome.code, &outcome.failure), (0, &None)),
+            }
+            if enabled {
+                assert!(transitions().region_starts > 0);
+            }
+            observations.push(outcome);
+        }
+        assert_eq!(observations[0], observations[1]);
+        (program, native)
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    #[allow(
+        clippy::print_stderr,
+        reason = "the actual trap and export bind the regression receipt"
+    )]
+    fn remaining_corpus_mutating_trap_keeps_its_vacancy_position() {
+        let (program, native) = remaining_fixture(
+            "tests/fixtures/embedded/programs/wirm_ownership/failed_mutating_turn_closes_its_linear_binder_before_the_collection-01.wzi",
+            "closed 1\nclosed 2\n",
+            Some("division by zero"),
+        );
+        let (id, body) = program
+            .bodies
+            .iter()
+            .enumerate()
+            .find(|(_, body)| body.name == "main")
+            .unwrap();
+        let id = BodyId(id as u32);
+        let pc = body
+            .code
+            .iter()
+            .position(|op| matches!(op, Op::DivInt(..) | Op::DivIntImm(_, _, 0)))
+            .unwrap();
+        let plan = body.unwind[pc];
+        let vacancies = &program.cleanups[plan as usize].vacancies;
+        assert_eq!(vacancies.len(), 1);
+        let path = &program.paths[vacancies[0].path as usize];
+        let [Proj::Index(index)] = path.as_slice() else {
+            panic!("the actual vacancy has an index")
+        };
+        let owners = preserved_registers(body, &program);
+        let initialized = initialized_registers(body, &program);
+        let mask = abnormal_cleanup_publication(body, &program, &owners, &initialized).unwrap();
+        assert!(!owners[pc][*index as usize]);
+        assert!(mask[pc][*index as usize]);
+        let entry = (0..=pc)
+            .rfind(|&entry| native.supports_region(id, entry))
+            .unwrap();
+        let mut state = native.start_region(id).unwrap();
+        for (reg, kind) in body.scalar_types.iter().enumerate() {
+            if *kind == Some(ScalarType::Int) {
+                state.write(reg as Reg, NativeValue::Int(0));
+            }
+            if owners[entry][reg] {
+                state.registers[reg * 2 + 1] = SLOT_OPAQUE;
+            }
+        }
+        state.write(*index, NativeValue::Int(0));
+        state.set_pc(entry);
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().unwrap();
+        let (chunk, _) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 4000)
+            .unwrap();
+        let NativeChunk::Trapped(trap) = chunk else {
+            panic!("actual fixture region traps")
+        };
+        assert_eq!(
+            (trap.body, trap.pc, trap.kind),
+            (id, pc as u32, NativeTrapKind::DivByZero)
+        );
+        let frame = state.into_continuation().frames.pop().unwrap();
+        assert!(matches!(
+            frame.slots[*index as usize],
+            NativeSlot::Scalar(NativeValue::Int(0))
+        ));
+        eprintln!(
+            "fixture trap body={id:?} pc={pc} entry={entry} plan={plan} vacancy={:?} path={path:?} exportedIndex={index}:Int(0)",
+            vacancies[0]
+        );
+        depth.retire(root);
+    }
+
+    #[test]
+    fn remaining_corpus_cleanup_masks_walk_mixed_paths_and_refuse_dead_operands() {
+        use crate::vm::code::{CleanupPlan, PlanKind};
+        let mut program = program(
+            vec![
+                Op::Int(0, 7),
+                Op::Int(1, 8),
+                Op::Int(2, 9),
+                Op::Int(3, 99),
+                Op::Return(0),
+            ],
+            5,
+        );
+        program.paths.push(vec![
+            Proj::Field(0),
+            Proj::Key(0),
+            Proj::Slice(1),
+            Proj::Index(2),
+        ]);
+        program.cleanups.push(CleanupPlan {
+            vacancies: vec![Place {
+                root: Root::Local(4),
+                path: 1,
+            }],
+            entries: Vec::new(),
+            kind: PlanKind::Scope,
+        });
+        program.bodies[0].unwind[4] = 1;
+        let owners = preserved_registers(&program.bodies[0], &program);
+        let initialized = initialized_registers(&program.bodies[0], &program);
+        let mask =
+            abnormal_cleanup_publication(&program.bodies[0], &program, &owners, &initialized)
+                .unwrap();
+        assert_eq!(mask[4], [true, true, true, false, false]);
+        assert!(initialized[4].as_ref().unwrap()[3]);
+        for (operand, at) in [(0, 0), (1, 1), (2, 2)] {
+            let mut bad = program;
+            bad.bodies[0].unwind[4] = 0;
+            bad.bodies[0].unwind[at] = 1;
+            let owners = preserved_registers(&bad.bodies[0], &bad);
+            let initialized = initialized_registers(&bad.bodies[0], &bad);
+            assert!(
+                abnormal_cleanup_publication(&bad.bodies[0], &bad, &owners, &initialized)
+                    .unwrap_err()
+                    .contains("not initialized")
+            );
+            bad.bodies[0].unwind[at] = 0;
+            bad.bodies[0].unwind[4] = 1;
+            program = bad;
+            assert!(!initialized[at].as_ref().unwrap()[operand]);
+        }
+        program.paths[1] = vec![Proj::Field(0), Proj::Index(5)];
+        let owners = preserved_registers(&program.bodies[0], &program);
+        let initialized = initialized_registers(&program.bodies[0], &program);
+        assert!(
+            abnormal_cleanup_publication(&program.bodies[0], &program, &owners, &initialized)
+                .unwrap_err()
+                .contains("operand 5")
+        );
+        program.paths[1] = vec![Proj::Index(1)];
+        program.bodies[0].code[2] = Op::Assign(2, Operand::local(1, OperandMode::Move));
+        let initialized = initialized_registers(&program.bodies[0], &program);
+        assert!(
+            abnormal_cleanup_publication(&program.bodies[0], &program, &owners, &initialized)
+                .is_err()
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn remaining_corpus_task_result_premises_choose_both_publication_paths() {
+        use crate::ast::ItemId;
+        let program = program(vec![Op::Int(0, 1), Op::Return(0)], 3);
+        let native = NativeProgram::compile(&program).unwrap();
+        for result_scalar in [
+            None,
+            Some(ScalarType::Int),
+            Some(ScalarType::Float),
+            Some(ScalarType::Bool),
+            Some(ScalarType::Unit),
+        ] {
+            for materialized in [false, true] {
+                for direct in [false, true] {
+                    let mut state = native.start_region(BodyId(0)).unwrap();
+                    state.closure_plans = Rc::new(HashMap::from([(
+                        (1, 0),
+                        Rc::new(ScalarClosurePlan {
+                            body: BodyId(1),
+                            module: ModuleId(0),
+                            site: ClosureId::new(ItemId::Main, 0),
+                            captures: vec![(2, false, ScalarKind::Int)],
+                            result_scalar,
+                        }),
+                    )]));
+                    state.write(2, NativeValue::Int(7));
+                    state.write_native_object(
+                        1,
+                        NativeObject::ScalarClosure(NativeScalarClosure {
+                            plan: state.closure_plans[&(1, 0)].clone(),
+                            captures: vec![NativeValue::Int(7)],
+                            materialized: None,
+                        }),
+                    );
+                    state.materialize_elided_allocations = materialized;
+                    let handle = if direct {
+                        assert_eq!(state.start_task(0, 1, 9), HELPER_SUCCESS);
+                        let mut tasks = state.take_started_tasks();
+                        assert_eq!(tasks.len(), 1);
+                        let mut task = tasks.pop().unwrap();
+                        assert_eq!(task.captures, [NativeValue::Int(7)]);
+                        assert_eq!(task.depth.active(), 1);
+                        task.ownership.retire(&mut task.depth);
+                        assert_eq!(task.depth.active(), 0);
+                        task.handle
+                    } else {
+                        let mut depth = CallDepth::new(ExecutionProfile::default());
+                        let root = depth.admit().unwrap();
+                        let spawn = state.take_spawn(0, 1).unwrap();
+                        assert_eq!(spawn.dst.result_scalar, result_scalar);
+                        let handle = state.publish_spawn(spawn.dst);
+                        depth.retire(root);
+                        handle
+                    };
+                    assert_eq!(state.registers[3], SLOT_UNINIT);
+                    match handle {
+                        NativePendingHandle::Compact(task) => {
+                            assert!(!materialized && result_scalar.is_some());
+                            let value = match result_scalar.unwrap() {
+                                ScalarType::Int => NativeValue::Int(17),
+                                ScalarType::Float => NativeValue::Float(2.5),
+                                ScalarType::Bool => NativeValue::Bool(true),
+                                ScalarType::Unit => NativeValue::Unit,
+                            };
+                            task.set_done(value);
+                            assert!(
+                                matches!(task.status(), NativeTaskStatus::Done(actual) if actual == value)
+                            );
+                        }
+                        NativePendingHandle::Heap(task) => {
+                            assert!(materialized || result_scalar.is_none());
+                            *task.borrow_mut() = TaskResult::Done(GuestValue::str("non-scalar"));
+                            assert!(
+                                matches!(&*task.borrow(), TaskResult::Done(GuestValue::Str(text)) if &**text == "non-scalar")
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn remaining_corpus_unknown_task_refusal_keeps_the_closure_unpublished() {
+        use crate::ast::ItemId;
+        let program = program(vec![Op::Int(0, 1), Op::Return(0)], 3);
+        let native = NativeProgram::compile(&program).unwrap();
+        let mut state = native.start_region(BodyId(0)).unwrap();
+        state.write_native_object(
+            1,
+            NativeObject::ScalarClosure(NativeScalarClosure {
+                plan: Rc::new(ScalarClosurePlan {
+                    body: BodyId(1),
+                    module: ModuleId(0),
+                    site: ClosureId::new(ItemId::Main, 0),
+                    captures: vec![(2, false, ScalarKind::Int)],
+                    result_scalar: None,
+                }),
+                captures: vec![NativeValue::Int(7)],
+                materialized: None,
+            }),
+        );
+        state.task_profile = crate::execution::ExecutionOptions { max_call_depth: 0 }
+            .validate()
+            .unwrap();
+        let before = state.registers.clone();
+        assert_eq!(state.start_task(0, 1, 9), HELPER_FALLBACK);
+        assert_eq!(state.registers, before);
+        assert!(!state.started_tasks());
+        let handle = state.object_handle(1).unwrap();
+        let Some(NativeObject::ScalarClosure(closure)) = &state.objects[handle] else {
+            panic!("refusal keeps the captured owner")
+        };
+        assert_eq!(closure.captures, [NativeValue::Int(7)]);
+        state.task_profile = crate::execution::ExecutionOptions { max_call_depth: 1 }
+            .validate()
+            .unwrap();
+        assert_eq!(state.start_task(0, 1, 9), HELPER_SUCCESS);
+        let mut tasks = state.take_started_tasks();
+        let mut task = tasks.pop().unwrap();
+        assert!(tasks.is_empty());
+        let NativePendingHandle::Heap(handle) = task.handle else {
+            panic!("unknown result has a heap handle")
+        };
+        *handle.borrow_mut() = TaskResult::Cancelled;
+        task.ownership.retire(&mut task.depth);
+        assert_eq!(task.depth.active(), 0);
+        assert!(matches!(&*handle.borrow(), TaskResult::Cancelled));
+        assert_eq!(state.registers[3], SLOT_UNINIT);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn remaining_corpus_concurrency_keeps_non_scalar_results_and_scalar_tasks() {
+        let (program, native) = remaining_fixture(
+            "../../examples/v0.2/concurrency.wzi",
+            "user-4 12 11\n[1, 4, 9, 16]\n55\nA finished round 1\nB finished round 1\nA finished round 2\nB finished round 2\n",
+            None,
+        );
+        assert!(
+            native
+                .closure_plans
+                .values()
+                .any(|plan| plan.result_scalar.is_none())
+        );
+        assert!(
+            native
+                .closure_plans
+                .values()
+                .any(|plan| plan.result_scalar == Some(ScalarType::Int))
+        );
+        for plan in native.closure_plans.values() {
+            assert_eq!(plan.result_scalar, program.body(plan.body).result_scalar);
+        }
+        assert!(
+            transitions().spawn_exits > 0 || transitions().closure_starts > 0,
+            "{:?}",
+            transitions()
+        );
+    }
+
     fn compile_file(path: &std::path::Path) -> Program {
         let source = std::fs::read_to_string(path).expect("program source");
         let module =
@@ -14416,6 +15503,976 @@ mod tests {
         let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
         crate::vm::compile(&session.checked, &units)
             .unwrap_or_else(|error| panic!("{}: {error:?}", path.display()))
+    }
+
+    fn retained_linear_caller(dictionary: bool) -> (Program, BodyId, usize) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/embedded/programs/guest_depth_vm/native-limit-handback-01.wzi");
+        let mut program = compile_file(&path);
+        let root = BodyId(
+            program
+                .bodies
+                .iter()
+                .position(|body| body.name == "main")
+                .unwrap() as u32,
+        );
+        let (pc, function) = program
+            .body(root)
+            .code
+            .iter()
+            .enumerate()
+            .find_map(|(pc, op)| {
+                if let Op::Call(_, Callee::Fn(function), _, _, 0) = *op {
+                    Some((pc, function))
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        if dictionary {
+            let params = program.call_params(Callee::Fn(function)).unwrap().to_vec();
+            let id = program.dictionary_calls.len() as u32;
+            program
+                .dictionary_calls
+                .push(crate::vm::code::DictionaryCallDecl { function, params });
+            let Op::Call(_, callee, _, _, _) = &mut program.bodies[root.0 as usize].code[pc] else {
+                unreachable!()
+            };
+            *callee = Callee::Dictionary(id);
+        }
+        (program, root, pc)
+    }
+
+    #[test]
+    fn retained_linear_call_entries_require_an_after_dispatch_owner() {
+        use crate::vm::code::{CleanupDrop, OwnershipClass, PlanKind};
+        for dictionary in [false, true] {
+            let (mut program, root, pc) = retained_linear_caller(dictionary);
+            let body = program.body(root);
+            let mut classes = Vec::new();
+            crate::vm::memory::OwnershipFlow::new(&program, body).walk(
+                &program,
+                body,
+                |at, facts| {
+                    if at == pc {
+                        classes = facts.to_vec();
+                    }
+                },
+            );
+            assert!(call_retains_linear_cleanup(body, &program, pc, &classes));
+            let pending = body.unwind[pc] as usize;
+            let PlanKind::PendingCall { resume } = program.cleanups[pending].kind else {
+                panic!("the compiled call names its after-dispatch scope")
+            };
+            let scope = resume as usize;
+            let retained = program.cleanups[scope].entries.clone();
+            assert_eq!(retained.len(), 1);
+            let slot = retained[0].slot as usize;
+            assert_eq!(classes[slot], OwnershipClass::Linear);
+            for class in [OwnershipClass::None, OwnershipClass::Counted] {
+                classes[slot] = class;
+                assert!(!call_retains_linear_cleanup(
+                    program.body(root),
+                    &program,
+                    pc,
+                    &classes
+                ));
+            }
+            classes[slot] = OwnershipClass::Linear;
+            program.cleanups[scope].entries.clear();
+            assert!(!call_retains_linear_cleanup(
+                program.body(root),
+                &program,
+                pc,
+                &classes
+            ));
+            let Op::Call(_, _, start, _, _) = program.body(root).code[pc] else {
+                unreachable!()
+            };
+            classes[start as usize] = OwnershipClass::Linear;
+            program.cleanups[scope].entries.push(CleanupDrop {
+                slot: start,
+                moved: Vec::new(),
+            });
+            assert!(!call_retains_linear_cleanup(
+                program.body(root),
+                &program,
+                pc,
+                &classes
+            ));
+            program.cleanups[scope].entries = retained;
+            program.cleanups[pending].kind = PlanKind::PendingCall { resume: u32::MAX };
+            assert!(!call_retains_linear_cleanup(
+                program.body(root),
+                &program,
+                pc,
+                &classes
+            ));
+            program.cleanups[pending].kind = PlanKind::PendingCall { resume };
+            let original = program.body(root).code[pc];
+            let Op::Call(dst, callee, start, count, _) = original else {
+                unreachable!()
+            };
+            program.bodies[root.0 as usize].code[pc] = Op::Call(dst, callee, start, count, 1);
+            assert!(!call_retains_linear_cleanup(
+                program.body(root),
+                &program,
+                pc,
+                &classes
+            ));
+            program.bodies[root.0 as usize].code[pc] = Op::Int(dst, 0);
+            assert!(!call_retains_linear_cleanup(
+                program.body(root),
+                &program,
+                pc,
+                &classes
+            ));
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn retained_linear_calls_preserve_fuel_refusal_and_opaque_owners() {
+        for dictionary in [false, true] {
+            let (program, body, pc) = retained_linear_caller(dictionary);
+            let native = NativeProgram::compile(&program).unwrap();
+            assert!(native.supports_region(body, pc));
+            assert!(!native.supports_region(body, pc + 1));
+            let Op::Call(dst, _, start, _, _) = program.body(body).code[pc] else {
+                unreachable!()
+            };
+            for fuel in [0, 1, 20] {
+                for max_call_depth in [1, 8] {
+                    let profile = crate::execution::ExecutionOptions { max_call_depth }
+                        .validate()
+                        .unwrap();
+                    let mut depth = CallDepth::new(profile);
+                    let root = depth.admit().unwrap();
+                    let mut state = native.start_region(body).unwrap();
+                    state.mark_opaque(0);
+                    state.write(start, NativeValue::Int(3));
+                    state.set_pc(pc);
+                    let (chunk, remaining) = native
+                        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, fuel)
+                        .unwrap();
+                    if fuel == 0 {
+                        assert!(matches!(chunk, NativeChunk::Yielded));
+                        assert_eq!(state.current(), (body, pc as u32));
+                        assert_eq!(remaining, 0);
+                        assert_eq!(depth.active(), 1);
+                    } else if max_call_depth == 1 {
+                        let NativeChunk::ResourceLimit(refusal) = chunk else {
+                            panic!("the child admission refuses")
+                        };
+                        assert_eq!(refusal.attempted, 2);
+                        assert_eq!(depth.active(), 1);
+                    } else if fuel == 1 {
+                        assert!(matches!(chunk, NativeChunk::Yielded));
+                        assert_eq!(remaining, 0);
+                        assert_eq!(depth.active(), 2);
+                    } else {
+                        assert!(matches!(chunk, NativeChunk::VmFallback));
+                        assert_eq!(state.current(), (body, pc as u32 + 1));
+                        assert_eq!(state.read(dst), Some(NativeValue::Int(7)));
+                        assert_eq!(depth.active(), 1);
+                    }
+                    let frames = state.into_continuation().frames;
+                    assert!(matches!(frames[0].slots[0], NativeSlot::Opaque));
+                    for frame in frames.into_iter().rev() {
+                        if let Some(ownership) = frame.ownership {
+                            ownership.retire(&mut depth);
+                        }
+                    }
+                    assert_eq!(depth.active(), 1);
+                    depth.retire(root);
+                    assert_eq!(depth.active(), 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn caller_regions_keep_native_callees_and_useful_continuations() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (fixture, expected) in [
+            (
+                "a_tree_consumer_reads_field_kinds_from_the_schema-01.wzi",
+                2000,
+            ),
+            (
+                "a_tree_consumer_reads_field_kinds_from_the_schema-02.wzi",
+                4000,
+            ),
+        ] {
+            let program = compile_file(
+                &root
+                    .join("tests/fixtures/embedded/programs/native_agreement")
+                    .join(fixture),
+            );
+            let named = |name| {
+                BodyId(
+                    program
+                        .bodies
+                        .iter()
+                        .position(|body| body.name == name)
+                        .unwrap() as u32,
+                )
+            };
+            let main = named("main");
+            let total = named("total");
+            let native = NativeProgram::compile(&program).unwrap();
+            assert!(native.direct_bodies[total.0 as usize]);
+            assert!(native.supports_region(total, 0));
+            let caller = program.body(main);
+            let call = caller.code.iter().position(|op| {
+                matches!(op, Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0)
+                    if program.fns[program.function(*callee).unwrap().0 as usize] == total)
+            }).unwrap();
+            assert!(matches!(caller.code[call + 1], Op::Concat(..)));
+            assert!(!native.supports_region(main, call));
+            assert!(!native.supports_region(main, call + 1));
+            let body = program.body(total);
+            let calls: Vec<_> = body
+                .code
+                .iter()
+                .enumerate()
+                .filter_map(|(pc, op)| {
+                    matches!(op,
+                        Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0)
+                        if program.fns[program.function(*callee).unwrap().0 as usize] == named("boxed"))
+                    .then_some(pc)
+                })
+                .collect();
+            assert_eq!(calls.len(), 1);
+            for pc in calls {
+                assert!(matches!(body.code[pc + 1], Op::Assign(..)));
+                assert!(native.supports_region(total, pc));
+                assert!(native.supports_region(total, pc + 1));
+            }
+            let profile = ExecutionProfile::default();
+            let mut depth = CallDepth::new(profile);
+            let permit = depth.admit().unwrap();
+            let mut state = native.start_region(total).unwrap();
+            state.write(0, NativeValue::Int(2000));
+            let mut yields = 0;
+            loop {
+                match native
+                    .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 4000)
+                    .unwrap()
+                    .0
+                {
+                    NativeChunk::Returned(NativeValue::Int(value)) => {
+                        assert_eq!(value, expected);
+                        break;
+                    }
+                    NativeChunk::Yielded => {
+                        yields += 1;
+                        assert!(yields < 10);
+                    }
+                    _ => panic!("the schema loop must finish natively"),
+                }
+            }
+            assert!(yields > 0);
+            assert_eq!(depth.active(), 1);
+            depth.retire(permit);
+            assert_eq!(depth.active(), 0);
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn an_acyclic_native_argument_region_retains_its_result_and_admission() {
+        let program = compile_file(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+                "tests/fixtures/embedded/programs/native_agreement/a_match_passed_as_a_call_argument_keeps_its_arm-01.wzi",
+            ),
+        );
+        let named = |name| {
+            BodyId(
+                program
+                    .bodies
+                    .iter()
+                    .position(|body| body.name == name)
+                    .unwrap() as u32,
+            )
+        };
+        let main = named("main");
+        let id = named("id");
+        let body = program.body(main);
+        let (call_pc, result) = body
+            .code
+            .iter()
+            .enumerate()
+            .find_map(|(pc, op)| match *op {
+                Op::Call(result, Callee::Fn(function), _, _, 0)
+                    if program.fns[function.0 as usize] == id =>
+                {
+                    Some((pc, result))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(matches!(body.code[call_pc + 1], Op::Concat(..)));
+        let native = NativeProgram::compile(&program).unwrap();
+        assert!(native.supports_region(main, 0));
+        assert!(native.direct_bodies[id.0 as usize]);
+        assert!(!native.supports_region(main, call_pc));
+        assert!(!native.supports_region(main, call_pc + 1));
+        for max_call_depth in [1, 2] {
+            for fuel in [1, 4000] {
+                let profile = crate::execution::ExecutionOptions { max_call_depth }
+                    .validate()
+                    .unwrap();
+                let mut depth = CallDepth::new(profile);
+                let root = depth.admit().unwrap();
+                let mut state = native.start_region(main).unwrap();
+                let (mut chunk, left) = native
+                    .run_chunk(&mut state, &mut depth, TaskKey::ROOT, fuel)
+                    .unwrap();
+                if max_call_depth == 1 {
+                    let NativeChunk::ResourceLimit(limit) = chunk else {
+                        panic!("the new region must refuse its child at depth one")
+                    };
+                    assert_eq!(limit.limit, 1);
+                    assert_eq!(limit.attempted, 2);
+                    assert_eq!(
+                        limit.site,
+                        FailureSite::Source {
+                            module: body.module,
+                            span: body.spans[call_pc],
+                        }
+                    );
+                    assert_eq!(limit.callee.name, "id");
+                    assert_eq!(state.current(), (id, 0));
+                    assert!(matches!(state.ownership, Some(CallOwnership::Refused)));
+                    assert_eq!(left, fuel);
+                } else {
+                    assert_eq!(left, fuel - 1);
+                    if fuel == 1 {
+                        assert!(matches!(chunk, NativeChunk::Yielded));
+                        assert_eq!(state.current(), (id, 0));
+                        assert_eq!(depth.active(), 2);
+                        let (resumed, left) = native
+                            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 4000)
+                            .unwrap();
+                        assert_eq!(left, 4000);
+                        chunk = resumed;
+                    }
+                    assert!(matches!(chunk, NativeChunk::VmFallback));
+                    assert_eq!(state.current(), (main, (call_pc + 1) as u32));
+                    assert_eq!(state.read(result), Some(NativeValue::Int(7)));
+                }
+                assert_eq!(depth.active(), 1);
+                state.retire_calls(&mut depth);
+                depth.retire(root);
+                assert_eq!(depth.active(), 0);
+            }
+        }
+    }
+
+    fn borrowed_component(mode: OperandMode, dictionary: bool) -> Program {
+        use crate::vm::code::{DictionaryCallDecl, OwnershipClass, ParamDecl, ParamMode};
+        let param = ParamDecl {
+            mode: ParamMode::ByValue,
+            ownership: OwnershipClass::Counted,
+        };
+        let mut target = program(vec![Op::Return(0)], 1).bodies.remove(0);
+        target.params.push(param);
+        let mut caller = program(
+            vec![
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode,
+                    },
+                ),
+                Op::Call(
+                    2,
+                    if dictionary {
+                        Callee::Dictionary(0)
+                    } else {
+                        Callee::Fn(FnId(0))
+                    },
+                    1,
+                    1,
+                    0,
+                ),
+                Op::Str(3, 0),
+                Op::Return(3),
+            ],
+            4,
+        )
+        .bodies
+        .remove(0);
+        caller.params.push(param);
+        for body in [&mut caller, &mut target] {
+            body.scalar.fill(false);
+            body.scalar_types.fill(None);
+            body.scalar_results.fill(None);
+            body.result_scalar = None;
+        }
+        Program {
+            bodies: vec![caller, target],
+            fns: vec![BodyId(1)],
+            strings: vec!["boundary".into()],
+            writebacks: vec![Vec::new()],
+            dictionary_calls: if dictionary {
+                vec![DictionaryCallDecl {
+                    function: FnId(0),
+                    params: vec![param],
+                }]
+            } else {
+                Vec::new()
+            },
+            ..Program::default()
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn borrowed_components_deliver_owners_without_fresh_call_admission() {
+        for dictionary in [false, true] {
+            let program = borrowed_component(OperandMode::Borrow, dictionary);
+            let native = NativeProgram::compile(&program).unwrap();
+            assert!(native.supports_region(BodyId(0), 0));
+            assert!(!native.supports_region(BodyId(0), 1));
+            for start in [0, 1] {
+                for fuel in [0, 1, 3] {
+                    let mut depth = CallDepth::new(ExecutionProfile::default());
+                    let root = depth.admit().unwrap();
+                    let mut state = native.start_region(BodyId(0)).unwrap();
+                    state.write_native_object(
+                        0,
+                        NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(
+                            77,
+                        )))),
+                    );
+                    if start == 1 {
+                        assert!(state.write_borrowed(1, 0));
+                        state.set_pc(1);
+                    }
+                    let (mut chunk, left) = native
+                        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, fuel)
+                        .unwrap();
+                    if fuel == 0 {
+                        assert!(matches!(chunk, NativeChunk::Yielded));
+                        assert_eq!(left, 0);
+                        assert_eq!(state.current(), (BodyId(0), start as u32));
+                        assert_eq!(depth.active(), 1);
+                    } else {
+                        assert_eq!(left, fuel - 1);
+                    }
+                    if fuel <= 1 {
+                        assert!(matches!(chunk, NativeChunk::Yielded));
+                        let (resumed, left) = native
+                            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 4)
+                            .unwrap();
+                        assert_eq!(left, if fuel == 0 { 3 } else { 4 });
+                        chunk = resumed;
+                    }
+                    assert!(matches!(chunk, NativeChunk::VmFallback));
+                    assert_eq!(state.current(), (BodyId(0), 2));
+                    assert_eq!(depth.active(), 1);
+                    let frames = state.into_continuation().frames;
+                    assert_eq!(frames.len(), 1);
+                    assert!(matches!(
+                        frames[0].slots[0],
+                        NativeSlot::Owned(NativeObject::Packed(_))
+                    ));
+                    assert!(matches!(frames[0].slots[1], NativeSlot::Uninit));
+                    assert!(matches!(
+                        frames[0].slots[2],
+                        NativeSlot::Owned(NativeObject::Packed(_))
+                    ));
+                    depth.retire(root);
+                }
+            }
+            for mode in [OperandMode::Copy, OperandMode::Move] {
+                let program = borrowed_component(mode, dictionary);
+                let native = NativeProgram::compile(&program).unwrap();
+                assert!(!native.supports_region(BodyId(0), 0));
+                assert!(!native.supports_region(BodyId(0), 1));
+                assert!(native.start_region(BodyId(0)).is_err());
+            }
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn internal_borrowed_calls_keep_refused_and_guarded_owners() {
+        for dictionary in [false, true] {
+            let program = borrowed_component(OperandMode::Borrow, dictionary);
+            let native = NativeProgram::compile(&program).unwrap();
+            let profile = crate::execution::ExecutionOptions { max_call_depth: 1 }
+                .validate()
+                .unwrap();
+            let mut depth = CallDepth::new(profile);
+            let root = depth.admit().unwrap();
+            let mut state = native.start_region(BodyId(0)).unwrap();
+            state.write_native_object(
+                0,
+                NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
+            );
+            assert!(state.write_borrowed(1, 0));
+            state.set_pc(1);
+            let (chunk, left) = native
+                .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 3)
+                .unwrap();
+            let NativeChunk::ResourceLimit(limit) = chunk else {
+                panic!("guest depth refusal")
+            };
+            assert_eq!(limit.attempted, 2);
+            assert_eq!(left, 3);
+            assert_eq!(depth.active(), 1);
+            let mut frames = state.into_continuation().frames;
+            assert_eq!(frames.len(), 2);
+            assert!(matches!(
+                frames[0].slots[0],
+                NativeSlot::Owned(NativeObject::Packed(_))
+            ));
+            assert!(matches!(frames[0].slots[1], NativeSlot::Uninit));
+            assert!(matches!(frames[0].slots[2], NativeSlot::Uninit));
+            let child = frames.pop().unwrap();
+            assert!(matches!(child.ownership, Some(CallOwnership::Refused)));
+            assert_eq!(child.pc, 0);
+            assert_eq!(child.caller.unwrap().call_pc, 1);
+            child.ownership.unwrap().retire(&mut depth);
+            depth.retire(root);
+
+            let mut depth = CallDepth::new(ExecutionProfile::default());
+            let root = depth.admit().unwrap();
+            let mut state = native.start_region(BodyId(0)).unwrap();
+            state.write_native_object(
+                0,
+                NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
+            );
+            state.mark_opaque(1);
+            state.set_pc(1);
+            let (chunk, left) = native
+                .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 3)
+                .unwrap();
+            assert!(matches!(chunk, NativeChunk::VmFallback));
+            assert_eq!(left, 3);
+            assert_eq!(state.current(), (BodyId(0), 1));
+            assert_eq!(depth.active(), 1);
+            let frames = state.into_continuation().frames;
+            assert_eq!(frames.len(), 1);
+            assert!(matches!(
+                frames[0].slots[0],
+                NativeSlot::Owned(NativeObject::Packed(_))
+            ));
+            assert!(matches!(frames[0].slots[1], NativeSlot::Opaque));
+            assert!(matches!(frames[0].slots[2], NativeSlot::Uninit));
+            depth.retire(root);
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn component_entries_require_a_known_capture_preload_layout() {
+        let mut program = program(
+            vec![
+                Op::Load(
+                    0,
+                    Operand {
+                        place: Place {
+                            root: Root::Capture(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
+                Op::Int(1, 2),
+                Op::AddInt(2, 0, 1),
+                Op::Str(3, 0),
+                Op::Return(2),
+            ],
+            4,
+        );
+        program.strings.push("boundary".into());
+        program.bodies[0].scalar[3] = false;
+        program.bodies[0].scalar_types[3] = None;
+        program.bodies[0].scalar_results[3] = None;
+        assert_eq!(
+            native_capture_preloads(&program.bodies[0]),
+            Some(vec![(0, 0)])
+        );
+        let native = NativeProgram::compile(&program).unwrap();
+        assert!(!native.supports_region(BodyId(0), 0));
+        assert!(native.supports_region(BodyId(0), 1));
+        let mut state = native.start_region(BodyId(0)).unwrap();
+        state.write(0, NativeValue::Int(40));
+        state.set_pc(1);
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().unwrap();
+        let (chunk, left) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 3)
+            .unwrap();
+        assert!(matches!(chunk, NativeChunk::VmFallback));
+        assert_eq!(left, 3);
+        assert_eq!(state.current(), (BodyId(0), 3));
+        assert_eq!(state.read(2), Some(NativeValue::Int(42)));
+        depth.retire(root);
+
+        let program = compile_file(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-02.wzi",
+        ));
+        let native = NativeProgram::compile(&program).unwrap();
+        let callback = program
+            .bodies
+            .iter()
+            .position(|body| body.name == "fn(..)")
+            .unwrap();
+        assert!(native_capture_preloads(&program.bodies[callback]).is_none());
+        assert!(
+            !(0..program.bodies[callback].code.len())
+                .any(|pc| native.supports_region(BodyId(callback as u32), pc))
+        );
+        let main = program
+            .bodies
+            .iter()
+            .position(|body| body.name == "main")
+            .unwrap();
+        assert_eq!(
+            native_capture_preloads(&program.bodies[main]),
+            Some(Vec::new())
+        );
+        assert!(
+            (0..program.bodies[main].code.len())
+                .any(|pc| native.supports_region(BodyId(main as u32), pc))
+        );
+    }
+
+    fn parameter_boundary(params: Vec<crate::vm::code::ParamDecl>, dictionary: bool) -> Program {
+        use crate::vm::code::{DictionaryCallDecl, OwnershipClass};
+        let count = params.len() as u32;
+        let returned = params
+            .iter()
+            .position(|param| param.ownership == OwnershipClass::Counted)
+            .unwrap() as u32;
+        let mut code: Vec<_> = (0..count)
+            .filter(|&reg| reg != returned)
+            .map(Op::Release)
+            .collect();
+        code.push(Op::Return(returned));
+        let mut target = program(code, count).bodies.remove(0);
+        target.params = params.clone();
+        let mut caller = program(
+            vec![
+                Op::Call(
+                    count,
+                    if dictionary {
+                        Callee::Dictionary(0)
+                    } else {
+                        Callee::Fn(FnId(0))
+                    },
+                    0,
+                    count,
+                    0,
+                ),
+                Op::Str(count + 1, 0),
+                Op::Return(count + 1),
+            ],
+            count + 2,
+        )
+        .bodies
+        .remove(0);
+        caller.params = params.clone();
+        for body in [&mut caller, &mut target] {
+            body.scalar.fill(false);
+            body.scalar_types.fill(None);
+            body.scalar_results.fill(None);
+            body.result_scalar = None;
+            for (reg, param) in body.params.iter().enumerate() {
+                if param.ownership == OwnershipClass::None {
+                    body.scalar[reg] = true;
+                    body.scalar_types[reg] = Some(ScalarType::Int);
+                }
+            }
+        }
+        Program {
+            bodies: vec![caller, target],
+            fns: vec![BodyId(1)],
+            strings: vec!["boundary".into()],
+            writebacks: vec![Vec::new()],
+            dictionary_calls: if dictionary {
+                vec![DictionaryCallDecl {
+                    function: FnId(0),
+                    params,
+                }]
+            } else {
+                Vec::new()
+            },
+            ..Program::default()
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn counted_parameter_boundaries_move_every_declared_owner() {
+        use crate::vm::code::{OwnershipClass, ParamDecl, ParamMode};
+        let counted = ParamDecl {
+            mode: ParamMode::ByValue,
+            ownership: OwnershipClass::Counted,
+        };
+        let scalar = ParamDecl {
+            mode: ParamMode::ByValue,
+            ownership: OwnershipClass::None,
+        };
+        for dictionary in [false, true] {
+            for params in [
+                vec![counted],
+                vec![counted, scalar],
+                vec![scalar, counted],
+                vec![counted, counted],
+            ] {
+                let program = parameter_boundary(params.clone(), dictionary);
+                let native = NativeProgram::compile(&program).unwrap();
+                assert!(native.supports_region(BodyId(0), 0));
+                for fuel in [0, 1, 3] {
+                    let mut state = native.start_region(BodyId(0)).unwrap();
+                    for (reg, param) in params.iter().enumerate() {
+                        if param.ownership == OwnershipClass::Counted {
+                            state.write_native_object(
+                                reg as u32,
+                                NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(
+                                    StructId(77 + reg as u32),
+                                ))),
+                            );
+                        } else {
+                            state.write(reg as u32, NativeValue::Int(9));
+                        }
+                    }
+                    let mut depth = CallDepth::new(ExecutionProfile::default());
+                    let root = depth.admit().unwrap();
+                    let (mut chunk, left) = native
+                        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, fuel)
+                        .unwrap();
+                    assert_eq!(left, fuel.saturating_sub(1));
+                    if fuel <= 1 {
+                        assert!(matches!(chunk, NativeChunk::Yielded));
+                        assert_eq!(depth.active(), if fuel == 0 { 1 } else { 2 });
+                        let (next, left) = native
+                            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 4)
+                            .unwrap();
+                        assert_eq!(left, if fuel == 0 { 3 } else { 4 });
+                        chunk = next;
+                    }
+                    assert!(matches!(chunk, NativeChunk::VmFallback));
+                    assert_eq!(state.current(), (BodyId(0), 1));
+                    assert_eq!(depth.active(), 1);
+                    let frames = state.into_continuation().frames;
+                    assert_eq!(frames.len(), 1);
+                    assert!(
+                        frames[0].slots[..params.len()]
+                            .iter()
+                            .all(|slot| matches!(slot, NativeSlot::Uninit))
+                    );
+                    assert!(matches!(
+                        frames[0].slots[params.len()],
+                        NativeSlot::Owned(NativeObject::Packed(_))
+                    ));
+                    depth.retire(root);
+                }
+                let mut nonmatching = parameter_boundary(params.clone(), dictionary);
+                let counted_at = params
+                    .iter()
+                    .rposition(|param| param.ownership == OwnershipClass::Counted)
+                    .unwrap();
+                nonmatching.bodies[0].params[counted_at] = scalar;
+                let native = NativeProgram::compile(&nonmatching).unwrap();
+                assert!(!native.supports_region(BodyId(0), 0));
+                assert!(native.start_region(BodyId(0)).is_err());
+            }
+            let mut local = parameter_boundary(vec![counted, counted], dictionary);
+            local.bodies[0].params.pop();
+            local.bodies[0].code.insert(
+                0,
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
+            );
+            local.bodies[0].spans.insert(0, Span::new(0, 0));
+            local.bodies[0].unwind.insert(0, 0);
+            local.bodies[0]
+                .result_ownership
+                .insert(0, OwnershipClass::Counted);
+            local.bodies[0].scalar_results.insert(0, None);
+            let native = NativeProgram::compile(&local).unwrap();
+            assert!(
+                !(0..local.bodies[0].code.len()).any(|pc| native.supports_region(BodyId(0), pc))
+            );
+            assert!(native.start_region(BodyId(0)).is_err());
+            let mut inout = parameter_boundary(vec![counted], dictionary);
+            inout.bodies[0].params[0].mode = ParamMode::Inout;
+            let native = NativeProgram::compile(&inout).unwrap();
+            assert!(!native.supports_region(BodyId(0), 0));
+            assert!(native.start_region(BodyId(0)).is_err());
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn counted_parameter_admission_never_proves_a_runtime_owner() {
+        use crate::vm::code::{OwnershipClass, ParamDecl, ParamMode};
+        let counted = ParamDecl {
+            mode: ParamMode::ByValue,
+            ownership: OwnershipClass::Counted,
+        };
+        for dictionary in [false, true] {
+            let program = parameter_boundary(vec![counted], dictionary);
+            let native = NativeProgram::compile(&program).unwrap();
+            for opaque in [false, true] {
+                let mut state = native.start_region(BodyId(0)).unwrap();
+                if opaque {
+                    state.mark_opaque(0);
+                }
+                let mut depth = CallDepth::new(ExecutionProfile::default());
+                let root = depth.admit().unwrap();
+                let (chunk, fuel) = native
+                    .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 3)
+                    .unwrap();
+                assert!(matches!(chunk, NativeChunk::VmFallback));
+                assert_eq!(fuel, 3);
+                assert_eq!(depth.active(), 1);
+                assert_eq!(state.current(), (BodyId(0), 0));
+                let frames = state.into_continuation().frames;
+                assert_eq!(frames.len(), 1);
+                assert!(matches!(frames[0].slots[1], NativeSlot::Uninit));
+                assert!(if opaque {
+                    matches!(frames[0].slots[0], NativeSlot::Opaque)
+                } else {
+                    matches!(frames[0].slots[0], NativeSlot::Uninit)
+                });
+                depth.retire(root);
+            }
+            let mut state = native.start_region(BodyId(0)).unwrap();
+            state.write_native_object(
+                0,
+                NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
+            );
+            let moved = state.take_native_object(0).unwrap();
+            let mut depth = CallDepth::new(ExecutionProfile::default());
+            let root = depth.admit().unwrap();
+            let (chunk, fuel) = native
+                .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 3)
+                .unwrap();
+            assert!(matches!(chunk, NativeChunk::VmFallback));
+            assert_eq!(fuel, 3);
+            assert_eq!(depth.active(), 1);
+            assert_eq!(state.registers[1], SLOT_UNINIT);
+            assert!(matches!(moved, NativeObject::Packed(_)));
+            depth.retire(root);
+
+            let mut state = native.start_region(BodyId(0)).unwrap();
+            state.write_native_object(
+                0,
+                NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
+            );
+            let mut depth = CallDepth::new(
+                crate::execution::ExecutionOptions { max_call_depth: 1 }
+                    .validate()
+                    .unwrap(),
+            );
+            let root = depth.admit().unwrap();
+            let (chunk, fuel) = native
+                .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 3)
+                .unwrap();
+            let NativeChunk::ResourceLimit(limit) = chunk else {
+                panic!("counted call depth refusal")
+            };
+            assert_eq!((limit.limit, limit.attempted), (1, 2));
+            assert_eq!(fuel, 3);
+            assert_eq!(depth.active(), 1);
+            let mut frames = state.into_continuation().frames;
+            assert_eq!(frames.len(), 2);
+            assert!(matches!(frames[0].slots[0], NativeSlot::Uninit));
+            assert!(matches!(frames[0].slots[1], NativeSlot::Uninit));
+            assert!(matches!(
+                frames[1].slots[0],
+                NativeSlot::Owned(NativeObject::Packed(_))
+            ));
+            let child = frames.pop().unwrap();
+            assert!(matches!(child.ownership, Some(CallOwnership::Refused)));
+            assert_eq!(child.caller.unwrap().call_pc, 0);
+            child.ownership.unwrap().retire(&mut depth);
+            depth.retire(root);
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn counted_parameter_frontiers_use_original_dictionary_erasure() {
+        use crate::vm::code::{OwnershipClass, ParamDecl, ParamMode};
+        let counted = ParamDecl {
+            mode: ParamMode::ByValue,
+            ownership: OwnershipClass::Counted,
+        };
+        let scalar = ParamDecl {
+            mode: ParamMode::ByValue,
+            ownership: OwnershipClass::None,
+        };
+        let mut program = parameter_boundary(vec![counted], true);
+        program.bodies[1].params[0] = scalar;
+        program.bodies[1].scalar[0] = true;
+        program.bodies[1].scalar_types[0] = Some(ScalarType::Int);
+        program.bodies[1].scalar_results[0] = Some(ScalarType::Int);
+        program.bodies[1].result_scalar = Some(ScalarType::Int);
+        let native = NativeProgram::compile(&program).unwrap();
+        assert!(native.supports_region(BodyId(0), 0));
+        let mut state = native.start_region(BodyId(0)).unwrap();
+        state.write(0, NativeValue::Int(17));
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().unwrap();
+        let (chunk, fuel) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 3)
+            .unwrap();
+        assert!(matches!(chunk, NativeChunk::VmFallback));
+        assert_eq!(fuel, 2);
+        assert_eq!(state.read(1), Some(NativeValue::Int(17)));
+        assert_eq!(state.registers[1], SLOT_UNINIT);
+        assert_eq!(depth.active(), 1);
+        depth.retire(root);
+
+        let mut erased = parameter_boundary(vec![counted], true);
+        erased.dictionary_calls[0].params[0] = scalar;
+        erased.bodies[0].code.insert(0, Op::Int(0, 17));
+        erased.bodies[0].spans.insert(0, Span::new(0, 0));
+        erased.bodies[0].unwind.insert(0, 0);
+        erased.bodies[0]
+            .result_ownership
+            .insert(0, OwnershipClass::None);
+        erased.bodies[0]
+            .scalar_results
+            .insert(0, Some(ScalarType::Int));
+        let native = NativeProgram::compile(&erased).unwrap();
+        assert!(!(0..erased.bodies[0].code.len()).any(|pc| native.supports_region(BodyId(0), pc)));
+        assert!(native.start_region(BodyId(0)).is_err());
+
+        let checked = compile_file(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "tests/fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-01.wzi",
+        ));
+        assert!(checked.dictionary_calls.iter().any(|decl| {
+            decl.params
+                .iter()
+                .zip(&checked.body(checked.fn_body(decl.function).unwrap()).params)
+                .any(|(erased, concrete)| {
+                    erased.ownership == OwnershipClass::Counted
+                        && concrete.ownership == OwnershipClass::None
+                })
+        }));
     }
 
     pub(super) fn native_instructions(program: &Program, index: usize) -> Vec<bool> {
