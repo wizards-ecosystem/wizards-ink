@@ -549,12 +549,14 @@ pub enum CaptureSrc {
 }
 
 impl Program {
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn validate_enum_variant_arities(
         &self,
     ) -> Result<(), crate::interp::ExecutionError> {
         super::verify::verify_enum_variant_arities(self)
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn enum_variant_arity(&self, id: EnumId, variant: u32) -> Option<u32> {
         self.enum_variant_arities
             .get(id.0 as usize)?
