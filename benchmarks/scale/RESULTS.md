@@ -333,3 +333,23 @@ were then copied and verified in `post-stored-body-probe/input-disposition.json`
 measurement. Actual quiet qualification must retain the guest hashes at measurement
 time, rebuild a production binary and meet every unchanged Tier A/B threshold. Neither
 this diagnostic nor the phase scalar mechanism qualifies a production tier.
+
+## Input-checkpoint harness after `07a1f002`
+
+The harness now binds generated inputs before measurement. The child completes generation,
+flushes one readiness tuple and accepts the exact acknowledgment before creating a compiler
+request. The coordinator retains every input path, length and SHA-256 plus verified copies
+before acknowledgment, then compares the full input set and source totals afterward.
+The single raw reader per pipe and independent deadline/memory sampler remain active
+through the separately monitored hash/copy worker.
+
+Ordinary focused controls are retained under `build/compiler-spine-reports/checkpoint-focused-*`.
+They exercise a real small debug benchmark, malformed acknowledgments and readiness,
+input changes, worker I/O and copy refusal, duplicate descriptors, capture setup failures
+and bounded timeout. The initial failed smoke and protocol-fixture corrections remain
+separate; CRLF protocol fixtures establish framing refusal, not duplicate detection.
+The corrected escaped-descriptor fixture establishes the semantic duplicate check.
+These controls qualify the harness boundary, not production latency. A fresh release
+build and coordinated quiet Tier A/B matrix remain required. Before-input hashing warms
+the operating system's file cache, and matching endpoint snapshots do not exclude a
+transient mutation between them.

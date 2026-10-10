@@ -87,6 +87,7 @@ struct Options {
     repeats: usize,
     clients: usize,
     repository: PathBuf,
+    input_checkpoint: bool,
 }
 
 fn options(arguments: impl IntoIterator<Item = String>) -> Result<Options, String> {
@@ -96,6 +97,7 @@ fn options(arguments: impl IntoIterator<Item = String>) -> Result<Options, Strin
         repeats: 8,
         clients: 4,
         repository: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
+        input_checkpoint: false,
     };
     let mut args = arguments.into_iter().peekable();
     let mut seen = std::collections::HashSet::new();
@@ -110,12 +112,21 @@ fn options(arguments: impl IntoIterator<Item = String>) -> Result<Options, Strin
     while let Some(name) = args.next() {
         if !matches!(
             name.as_str(),
-            "--lines" | "--shape" | "--repeats" | "--clients" | "--repository"
+            "--lines"
+                | "--shape"
+                | "--repeats"
+                | "--clients"
+                | "--repository"
+                | "--input-checkpoint"
         ) {
             return Err(format!("unknown option {name}"));
         }
         if !seen.insert(name.clone()) {
             return Err(format!("duplicate option {name}"));
+        }
+        if name == "--input-checkpoint" {
+            result.input_checkpoint = true;
+            continue;
         }
         let value = args
             .next()
@@ -256,6 +267,43 @@ fn write_project(options: &Options) -> std::io::Result<Project> {
 
 fn failure(error: &CompilerError) -> Value {
     json!({"status":"refused", "code":error.code(), "message":error.to_string()})
+}
+
+fn input_checkpoint(
+    project: &Project,
+    options: &Options,
+    output: &mut impl std::io::Write,
+    input: &mut impl std::io::Read,
+) -> std::io::Result<()> {
+    let descriptor = json!([
+        "wizzy-scale-input-ready",
+        1,
+        project.root,
+        options.shape,
+        options.lines,
+        project.modules,
+        project.lines,
+        project.bytes
+    ]);
+    serde_json::to_writer(&mut *output, &descriptor).map_err(std::io::Error::other)?;
+    output.write_all(b"\n")?;
+    output.flush()?;
+    let mut acknowledgment = [0; 7];
+    let mut count = 0;
+    while count < acknowledgment.len() {
+        let read = input.read(&mut acknowledgment[count..])?;
+        if read == 0 {
+            break;
+        }
+        count += read;
+    }
+    if &acknowledgment[..count] != b"start\n" {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "input checkpoint requires exactly start followed by LF and EOF",
+        ));
+    }
+    Ok(())
 }
 
 fn type_answer(answer: Result<Option<String>, CompilerError>) -> Value {
@@ -595,6 +643,16 @@ fn run(options: &Options) -> Value {
         Ok(value) => value,
         Err(error) => return json!({"status":"harness-io-error","message":error.to_string()}),
     };
+    if options.input_checkpoint
+        && let Err(error) = input_checkpoint(
+            &project,
+            options,
+            &mut std::io::stderr(),
+            &mut std::io::stdin(),
+        )
+    {
+        return json!({"schema":2,"shape":options.shape,"target_lines":options.lines,"root":project.root,"modules":project.modules,"lines":project.lines,"source_bytes":project.bytes,"status":"input-checkpoint-refused","message":error.to_string()});
+    }
     let request = CompilerRequest::new(CompilerProfile::default());
     let (opened, cold_ns) = timed(|| {
         Session::open_project_with_request(&request, &project.root)
@@ -848,6 +906,8 @@ mod tests {
     #[test]
     fn options_validate_every_surface() {
         let parse = |args: &[&str]| options(args.iter().map(|arg| (*arg).to_string()));
+        assert!(parse(&["--input-checkpoint"]).unwrap().input_checkpoint);
+        assert!(!parse(&[]).unwrap().input_checkpoint);
         assert_eq!(
             parse(&["100000", "--shape", "holes", "--clients", "2"])
                 .unwrap()
@@ -863,9 +923,101 @@ mod tests {
             vec!["--shape"],
             vec!["--clients", "2", "--clients", "3"],
             vec!["1000", "--lines", "2000"],
+            vec!["--input-checkpoint", "--input-checkpoint"],
+            vec!["--input-checkpoint", "true"],
         ] {
             assert!(parse(&args).is_err(), "{args:?}");
         }
+    }
+
+    #[test]
+    fn input_checkpoint_requires_complete_flush_and_exact_bounded_acknowledgment() {
+        let options = options(Vec::new()).unwrap();
+        let project = Project {
+            root: PathBuf::from("prepared"),
+            modules: 1,
+            lines: 2,
+            bytes: 3,
+        };
+        for acknowledgment in [
+            b"start\n".as_slice(),
+            b"",
+            b"start",
+            b"start\r\n",
+            b"start\nextra",
+            b" start\n",
+        ] {
+            let mut output = Vec::new();
+            let mut input = std::io::Cursor::new(acknowledgment);
+            let result = input_checkpoint(&project, &options, &mut output, &mut input);
+            assert_eq!(result.is_ok(), acknowledgment == b"start\n");
+            assert_eq!(output.last(), Some(&b'\n'));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output).unwrap(),
+                json!([
+                    "wizzy-scale-input-ready",
+                    1,
+                    "prepared",
+                    "regular",
+                    10000,
+                    1,
+                    2,
+                    3
+                ])
+            );
+            assert!(input.position() <= 7);
+        }
+    }
+
+    #[test]
+    fn input_checkpoint_io_failure_and_panic_precede_acknowledgment() {
+        struct BrokenIo(bool);
+        impl std::io::Write for BrokenIo {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                if self.0 {
+                    Ok(data.len())
+                } else {
+                    Err(std::io::Error::other("write"))
+                }
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::other("flush"))
+            }
+        }
+        impl std::io::Read for BrokenIo {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 {
+                    panic!("input checkpoint stop")
+                }
+                Err(std::io::Error::other("read"))
+            }
+        }
+        let options = options(Vec::new()).unwrap();
+        let project = Project {
+            root: PathBuf::from("prepared"),
+            modules: 1,
+            lines: 2,
+            bytes: 3,
+        };
+        for flushed in [false, true] {
+            let mut input = std::io::Cursor::new(b"start\n");
+            assert!(
+                input_checkpoint(&project, &options, &mut BrokenIo(flushed), &mut input).is_err()
+            );
+            assert_eq!(input.position(), 0);
+        }
+        assert!(
+            input_checkpoint(&project, &options, &mut Vec::new(), &mut BrokenIo(false)).is_err()
+        );
+        assert!(
+            std::panic::catch_unwind(|| input_checkpoint(
+                &project,
+                &options,
+                &mut Vec::new(),
+                &mut BrokenIo(true)
+            ))
+            .is_err()
+        );
     }
     #[test]
     fn percentile_samples_preserve_raw_order_and_missing_is_not_zero() {
