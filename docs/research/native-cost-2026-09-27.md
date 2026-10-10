@@ -363,3 +363,55 @@ capacity for reuse; field counts do not measure bytes returned to the operating 
 The earlier timed performance records are unchanged. This evidence adds no timing gate
 or G-026 declaration. ADR-0107's dated undelivered-status sentence is reserved for the
 owner's update after acceptance.
+
+## Exact direct-call transition counters, 2026-10-10
+
+The trap and division controls are `tested` with complete native transition counts in
+both arena and counted execution. Their former one-region assertions described the
+earlier regional split. At integration base `48afbca2`, the successful companions passed
+VM/native output and failure agreement, cleanup output, and zero call exits before
+failing that count. The two-file consumer correction changes no production code or
+fixture. The [native direct-call controls](../../crates/wizc/tests/native_direct_calls.rs)
+now assert every transition field in both native modes:
+
+| Fixture | Region starts | VM fallbacks | Exports | Every other transition field |
+| --- | --- | --- | --- | --- |
+| `scaled`, trap `-01` | 2 | 2 | 2 | 0 |
+| `scaled`, trap `-02` | 2 | 1 | 2 | 0 |
+| `ratio`, division `-01` | 2 | 2 | 2 | 0 |
+| `ratio`, division `-02` | 2 | 1 | 2 | 0 |
+
+The two successful fixtures still print `175\nclosed held\n` and
+`60\nclosed held\n`, respectively, without failure. Each abnormal companion prints
+`closed held\n` and retains its existing typed failure prefix: Int overflow in `*`, or
+division by zero. The helper still checks direct entry for `scaled` or `ratio` and
+compares the complete output and rendered failure on the VM, arena-native, and
+counted-native backends. Zero call exits remains an exact assertion through the full
+counter equality.
+
+Source-free debugger observations of each successful fixture recorded body 2 entering
+at PC 4 and exporting a VM fallback at PC 27, then body 0 entering and exporting a VM
+fallback at PC 3. The actual recursive function was body 1 with native entry at PC 0;
+no separate imported state for it was recorded. This identifies the extra start as
+body 0, rather than another caller state. Body 0's name, opcode, source span and value
+tags were not read, so identifying it as resource cleanup or assigning a flat-Borrow
+cause remains inferred. These are state checkpoint PCs, not observations of every
+executed instruction. The earlier retained-Linear caller-entry hypothesis is displaced
+by the actual body identities. The abnormal observations captured complete counter
+structs and existing result locals; they did not trace their body/PC imports.
+
+Both exact test functions then reached their previously unexecuted `-02` companions,
+passed backend agreement and semantic assertions, and failed only the unchanged
+one-region expectation with two observed starts. Those failures and the observer's
+earlier pointer-layout refusal remain retained separately. The corrected complete
+assertions passed both exact functions, followed by all 12 controls in the unchanged
+`native_direct_calls` target. The source-bound receipts are under
+`build/overseer-m1-20261009/reports/native-direct-consumer-final-48afbca2`; the debugger
+receipts and abnormal disposition are under
+`build/overseer-m1-20261009/reports/native-direct-consumer-observer-amended-48afbca2`.
+The debugger retained Rust result representations without reading string pointers;
+exact stdout and failure prefixes are established by the unchanged passing assertions,
+not an independent copy of every rendered failure byte. This finite agreement evidence
+adds no timing, memory, general native completeness, scale, nightly or declaration
+qualification. Historical measurements above remain unchanged; final combined checks
+are separate.
