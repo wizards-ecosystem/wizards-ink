@@ -223,9 +223,13 @@ pub struct RetainedSemanticOwners {
     pub inference_retirement_bills: u64,
     pub frozen_bodies: u64,
     pub linearity_results: u64,
+    pub linearity_retirement_bills: u64,
     pub effect_results: u64,
+    pub effect_retirement_bills: u64,
     pub reach_results: u64,
+    pub reach_retirement_bills: u64,
     pub determinism_results: u64,
+    pub determinism_retirement_bills: u64,
     pub shape_results: u64,
     pub assembly_inputs: u64,
     pub coordinate_data: u64,
@@ -1056,18 +1060,35 @@ pub(super) mod globals {
     }
 
     pub(super) struct StoredLinear {
-        pub(super) result: Arc<linear::AnalysisResult>,
+        result: Arc<linear::AnalysisResult>,
         projection: components::Projection,
         module: usize,
+        retirement_work: u64,
     }
 
     impl StoredLinear {
+        #[cfg(test)]
+        pub(super) fn fields(&self) -> [&dyn Retirement; 2] {
+            [&self.result as &dyn Retirement, &self.projection]
+        }
+
+        #[cfg(test)]
+        pub(super) fn captured_work(&self) -> u64 {
+            self.retirement_work
+        }
+
+        #[cfg(test)]
+        pub(super) fn result(&self) -> &Arc<linear::AnalysisResult> {
+            &self.result
+        }
+
         pub(super) fn retained_owners(
             &self,
             budget: &dyn Budget,
             counts: &mut super::RetainedSemanticOwners,
         ) -> Result<(), CompilerError> {
             super::count_owner(budget, &mut counts.linearity_results)?;
+            super::count_owner(budget, &mut counts.linearity_retirement_bills)?;
             self.projection.retained_owners(budget, counts)
         }
 
@@ -1098,6 +1119,8 @@ pub(super) mod globals {
             let result = RetirementPermit::new(budget, 2)?
                 .create(|| Arc::new(result))
                 .into_inner();
+            let retirement_work =
+                retire::prepare_frozen_work(budget, [&result as &dyn Retirement, &projection])?;
             budget.nodes(2)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let record = RetirementPermit::new(budget, 1)?;
@@ -1107,6 +1130,7 @@ pub(super) mod globals {
                     result,
                     projection,
                     module,
+                    retirement_work,
                 })
                 .into_inner();
             budget.poll()?;
@@ -1127,18 +1151,35 @@ pub(super) mod globals {
     }
 
     pub(super) struct StoredReach {
-        pub(super) result: Arc<crate::check::determinism::ReachResult>,
+        result: Arc<crate::check::determinism::ReachResult>,
         projection: components::Projection,
         module: usize,
+        retirement_work: u64,
     }
 
     impl StoredReach {
+        #[cfg(test)]
+        pub(super) fn fields(&self) -> [&dyn Retirement; 2] {
+            [&self.result as &dyn Retirement, &self.projection]
+        }
+
+        #[cfg(test)]
+        pub(super) fn captured_work(&self) -> u64 {
+            self.retirement_work
+        }
+
+        #[cfg(test)]
+        pub(super) fn result(&self) -> &Arc<crate::check::determinism::ReachResult> {
+            &self.result
+        }
+
         pub(super) fn retained_owners(
             &self,
             budget: &dyn Budget,
             counts: &mut super::RetainedSemanticOwners,
         ) -> Result<(), CompilerError> {
             super::count_owner(budget, &mut counts.reach_results)?;
+            super::count_owner(budget, &mut counts.reach_retirement_bills)?;
             self.projection.retained_owners(budget, counts)
         }
 
@@ -1169,6 +1210,8 @@ pub(super) mod globals {
             let result = RetirementPermit::new(budget, 2)?
                 .create(|| Arc::new(result))
                 .into_inner();
+            let retirement_work =
+                retire::prepare_frozen_work(budget, [&result as &dyn Retirement, &projection])?;
             budget.nodes(2)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let record = RetirementPermit::new(budget, 1)?;
@@ -1178,6 +1221,7 @@ pub(super) mod globals {
                     result,
                     projection,
                     module,
+                    retirement_work,
                 })
                 .into_inner();
             budget.poll()?;
@@ -1198,22 +1242,43 @@ pub(super) mod globals {
     }
 
     pub(super) struct StoredEffects {
-        pub(in crate::check) result: Arc<crate::check::effect_check::BodyEffects>,
+        result: Arc<crate::check::effect_check::BodyEffects>,
         dependencies: Vec<(
             crate::check::types::FnId,
             crate::check::effect_check::FnEffects,
         )>,
         projection: components::Projection,
         module: usize,
+        retirement_work: u64,
     }
 
     impl StoredEffects {
+        #[cfg(test)]
+        pub(super) fn fields(&self) -> [&dyn Retirement; 3] {
+            [
+                &self.result as &dyn Retirement,
+                &self.dependencies,
+                &self.projection,
+            ]
+        }
+
+        #[cfg(test)]
+        pub(super) fn captured_work(&self) -> u64 {
+            self.retirement_work
+        }
+
+        #[cfg(test)]
+        pub(super) fn result(&self) -> &Arc<crate::check::effect_check::BodyEffects> {
+            &self.result
+        }
+
         pub(super) fn retained_owners(
             &self,
             budget: &dyn Budget,
             counts: &mut super::RetainedSemanticOwners,
         ) -> Result<(), CompilerError> {
             super::count_owner(budget, &mut counts.effect_results)?;
+            super::count_owner(budget, &mut counts.effect_retirement_bills)?;
             self.projection.retained_owners(budget, counts)
         }
 
@@ -1254,6 +1319,10 @@ pub(super) mod globals {
             let result = RetirementPermit::new(budget, 2)?
                 .create(|| Arc::new(result))
                 .into_inner();
+            let retirement_work = retire::prepare_frozen_work(
+                budget,
+                [&result as &dyn Retirement, &dependencies, &projection],
+            )?;
             budget.nodes(2)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let record = RetirementPermit::new(budget, 1)?;
@@ -1264,6 +1333,7 @@ pub(super) mod globals {
                     dependencies,
                     projection,
                     module,
+                    retirement_work,
                 })
                 .into_inner();
             budget.poll()?;
@@ -1289,18 +1359,13 @@ pub(super) mod globals {
     }
     impl Retirement for StoredEffects {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-            retire::record(
-                budget,
-                [
-                    &self.result as &dyn Retirement,
-                    &self.dependencies,
-                    &self.projection,
-                ],
-            )
+            retire::frozen_work(budget, &self.retirement_work)
         }
     }
+
     impl Retirement for Arc<StoredEffects> {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            budget.work(1)?;
             retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
         }
     }
@@ -1489,12 +1554,13 @@ pub(super) mod globals {
 
     impl Retirement for StoredLinear {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-            retire::record(budget, [&self.result as &dyn Retirement, &self.projection])
+            retire::frozen_work(budget, &self.retirement_work)
         }
     }
 
     impl Retirement for Arc<StoredLinear> {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            budget.work(1)?;
             retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
         }
     }
@@ -1507,18 +1573,19 @@ pub(super) mod globals {
 
     impl Retirement for StoredReach {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-            retire::record(budget, [&self.result as &dyn Retirement, &self.projection])
+            retire::frozen_work(budget, &self.retirement_work)
         }
     }
 
     impl Retirement for Arc<StoredReach> {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            budget.work(1)?;
             retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
         }
     }
 
     pub(super) struct StoredDiagnostics {
-        pub(super) result: Arc<crate::check::determinism::BodyDiagnostics>,
+        result: Arc<crate::check::determinism::BodyDiagnostics>,
         bodies: Vec<(crate::check::types::FnId, Arc<body::StoredBody>)>,
         effects: Vec<(
             crate::check::types::FnId,
@@ -1526,15 +1593,37 @@ pub(super) mod globals {
         )>,
         projection: components::Projection,
         module: usize,
+        retirement_work: u64,
     }
 
     impl StoredDiagnostics {
+        #[cfg(test)]
+        pub(super) fn fields(&self) -> [&dyn Retirement; 4] {
+            [
+                &self.result as &dyn Retirement,
+                &self.bodies,
+                &self.effects,
+                &self.projection,
+            ]
+        }
+
+        #[cfg(test)]
+        pub(super) fn captured_work(&self) -> u64 {
+            self.retirement_work
+        }
+
+        #[cfg(test)]
+        pub(super) fn result(&self) -> &Arc<crate::check::determinism::BodyDiagnostics> {
+            &self.result
+        }
+
         pub(super) fn retained_owners(
             &self,
             budget: &dyn Budget,
             counts: &mut super::RetainedSemanticOwners,
         ) -> Result<(), CompilerError> {
             super::count_owner(budget, &mut counts.determinism_results)?;
+            super::count_owner(budget, &mut counts.determinism_retirement_bills)?;
             self.projection.retained_owners(budget, counts)?;
             for (_, body) in &self.bodies {
                 body.retained_owners(budget, counts)?;
@@ -1579,6 +1668,10 @@ pub(super) mod globals {
             let result = RetirementPermit::new(budget, 2)?
                 .create(|| Arc::new(result))
                 .into_inner();
+            let retirement_work = retire::prepare_frozen_work(
+                budget,
+                [&result as &dyn Retirement, &bodies, &effects, &projection],
+            )?;
             budget.nodes(2)?;
             budget.storage(LOGICAL_SLOT_BYTES)?;
             let record = RetirementPermit::new(budget, 1)?;
@@ -1590,6 +1683,7 @@ pub(super) mod globals {
                     effects,
                     projection,
                     module,
+                    retirement_work,
                 })
                 .into_inner();
             budget.poll()?;
@@ -1613,19 +1707,13 @@ pub(super) mod globals {
     }
     impl Retirement for StoredDiagnostics {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-            retire::record(
-                budget,
-                [
-                    &self.result as &dyn Retirement,
-                    &self.bodies,
-                    &self.effects,
-                    &self.projection,
-                ],
-            )
+            retire::frozen_work(budget, &self.retirement_work)
         }
     }
+
     impl Retirement for Arc<StoredDiagnostics> {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            budget.work(1)?;
             retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
         }
     }

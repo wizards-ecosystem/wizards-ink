@@ -1699,3 +1699,22 @@ The doc-hidden public counter struct gains that one field; its explicit literal 
 active/spare comparison consumers require the corresponding field value. Historical
 soak observations retain their original revisions. Public table materialization and
 the coordinated quiet Tier A/B pass requirements remain outstanding.
+
+## 2026-10-09 immutable phase retirement metadata
+
+The four frozen linearity, effect, reach and determinism owners now use the inference
+body's admitted scalar mechanism. Their producers derive the scalar from every existing
+canonical field before publishing an Arc; their results and captured fields are private
+and immutable. The [budget record](compiler-budgets-2026-09-06.md#2026-10-09-immutable-phase-retirement-bills)
+owns the field order, scalar admission and complete per-occurrence retirement arithmetic.
+
+Repeated archive inspection reads these scalars while normal retirement continues to
+charge each full payload, including shared results and nested diagnostic body handles.
+Source, World, coordinate and semantic dependency proofs still govern reuse. This change
+does not reuse completed public module tables or change their public lifetime.
+
+The active/spare observer adds four actual scalar counters outside state locks. Each
+equals its phase owner count; all twenty-six semantic and thirty-eight ordinary dimensions
+participate in floors, bounds and JSON. Exhaustive callers of the doc-hidden public
+counter struct must add those fields. Historical observations stay revision-bound.
+Public table production and the coordinated quiet Tier A/B matrix remain acceptance work.

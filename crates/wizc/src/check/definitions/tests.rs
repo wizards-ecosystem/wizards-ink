@@ -3,6 +3,7 @@ use crate::check::{ModuleTables, infer, types::FnId, world::STD_MODULES};
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
+    LOGICAL_SLOT_BYTES,
 };
 use crate::project;
 
@@ -26,6 +27,298 @@ const SOURCES: &[&str] = &[
         "../../../tests/fixtures/embedded/programs/check/assigning_unknown_name_suggests-01.wzi"
     ),
 ];
+
+fn phase_limits(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn phase_abnormal(exercise: impl Fn(&dyn Budget) -> Result<(), CompilerError>) {
+    let trace = Stops::new(None);
+    exercise(&trace).unwrap();
+    let targets = (1..=trace.admissions.get())
+        .map(|index| (0, index))
+        .chain((1..=trace.polls.get()).map(|index| (1, index)))
+        .chain((1..=trace.charges.get()).map(|index| (2, index)));
+    for (boundary, index) in targets {
+        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = if boundary == 2 {
+                Stops::new_charge(index, kind)
+            } else {
+                Stops::new(Some((boundary == 0, index, kind)))
+            };
+            let outcome =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
+            match (kind, outcome) {
+                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (Stop::Panic, Err(_)) => {}
+                _ => panic!("unexpected phase boundary {boundary}/{index}"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+    }
+    let cancelled = CompilerControl::new(CompilerProfile::default());
+    cancelled.cancel_handle().cancel();
+    assert_eq!(exercise(&cancelled), Err(CompilerError::Cancelled));
+    assert_eq!(cancelled.usage(), CompilerUsage::default());
+}
+
+fn phase_bill<T: retire::Retirement, const N: usize>(
+    owner: &Arc<T>,
+    fields: [&dyn retire::Retirement; N],
+    captured: u64,
+    share: impl Fn(&dyn Budget, &Arc<T>) -> Result<Arc<T>, CompilerError>,
+    boundaries: bool,
+) -> u64
+where
+    Arc<T>: retire::Retirement,
+{
+    use retire::Retirement;
+    let walk = CompilerControl::new(CompilerProfile::default());
+    let payload = retire::record(&walk, fields).unwrap();
+    assert_eq!(captured, payload + 1);
+    let measured = CompilerControl::new(CompilerProfile::default());
+    assert_eq!(retire::prepare_frozen_work(&measured, fields), Ok(captured));
+    let usage = measured.usage();
+    assert_eq!(usage.work, walk.usage().work + 2);
+    assert_eq!(usage.storage, walk.usage().storage + LOGICAL_SLOT_BYTES);
+    if boundaries {
+        for (work, storage, success) in [
+            (usage.work, usage.storage, true),
+            (usage.work - 1, usage.storage, false),
+            (usage.work, usage.storage - 1, false),
+        ] {
+            let budget = phase_limits(work, storage);
+            let result = retire::prepare_frozen_work(&budget, fields);
+            if success {
+                assert_eq!(result, Ok(captured));
+                assert_eq!(budget.usage(), usage);
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            }
+        }
+        phase_abnormal(|budget| retire::prepare_frozen_work(budget, fields).map(|_| ()));
+    }
+    for (arc, inspection) in [(false, 2), (true, 3)] {
+        let inspect = |budget: &dyn Budget| {
+            if arc {
+                owner.retirement_work_in(budget)
+            } else {
+                owner.as_ref().retirement_work_in(budget)
+            }
+        };
+        for (work, success) in [(inspection, true), (inspection - 1, false)] {
+            let budget = phase_limits(work, 0);
+            let result = inspect(&budget);
+            if success {
+                assert_eq!(result, Ok(captured + if arc { 2 } else { 0 }));
+                assert_eq!(budget.usage().work, inspection);
+                assert_eq!(budget.usage().storage, 0);
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            }
+        }
+        if boundaries {
+            phase_abnormal(|budget| inspect(budget).map(|_| ()));
+        }
+    }
+    if boundaries {
+        let setup = CompilerControl::new(CompilerProfile::default());
+        for (work, success) in [(captured + 5, true), (captured + 4, false)] {
+            let shared = share(&setup, owner).unwrap();
+            let budget = phase_limits(work, 0);
+            let result = retire::finish(&budget, shared, Ok(()));
+            if success {
+                assert_eq!(result, Ok(()));
+                assert_eq!(budget.usage().work, work);
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            }
+            assert_eq!(owner.retirement_work_in(&setup), Ok(captured + 2));
+        }
+        phase_abnormal(|budget| retire::finish(budget, share(&setup, owner)?, Ok(())));
+        let carrier = || {
+            let mut values = retire::admit(&setup, 1, Vec::new).unwrap();
+            reserve_vec(&setup, &mut values, &mut 0, 2).unwrap();
+            for index in 0..2 {
+                let pair = RetirementPermit::new(&setup, 2).unwrap();
+                let shared = share(&setup, owner).unwrap();
+                values.push(pair.create(|| (FnId(index), shared)).into_inner());
+            }
+            values
+        };
+        let values = carrier();
+        assert_eq!(
+            values.retirement_work_in(&setup),
+            Ok(1 + 2 * (captured + 4))
+        );
+        let measure = CompilerControl::new(CompilerProfile::default());
+        retire::finish(&measure, values, Ok(())).unwrap();
+        for (work, success) in [
+            (measure.usage().work, true),
+            (measure.usage().work - 1, false),
+        ] {
+            let budget = phase_limits(work, 0);
+            let result = retire::finish(&budget, carrier(), Ok(()));
+            if success {
+                assert_eq!(result, Ok(()));
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            }
+            assert_eq!(owner.retirement_work_in(&setup), Ok(captured + 2));
+        }
+        phase_abnormal(|budget| retire::finish(budget, carrier(), Ok(())));
+    }
+    payload
+}
+
+#[test]
+fn frozen_phase_bills_cover_full_fields_shared_occurrences_and_expired_anchors() {
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/programs/determinism/channel_roles_flow_through_helpers_and_name_both_task_owners-01.wzi"
+    );
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut archive = None;
+    let checked = project::check_modules_recording_inner(
+        &budget,
+        &modules,
+        0,
+        None,
+        None,
+        &InferenceCounters::default(),
+        &mut archive,
+    )
+    .unwrap()
+    .prepare_publish(&budget, Ok(()))
+    .unwrap()
+    .publish();
+    let archive = archive.unwrap();
+    let world = Arc::downgrade(&checked.world);
+    let mut owners = RetainedSemanticOwners::default();
+    archive.retained_owners(&budget, &mut owners).unwrap();
+    assert!(owners.inference_bodies > archive.bodies.len() as u64);
+    assert!(archive.bodies.iter().any(|entry| {
+        entry
+            .effects
+            .as_ref()
+            .is_some_and(|owner| !owner.result().calls.is_empty())
+    }));
+    assert!(archive.bodies.iter().any(|entry| {
+        entry.determinism.as_ref().is_some_and(|owner| {
+            !owner.result().reads.bodies.is_empty() && !owner.result().reads.effects.is_empty()
+        })
+    }));
+    let inspect = |boundaries| {
+        let mut totals = [0; 4];
+        for entry in &archive.bodies {
+            let controls = boundaries && entry.result.key().name == "main";
+            if let Some(owner) = &entry.linearity {
+                totals[0] += phase_bill(
+                    owner,
+                    owner.fields(),
+                    owner.captured_work(),
+                    globals::StoredLinear::share,
+                    controls,
+                );
+            }
+            if let Some(owner) = &entry.effects {
+                totals[1] += phase_bill(
+                    owner,
+                    owner.fields(),
+                    owner.captured_work(),
+                    globals::StoredEffects::share,
+                    controls,
+                );
+            }
+            if let Some(owner) = &entry.reach {
+                totals[2] += phase_bill(
+                    owner,
+                    owner.fields(),
+                    owner.captured_work(),
+                    globals::StoredReach::share,
+                    controls,
+                );
+            }
+            if let Some(owner) = &entry.determinism {
+                totals[3] += phase_bill(
+                    owner,
+                    owner.fields(),
+                    owner.captured_work(),
+                    globals::StoredDiagnostics::share,
+                    controls,
+                );
+            }
+        }
+        assert!(totals.iter().all(|weight| *weight > 0));
+        totals
+    };
+    assert!(
+        archive
+            .bodies
+            .iter()
+            .any(|entry| entry.result.key().name == "main"
+                && entry.linearity.is_some()
+                && entry.effects.is_some()
+                && entry.reach.is_some()
+                && entry.determinism.is_some())
+    );
+    let before = inspect(true);
+    drop(checked);
+    assert_eq!(world.strong_count(), 0);
+    assert_eq!(inspect(false), before);
+    for phase in 0..4 {
+        let mut counts = RetainedSemanticOwners::default();
+        let count = match phase {
+            0 => &mut counts.linearity_retirement_bills,
+            1 => &mut counts.effect_retirement_bills,
+            2 => &mut counts.reach_retirement_bills,
+            _ => &mut counts.determinism_retirement_bills,
+        };
+        *count = u64::MAX;
+        let stopped = CompilerControl::new(CompilerProfile::default());
+        assert!(matches!(
+            archive.retained_owners(&stopped, &mut counts),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+        let count = match phase {
+            0 => counts.linearity_retirement_bills,
+            1 => counts.effect_retirement_bills,
+            2 => counts.reach_retirement_bills,
+            _ => counts.determinism_retirement_bills,
+        };
+        assert_eq!(count, u64::MAX);
+    }
+}
+
+fn phase_archive_bills(archive: &InferenceArchive) {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    for entry in &archive.bodies {
+        macro_rules! check {
+            ($owner:expr) => {
+                if let Some(owner) = $owner {
+                    let payload = retire::record(&budget, owner.fields()).unwrap();
+                    assert_eq!(owner.captured_work(), payload + 1);
+                }
+            };
+        }
+        check!(&entry.linearity);
+        check!(&entry.effects);
+        check!(&entry.reach);
+        check!(&entry.determinism);
+    }
+}
 
 #[test]
 fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries() {
@@ -60,10 +353,10 @@ fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries
     archive.prepare_retirement(&measured).unwrap();
     let usage = measured.usage();
     assert!(usage.work > 2 * archive.bodies.len() as u64);
+    assert_eq!(usage.storage, 0);
     for (work, storage, success) in [
         (usage.work, usage.storage, true),
         (usage.work - 1, usage.storage, false),
-        (usage.work, usage.storage - 1, false),
     ] {
         let budget = CompilerControl::new(
             CompilerLimits {
@@ -84,7 +377,12 @@ fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries
     }
     let trace = Stops::new(None);
     archive.prepare_retirement(&trace).unwrap();
+    assert_eq!(trace.admissions.get(), 0);
     for (admission, count) in [(true, trace.admissions.get()), (false, trace.polls.get())] {
+        if count == 0 {
+            assert!(admission);
+            continue;
+        }
         for index in [1, count] {
             for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
                 let budget = Stops::new(Some((admission, index, kind)));
@@ -104,6 +402,7 @@ fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries
     archive
         .prepare_retirement(&CompilerControl::new(CompilerProfile::default()))
         .unwrap();
+    phase_abnormal(|budget| archive.prepare_retirement(budget));
 }
 
 #[test]
@@ -149,7 +448,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         .iter()
         .position(|info| info.name == "use_it")
         .unwrap();
-    let result = &entry.linearity.as_ref().unwrap().result;
+    let result = &entry.linearity.as_ref().unwrap().result();
     let exercise = |budget: &dyn Budget,
                     catalog: &Catalog,
                     coordinates: &Coordinates,
@@ -174,7 +473,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         )?;
         retire::finish(budget, assembly, Ok(()))?;
         retire::finish(budget, stored, Ok(()))?;
-        let effects = &entry.effects.as_ref().unwrap().result;
+        let effects = &entry.effects.as_ref().unwrap().result();
         let copied = effects.rebound(&rebinding)?;
         let mut dependencies = retire::admit(budget, 1, Vec::new)?;
         reserve_vec(budget, &mut dependencies, &mut 0, effects.calls.len())?;
@@ -202,7 +501,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         )?;
         retire::finish(budget, assembly, Ok(()))?;
         retire::finish(budget, stored, Ok(()))?;
-        let copied = entry.reach.as_ref().unwrap().result.rebound(&rebinding)?;
+        let copied = entry.reach.as_ref().unwrap().result().rebound(&rebinding)?;
         let (assembly, stored) = globals::StoredReach::prepare(
             budget,
             checked.world(),
@@ -220,7 +519,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             .determinism
             .as_ref()
             .unwrap()
-            .result
+            .result()
             .rebound(&rebinding)?;
         let mut bodies = retire::admit(budget, 1, Vec::new)?;
         reserve_vec(budget, &mut bodies, &mut 0, copied.reads.bodies.len())?;
@@ -271,7 +570,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             .determinism
             .as_ref()
             .unwrap()
-            .result
+            .result()
             .reads
             .bodies
             .iter()
@@ -407,6 +706,20 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
                     | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
                     | (Stop::Panic, Err(_)) => {}
                     _ => panic!("unexpected global rebinding outcome"),
+                }
+                assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+            }
+        }
+        for index in 1..=trace.charges.get() {
+            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+                let budget = Stops::new_charge(index, kind);
+                let result =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&budget, warm)));
+                match (kind, result) {
+                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (Stop::Panic, Err(_)) => {}
+                    _ => panic!("unexpected global charge outcome"),
                 }
                 assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
             }
@@ -1485,6 +1798,8 @@ struct Stops {
     admissions: std::cell::Cell<usize>,
     polls: std::cell::Cell<usize>,
     stopped: std::cell::Cell<Option<CompilerUsage>>,
+    charges: std::cell::Cell<usize>,
+    charge_target: Option<(usize, Stop)>,
 }
 
 impl Stops {
@@ -1495,6 +1810,15 @@ impl Stops {
             admissions: std::cell::Cell::new(0),
             polls: std::cell::Cell::new(0),
             stopped: std::cell::Cell::new(None),
+            charges: std::cell::Cell::new(0),
+            charge_target: None,
+        }
+    }
+
+    fn new_charge(index: usize, kind: Stop) -> Self {
+        Self {
+            charge_target: Some((index, kind)),
+            ..Self::new(None)
         }
     }
 
@@ -1505,6 +1829,10 @@ impl Stops {
         if admission != wanted_admission || index != wanted_index {
             return Ok(());
         }
+        self.failure(kind)
+    }
+
+    fn failure(&self, kind: Stop) -> Result<(), CompilerError> {
         self.stopped.set(Some(self.control.usage()));
         match kind {
             Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
@@ -1519,6 +1847,13 @@ impl Stops {
 
 impl Budget for Stops {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        let index = self.charges.get() + 1;
+        self.charges.set(index);
+        if let Some((wanted, kind)) = self.charge_target
+            && index == wanted
+        {
+            self.failure(kind)?;
+        }
         self.control.charge(usage)
     }
     fn poll(&self) -> Result<(), CompilerError> {
@@ -1592,6 +1927,8 @@ fn determinism_diagnostic_modules_rebind_after_module_reordering() {
     assert_eq!(reused.module_tables(), fresh.module_tables());
     assert_eq!(reused.effects().fns, fresh.effects().fns);
     let new_archive = new_archive.unwrap();
+    phase_archive_bills(&old_archive);
+    phase_archive_bills(&new_archive);
     let old = old_archive
         .bodies
         .iter()
@@ -1649,7 +1986,9 @@ fn checked_nominal_shapes(
             .flat_map(|tables| &tables.diagnostics)
             .collect::<Vec<_>>()
     );
-    (checked, archive.unwrap())
+    let archive = archive.unwrap();
+    phase_archive_bills(&archive);
+    (checked, archive)
 }
 
 #[test]
@@ -3145,6 +3484,13 @@ fn semantic_owner_counts_keep_expired_weak_allocations_and_nested_bodies() {
     );
     assert_eq!(before.frozen_bodies, before.inference_bodies);
     assert_eq!(before.inference_retirement_bills, before.inference_bodies);
+    assert_eq!(before.linearity_retirement_bills, before.linearity_results);
+    assert_eq!(before.effect_retirement_bills, before.effect_results);
+    assert_eq!(before.reach_retirement_bills, before.reach_results);
+    assert_eq!(
+        before.determinism_retirement_bills,
+        before.determinism_results
+    );
     assert_eq!(
         before.projections,
         before.inference_bodies

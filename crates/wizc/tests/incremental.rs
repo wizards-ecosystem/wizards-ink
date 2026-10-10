@@ -43,6 +43,16 @@ fn open(source: &str) -> Session {
 }
 
 fn assert_summaries_match_fresh(session: &Session, fresh: &Session) {
+    for current in [session, fresh] {
+        let owners = current.retained().semantic;
+        assert_eq!(owners.linearity_retirement_bills, owners.linearity_results);
+        assert_eq!(owners.effect_retirement_bills, owners.effect_results);
+        assert_eq!(owners.reach_retirement_bills, owners.reach_results);
+        assert_eq!(
+            owners.determinism_retirement_bills,
+            owners.determinism_results
+        );
+    }
     assert_eq!(session.checked.effects().fns, fresh.checked.effects().fns);
     assert_eq!(
         session.checked.effects().tests,
@@ -1428,6 +1438,20 @@ fn same_width_conformance_body_edit_matches_fresh_assembly() {
     assert_eq!(first.len(), second.len());
     let mut session = open(first);
     let metadata = session.retained().semantic;
+    assert!(metadata.linearity_retirement_bills > 0);
+    assert_eq!(
+        metadata.linearity_retirement_bills,
+        metadata.linearity_results
+    );
+    assert!(metadata.effect_retirement_bills > 0);
+    assert_eq!(metadata.effect_retirement_bills, metadata.effect_results);
+    assert!(metadata.reach_retirement_bills > 0);
+    assert_eq!(metadata.reach_retirement_bills, metadata.reach_results);
+    assert!(metadata.determinism_retirement_bills > 0);
+    assert_eq!(
+        metadata.determinism_retirement_bills,
+        metadata.determinism_results
+    );
     assert!(metadata.inference_retirement_bills > 0);
     assert_eq!(
         metadata.inference_retirement_bills,
@@ -1444,6 +1468,20 @@ fn same_width_conformance_body_edit_matches_fresh_assembly() {
     let counts = session.query_counts();
     session.edit("main.wzi", second.to_owned()).unwrap();
     let metadata = session.retained().semantic;
+    assert!(metadata.linearity_retirement_bills > 0);
+    assert_eq!(
+        metadata.linearity_retirement_bills,
+        metadata.linearity_results
+    );
+    assert!(metadata.effect_retirement_bills > 0);
+    assert_eq!(metadata.effect_retirement_bills, metadata.effect_results);
+    assert!(metadata.reach_retirement_bills > 0);
+    assert_eq!(metadata.reach_retirement_bills, metadata.reach_results);
+    assert!(metadata.determinism_retirement_bills > 0);
+    assert_eq!(
+        metadata.determinism_retirement_bills,
+        metadata.determinism_results
+    );
     assert_eq!(
         metadata.inference_retirement_bills,
         metadata.inference_bodies

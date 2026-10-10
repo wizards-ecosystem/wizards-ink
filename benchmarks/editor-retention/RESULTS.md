@@ -192,3 +192,51 @@ dimensions. The corrected tier selects retention and documentation from immutabl
 comparison tree `35f94c44301c2035c959cff2fde09401289d1bef`; unchanged compiler and library
 inputs retain their first passing command. This comparison does not change the task
 base or substitute for the final combined checks.
+
+## 2026-10-09 ordinary phase-bill observation
+
+The four stored global phases add one admitted scalar retirement bill to each linearity,
+effect, reach and determinism owner. Their counts equal the corresponding phase result
+counts under the unchanged active/spare compiler-root domain, including repeated shared
+payload occurrences. Caller-held snapshots remain excluded. The gate consumes all
+twenty-six semantic and thirty-eight total dimensions in floors, bounds and complete
+named JSON. Independent distinct-field serialization controls supplement the actual
+equal-count guarantees, and both missing and excess bill occurrences are rejected.
+
+The complete phase-stage touched-tier record is
+`build/compiler-spine-reports/phase-owner-final-commit/tier/manifest.json`, with unmodified
+stdout, stderr and execution/source hashes in the enclosing report. Its ordinary
+retention output observes seven workloads with `WIZZY_RETENTION_SOAK` absent. The
+prior thirty-four-dimension body stage and its failed/corrected captures remain above;
+this graph change does not refresh the historical soak or establish total process
+residency. Applicable unattended qualification, the weekly declaration and actual quiet
+Tier A/B remain outstanding.
+
+The writing capture at `build/compiler-spine-reports/phase-owner-writing-library`
+retains an archive-test failure: replacing repeated phase field walks made that fixture's
+inspection storage exactly zero, and its previous `storage - 1` assertion underflowed.
+The corrected control explicitly pins zero storage, retains exact and one-under work,
+and preserves ordinary failure, cancellation and panic checks. Actual producer and
+composite workspace tests continue to cover storage refusal. This is a changed owner
+bill, not a relaxed threshold or a passing result from that failed command.
+
+The initial touched tier at `phase-owner-commit` also remains retained: its selected
+library and incremental binaries passed, while a new synthetic mismatch assertion used
+an already inconsistent first sample and expected the changed owner to be identifiable.
+The corrected control starts from a consistent warmed sample before changing one field;
+the real observer equality and original growth gates are unchanged. The first tier's
+ordinary plateau passed, but its successful test output was captured by the harness,
+so it contains no raw seven-workload JSON qualification. The replacement retention
+command at `phase-owner-corrected-commit` retains uncaptured output with every actual
+name and value. Comparison tree
+`854aeec9ac0ec542c6ca112a2042641dc5fbc81a` preserves the failed input solely for changed-path
+selection; it does not advance the original task base or replace the cumulative scope.
+
+The separate complete consumer-module capture at `phase-owner-consumer-modules`
+retains fifty-one passing controls and five failures from scalar inspection expectations.
+The reviewed test-only corrections preserve full normal payload charging and the original
+source and publication assertions. The complete unifier module at
+`phase-owner-unifier-corrected` passes all thirty-seven controls, including exact scalar
+work with zero workspace storage and a separate real empty-Tuple workspace covering
+storage refusal and every actual admission and poll under failure, cancellation and panic.
+These ordinary controls do not qualify quiet editor scaling.

@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use crate::check::infer::TableStorage;
 use crate::check::transaction::MapStorage;
-use crate::check::transaction::retire::{self, Transferred};
+use crate::check::transaction::retire::{
+    self, Transferred, prepare_frozen_work as prepare_retirement_work,
+};
 use crate::check::{ModuleTables, output};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::LOGICAL_SLOT_BYTES;
@@ -390,18 +392,6 @@ impl StoredBody {
     }
 }
 
-fn prepare_retirement_work(
-    budget: &dyn Budget,
-    fields: [&dyn retire::Retirement; 6],
-) -> Result<u64, CompilerError> {
-    budget.storage(LOGICAL_SLOT_BYTES)?;
-    let owner = RetirementPermit::new(budget, 1)?;
-    let work = retire::add(budget, retire::record(budget, fields)?, 1)?;
-    budget.work(1)?;
-    budget.poll()?;
-    Ok(owner.create(|| work).into_inner())
-}
-
 impl retire::Retirement for Arc<FrozenBodyResult> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         budget.work(1)?;
@@ -410,10 +400,7 @@ impl retire::Retirement for Arc<FrozenBodyResult> {
 }
 impl retire::Retirement for StoredBody {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        retire::Retirement::retirement_work_in(&self.retirement_work, budget)?;
-        budget.poll()?;
-        Ok(self.retirement_work)
+        retire::frozen_work(budget, &self.retirement_work)
     }
 }
 impl retire::Retirement for Arc<StoredBody> {

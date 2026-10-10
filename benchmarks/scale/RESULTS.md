@@ -310,3 +310,26 @@ do not qualify a production tier or establish an isolated causal speedup. The en
 immutable-body scalar removes repeated full-field inspection while retaining the full
 normal payload charge. Public table materialization and actual quiet Tier A/B passes
 remain required; the diagnostic binary must be rebuilt from production source for them.
+
+## Instrumented post-body diagnostics at `e6df324f`
+
+The finite regular 100K run at clean `e6df324fc47bae5eb738fe9d4dd2efc84d24a064`
+uses two repeats and two clients. Its unmodified logs, source and binary hashes, and exact
+four-file restoration are retained in
+`build/compiler-spine-reports/post-stored-body-probe/receipt.json`. Build and run exit
+zero. Other stream activity and timer instrumentation make this a contended diagnostic.
+
+Across ten archive samples, median inspection takes 57.4177ms; the actual full normal
+charge and poll take 0.0004ms. Every sample preserves its complete payload bill. Across
+eight post-cold check samples, median public table production takes 127.1721ms. Its
+exclusive categories include types, call/name maps, body/closure maps, scalar/float
+maps, cleanup and diagnostics/bindings/holes; their totals are inside the whole producer,
+not additional work outside it. These costs support the ensuing four-phase scalar
+engineering and a separate prospective public table ownership change.
+
+The diagnostic retains generated input hashes only after the run: all 81 actual files
+were then copied and verified in `post-stored-body-probe/input-disposition.json` and
+`retained-guest-inputs`. This establishes post-run identity, not input identity during
+measurement. Actual quiet qualification must retain the guest hashes at measurement
+time, rebuild a production binary and meet every unchanged Tier A/B threshold. Neither
+this diagnostic nor the phase scalar mechanism qualifies a production tier.

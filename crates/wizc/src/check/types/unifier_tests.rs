@@ -747,15 +747,73 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
         transactions: 1,
         term_heads: std::collections::HashMap::new(),
     };
+    for work in [10, 11] {
+        let budget = limited(work, 0);
+        assert_eq!(populated().retirement_work_in(&budget), Ok(10));
+        assert_eq!(
+            budget.usage(),
+            CompilerUsage {
+                work: 10,
+                ..CompilerUsage::default()
+            }
+        );
+    }
+    let refused = limited(9, 0);
+    assert!(matches!(
+        populated().retirement_work_in(&refused),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert!(matches!(
+        refused.stop_reason(),
+        Some(CompilerError::BudgetExceeded { .. })
+    ));
+    let cancelled = CompilerControl::new(CompilerProfile::default());
+    cancelled.cancel_handle().cancel();
+    assert_eq!(
+        populated().retirement_work_in(&cancelled),
+        Err(CompilerError::Cancelled)
+    );
+    assert_eq!(cancelled.usage(), CompilerUsage::default());
+
+    let success = StopBudget::new(None);
+    assert_eq!(populated().retirement_work_in(&success), Ok(10));
+    success.assert_admissions(&[]);
+    let final_poll = success.polls.get();
+
+    for target in 1..=final_poll {
+        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = StopBudget::new(Some((StopAt::Poll(target), stop)));
+            let unifier = populated();
+            assert_stopped(&budget, stop, || unifier.retirement_work_in(&budget));
+            assert_eq!(
+                unifier.bindings,
+                [Some(Ty::Bool)].map(super::unifier::Slot::Variable)
+            );
+            assert_eq!(unifier.trail, [(0, Some(Ty::Int))]);
+        }
+    }
+}
+
+#[test]
+fn unifier_composite_retirement_has_exact_workspace_boundaries() {
+    let populated = || Unifier {
+        bindings: vec![Some(Ty::Tuple(Vec::new()))]
+            .into_iter()
+            .map(super::unifier::Slot::Variable)
+            .collect(),
+        trail: vec![(0, Some(Ty::Tuple(Vec::new())))],
+        transactions: 1,
+        term_heads: std::collections::HashMap::new(),
+    };
     boundary(
         16,
         320,
         |budget| populated().retirement_work_in(budget),
-        |work| assert_eq!(work, 10),
+        |work| assert_eq!(work, 12),
     );
 
     let success = StopBudget::new(None);
-    assert_eq!(populated().retirement_work_in(&success), Ok(10));
+    assert_eq!(populated().retirement_work_in(&success), Ok(12));
     success.assert_admissions(&[1, 1, 1, 1]);
     let final_poll = success.polls.get();
 
@@ -766,9 +824,9 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
             assert_stopped(&budget, stop, || unifier.retirement_work_in(&budget));
             assert_eq!(
                 unifier.bindings,
-                [Some(Ty::Bool)].map(super::unifier::Slot::Variable)
+                [Some(Ty::Tuple(Vec::new()))].map(super::unifier::Slot::Variable)
             );
-            assert_eq!(unifier.trail, [(0, Some(Ty::Int))]);
+            assert_eq!(unifier.trail, [(0, Some(Ty::Tuple(Vec::new())))]);
         }
     }
 
@@ -778,9 +836,9 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
         assert_stopped(&budget, stop, || unifier.retirement_work_in(&budget));
         assert_eq!(
             unifier.bindings,
-            [Some(Ty::Bool)].map(super::unifier::Slot::Variable)
+            [Some(Ty::Tuple(Vec::new()))].map(super::unifier::Slot::Variable)
         );
-        assert_eq!(unifier.trail, [(0, Some(Ty::Int))]);
+        assert_eq!(unifier.trail, [(0, Some(Ty::Tuple(Vec::new())))]);
     }
 }
 
@@ -798,24 +856,41 @@ fn unifier_bound_to(ty: Ty) -> Unifier {
 
 #[test]
 fn nontransactional_set_retires_only_the_displaced_child_before_mutation() {
-    boundary(
-        6,
-        160,
-        |budget| {
-            let mut unifier = unifier_bound_to(Ty::Int);
-            let storage = UnifierStorage::empty();
-            unifier.set_with(0, Some(Ty::Bool), &Controlled(budget), &storage)?;
-            Ok(unifier)
-        },
-        |unifier| {
+    for work in 0..=4 {
+        let budget = limited(work, 0);
+        let mut unifier = unifier_bound_to(Ty::Int);
+        let result = unifier.set_with(
+            0,
+            Some(Ty::Bool),
+            &Controlled(&budget),
+            &UnifierStorage::empty(),
+        );
+        if work >= 3 {
+            assert_eq!(result, Ok(()));
+            assert_eq!(
+                budget.usage(),
+                CompilerUsage {
+                    work: 3,
+                    ..CompilerUsage::default()
+                }
+            );
             assert_eq!(
                 unifier.bindings,
                 [Some(Ty::Bool)].map(super::unifier::Slot::Variable)
             );
-            assert!(unifier.trail.is_empty());
-        },
-    );
-
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            assert!(matches!(
+                budget.stop_reason(),
+                Some(CompilerError::BudgetExceeded { .. })
+            ));
+            assert_eq!(
+                unifier.bindings,
+                [Some(Ty::Int)].map(super::unifier::Slot::Variable)
+            );
+        }
+        assert!(unifier.trail.is_empty());
+    }
     let success = StopBudget::new(None);
     let mut unifier = unifier_bound_to(Ty::Int);
     unifier
@@ -826,12 +901,11 @@ fn nontransactional_set_retires_only_the_displaced_child_before_mutation() {
             &UnifierStorage::empty(),
         )
         .unwrap();
-    success.assert_admissions(&[1, 1]);
-    let final_poll = success.polls.get();
-
-    for target in 1..=2 {
+    success.assert_admissions(&[]);
+    assert_eq!(success.polls.get(), 2);
+    for target in 1..=success.polls.get() {
         for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
-            let budget = StopBudget::new(Some((StopAt::Admission(target), stop)));
+            let budget = StopBudget::new(Some((StopAt::Poll(target), stop)));
             let mut unifier = unifier_bound_to(Ty::Int);
             assert_stopped(&budget, stop, || {
                 unifier.set_with(
@@ -848,23 +922,98 @@ fn nontransactional_set_retires_only_the_displaced_child_before_mutation() {
             assert!(unifier.trail.is_empty());
         }
     }
+    let cancelled = CompilerControl::new(CompilerProfile::default());
+    cancelled.cancel_handle().cancel();
+    let mut unifier = unifier_bound_to(Ty::Int);
+    assert_eq!(
+        unifier.set_with(
+            0,
+            Some(Ty::Bool),
+            &Controlled(&cancelled),
+            &UnifierStorage::empty()
+        ),
+        Err(CompilerError::Cancelled)
+    );
+    assert_eq!(cancelled.usage(), CompilerUsage::default());
+    assert!(unifier.trail.is_empty());
+    assert_eq!(
+        unifier.bindings,
+        [Some(Ty::Int)].map(super::unifier::Slot::Variable)
+    );
+}
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
-        let budget = StopBudget::new(Some((StopAt::Poll(final_poll), stop)));
-        let mut unifier = unifier_bound_to(Ty::Int);
-        assert_stopped(&budget, stop, || {
-            unifier.set_with(
-                0,
-                Some(Ty::Bool),
-                &Controlled(&budget),
-                &UnifierStorage::empty(),
-            )
-        });
-        assert_eq!(
-            unifier.bindings,
-            [Some(Ty::Int)].map(super::unifier::Slot::Variable)
-        );
-        assert!(unifier.trail.is_empty());
+#[test]
+fn nontransactional_composite_set_preserves_actual_workspace_before_mutation() {
+    boundary(
+        7,
+        160,
+        |budget| {
+            let mut unifier = unifier_bound_to(Ty::Tuple(Vec::new()));
+            let storage = UnifierStorage::empty();
+            unifier.set_with(0, Some(Ty::Bool), &Controlled(budget), &storage)?;
+            Ok(unifier)
+        },
+        |unifier| {
+            assert_eq!(
+                unifier.bindings,
+                [Some(Ty::Bool)].map(super::unifier::Slot::Variable)
+            );
+            assert!(unifier.trail.is_empty());
+        },
+    );
+
+    let success = StopBudget::new(None);
+    let mut unifier = unifier_bound_to(Ty::Tuple(Vec::new()));
+    unifier
+        .set_with(
+            0,
+            Some(Ty::Bool),
+            &Controlled(&success),
+            &UnifierStorage::empty(),
+        )
+        .unwrap();
+    success.assert_admissions(&[1, 1]);
+    let final_poll = success.polls.get();
+    assert_eq!(final_poll, 8);
+
+    for target in 1..=2 {
+        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = StopBudget::new(Some((StopAt::Admission(target), stop)));
+            let mut unifier = unifier_bound_to(Ty::Tuple(Vec::new()));
+            assert_stopped(&budget, stop, || {
+                unifier.set_with(
+                    0,
+                    Some(Ty::Bool),
+                    &Controlled(&budget),
+                    &UnifierStorage::empty(),
+                )
+            });
+            assert_eq!(
+                unifier.bindings,
+                [Some(Ty::Tuple(Vec::new()))].map(super::unifier::Slot::Variable)
+            );
+            assert!(unifier.trail.is_empty());
+        }
+    }
+
+    for target in 1..=final_poll {
+        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = StopBudget::new(Some((StopAt::Poll(target), stop)));
+            let mut unifier = unifier_bound_to(Ty::Tuple(Vec::new()));
+            assert_stopped(&budget, stop, || {
+                unifier.set_with(
+                    0,
+                    Some(Ty::Bool),
+                    &Controlled(&budget),
+                    &UnifierStorage::empty(),
+                )
+            });
+            assert_eq!(
+                unifier.bindings,
+                [Some(Ty::Tuple(Vec::new()))].map(super::unifier::Slot::Variable)
+            );
+            assert!(unifier.trail.is_empty());
+        }
     }
 }
 
@@ -1105,9 +1254,9 @@ fn read_workspaces_stop_cleanly_at_every_shared_lifecycle_boundary() {
 #[test]
 fn semantic_mismatch_and_probe_results_stay_inside_the_control_result() {
     const PUBLIC_MATCH_ADMISSIONS: &[u64] = &[1, 1];
-    const PUBLIC_MISMATCH_ADMISSIONS: &[u64] = &[1; 11];
+    const PUBLIC_MISMATCH_ADMISSIONS: &[u64] = &[1; 7];
     const PROBE_MATCH_ADMISSIONS: &[u64] = &[4, 1, 1];
-    const PROBE_MISMATCH_ADMISSIONS: &[u64] = &[4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+    const PROBE_MISMATCH_ADMISSIONS: &[u64] = &[4, 1, 1, 1, 1, 1, 1, 1];
 
     boundary(
         10,
@@ -1120,8 +1269,8 @@ fn semantic_mismatch_and_probe_results_stay_inside_the_control_result() {
         |result| assert_eq!(result, Ok(())),
     );
     boundary(
-        30,
-        800,
+        24,
+        480,
         |budget| {
             let mut unifier = Unifier::default();
             let storage = UnifierStorage::new(&unifier);
@@ -1136,8 +1285,8 @@ fn semantic_mismatch_and_probe_results_stay_inside_the_control_result() {
         |v| assert!(v),
     );
     boundary(
-        54,
-        1184,
+        42,
+        544,
         |b| Unifier::default().probe_with(&Ty::Int, &Ty::Bool, &Controlled(b)),
         |v| assert!(!v),
     );
@@ -1168,12 +1317,12 @@ fn semantic_mismatch_and_probe_results_stay_inside_the_control_result() {
         Ok(Err((Ty::Int, Ty::Bool)))
     );
     success.assert_admissions(PUBLIC_MISMATCH_ADMISSIONS);
-    assert_eq!(success.polls.get(), 31);
+    assert_eq!(success.polls.get(), 19);
     assert_eq!(
         success.control.usage(),
         CompilerUsage {
-            work: 30,
-            storage: 800,
+            work: 24,
+            storage: 480,
             ..CompilerUsage::default()
         }
     );
@@ -1200,12 +1349,12 @@ fn semantic_mismatch_and_probe_results_stay_inside_the_control_result() {
         Ok(false)
     );
     success.assert_admissions(PROBE_MISMATCH_ADMISSIONS);
-    assert_eq!(success.polls.get(), 51);
+    assert_eq!(success.polls.get(), 27);
     assert_eq!(
         success.control.usage(),
         CompilerUsage {
-            work: 54,
-            storage: 1184,
+            work: 42,
+            storage: 544,
             ..CompilerUsage::default()
         }
     );
@@ -1213,8 +1362,8 @@ fn semantic_mismatch_and_probe_results_stay_inside_the_control_result() {
 
 #[test]
 fn scalar_mismatch_probe_cleans_up_at_every_admission_and_poll() {
-    const ADMISSIONS: &[u64] = &[4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
-    const POLLS: usize = 51;
+    const ADMISSIONS: &[u64] = &[4, 1, 1, 1, 1, 1, 1, 1];
+    const POLLS: usize = 27;
 
     for target in lifecycle_targets(ADMISSIONS.len(), POLLS) {
         for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
@@ -1244,18 +1393,18 @@ fn free_probe_unifier() -> Unifier {
 
 #[test]
 fn probes_copy_bound_and_free_bindings_with_exact_bills() {
-    const BOUND_ADMISSIONS: &[u64] = &[4, 1, 1, 1, 1, 1, 1];
-    const FREE_ADMISSIONS: &[u64] = &[4, 1, 1, 1, 1, 1, 1, 1];
+    const BOUND_ADMISSIONS: &[u64] = &[4, 1, 1, 1, 1];
+    const FREE_ADMISSIONS: &[u64] = &[4, 1, 1, 1, 1, 1];
 
     boundary(
-        35,
-        512,
+        32,
+        352,
         |budget| unifier_bound_to(Ty::Int).probe_with(&Ty::Var(0), &Ty::Int, &Controlled(budget)),
         |compatible| assert!(compatible),
     );
     boundary(
-        38,
-        608,
+        35,
+        448,
         |budget| free_probe_unifier().probe_with(&Ty::Var(0), &Ty::Int, &Controlled(budget)),
         |compatible| assert!(compatible),
     );
@@ -1268,7 +1417,7 @@ fn probes_copy_bound_and_free_bindings_with_exact_bills() {
         Ok(true)
     );
     success.assert_admissions(BOUND_ADMISSIONS);
-    assert_eq!(success.polls.get(), 22);
+    assert_eq!(success.polls.get(), 16);
     assert_eq!(bound, before);
 
     let success = StopBudget::new(None);
@@ -1279,10 +1428,10 @@ fn probes_copy_bound_and_free_bindings_with_exact_bills() {
         Ok(true)
     );
     success.assert_admissions(FREE_ADMISSIONS);
-    assert_eq!(success.polls.get(), 27);
+    assert_eq!(success.polls.get(), 21);
     assert_eq!(free, before);
 
-    for target in lifecycle_targets(FREE_ADMISSIONS.len(), 27) {
+    for target in lifecycle_targets(FREE_ADMISSIONS.len(), 21) {
         for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
             let unifier = free_probe_unifier();
             let before = snapshot(&unifier);
@@ -1380,7 +1529,7 @@ fn compatible_structural_unification_extracts_every_owned_container_form() {
 #[test]
 fn map_compatibility_and_early_tuple_mismatch_have_pinned_structural_bills() {
     const MAP_ADMISSIONS: &[u64] = &[1; 52];
-    const TUPLE_ADMISSIONS: &[u64] = &[1; 49];
+    const TUPLE_ADMISSIONS: &[u64] = &[1; 41];
 
     let map = || Ty::Map(Box::new(Ty::Int), Box::new(Ty::Bool));
     boundary(
@@ -1415,8 +1564,8 @@ fn map_compatibility_and_early_tuple_mismatch_have_pinned_structural_bills() {
     let tuple_left = || Ty::Tuple(vec![Ty::Int, Ty::Int]);
     let tuple_right = || Ty::Tuple(vec![Ty::Bool, Ty::Int]);
     boundary(
-        139,
-        3424,
+        127,
+        2784,
         |budget| {
             let mut unifier = Unifier::default();
             let storage = UnifierStorage::new(&unifier);
@@ -1433,12 +1582,12 @@ fn map_compatibility_and_early_tuple_mismatch_have_pinned_structural_bills() {
         Ok(Err((tuple_left(), tuple_right())))
     );
     success.assert_admissions(TUPLE_ADMISSIONS);
-    assert_eq!(success.polls.get(), 157);
+    assert_eq!(success.polls.get(), 133);
     assert_eq!(
         success.control.usage(),
         CompilerUsage {
-            work: 139,
-            storage: 3424,
+            work: 127,
+            storage: 2784,
             ..CompilerUsage::default()
         }
     );

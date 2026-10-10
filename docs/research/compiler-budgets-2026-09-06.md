@@ -655,3 +655,29 @@ counts actual slots per owned body occurrence, equals the inference and frozen-b
 counts, and participates in all twenty-two semantic and thirty-four ordinary dimensions.
 This is `implemented` source with `tested` controls. Applicable unattended qualification
 and the coordinated quiet scale matrix remain separate acceptance work.
+
+### 2026-10-09 immutable phase retirement bills
+
+Stored linearity, reach, effect and determinism records now capture their complete normal
+retirement bill before freezing. They use the same two plain producer and inspection
+functions as the inference body. The canonical ordered fields remain result/projection
+for linearity and reach, result/dependencies/projection for effects, and
+result/bodies/effects/projection for determinism. The existing treatment of the module
+index is unchanged. Nested bodies and every shared payload occurrence remain in that
+walk; the bill records no reference-count discount.
+
+For each canonical record sum `P`, capture admits eight logical bytes and one scalar
+liability before constructing `P+1`, adds two work units to the full field walk, checks
+arithmetic and polls. The private fields expose no mutation after capture. Record
+inspection consumes two work and zero storage; each Arc adds an actual charged handle
+visit, for three inspection work and the full `P+3` payload. Existing normal retirement
+consumers still charge that complete payload on every owned occurrence.
+
+Four additive doc-hidden public counters count these actual slots:
+`linearity_retirement_bills`, `effect_retirement_bills`, `reach_retirement_bills` and
+`determinism_retirement_bills`. Exhaustive Rust struct literals must supply them. Each
+equals its phase result count in the unchanged active/spare compiler-root domain. The
+charged, polled observer walks outside state locks. All twenty-six semantic dimensions
+feed thirty-eight ordinary dimensions; the retention record owns their current evidence.
+The preceding twenty-two/thirty-four observation and unattended results retain their
+original source and applicability. Quiet production Tier A and Tier B remain required.
