@@ -36,6 +36,13 @@ matrix, permanent crucibles and Core retain explicit later stages in the
 [M1 delivery table](../../ROADMAP.md#m1-delivery-stages). Their full rows remain open
 until all their acceptance holds.
 
+G-054 qualifies observations of current task scheduling, actual waits, cancellation
+checkpoints and synchronous host callbacks at M1. G-077 and G-078 extend those same
+contracts with real foreign and component calls, including blocking and affinity.
+Native value-storage synchronization does not stand in for a foreign dirty call.
+Static behavior summaries, observed transitions and measured durations remain separate
+facts; current-path evidence cannot certify an unimplemented foreign boundary.
+
 The table is the completion boundary, not permission to bypass a dependency. Existing
 start and hold prerequisites, Tier A thresholds, Tier B's Foundation requirement,
 independent review and owner batch declarations remain binding. Historical evidence

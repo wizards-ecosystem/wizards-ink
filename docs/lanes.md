@@ -49,12 +49,12 @@ anything; the prefixes bound what it may write.
 | Lane | Owns | Rows | Holds | Exit |
 | --- | --- | --- | --- | --- |
 | oracles | crates/wizc/tests/core_oracle.rs crates/wizc/tests/scalar_oracle.rs crates/wizc/tests/differential.rs crates/wizc/tests/properties.rs crates/wizc/tests/call_depth_oracle.rs crates/wizc/tests/core_reference/ crates/wizc/tests/shrink/ scripts/scalar_oracle_vectors.py docs/research/semantic-oracles-2026-09-05.md crates/wizc/src/vm/code.rs crates/wizc/src/vm/compile.rs crates/wizc/src/vm/compile/ crates/wizc/src/vm/memory.rs crates/wizc/src/vm/memory/ crates/wizc/src/vm/verify.rs crates/wizc/src/vm/verify/ crates/wizc/src/native.rs crates/wizc/src/native/ crates/wizc/src/artifact.rs crates/wizc/src/repl.rs crates/wizc/src/inventory.rs crates/wizc/tests/memory/ crates/wizc/tests/call_depth_reference/ | G-023 | value walker-parts syntax ast-driver ast-parts lowering lowering-driver | G-023 is held |
-| spine | crates/wizc/src/db.rs crates/wizc/src/db/ crates/wizc/src/api.rs crates/wizc/src/api/ crates/wizc/src/compiler_control.rs crates/wizc/src/compiler_control/ crates/wzi/src/ crates/wizc/tests/incremental.rs crates/wizc/tests/retention.rs crates/wizc/tests/resilience.rs crates/wizc/tests/queries.rs scripts/compiler_memory_gate.py scripts/test_compiler_memory_gate.py benchmarks/scale/ docs/research/compiler-budgets-2026-09-06.md docs/research/compiler-owned-query-spine-2026-09-12.md docs/research/module-structure-plan-2026-09-12.md crates/wizc/src/check/ crates/wizc/src/project.rs crates/wizc/tests/traits.rs crates/wizc/examples/scale_bench.rs benchmarks/editor-retention/ crates/wizc/src/project/analysis.rs crates/wizc/src/project/materialize.rs crates/wizc/src/project/provenance.rs crates/wizc/src/project/provenance/ docs/research/compiler-owned-spine-2026-10-02.md | G-024, G-028, G-053 | rename-api projection-api effect-docgen | G-024 and G-028 are both held |
+| spine | crates/wizc/src/db.rs crates/wizc/src/db/ crates/wizc/src/api.rs crates/wizc/src/api/ crates/wizc/src/compiler_control.rs crates/wizc/src/compiler_control/ crates/wzi/src/compiler/ crates/wzi/src/compiler.rs crates/wzi/src/edit.rs crates/wzi/src/lsp/ crates/wzi/src/lsp.rs crates/wzi/src/main.rs crates/wzi/src/mcp.rs crates/wzi/src/output.rs crates/wzi/src/queries/ crates/wzi/src/queries.rs crates/wzi/src/scaffold.rs crates/wzi/src/serve.rs crates/wzi/src/testing.rs crates/wzi/src/wire.rs crates/wizc/tests/incremental.rs crates/wizc/tests/retention.rs crates/wizc/tests/resilience.rs crates/wizc/tests/queries.rs scripts/compiler_memory_gate.py scripts/test_compiler_memory_gate.py benchmarks/scale/ docs/research/compiler-budgets-2026-09-06.md docs/research/compiler-owned-query-spine-2026-09-12.md docs/research/module-structure-plan-2026-09-12.md crates/wizc/src/check/ crates/wizc/src/project.rs crates/wizc/tests/traits.rs crates/wizc/examples/scale_bench.rs benchmarks/editor-retention/ crates/wizc/src/project/analysis.rs crates/wizc/src/project/materialize.rs crates/wizc/src/project/provenance.rs crates/wizc/src/project/provenance/ docs/research/compiler-owned-spine-2026-10-02.md | G-024, G-028, G-053 | rename-api projection-api | G-024 and G-028 are both held |
 | runtime-tcb | crates/wizc/src/interp/ crates/wizc/src/project/loading/access/directory/ crates/wizrt/ crates/wizc/tests/memory.rs crates/wizc/tests/in_place.rs crates/wizc/tests/type_drop.rs benchmarks/memory/ | G-026 | allocator allocator-parts ci-workflow | G-026 is held |
 | audit | evals/ docs/research/audit-suite-integration-2026-09-05.md | G-110 | none | G-110 is held |
-| surface | crates/wizc/src/syntax/ crates/wizc/src/ast.rs crates/wizc/src/ast/ crates/wizc/src/fmt/ crates/wizc/src/docgen.rs crates/wizc/src/explain.rs crates/wizc/src/naming.rs crates/wizc/src/naming/ crates/wizc/src/prelude.wzi crates/wizc/tests/fmt.rs crates/wizc/tests/explain.rs crates/wizc/tests/prelude.rs crates/wizc/tests/rename.rs crates/wizc/tests/vocabulary.rs crates/wizc/tests/fixtures/embedded/programs/fmt/ examples/ | G-046 | walker interface-tests | G-046 is held |
+| surface | crates/wizc/src/syntax/ crates/wizc/src/ast.rs crates/wizc/src/ast/ crates/wizc/src/fmt/ crates/wizc/src/docgen.rs crates/wizc/src/explain.rs crates/wizc/src/naming.rs crates/wizc/src/naming/ crates/wizc/src/prelude.wzi crates/wizc/tests/fmt.rs crates/wizc/tests/explain.rs crates/wizc/tests/prelude.rs crates/wizc/tests/rename.rs crates/wizc/tests/vocabulary.rs crates/wizc/tests/fixtures/embedded/programs/fmt/ examples/ | G-046 | walker | G-046 is held |
 | capability-model | crates/wizc/tests/capabilities.rs crates/wizc/tests/authority.rs | G-072 | none | G-072 is held |
-| coverage | crates/wizc/src/runtime.rs crates/wizc/src/vm/mod.rs crates/wizc/src/vm/testing.rs crates/wizc/src/vm/exec.rs crates/wizc/src/vm/exec/ | G-058 | cli-testing | G-058 is held |
+| coverage | crates/wizc/src/runtime.rs crates/wizc/src/vm/mod.rs crates/wizc/src/vm/testing.rs crates/wizc/src/vm/exec.rs crates/wizc/src/vm/exec/ | G-054, G-058 | cli-testing cli-run host-observations | G-054 and G-058 are both held |
 
 The fuzzing lane retired on 2026-09-22 when G-025 held
 ([declaration](research/milestone-declarations-2026-09-22.md)); `fuzz/`, its runner and its
@@ -84,9 +84,24 @@ The M1 completion round authorized on 2026-10-10 starts with foundation acceptan
 The source contributor works G-046 through the surface lane, the semantics contributor
 works G-024, G-028 and G-053 through spine, and the execution contributor works G-058
 through coverage. The overseer integrates their reviewed changes. Exact contracts grant
-the new fixtures and research updates outside existing prefixes. The source contributor
-holds the interface tests; spine holds the documentation generator for G-053. Later
+the new fixtures and research updates outside existing prefixes. For the initial steps, the source contributor
+held the interface tests and spine held the documentation generator for G-053. Later
 surface rows still wait for G-046 to hold. This round declares no row held.
+
+The next complete steps in that round assign G-053 callable facts and their editor
+consumers to the semantics contributor through spine, and G-054 current-runtime
+observations to the execution contributor through coverage. The source contributor
+works the first eight integer-array comparisons through audit's G-110 assignment.
+These are ready rows; neither the comparisons nor tooling opens the later syntax batch.
+The integrator owns the combined tooling and concurrency documentation. The completed
+interface-test and documentation-generator steps release their shared holds; coverage
+holds the run entry and shared builtin dispatch for observations.
+
+Spine's CLI ownership now names its existing files and module directories so a new
+runtime-observation module can have its own owner. Exact contracts grant that module
+and the runtime collector outside existing prefixes; the registry records the new
+paths when their implementations land. No placeholder module is required to reserve
+ownership. The checked query frontends remain with spine.
 
 ## Shared surfaces
 
@@ -113,8 +128,10 @@ released loan is deleted, because a loan nobody holds changes no grant.
 | ast-driver | crates/wizc/src/ast.rs | G-023 checks arena references and structural integrity | oracles | G-023 |
 | ast-parts | crates/wizc/src/ast/ | The arena invariant implementation and iterative traversal | oracles | G-023 |
 | cli-testing | crates/wzi/src/testing.rs | G-058 owns test command arguments and output; spine owns other CLI services | coverage | G-058 |
-| interface-tests | crates/wizc/tests/traits.rs | G-046 qualifies hidden requirement dispatch while spine owns the checker tests beside it | surface | G-046 |
-| effect-docgen | crates/wizc/src/docgen.rs | G-053 keeps inferred authority and declared ceilings distinct in generated documentation | spine | G-053 |
+| cli-run | crates/wzi/src/main.rs | G-054 consumes runtime observations through the existing run command while spine owns the query frontends | coverage | G-054 |
+| host-observations | crates/wizc/src/interp/builtins.rs | G-054 attributes shared host callbacks while runtime-tcb owns builtin execution and the heap | coverage | G-054 |
+| interface-tests | crates/wizc/tests/traits.rs | G-046 qualifies hidden requirement dispatch while spine owns the checker tests beside it | free | - |
+| effect-docgen | crates/wizc/src/docgen.rs | G-053 keeps inferred authority and declared ceilings distinct in generated documentation | free | - |
 
 ### Requesting and releasing one
 
@@ -133,7 +150,6 @@ left unaccounted for.
 
 | Rows | Why parked |
 | --- | --- |
-| G-054 | Tooling and diagnostics rows that report through the query surfaces the spine lane is rebuilding; they land after it |
 | G-081, G-082, G-098 | Host, OS-seam and benchmark rows whose first evidence run is an owner-operated qualification rather than a contributor task |
 | G-120 | Extending Core before a construct ships is a standing duty of the row that ships it, not a lane of its own |
 | G-135 | The lane mechanism itself is owner work outside every lane; it holds when the owner declares it |
