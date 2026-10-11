@@ -119,6 +119,14 @@ authority freedom. `reserved` names declared headroom. `wzi effects` and generat
 documentation show inference and the ceiling separately. These result fields are
 implemented; package-update compatibility and audit enforcement remain later work.
 
+The implemented [authority-transition query](tooling.md#comparing-authority-before-an-edit)
+compares a function before and after a candidate edit without publishing that edit.
+It distinguishes changed exercise from a changed effective bound and keeps forwarding,
+generic cleanup, nonescaping callable parameters, behavior and capture provenance as
+separate changes. Nominal effect owners and namespace members determine the comparison;
+equal printed clauses alone do not establish equal authority. Incomplete inference
+retains known facts without certifying a decrease or compatibility.
+
 Hover, scope symbols, member candidates and typed-hole fits carry the same compiler-owned
 `callable` facts. A checked call describes its selected function, including the selected
 overload. An overload group without a selected target, a stored function value, or an
