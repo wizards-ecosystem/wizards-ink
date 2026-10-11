@@ -48,13 +48,13 @@ anything; the prefixes bound what it may write.
 
 | Lane | Owns | Rows | Holds | Exit |
 | --- | --- | --- | --- | --- |
-| oracles | crates/wizc/tests/core_oracle.rs crates/wizc/tests/scalar_oracle.rs crates/wizc/tests/differential.rs crates/wizc/tests/properties.rs crates/wizc/tests/call_depth_oracle.rs crates/wizc/tests/core_reference/ crates/wizc/tests/shrink/ scripts/scalar_oracle_vectors.py docs/research/semantic-oracles-2026-09-05.md crates/wizc/src/vm/code.rs crates/wizc/src/vm/compile.rs crates/wizc/src/vm/compile/ crates/wizc/src/vm/memory.rs crates/wizc/src/vm/memory/ crates/wizc/src/vm/verify.rs crates/wizc/src/vm/verify/ crates/wizc/src/native.rs crates/wizc/src/native/ crates/wizc/src/artifact.rs crates/wizc/src/repl.rs crates/wizc/src/inventory.rs crates/wizc/tests/memory/ crates/wizc/tests/call_depth_reference/ | G-023 | value walker-parts syntax ast-driver ast-parts lowering lowering-driver | G-023 is held |
-| spine | crates/wizc/src/db.rs crates/wizc/src/db/ crates/wizc/src/api.rs crates/wizc/src/api/ crates/wizc/src/compiler_control.rs crates/wizc/src/compiler_control/ crates/wzi/src/compiler/ crates/wzi/src/compiler.rs crates/wzi/src/edit.rs crates/wzi/src/lsp/ crates/wzi/src/lsp.rs crates/wzi/src/main.rs crates/wzi/src/mcp.rs crates/wzi/src/output.rs crates/wzi/src/queries/ crates/wzi/src/queries.rs crates/wzi/src/scaffold.rs crates/wzi/src/serve.rs crates/wzi/src/testing.rs crates/wzi/src/wire.rs crates/wizc/tests/incremental.rs crates/wizc/tests/retention.rs crates/wizc/tests/resilience.rs crates/wizc/tests/queries.rs crates/wizc/tests/docs.rs crates/wizc/tests/imports.rs scripts/compiler_memory_gate.py scripts/test_compiler_memory_gate.py benchmarks/scale/ docs/research/compiler-budgets-2026-09-06.md docs/research/compiler-owned-query-spine-2026-09-12.md docs/research/module-structure-plan-2026-09-12.md crates/wizc/src/check/ crates/wizc/src/project.rs crates/wizc/tests/traits.rs crates/wizc/examples/scale_bench.rs benchmarks/editor-retention/ crates/wizc/src/project/analysis.rs crates/wizc/src/project/materialize.rs crates/wizc/src/project/provenance.rs crates/wizc/src/project/provenance/ docs/research/compiler-owned-spine-2026-10-02.md | G-024, G-028, G-053 | rename-api projection-api | G-024 and G-028 are both held |
+| oracles | crates/wizc/tests/core_oracle.rs crates/wizc/tests/scalar_oracle.rs crates/wizc/tests/differential.rs crates/wizc/tests/properties.rs crates/wizc/tests/call_depth_oracle.rs crates/wizc/tests/core_reference/ crates/wizc/tests/shrink/ scripts/scalar_oracle_vectors.py docs/research/semantic-oracles-2026-09-05.md crates/wizc/src/vm/code.rs crates/wizc/src/vm/compile.rs crates/wizc/src/vm/compile/ crates/wizc/src/vm/memory.rs crates/wizc/src/vm/memory/ crates/wizc/src/vm/verify.rs crates/wizc/src/vm/verify/ crates/wizc/src/native.rs crates/wizc/src/native/ crates/wizc/src/artifact.rs crates/wizc/src/repl.rs crates/wizc/src/inventory.rs crates/wizc/tests/memory/ crates/wizc/tests/call_depth_reference/ | G-023 | value walker-parts syntax ast-driver ast-parts lowering lowering-driver native-iteration | G-023 is held |
+| spine | crates/wizc/src/db.rs crates/wizc/src/db/ crates/wizc/src/api.rs crates/wizc/src/api/ crates/wizc/src/compiler_control.rs crates/wizc/src/compiler_control/ crates/wzi/src/compiler/ crates/wzi/src/compiler.rs crates/wzi/src/edit.rs crates/wzi/src/lsp/ crates/wzi/src/lsp.rs crates/wzi/src/main.rs crates/wzi/src/mcp.rs crates/wzi/src/output.rs crates/wzi/src/queries/ crates/wzi/src/queries.rs crates/wzi/src/scaffold.rs crates/wzi/src/serve.rs crates/wzi/src/testing.rs crates/wzi/src/wire.rs crates/wizc/tests/incremental.rs crates/wizc/tests/retention.rs crates/wizc/tests/resilience.rs crates/wizc/tests/queries.rs crates/wizc/tests/docs.rs crates/wizc/tests/imports.rs scripts/compiler_memory_gate.py scripts/test_compiler_memory_gate.py benchmarks/scale/ docs/research/compiler-budgets-2026-09-06.md docs/research/compiler-owned-query-spine-2026-09-12.md docs/research/module-structure-plan-2026-09-12.md crates/wizc/src/check/ crates/wizc/src/project.rs crates/wizc/tests/traits.rs crates/wizc/examples/scale_bench.rs benchmarks/editor-retention/ crates/wizc/src/project/analysis.rs crates/wizc/src/project/materialize.rs crates/wizc/src/project/provenance.rs crates/wizc/src/project/provenance/ docs/research/compiler-owned-spine-2026-10-02.md | G-024, G-028, G-053 | rename-api projection-api manifest-tests | G-024 and G-028 are both held |
 | runtime-tcb | crates/wizc/src/interp/ crates/wizc/src/project/loading/access/directory/ crates/wizrt/ crates/wizc/tests/memory.rs crates/wizc/tests/in_place.rs crates/wizc/tests/type_drop.rs benchmarks/memory/ | G-026 | allocator allocator-parts ci-workflow | G-026 is held |
 | audit | evals/ docs/research/audit-suite-integration-2026-09-05.md | G-110 | none | G-110 is held |
 | surface | crates/wizc/src/syntax/ crates/wizc/src/ast.rs crates/wizc/src/ast/ crates/wizc/src/fmt/ crates/wizc/src/docgen.rs crates/wizc/src/explain.rs crates/wizc/src/naming.rs crates/wizc/src/naming/ crates/wizc/src/prelude.wzi crates/wizc/tests/fmt.rs crates/wizc/tests/explain.rs crates/wizc/tests/prelude.rs crates/wizc/tests/rename.rs crates/wizc/tests/vocabulary.rs crates/wizc/tests/fixtures/embedded/programs/fmt/ examples/ | G-046 | walker | G-046 is held |
 | capability-model | crates/wizc/tests/capabilities.rs crates/wizc/tests/authority.rs | G-072 | none | G-072 is held |
-| coverage | crates/wizc/src/runtime.rs crates/wizc/src/runtime/observations.rs crates/wizc/src/vm/coverage.rs crates/wizc/src/vm/mod.rs crates/wizc/src/vm/testing.rs crates/wizc/src/vm/exec.rs crates/wizc/src/vm/exec/ crates/wzi/src/observations.rs crates/wizc/tests/runtime_observations.rs crates/wzi/tests/runtime_observations.rs crates/wizc/tests/fixtures/embedded/programs/runtime_observations/ | G-054, G-058 | cli-testing cli-run host-observations | G-054 and G-058 are both held |
+| coverage | crates/wizc/src/runtime.rs crates/wizc/src/runtime/observations.rs crates/wizc/src/vm/coverage.rs crates/wizc/src/vm/mod.rs crates/wizc/src/vm/testing.rs crates/wizc/src/vm/exec.rs crates/wizc/src/vm/exec/ crates/wzi/src/observations.rs crates/wizc/tests/runtime_observations.rs crates/wzi/tests/runtime_observations.rs crates/wizc/tests/fixtures/embedded/programs/runtime_observations/ | G-054, G-058 | cli-testing | G-054 and G-058 are both held |
 
 The fuzzing lane retired on 2026-09-22 when G-025 held
 ([declaration](research/milestone-declarations-2026-09-22.md)); `fuzz/`, its runner and its
@@ -94,8 +94,8 @@ observations to the execution contributor through coverage. The source contribut
 works the first eight integer-array comparisons through audit's G-110 assignment.
 These are ready rows; neither the comparisons nor tooling opens the later syntax batch.
 The integrator owns the combined tooling and concurrency documentation. The completed
-interface-test and documentation-generator steps release their shared holds; coverage
-holds the run entry and shared builtin dispatch for observations.
+interface-test and documentation-generator steps released their shared holds; coverage
+held the run entry and shared builtin dispatch for the observation step.
 
 Spine's CLI ownership names its existing files and module directories. Coverage owns
 the implemented runtime-observation collector, run-report publisher, observation tests
@@ -104,6 +104,19 @@ documentation and import tests that consume callable
 query facts. These exact grants repair the observed wrapper and retired-field failures;
 no broader runtime or query ownership changes. The checked query frontends remain with
 spine.
+
+The following ready steps keep the three contributors independent. Audit expands the
+comparison corpus by seventeen numeric-sequence algorithms. Spine delivers controlled
+program, public-function and test manifests, with separate inferred requirements and
+source-located callable declarations. Oracles corrects the demonstrated native integer-list
+iteration copies under G-023; this supplies G-110 program evidence and does not start or
+declare G-029. The completed observation step releases the run-entry and builtin loans;
+spine owns the capabilities entry, and oracles holds only the execution file it changes.
+The integrator owns authority, tooling and cost documentation. Exact contracts grant new
+fixtures and tests; their paths enter the registry when implemented. Work may start from
+the independently reviewed frozen predecessor while its merge qualification runs, but
+publication still waits for that qualification. Builds stop for quiet-host measurements.
+Existing foundation dependencies, evidence requirements and declarations are unchanged.
 
 ## Shared surfaces
 
@@ -130,8 +143,8 @@ released loan is deleted, because a loan nobody holds changes no grant.
 | ast-driver | crates/wizc/src/ast.rs | G-023 checks arena references and structural integrity | oracles | G-023 |
 | ast-parts | crates/wizc/src/ast/ | The arena invariant implementation and iterative traversal | oracles | G-023 |
 | cli-testing | crates/wzi/src/testing.rs | G-058 owns test command arguments and output; spine owns other CLI services | coverage | G-058 |
-| cli-run | crates/wzi/src/main.rs | G-054 consumes runtime observations through the existing run command while spine owns the query frontends | coverage | G-054 |
-| host-observations | crates/wizc/src/interp/builtins.rs | G-054 attributes shared host callbacks while runtime-tcb owns builtin execution and the heap | coverage | G-054 |
+| native-iteration | crates/wizc/src/vm/exec.rs | G-023 corrects demonstrated native readonly-iteration materialization while coverage owns scheduling observations | oracles | G-023 |
+| manifest-tests | crates/wizc/tests/authority.rs | G-053 qualifies controlled manifest facts while capability-model owns the authority-model tests | spine | G-053 |
 | interface-tests | crates/wizc/tests/traits.rs | G-046 qualifies hidden requirement dispatch while spine owns the checker tests beside it | free | - |
 | effect-docgen | crates/wizc/src/docgen.rs | G-053 keeps inferred authority and declared ceilings distinct in generated documentation | free | - |
 
