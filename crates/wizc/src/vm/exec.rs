@@ -310,6 +310,24 @@ enum WaitToken {
     ChannelReceive(u64),
 }
 
+impl WaitToken {
+    fn observation(self) -> crate::runtime::observations::Wait {
+        use crate::runtime::observations::{Task, Wait};
+        match self {
+            Self::Join(task) => Wait::Join {
+                task: Task {
+                    slot: task.slot,
+                    generation: task.generation,
+                },
+            },
+            Self::Scope(id) => Wait::Scope { id: id as u64 },
+            Self::ScopeFailure(id) => Wait::ScopeFailure { id: id as u64 },
+            Self::ChannelSend(id) => Wait::ChannelSend { id },
+            Self::ChannelReceive(id) => Wait::ChannelReceive { id },
+        }
+    }
+}
+
 enum WaitReason {
     Join(TaskKey),
     Scope(usize),
@@ -371,6 +389,7 @@ struct Task {
     /// This thread's place in its scope's ledger.
     child_slot: usize,
     resume: Option<TaskResume>,
+    observation_wait: u64,
     /// The handle callers hold. It outlives this slot, which is why the slot
     /// can be recycled the moment the thread retires.
     handle: SchedulerTaskHandle,
@@ -468,6 +487,7 @@ pub struct Vm<'a> {
     ready: VecDeque<usize>,
     ready_queued: Vec<bool>,
     schedule_event: u64,
+    next_observation_wait: u64,
     fuel: u32,
     /// Constant evaluation stays atomic even though its frames are data.
     const_frames: usize,
@@ -573,6 +593,7 @@ impl<'a> Vm<'a> {
                 joiners: VecDeque::new(),
                 child_slot: 0,
                 resume: None,
+                observation_wait: 0,
                 handle: SchedulerTaskHandle::Heap(Heap::new(RefCell::new(TaskResult::Running(
                     TaskKey {
                         slot: 0,
@@ -591,6 +612,7 @@ impl<'a> Vm<'a> {
             ready: VecDeque::new(),
             ready_queued: vec![false],
             schedule_event: 0,
+            next_observation_wait: 0,
             fuel: FUEL,
             const_frames: 0,
             saved_main: None,
@@ -3189,6 +3211,34 @@ impl<'a> Vm<'a> {
         };
         self.fuel = fuel;
         self.register_started_tasks(&mut state);
+        let transition = match &chunk {
+            NativeChunk::Spawn { .. } => crate::runtime::observations::NativeTransition::Spawn,
+            NativeChunk::Yielded => crate::runtime::observations::NativeTransition::Yielded,
+            NativeChunk::VmFallback => crate::runtime::observations::NativeTransition::Fallback,
+            NativeChunk::GuardFailed => crate::runtime::observations::NativeTransition::GuardFailed,
+            NativeChunk::Returned(_) => crate::runtime::observations::NativeTransition::Returned,
+            NativeChunk::Trapped(_) => crate::runtime::observations::NativeTransition::Trapped,
+            NativeChunk::ResourceLimit(_) => {
+                crate::runtime::observations::NativeTransition::ResourceLimit
+            }
+        };
+        let (body, pc) = state.current();
+        let info = self.program.body(body);
+        let key = self.current_key();
+        self.driver
+            .observe(crate::runtime::observations::Observation {
+                task: Some(crate::runtime::observations::Task {
+                    slot: key.slot,
+                    generation: key.generation,
+                }),
+                site: Some(crate::runtime::observations::SourceSite {
+                    module: info.module.0,
+                    span: info.spans.get(pc as usize).copied().unwrap_or(info.span),
+                    body: Some(body.0),
+                    pc: info.spans.get(pc as usize).map(|_| pc),
+                }),
+                kind: crate::runtime::observations::Kind::Native { transition },
+            });
         match chunk {
             NativeChunk::Spawn { dst, src } => {
                 let Some(spawn) = state.take_spawn(dst, src) else {
@@ -4942,6 +4992,58 @@ impl<'a> Vm<'a> {
             return;
         }
         self.ready.push_back(id);
+        let key = self.task(id).key;
+        self.observe_transition(key, crate::runtime::observations::Kind::Queued, None);
+    }
+
+    fn observed_site(&self, site: Site) -> crate::runtime::observations::SourceSite {
+        let anchor = self.frames.last().and_then(|frame| {
+            let body = self.program.body(frame.body);
+            if body.module != site.module {
+                return None;
+            }
+            [frame.pc.saturating_sub(1), frame.pc]
+                .into_iter()
+                .find(|pc| body.spans.get(*pc) == Some(&site.span))
+                .map(|pc| (frame.body.0, pc as u32))
+        });
+        crate::runtime::observations::SourceSite {
+            module: site.module.0,
+            span: site.span,
+            body: anchor.map(|(body, _)| body),
+            pc: anchor.map(|(_, pc)| pc),
+        }
+    }
+
+    fn observe_transition(
+        &mut self,
+        key: TaskKey,
+        kind: crate::runtime::observations::Kind,
+        site: Option<Site>,
+    ) {
+        let site = site.or_else(|| {
+            self.frames.last().map(|frame| {
+                let body = self.program.body(frame.body);
+                Site {
+                    module: body.module,
+                    span: body
+                        .spans
+                        .get(frame.pc.saturating_sub(1))
+                        .copied()
+                        .unwrap_or(body.span),
+                }
+            })
+        });
+        let site = site.map(|site| self.observed_site(site));
+        self.driver
+            .observe(crate::runtime::observations::Observation {
+                task: Some(crate::runtime::observations::Task {
+                    slot: key.slot,
+                    generation: key.generation,
+                }),
+                site,
+                kind,
+            });
     }
 
     fn remove_ready(&mut self, id: usize) {
@@ -4954,6 +5056,29 @@ impl<'a> Vm<'a> {
             .position(|candidate| *candidate == id)
             .expect("a queued task is present");
         self.ready.remove(at);
+        self.observe_transition(
+            self.task(id).key,
+            crate::runtime::observations::Kind::QueueAbandoned,
+            None,
+        );
+    }
+
+    fn begin_observed_wait(&mut self, key: TaskKey) -> u64 {
+        if let Some(next) = self.next_observation_wait.checked_add(1) {
+            self.next_observation_wait = next;
+        } else {
+            self.observe_transition(
+                key,
+                crate::runtime::observations::Kind::Refused {
+                    reason: crate::runtime::observations::Refusal::IdentityExhausted,
+                },
+                None,
+            );
+        }
+        self.task_by_key_mut(key)
+            .expect("the waiting task stays live")
+            .observation_wait = self.next_observation_wait;
+        self.next_observation_wait
     }
 
     fn is_waiting(&self, key: TaskKey, token: WaitToken) -> bool {
@@ -4983,6 +5108,14 @@ impl<'a> Vm<'a> {
         if reason.is_some() && !self.runnable() {
             return Err(self.raise_boxed(site.module, site.span, DEADLOCK.to_string()));
         }
+        let kind = match &reason {
+            Some(reason) => crate::runtime::observations::Kind::Parked {
+                wait: reason.token().observation(),
+                instance: self.begin_observed_wait(self.current_key()),
+            },
+            None => crate::runtime::observations::Kind::QuantumYield,
+        };
+        self.observe_transition(self.current_key(), kind, Some(site));
         drain_deferred(DEFERRED_DROP_BUDGET);
         let saved = self.take_state();
         let current = self.current;
@@ -5011,10 +5144,49 @@ impl<'a> Vm<'a> {
             let cancelling = task.cancelling;
             let task_state = std::mem::replace(&mut task.state, TaskState::Running);
             self.current = id;
+            let key = self.current_key();
+            let resumed = match &task_state {
+                TaskState::Ready(saved) => saved.frames.last().map(|frame| (frame.body, frame.pc)),
+                TaskState::ReadyStart(pending) => Some((pending.body, 0)),
+                #[cfg(not(target_family = "wasm"))]
+                TaskState::ReadyNative(pending) => Some((pending.body, 0)),
+                _ => None,
+            }
+            .map(|(id, pc)| {
+                let body = self.program.body(id);
+                crate::runtime::observations::SourceSite {
+                    module: body.module.0,
+                    span: body.spans.get(pc).copied().unwrap_or(body.span),
+                    body: Some(id.0),
+                    pc: Some(pc as u32),
+                }
+            });
+            self.driver
+                .observe(crate::runtime::observations::Observation {
+                    task: Some(crate::runtime::observations::Task {
+                        slot: key.slot,
+                        generation: key.generation,
+                    }),
+                    site: resumed,
+                    kind: crate::runtime::observations::Kind::Resumed,
+                });
             if !self.run_ready(id, task_state) {
                 continue;
             }
             let shielded = cancelling && self.cleanup_shielded();
+            self.observe_transition(
+                key,
+                crate::runtime::observations::Kind::CancellationCheckpoint {
+                    outcome: if !cancelling {
+                        crate::runtime::observations::Checkpoint::Clear
+                    } else if shielded {
+                        crate::runtime::observations::Checkpoint::Deferred
+                    } else {
+                        crate::runtime::observations::Checkpoint::Delivered
+                    },
+                },
+                Some(self.current_site(site)),
+            );
             if let (Some(collector), Some(frame)) = (&mut self.coverage, self.frames.last_mut())
                 && frame.pc < self.program.body(frame.body).code.len()
             {
@@ -5105,6 +5277,13 @@ impl<'a> Vm<'a> {
                 && state.owns_nothing()
                 && !state.started_tasks()
             {
+                self.observe_transition(
+                    self.current_key(),
+                    crate::runtime::observations::Kind::Native {
+                        transition: crate::runtime::observations::NativeTransition::Returned,
+                    },
+                    Some(pending.site),
+                );
                 self.fuel = left;
                 let root = self
                     .task_mut(id)
@@ -5166,6 +5345,17 @@ impl<'a> Vm<'a> {
             task.resume = resume;
             task.state = TaskState::Ready(saved);
         }
+        self.observe_transition(
+            key,
+            crate::runtime::observations::Kind::Woken {
+                wait: token.observation(),
+                instance: self
+                    .task_by_key(key)
+                    .expect("the woken task stays live")
+                    .observation_wait,
+            },
+            None,
+        );
         self.enqueue_ready(key.slot as usize);
         true
     }
@@ -5376,6 +5566,7 @@ impl<'a> Vm<'a> {
             joiners: VecDeque::new(),
             child_slot: 0,
             resume: None,
+            observation_wait: 0,
             handle,
             cancelling: false,
             global_cancel: false,
@@ -5435,6 +5626,11 @@ impl<'a> Vm<'a> {
 
     fn free_task(&mut self, id: usize) {
         debug_assert!(!self.ready_queued[id]);
+        self.observe_transition(
+            self.task(id).key,
+            crate::runtime::observations::Kind::Retired,
+            None,
+        );
         let mut task = self.tasks[id].take().expect("a live task");
         assert!(
             task.entry.is_none(),
@@ -5499,6 +5695,19 @@ impl<'a> Vm<'a> {
     fn pending_failure(&mut self, site: Site) -> Option<Box<Panic>> {
         let cancelling = self.task(self.current).cancelling;
         let shielded = cancelling && self.cleanup_shielded();
+        self.observe_transition(
+            self.current_key(),
+            crate::runtime::observations::Kind::CancellationCheckpoint {
+                outcome: if !cancelling {
+                    crate::runtime::observations::Checkpoint::Clear
+                } else if shielded {
+                    crate::runtime::observations::Checkpoint::Deferred
+                } else {
+                    crate::runtime::observations::Checkpoint::Delivered
+                },
+            },
+            Some(site),
+        );
         let anchor = self.frames.last().and_then(|frame| frame.observed_anchor);
         if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
             collector.observe(
@@ -5523,6 +5732,13 @@ impl<'a> Vm<'a> {
             .iter()
             .position(|scope| self.scope(*scope).failure.is_some());
         if hit.is_none() {
+            self.observe_transition(
+                self.current_key(),
+                crate::runtime::observations::Kind::ScopeFailureCheckpoint {
+                    outcome: crate::runtime::observations::Checkpoint::Clear,
+                },
+                Some(site),
+            );
             if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
                 collector.observe(
                     anchor,
@@ -5541,6 +5757,17 @@ impl<'a> Vm<'a> {
             }
         }
         let deferred = open[hit..].iter().any(|scope| self.scope(*scope).live > 0);
+        self.observe_transition(
+            self.current_key(),
+            crate::runtime::observations::Kind::ScopeFailureCheckpoint {
+                outcome: if deferred {
+                    crate::runtime::observations::Checkpoint::Deferred
+                } else {
+                    crate::runtime::observations::Checkpoint::Delivered
+                },
+            },
+            Some(site),
+        );
         if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
             collector.observe(
                 anchor,
@@ -5686,9 +5913,31 @@ impl<'a> Vm<'a> {
         }
         if let Some(reason) = old_wait {
             self.unlink_wait(key, &reason);
+            self.observe_transition(
+                key,
+                crate::runtime::observations::Kind::WaitAbandoned {
+                    wait: reason.token().observation(),
+                    instance: self
+                        .task_by_key(key)
+                        .expect("the task stays live")
+                        .observation_wait,
+                },
+                None,
+            );
         }
         if was_ready {
             self.remove_ready(key.slot as usize);
+        }
+        if parked {
+            let instance = self.begin_observed_wait(key);
+            self.observe_transition(
+                key,
+                crate::runtime::observations::Kind::Parked {
+                    wait: crate::runtime::observations::Wait::ScopeFailure { id: scope as u64 },
+                    instance,
+                },
+                None,
+            );
         }
     }
 
@@ -5720,6 +5969,17 @@ impl<'a> Vm<'a> {
                 .state = state;
             if let Some(reason) = old_wait {
                 self.unlink_wait(key, &reason);
+                self.observe_transition(
+                    key,
+                    crate::runtime::observations::Kind::WaitAbandoned {
+                        wait: reason.token().observation(),
+                        instance: self
+                            .task_by_key(key)
+                            .expect("the task stays live")
+                            .observation_wait,
+                    },
+                    None,
+                );
             }
             if woke {
                 self.enqueue_ready(key.slot as usize);
@@ -6168,6 +6428,12 @@ impl<'a> Host for Vm<'a> {
     }
 
     fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver {
+        let key = self.current_key();
+        self.driver
+            .observation_task(Some(crate::runtime::observations::Task {
+                slot: key.slot,
+                generation: key.generation,
+            }));
         &mut self.driver
     }
 
@@ -7232,6 +7498,7 @@ mod tests {
                 joiners: VecDeque::new(),
                 child_slot: 0,
                 resume: None,
+                observation_wait: 0,
                 handle: SchedulerTaskHandle::Heap(Heap::new(RefCell::new(TaskResult::Running(
                     child_key,
                 )))),

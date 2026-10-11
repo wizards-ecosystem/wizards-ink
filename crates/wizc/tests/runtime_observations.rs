@@ -1,0 +1,802 @@
+use wizc::runtime::observations::{
+    Backend, Checkpoint, Collector, HostOperation, HostOutcome, Kind, Limits, Observation,
+    ObservedDriver, Refusal, Timing, Wait,
+};
+use wizc::runtime::{EffectEvent, RuntimeDriver, SimulationDriver};
+
+struct Witness {
+    inner: SimulationDriver,
+    sites: usize,
+    panic_read: bool,
+    latch: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+}
+
+fn modules(source: &str) -> Vec<wizc::project::ModuleData> {
+    wizc::project::with_prelude(vec![
+        wizc::project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap()
+}
+
+fn run(
+    source: &str,
+    driver: &mut dyn RuntimeDriver,
+    tree: bool,
+    limits: Limits,
+    timing: Timing,
+) -> (
+    wizc::interp::RunOutcome,
+    Collector,
+    wizc::memory::RuntimeCounters,
+) {
+    let modules = modules(source);
+    let checked = wizc::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units: Vec<_> = modules.iter().map(|m| m.unit()).collect();
+    let launch = wizc::authority::Launch::unflagged(&checked);
+    let execute = |driver: &mut dyn RuntimeDriver| {
+        if tree {
+            wizc::interp::run_main_with_driver(&checked, &units, &launch, driver)
+        } else {
+            wizc::vm::run_main_with_driver(&checked, &units, &launch, driver)
+        }
+    };
+    let mut observed = ObservedDriver::new(
+        driver,
+        Collector::new(
+            &units,
+            if tree { Backend::TreeWalk } else { Backend::Vm },
+            47,
+            Default::default(),
+            timing,
+            limits,
+        ),
+    );
+    wizc::memory::reset_runtime_counters();
+    let outcome = execute(&mut observed);
+    let counters = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
+    let mut collector = observed.collector;
+    collector.finish(&outcome);
+    (outcome, collector, counters)
+}
+
+fn run_plain(
+    source: &str,
+    driver: &mut dyn RuntimeDriver,
+    tree: bool,
+) -> (wizc::interp::RunOutcome, wizc::memory::RuntimeCounters) {
+    let modules = modules(source);
+    let checked = wizc::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors());
+    let units: Vec<_> = modules.iter().map(|m| m.unit()).collect();
+    let launch = wizc::authority::Launch::unflagged(&checked);
+    wizc::memory::reset_runtime_counters();
+    let outcome = if tree {
+        wizc::interp::run_main_with_driver(&checked, &units, &launch, driver)
+    } else {
+        wizc::vm::run_main_with_driver(&checked, &units, &launch, driver)
+    };
+    let counters = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
+    (outcome, counters)
+}
+
+fn twin(source: &str, tree: bool, limits: Limits) -> Collector {
+    // Warm the per-thread immortal literals equally before comparing value costs.
+    run_plain(source, &mut SimulationDriver::new(47), tree);
+    let mut plain = SimulationDriver::new(47);
+    let (baseline, costs) = run_plain(source, &mut plain, tree);
+    let mut enabled = SimulationDriver::new(47);
+    let (outcome, collector, observed_costs) =
+        run(source, &mut enabled, tree, limits, Timing::Logical);
+    assert_eq!(baseline.code, outcome.code);
+    assert_eq!(baseline.failure, outcome.failure);
+    assert_eq!(plain.stdout, enabled.stdout);
+    assert_eq!(plain.stderr, enabled.stderr);
+    assert_eq!(plain.effect_trace(), enabled.effect_trace());
+    assert_eq!(plain.recording().decisions, enabled.recording().decisions);
+    assert_eq!(plain.files, enabled.files);
+    assert_eq!(plain.requested_exits(), enabled.requested_exits());
+    assert_eq!(costs, observed_costs);
+    collector
+}
+
+#[test]
+fn pending_join_parks_once_ready_join_does_not_and_logical_replay_is_identical() {
+    let source =
+        include_str!("fixtures/embedded/programs/runtime_observations/join_ready_and_pending.wzi");
+    let collector = twin(source, false, Limits::default());
+    assert_eq!(
+        collector
+            .events
+            .iter()
+            .filter(|event| matches!(
+                event.observation.kind,
+                Kind::Parked {
+                    wait: Wait::Join { .. },
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+    assert!(collector.events.iter().any(|event| matches!(
+        event.observation.kind,
+        Kind::Woken {
+            wait: Wait::Join { .. },
+            ..
+        }
+    ) && event.interval.is_some()));
+    assert!(
+        collector
+            .events
+            .iter()
+            .any(|event| event.observation.kind == Kind::Resumed && event.interval.is_some())
+    );
+    let mut driver = SimulationDriver::new(47);
+    let (_, first, _) = run(
+        source,
+        &mut driver,
+        false,
+        Limits::default(),
+        Timing::Logical,
+    );
+    let mut replay = SimulationDriver::replay(driver.recording());
+    let (_, second, _) = run(
+        source,
+        &mut replay,
+        false,
+        Limits::default(),
+        Timing::Logical,
+    );
+    assert_eq!(first.json().unwrap(), second.json().unwrap());
+}
+
+#[test]
+fn stream_fixture_preserves_guest_io_and_records_sourced_host_outcomes() {
+    let source =
+        include_str!("fixtures/embedded/programs/runtime_observations/observation_streams.wzi");
+    for present in [false, true] {
+        let fresh = || {
+            let mut driver = SimulationDriver::new(47);
+            if present {
+                driver
+                    .files
+                    .insert("input".to_owned(), "private host contents".to_owned());
+            }
+            driver
+        };
+        run_plain(source, &mut fresh(), false);
+        let mut plain = fresh();
+        let (baseline, costs) = run_plain(source, &mut plain, false);
+        let mut enabled = fresh();
+        let (outcome, collector, observed_costs) = run(
+            source,
+            &mut enabled,
+            false,
+            Limits::default(),
+            Timing::Logical,
+        );
+        assert_eq!(baseline.code, 0);
+        assert!(baseline.failure.is_none());
+        assert_eq!(outcome.code, 0);
+        assert!(outcome.failure.is_none());
+        let expected = if present {
+            "guest stdout\ntrue\n42\n"
+        } else {
+            "guest stdout\nfalse\n42\n"
+        };
+        assert_eq!(plain.stdout, expected);
+        assert_eq!(enabled.stdout, expected);
+        assert_eq!(plain.stderr, "guest stderr");
+        assert_eq!(enabled.stderr, "guest stderr");
+        assert_eq!(plain.effect_trace(), enabled.effect_trace());
+        assert_eq!(plain.recording().decisions, enabled.recording().decisions);
+        assert_eq!(plain.files, enabled.files);
+        assert_eq!(plain.requested_exits(), enabled.requested_exits());
+        assert_eq!(costs, observed_costs);
+        for (operation, outcome) in [
+            (HostOperation::Stdout, HostOutcome::Returned),
+            (HostOperation::Stderr, HostOutcome::Returned),
+            (
+                HostOperation::ReadText,
+                if present {
+                    HostOutcome::Returned
+                } else {
+                    HostOutcome::IoError
+                },
+            ),
+        ] {
+            assert!(collector.events.iter().any(|event| {
+                event.observation.kind == Kind::HostEnd { operation, outcome }
+                    && event.observation.site.is_some()
+                    && event.interval.is_some()
+            }));
+        }
+        assert!(collector.refusal.is_none());
+        let events = serde_json::to_string(&collector.events).unwrap();
+        assert!(!events.contains("guest stdout"));
+        assert!(!events.contains("private host contents"));
+    }
+}
+
+#[test]
+fn real_concurrency_paths_preserve_guest_behavior_with_and_without_collection() {
+    let cases = [
+        include_str!(
+            "fixtures/embedded/programs/concurrency/threads_are_preempted_by_fuel_not_by_yielding-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_rendezvous_send_waits_for_a_receiver-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_buffered_channel_takes_its_capacity_before_parking-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/sending_on_a_closed_channel_traps-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/cancellation_reaches_a_thread_that_never_blocks-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_failure_reaches_a_parent_that_is_only_computing-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_failure_supersedes_a_delivered_channel_wake-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/cancellation_runs_shielded_cleanup_that_may_suspend-01.wzi"
+        ),
+    ];
+    let mut kinds = Vec::new();
+    for source in cases {
+        let collector = twin(source, false, Limits::default());
+        assert!(collector.complete());
+        kinds.extend(collector.events.iter().map(|event| event.observation.kind));
+        let refused = twin(
+            source,
+            false,
+            Limits {
+                events: 1,
+                ..Limits::default()
+            },
+        );
+        assert_eq!(refused.refusal, Some(Refusal::EventCapacity));
+    }
+    assert!(kinds.contains(&Kind::QuantumYield));
+    assert!(kinds.iter().any(|kind| matches!(
+        kind,
+        Kind::Parked {
+            wait: Wait::ChannelSend { .. },
+            ..
+        }
+    )));
+    assert!(kinds.iter().any(|kind| matches!(
+        kind,
+        Kind::Parked {
+            wait: Wait::ChannelReceive { .. },
+            ..
+        }
+    )));
+    for outcome in [
+        Checkpoint::Clear,
+        Checkpoint::Deferred,
+        Checkpoint::Delivered,
+    ] {
+        assert!(kinds.contains(&Kind::CancellationCheckpoint { outcome }));
+    }
+    assert!(kinds.iter().any(|kind| matches!(
+        kind,
+        Kind::ScopeFailureCheckpoint {
+            outcome: Checkpoint::Delivered
+        }
+    )));
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_continuations_report_actual_transitions_and_preserve_effects_and_costs() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/native_scalar_loops_preserve_scheduler_turns-01.wzi"
+    );
+    let modules = modules(source);
+    let checked = wizc::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = wizc::vm::compile(&checked, &units).unwrap();
+    let native = wizc::native::NativeProgram::compile(&program).unwrap();
+    let launch = wizc::authority::Launch::unflagged(&checked);
+    let execute = |driver: &mut dyn RuntimeDriver| {
+        wizc::vm::run_main_on(
+            &checked,
+            &units,
+            &launch,
+            driver,
+            Default::default(),
+            Some(wizc::vm::NativeTier {
+                program: &program,
+                native: &native,
+            }),
+        )
+    };
+    execute(&mut SimulationDriver::new(47));
+    let mut plain = SimulationDriver::new(47);
+    wizc::memory::reset_runtime_counters();
+    let baseline = execute(&mut plain);
+    let costs = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
+    let mut inner = SimulationDriver::new(47);
+    let c = Collector::new(
+        &units,
+        Backend::Native,
+        47,
+        Default::default(),
+        Timing::Logical,
+        Limits::default(),
+    );
+    let mut observed = ObservedDriver::new(&mut inner, c);
+    wizc::memory::reset_runtime_counters();
+    let outcome = execute(&mut observed);
+    let observed_costs = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
+    observed.collector.finish(&outcome);
+    assert!(observed.collector.complete());
+    assert!(
+        observed
+            .collector
+            .events
+            .iter()
+            .any(|event| matches!(event.observation.kind, Kind::Native { .. }))
+    );
+    assert!(observed.collector.events.iter().any(|event| matches!(
+        event.observation.kind,
+        Kind::Native { .. }
+    ) && event.observation.site.is_some()));
+    let c = observed.collector;
+    assert_eq!(outcome.code, baseline.code);
+    assert_eq!(outcome.failure, baseline.failure);
+    assert_eq!(inner.stdout, plain.stdout);
+    assert_eq!(inner.effect_trace(), plain.effect_trace());
+    assert_eq!(inner.recording().decisions, plain.recording().decisions);
+    assert_eq!(observed_costs, costs);
+    assert_eq!(c.backend, Backend::Native);
+}
+
+#[test]
+fn tree_walker_reports_shared_host_sources_without_claiming_vm_categories() {
+    let source = "fn main() uses io { print(\"private value\") }";
+    let collector = twin(source, true, Limits::default());
+    let callbacks: Vec<_> = collector
+        .events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.observation.kind,
+                Kind::HostEnd {
+                    operation: HostOperation::Stdout,
+                    ..
+                }
+            )
+        })
+        .collect();
+    assert_eq!(callbacks.len(), 1);
+    assert!(callbacks[0].observation.site.is_some());
+    assert!(callbacks[0].absent_source.is_none());
+    assert!(callbacks[0].interval.is_some());
+    assert!(!collector.events.iter().any(|event| matches!(
+        event.observation.kind,
+        Kind::Queued | Kind::Parked { .. } | Kind::Native { .. }
+    )));
+    let report: serde_json::Value = serde_json::from_slice(&collector.json().unwrap()).unwrap();
+    assert_eq!(report["backend"], "treeWalk");
+    assert_eq!(report["supported"], serde_json::json!(["hostCallbacks"]));
+    assert!(
+        !serde_json::to_string(&report["events"])
+            .unwrap()
+            .contains("private value")
+    );
+}
+
+#[test]
+fn source_and_aggregate_refusals_preserve_success_and_abnormal_guest_outcomes() {
+    for (source, code, stdout, panic) in [
+        (
+            "fn main() uses io { print(\"success\") }",
+            0,
+            "success\n",
+            None,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/run/later_argument_failure_keeps_evaluation_order_and_never_enters_the_callee-01.wzi"
+            ),
+            1,
+            "2\n",
+            Some("later argument failed"),
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/cancellation_runs_shielded_cleanup_that_may_suspend-01.wzi"
+            ),
+            1,
+            "closed sibling\n",
+            Some("boom"),
+        ),
+    ] {
+        for (limits, reason) in [
+            (
+                Limits {
+                    source_bytes: 0,
+                    ..Limits::default()
+                },
+                Refusal::SourceCapacity,
+            ),
+            (
+                Limits {
+                    aggregates: 0,
+                    ..Limits::default()
+                },
+                Refusal::AggregateCapacity,
+            ),
+        ] {
+            let mut baseline = SimulationDriver::new(47);
+            let (guest, _) = run_plain(source, &mut baseline, false);
+            assert_eq!(guest.code, code);
+            assert_eq!(baseline.stdout, stdout);
+            assert!(baseline.stderr.is_empty());
+            assert_eq!(
+                guest.failure_detail.as_ref().map(|p| p.cause.kind()),
+                panic.map(|_| "panic"),
+            );
+            if let Some(message) = panic {
+                assert!(guest.failure.as_ref().unwrap().contains(message));
+            } else {
+                assert!(guest.failure.is_none());
+            }
+            let c = twin(source, false, limits);
+            assert_eq!(
+                c.refusal,
+                Some(reason),
+                "observed {}; guest {:?}; source {source}",
+                c.observed,
+                c.guest,
+            );
+            assert!(c.events.is_empty());
+            assert!(c.aggregates.is_empty());
+            assert_eq!(c.observed, c.omitted);
+        }
+    }
+}
+
+#[test]
+fn an_eventless_guest_failure_does_not_refuse_unused_aggregate_capacity() {
+    let c = twin(
+        "fn main() { panic(\"original guest failure\") }",
+        false,
+        Limits {
+            aggregates: 0,
+            ..Limits::default()
+        },
+    );
+    assert_eq!(c.guest.as_ref().unwrap().failure_kind, Some("panic"));
+    assert_eq!(c.refusal, None);
+    assert_eq!(c.observed, 0);
+    assert!(c.events.is_empty());
+    assert!(c.aggregates.is_empty());
+    assert!(c.complete());
+}
+
+#[test]
+fn truncated_host_callback_keeps_its_admitted_begin_open() {
+    let source = "fn main() uses io { print(\"guest still succeeds\") }";
+    let c = twin(
+        source,
+        true,
+        Limits {
+            events: 1,
+            ..Limits::default()
+        },
+    );
+    assert_eq!(c.guest.unwrap().code, 0);
+    assert_eq!(c.events.len(), 1);
+    assert!(matches!(
+        c.events[0].observation.kind,
+        Kind::HostBegin {
+            operation: HostOperation::Stdout
+        }
+    ));
+    assert_eq!(c.refusal, Some(Refusal::EventCapacity));
+    assert_eq!(c.observed, 2);
+    assert_eq!(c.omitted, 1);
+    assert_eq!(c.open_intervals, 1);
+}
+
+impl RuntimeDriver for Witness {
+    fn observe(&mut self, _event: Observation) {}
+    fn observation_site(&mut self, _site: Option<wizc::runtime::observations::SourceSite>) {
+        self.sites += 1;
+    }
+    fn stdout(&mut self, v: &str) -> std::io::Result<()> {
+        self.inner.stdout(v)
+    }
+    fn stderr(&mut self, v: &str) -> std::io::Result<()> {
+        self.inner.stderr(v)
+    }
+    fn read_line(&mut self) -> std::io::Result<Option<String>> {
+        self.inner.read_line()
+    }
+    fn args(&mut self) -> &[String] {
+        self.inner.args()
+    }
+    fn env_var(&mut self, v: &str) -> Option<String> {
+        self.inner.env_var(v)
+    }
+    fn fs_read_text(&mut self, v: &str) -> std::io::Result<String> {
+        if let Some((entered, release)) = &self.latch {
+            entered.send(()).unwrap();
+            release
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+        }
+        assert!(!self.panic_read, "original host panic");
+        self.inner.fs_read_text(v)
+    }
+    fn fs_write_text(&mut self, p: &str, v: &str) -> std::io::Result<()> {
+        self.inner.fs_write_text(p, v)
+    }
+    fn fs_exists(&mut self, v: &str) -> bool {
+        self.inner.fs_exists(v)
+    }
+    fn fs_list_dir(&mut self, v: &str) -> std::io::Result<Vec<String>> {
+        self.inner.fs_list_dir(v)
+    }
+    fn now_ms(&mut self) -> i64 {
+        self.inner.now_ms()
+    }
+    fn sleep_ms(&mut self, v: u64) {
+        self.inner.sleep_ms(v)
+    }
+    fn entropy(&mut self) -> u64 {
+        self.inner.entropy()
+    }
+    fn request_exit(&mut self, v: u8) {
+        self.inner.request_exit(v)
+    }
+    fn choose_task(&mut self, v: &[usize], n: u64) -> usize {
+        self.inner.choose_task(v, n)
+    }
+    fn effect_trace(&self) -> &[EffectEvent] {
+        self.inner.effect_trace()
+    }
+    fn requested_exits(&self) -> &[u8] {
+        self.inner.requested_exits()
+    }
+}
+
+#[test]
+fn shared_builtin_source_context_reaches_the_observed_driver_on_both_backends() {
+    let modules = wizc::project::with_prelude(vec![
+        wizc::project::analyze_source(
+            "main",
+            "main.wzi",
+            "fn main() uses io { print(\"witness\") }".to_string(),
+        )
+        .unwrap(),
+    ])
+    .unwrap();
+    let checked = wizc::project::check_modules(&modules, 0).unwrap();
+    let units: Vec<_> = modules.iter().map(|m| m.unit()).collect();
+    let launch = wizc::authority::Launch::unflagged(&checked);
+    for tree in [true, false] {
+        let mut driver = Witness {
+            inner: SimulationDriver::new(47),
+            sites: 0,
+            panic_read: false,
+            latch: None,
+        };
+        let outcome = if tree {
+            wizc::interp::run_main_with_driver(&checked, &units, &launch, &mut driver)
+        } else {
+            wizc::vm::run_main_with_driver(&checked, &units, &launch, &mut driver)
+        };
+        assert_eq!(outcome.code, 0);
+        assert!(driver.sites > 0, "source hooks missing on tree={tree}");
+    }
+}
+
+#[test]
+fn synchronous_callbacks_match_success_error_panic_and_externally_released_delay() {
+    let source = include_str!(
+        "fixtures/embedded/programs/runtime_observations/host_callback_boundaries.wzi"
+    );
+    for tree in [false, true] {
+        for present in [false, true] {
+            let mut driver = SimulationDriver::new(47);
+            if present {
+                driver
+                    .files
+                    .insert("input".into(), "secret host data".into());
+            }
+            let (outcome, c, _) = run(
+                source,
+                &mut driver,
+                tree,
+                Limits::default(),
+                Timing::Logical,
+            );
+            assert_eq!(outcome.code, 0);
+            let end = c
+                .events
+                .iter()
+                .find(|event| {
+                    matches!(
+                        event.observation.kind,
+                        Kind::HostEnd {
+                            operation: HostOperation::ReadText,
+                            ..
+                        }
+                    )
+                })
+                .unwrap();
+            assert_eq!(
+                end.observation.kind,
+                Kind::HostEnd {
+                    operation: HostOperation::ReadText,
+                    outcome: if present {
+                        HostOutcome::Returned
+                    } else {
+                        HostOutcome::IoError
+                    }
+                }
+            );
+            assert!(end.interval.is_some());
+            assert!(end.observation.site.is_some());
+            assert!(
+                !serde_json::to_string(&c.events)
+                    .unwrap()
+                    .contains("secret host data")
+            );
+        }
+    }
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let mut inner = Witness {
+            inner: SimulationDriver::new(47),
+            sites: 0,
+            panic_read: false,
+            latch: Some((entered_tx, release_rx)),
+        };
+        let c = Collector::new(
+            &[],
+            Backend::Vm,
+            47,
+            Default::default(),
+            Timing::Monotonic,
+            Limits::default(),
+        );
+        let mut observed = ObservedDriver::new(&mut inner, c);
+        assert!(observed.fs_read_text("private argument").is_err());
+        done_tx.send(()).unwrap();
+        observed.collector
+    });
+    entered_rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert_eq!(
+        done_rx.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    );
+    release_tx.send(()).unwrap();
+    let c = worker.join().unwrap();
+    assert_eq!(c.events.len(), 2);
+    assert!(c.events[1].interval.unwrap().nanoseconds.is_some());
+    assert_eq!(
+        c.events[0].absent_source,
+        Some(wizc::runtime::observations::AbsentSource::HostEntry)
+    );
+    assert!(
+        !serde_json::to_string(&c.events)
+            .unwrap()
+            .contains("private argument")
+    );
+
+    let mut inner = Witness {
+        inner: SimulationDriver::new(47),
+        sites: 0,
+        panic_read: true,
+        latch: None,
+    };
+    let c = Collector::new(
+        &[],
+        Backend::Vm,
+        47,
+        Default::default(),
+        Timing::Logical,
+        Limits::default(),
+    );
+    let mut observed = ObservedDriver::new(&mut inner, c);
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        observed.fs_read_text("private argument")
+    }))
+    .unwrap_err();
+    assert_eq!(
+        panic.downcast_ref::<&str>().copied(),
+        Some("original host panic")
+    );
+    assert_eq!(
+        observed.collector.events[1].observation.kind,
+        Kind::HostEnd {
+            operation: HostOperation::ReadText,
+            outcome: HostOutcome::Panic
+        }
+    );
+    assert!(observed.collector.events[1].interval.is_some());
+}
+
+#[test]
+fn callback_panic_from_a_real_builtin_is_preserved_even_after_observation_refusal() {
+    let source = include_str!(
+        "fixtures/embedded/programs/runtime_observations/host_callback_boundaries.wzi"
+    );
+    let modules = modules(source);
+    let checked = wizc::project::check_modules(&modules, 0).unwrap();
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let launch = wizc::authority::Launch::unflagged(&checked);
+    for tree in [false, true] {
+        for events in [0, 1, Limits::default().events] {
+            let mut inner = Witness {
+                inner: SimulationDriver::new(47),
+                sites: 0,
+                panic_read: true,
+                latch: None,
+            };
+            let c = Collector::new(
+                &units,
+                if tree { Backend::TreeWalk } else { Backend::Vm },
+                47,
+                Default::default(),
+                Timing::Logical,
+                Limits {
+                    events,
+                    ..Limits::default()
+                },
+            );
+            let mut observed = ObservedDriver::new(&mut inner, c);
+            let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if tree {
+                    wizc::interp::run_main_with_driver(&checked, &units, &launch, &mut observed)
+                } else {
+                    wizc::vm::run_main_with_driver(&checked, &units, &launch, &mut observed)
+                }
+            }))
+            .unwrap_err();
+            assert_eq!(
+                panic.downcast_ref::<&str>().copied(),
+                Some("original host panic")
+            );
+            if events > 1 {
+                let end = observed
+                    .collector
+                    .events
+                    .iter()
+                    .find(|event| {
+                        matches!(
+                            event.observation.kind,
+                            Kind::HostEnd {
+                                operation: HostOperation::ReadText,
+                                outcome: HostOutcome::Panic
+                            }
+                        )
+                    })
+                    .unwrap();
+                assert!(end.interval.is_some());
+                assert!(end.observation.site.is_some());
+            } else {
+                assert_eq!(observed.collector.refusal, Some(Refusal::EventCapacity));
+            }
+        }
+    }
+}

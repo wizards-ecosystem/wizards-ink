@@ -4,6 +4,8 @@ use std::io::{self, Write};
 
 use crate::execution::{ConfigurationError, ExecutionProfile};
 
+pub mod observations;
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct EffectEvent {
     pub index: u64,
@@ -138,6 +140,10 @@ pub enum ScheduleStrategy {
 }
 
 pub trait RuntimeDriver {
+    fn observe(&mut self, _event: observations::Observation) {}
+    fn observation_site(&mut self, _site: Option<observations::SourceSite>) {}
+    fn observation_task(&mut self, _task: Option<observations::Task>) {}
+
     fn begin_execution(&mut self, _profile: ExecutionProfile) -> Result<(), ConfigurationError> {
         Ok(())
     }
