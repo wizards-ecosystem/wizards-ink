@@ -57,6 +57,9 @@ pub struct ObservedTestOutcome {
     pub outcome: TestOutcome,
     pub coverage: super::coverage::Report,
     pub matrices: Vec<TestMatrix>,
+    pub matrix_refusal: Option<super::fault_matrix::AggregateRefusal>,
+    pub matrix_interrupted: Option<super::fault_matrix::CaseFacts>,
+    pub matrix_usage: Option<super::fault_matrix::AggregateUsage>,
 }
 
 #[derive(serde::Serialize)]
@@ -79,7 +82,7 @@ pub fn run_tests_observed(
 ) -> Result<ObservedTestOutcome, String> {
     if let Some((world, options)) = matrix {
         options.validate()?;
-        world.clone().validate()?;
+        world.validate_borrowed()?;
     }
     let program = compile(checked, units).map_err(|error| error.to_string())?;
     let selected = crate::interp::selected(checked, filter);
@@ -117,29 +120,77 @@ pub fn run_tests_observed(
         });
     }
     let mut matrices = Vec::new();
+    let mut matrix_refusal = None;
+    let mut matrix_interrupted = None;
+    let mut matrix_usage = None;
     if let Some((world, options)) = matrix {
-        for index in selected {
-            matrices.push(TestMatrix {
-                test: checked.world.tests[index].name.clone(),
-                matrix: super::fault_matrix::run(
-                    &program,
-                    checked,
-                    units,
-                    super::fault_matrix::MatrixRequest {
-                        test: index,
-                        seed,
-                        profile,
-                        world,
-                        options,
-                        assess_publication: None,
-                    },
-                )?,
-            });
+        use super::fault_matrix::{self, bounds};
+        let mut ledger = bounds::Ledger::new(options)?;
+        for (position, &index) in selected.iter().enumerate() {
+            let start = ledger.usage.report_bytes;
+            let mut result = fault_matrix::run_with_ledger(
+                &program,
+                checked,
+                units,
+                fault_matrix::MatrixRequest {
+                    test: index,
+                    seed,
+                    profile,
+                    world,
+                    options,
+                    assess_publication: None,
+                },
+                &mut ledger,
+                Some(&checked.world.tests[index].name),
+            )?;
+            if let Some(report) = result.report.take() {
+                let prepared = bounds::reserve(&mut matrices, 1)
+                    .and_then(|_| bounds::text(&checked.world.tests[index].name));
+                match prepared {
+                    Ok(test) => matrices.push(TestMatrix {
+                        test,
+                        matrix: report,
+                    }),
+                    Err(reason) => {
+                        drop(report);
+                        let retained_interrupted = ledger.interrupted_bytes;
+                        ledger.truncate(start);
+                        ledger
+                            .admit(retained_interrupted)
+                            .expect("already admitted interrupted owner");
+                        result.refusal = Some(fault_matrix::AggregateRefusal {
+                            reason,
+                            phase: fault_matrix::AggregatePhase::ReportAdmission,
+                            test: index,
+                            seed,
+                            target_index: None,
+                            occurrence: None,
+                            options,
+                            usage: ledger.usage,
+                            known_targets: None,
+                            completed_pairs: 0,
+                            pending_tests: 0,
+                            cleanup_incomplete: ledger.cleanup_incomplete,
+                        });
+                    }
+                }
+            }
+            if let Some(mut refusal) = result.refusal {
+                refusal.pending_tests = selected.len() - position - 1;
+                refusal.usage = ledger.usage;
+                matrix_refusal = Some(refusal);
+                matrix_interrupted = result.interrupted;
+                break;
+            }
         }
+        matrix_usage = Some(ledger.usage);
     }
     Ok(ObservedTestOutcome {
         outcome: TestOutcome { tests },
         coverage,
         matrices,
+        matrix_refusal,
+        matrix_interrupted,
+        matrix_usage,
     })
 }

@@ -675,6 +675,19 @@ impl<'a> Vm<'a> {
         Ok(())
     }
 
+    pub(crate) fn bound_matrix_aggregate(
+        &mut self,
+        options: super::fault_matrix::MatrixOptions,
+        ordinary: u64,
+        cleanup: u64,
+    ) -> Result<(), String> {
+        self.bound_matrix(options)?;
+        self.matrix_control = Some(super::fault_matrix::Control::aggregate(
+            options, ordinary, cleanup,
+        )?);
+        Ok(())
+    }
+
     fn unfinished_bodies(&self) -> Vec<u32> {
         let mut bodies: Vec<_> = self.frames.iter().map(|frame| frame.body.0).collect();
         for task in self.tasks.iter().flatten() {
@@ -8562,6 +8575,7 @@ mod tests {
             if unfinished {
                 vm.bound_matrix(super::super::fault_matrix::MatrixOptions {
                     steps_per_phase: 200,
+                    ..Default::default()
                 })
                 .unwrap();
                 vm.enable_coverage().unwrap();

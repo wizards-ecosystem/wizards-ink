@@ -1,0 +1,525 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::mem::size_of;
+
+use serde::Serialize;
+
+use super::{
+    CaseFacts, CaseReport, FileChange, MatrixLimit, MatrixOptions, MatrixReport, MatrixUsage,
+    PublicationAssessment, SimulationWorld,
+};
+use crate::interp::Panic;
+use crate::runtime::{
+    EffectEvent, HostOccurrence, HostRequest, Recording, RuntimeDriver, SimulationDriver,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AggregateReason {
+    CaseLimit,
+    OrdinarySteps,
+    CleanupSteps,
+    ReportBytes,
+    ReportAllocation,
+}
+
+impl AggregateReason {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::CaseLimit => "matrix-aggregate-case-limit",
+            Self::OrdinarySteps => "matrix-aggregate-ordinary-limit",
+            Self::CleanupSteps => "matrix-aggregate-cleanup-limit",
+            Self::ReportBytes => "matrix-aggregate-report-bytes",
+            Self::ReportAllocation => "matrix-aggregate-report-allocation",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AggregatePhase {
+    Baseline,
+    Case,
+    Replay,
+    ReportAdmission,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AggregateUsage {
+    pub ordinary_steps: u64,
+    pub cleanup_steps: u64,
+    pub admitted_cases: u64,
+    pub completed_cases: u64,
+    pub report_bytes: usize,
+    pub peak_report_bytes: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AggregateRefusal {
+    pub reason: AggregateReason,
+    pub phase: AggregatePhase,
+    pub test: usize,
+    pub seed: u64,
+    pub target_index: Option<u64>,
+    pub occurrence: Option<u64>,
+    pub options: MatrixOptions,
+    pub usage: AggregateUsage,
+    pub known_targets: Option<usize>,
+    pub completed_pairs: usize,
+    pub pending_tests: usize,
+    pub cleanup_incomplete: bool,
+}
+
+pub(crate) struct Ledger {
+    pub options: MatrixOptions,
+    pub usage: AggregateUsage,
+    pub cleanup_incomplete: bool,
+    pub interrupted_bytes: usize,
+}
+
+impl Ledger {
+    pub fn new(options: MatrixOptions) -> Result<Self, String> {
+        Ok(Self {
+            options: options.validate()?,
+            usage: AggregateUsage::default(),
+            cleanup_incomplete: false,
+            interrupted_bytes: 0,
+        })
+    }
+
+    pub fn admit(&mut self, bytes: usize) -> Result<(), AggregateReason> {
+        let total = self
+            .usage
+            .report_bytes
+            .checked_add(bytes)
+            .ok_or(AggregateReason::ReportBytes)?;
+        if total > self.options.max_report_bytes {
+            return Err(AggregateReason::ReportBytes);
+        }
+        self.usage.report_bytes = total;
+        self.usage.peak_report_bytes = self.usage.peak_report_bytes.max(total);
+        Ok(())
+    }
+
+    pub fn release(&mut self, bytes: usize) {
+        self.usage.report_bytes = self
+            .usage
+            .report_bytes
+            .checked_sub(bytes)
+            .expect("owned matrix payload");
+    }
+
+    pub fn truncate(&mut self, bytes: usize) {
+        assert!(bytes <= self.usage.report_bytes);
+        self.usage.report_bytes = bytes;
+    }
+
+    pub fn case(&mut self) -> Result<(), AggregateReason> {
+        if self.usage.admitted_cases == self.options.max_fault_cases {
+            return Err(AggregateReason::CaseLimit);
+        }
+        self.usage.admitted_cases = self
+            .usage
+            .admitted_cases
+            .checked_add(1)
+            .ok_or(AggregateReason::CaseLimit)?;
+        Ok(())
+    }
+
+    pub fn allowances(&self) -> (u64, u64) {
+        (
+            self.options.aggregate_steps_per_phase - self.usage.ordinary_steps,
+            self.options.aggregate_steps_per_phase - self.usage.cleanup_steps,
+        )
+    }
+
+    pub fn steps(&mut self, usage: &MatrixUsage) {
+        self.usage.ordinary_steps = self
+            .usage
+            .ordinary_steps
+            .checked_add(usage.ordinary_steps)
+            .expect("bounded aggregate work");
+        self.usage.cleanup_steps = self
+            .usage
+            .cleanup_steps
+            .checked_add(usage.cleanup_steps)
+            .expect("bounded aggregate cleanup");
+        assert!(self.usage.ordinary_steps <= self.options.aggregate_steps_per_phase);
+        assert!(self.usage.cleanup_steps <= self.options.aggregate_steps_per_phase);
+    }
+}
+
+pub(crate) fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), AggregateReason> {
+    values
+        .try_reserve_exact(additional)
+        .map_err(|_| AggregateReason::ReportAllocation)
+}
+
+pub(crate) fn text(value: &str) -> Result<String, AggregateReason> {
+    let mut copy = String::new();
+    copy.try_reserve_exact(value.len())
+        .map_err(|_| AggregateReason::ReportAllocation)?;
+    copy.push_str(value);
+    Ok(copy)
+}
+
+#[derive(Default)]
+pub(super) struct Weight(usize);
+
+impl Weight {
+    fn add(&mut self, bytes: usize) -> Result<(), AggregateReason> {
+        self.0 = self
+            .0
+            .checked_add(bytes)
+            .ok_or(AggregateReason::ReportBytes)?;
+        Ok(())
+    }
+    fn elements<T>(&mut self, len: usize) -> Result<(), AggregateReason> {
+        self.add(
+            len.checked_mul(size_of::<T>())
+                .ok_or(AggregateReason::ReportBytes)?,
+        )
+    }
+}
+
+pub(super) trait Payload {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason>;
+}
+
+impl Payload for String {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        weight.add(self.len())
+    }
+}
+impl<T: Payload> Payload for Option<T> {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        if let Some(value) = self {
+            value.extra(weight)?;
+        }
+        Ok(())
+    }
+}
+impl<T: Payload> Payload for Vec<T> {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        weight.elements::<T>(self.len())?;
+        for item in self {
+            item.extra(weight)?;
+        }
+        Ok(())
+    }
+}
+impl<K: Payload, V: Payload> Payload for BTreeMap<K, V> {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        weight.elements::<(K, V)>(self.len())?;
+        for (key, value) in self {
+            key.extra(weight)?;
+            value.extra(weight)?;
+        }
+        Ok(())
+    }
+}
+impl<T: Payload> Payload for BTreeSet<T> {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        weight.elements::<T>(self.len())?;
+        for item in self {
+            item.extra(weight)?;
+        }
+        Ok(())
+    }
+}
+impl<T: Payload> Payload for Box<T> {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        weight.add(size_of::<T>())?;
+        (**self).extra(weight)
+    }
+}
+macro_rules! plain {
+    ($($ty:ty),* $(,)?) => { $(impl Payload for $ty {
+        fn extra(&self, _: &mut Weight) -> Result<(), AggregateReason> { Ok(()) }
+    })* };
+}
+plain!(u8, u32, usize, crate::vm::coverage::InstructionSite);
+
+impl Payload for HostRequest {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        match self {
+            Self::Stdout { text } | Self::Stderr { text } => text.extra(weight),
+            Self::ReadLine => Ok(()),
+            Self::ReadText { path } | Self::ListDirectory { path } => path.extra(weight),
+            Self::WriteText { path, text } => {
+                path.extra(weight)?;
+                text.extra(weight)
+            }
+        }
+    }
+}
+impl Payload for HostOccurrence {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.operation.extra(weight)?;
+        self.request.extra(weight)?;
+        self.error.extra(weight)
+    }
+}
+impl Payload for EffectEvent {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        weight.add(self.operation.as_str().len())
+    }
+}
+impl Payload for SimulationWorld {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.files.extra(weight)?;
+        self.directories.extra(weight)?;
+        self.stdin.extra(weight)?;
+        self.env.extra(weight)?;
+        self.args.extra(weight)
+    }
+}
+impl Payload for MatrixLimit {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.unfinished_bodies.extra(weight)
+    }
+}
+impl Payload for Panic {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        let mut pending = Vec::new();
+        reserve(&mut pending, 1)?;
+        pending.push(self);
+        while let Some(failure) = pending.pop() {
+            failure.message.extra(weight)?;
+            weight.elements::<crate::interp::StackEntry>(failure.stack.len())?;
+            for entry in &failure.stack {
+                entry.name.extra(weight)?;
+            }
+            if let crate::execution::FailureCause::ResourceLimit(limit) = &failure.cause {
+                limit.callee.name.extra(weight)?;
+            }
+            weight.elements::<Panic>(failure.suppressed.len())?;
+            reserve(&mut pending, failure.suppressed.len())?;
+            pending.extend(&failure.suppressed);
+        }
+        Ok(())
+    }
+}
+impl Payload for crate::vm::coverage::SourceIdentity {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.name.extra(weight)?;
+        self.path.extra(weight)?;
+        self.source.extra(weight)
+    }
+}
+impl Payload for crate::vm::coverage::SemanticObservation {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.phase.extra(weight)?;
+        self.outcome.extra(weight)
+    }
+}
+impl Payload for crate::vm::coverage::SemanticSite {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.kind.extra(weight)?;
+        self.bindings.extra(weight)
+    }
+}
+impl Payload for crate::vm::coverage::FailureSummary {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.kind.extra(weight)
+    }
+}
+impl Payload for crate::vm::coverage::CleanupObservation {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.failed.extra(weight)
+    }
+}
+impl Payload for crate::vm::coverage::HostResult {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        match self {
+            Self::Unit => Ok(()),
+            Self::Text { value } => value.extra(weight),
+            Self::Line { value } => value.extra(weight),
+            Self::Directory { entries } => entries.extra(weight),
+            Self::Error {
+                category, message, ..
+            } => {
+                category.extra(weight)?;
+                message.extra(weight)
+            }
+        }
+    }
+}
+impl Payload for crate::vm::coverage::HostObservation {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.request.extra(weight)?;
+        self.result.extra(weight)
+    }
+}
+impl Payload for crate::vm::coverage::Report {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.sources.extra(weight)?;
+        self.sites.extra(weight)?;
+        self.failures.extra(weight)?;
+        self.observations.extra(weight)?;
+        self.host_outcomes.extra(weight)?;
+        self.cleanups.extra(weight)?;
+        self.failure_kinds.extra(weight)?;
+        self.origin_errors.extra(weight)?;
+        self.unfinished_bodies.extra(weight)
+    }
+}
+impl Payload for FileChange {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.path.extra(weight)?;
+        self.before.extra(weight)?;
+        self.after.extra(weight)
+    }
+}
+impl Payload for CaseFacts {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.failure.extra(weight)?;
+        self.stdout.extra(weight)?;
+        self.stderr.extra(weight)?;
+        self.host_occurrences.extra(weight)?;
+        self.files.extra(weight)?;
+        self.fault_files.extra(weight)?;
+        self.stdin.extra(weight)?;
+        self.fault_stdin.extra(weight)?;
+        self.post_fault_file_changes.extra(weight)?;
+        self.decisions.extra(weight)?;
+        self.effects.extra(weight)?;
+        self.requested_exits.extra(weight)?;
+        self.refusal.extra(weight)?;
+        self.coverage.extra(weight)
+    }
+}
+impl Payload for PublicationAssessment {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.violations.extra(weight)
+    }
+}
+impl Payload for CaseReport {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.target.extra(weight)?;
+        self.facts.extra(weight)?;
+        self.replay.extra(weight)?;
+        self.replay_divergence.extra(weight)?;
+        self.publication_assessment.extra(weight)?;
+        self.incomplete_reasons.extra(weight)
+    }
+}
+impl Payload for MatrixReport {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.world.extra(weight)?;
+        self.baseline.extra(weight)?;
+        self.cases.extra(weight)
+    }
+}
+
+fn extra<T: Payload>(value: &T) -> Result<usize, AggregateReason> {
+    let mut weight = Weight::default();
+    value.extra(&mut weight)?;
+    Ok(weight.0)
+}
+#[cfg(test)]
+pub(super) fn owned<T: Payload>(value: &T) -> Result<usize, AggregateReason> {
+    size_of::<T>()
+        .checked_add(extra(value)?)
+        .ok_or(AggregateReason::ReportBytes)
+}
+pub(super) fn world_extra(world: &SimulationWorld) -> Result<usize, AggregateReason> {
+    extra(world)
+}
+pub(super) fn target_extra(target: &HostOccurrence) -> Result<usize, AggregateReason> {
+    extra(target)
+}
+pub(super) fn strings_extra(values: &[String]) -> Result<usize, AggregateReason> {
+    let mut weight = Weight::default();
+    weight.elements::<String>(values.len())?;
+    for value in values {
+        value.extra(&mut weight)?;
+    }
+    Ok(weight.0)
+}
+pub(super) fn recording_extra(facts: &CaseFacts) -> Result<usize, AggregateReason> {
+    let mut weight = Weight(size_of::<Recording>());
+    facts.decisions.extra(&mut weight)?;
+    facts.effects.extra(&mut weight)?;
+    Ok(weight.0)
+}
+
+pub(super) fn changed_paths<'a>(
+    before: &'a BTreeMap<String, String>,
+    after: &'a BTreeMap<String, String>,
+) -> impl Iterator<Item = &'a String> {
+    let mut old = before.keys().peekable();
+    let mut new = after.keys().peekable();
+    std::iter::from_fn(move || {
+        loop {
+            let path = match (old.peek(), new.peek()) {
+                (Some(left), Some(right)) => match left.cmp(right) {
+                    std::cmp::Ordering::Less => old.next(),
+                    std::cmp::Ordering::Greater => new.next(),
+                    std::cmp::Ordering::Equal => {
+                        new.next();
+                        old.next()
+                    }
+                },
+                (Some(_), None) => old.next(),
+                (None, Some(_)) => new.next(),
+                (None, None) => return None,
+            }?;
+            if before.get(path) != after.get(path) {
+                return Some(path);
+            }
+        }
+    })
+}
+
+pub(super) fn execution_extra(
+    failure: &Option<Panic>,
+    refusal: &Option<MatrixLimit>,
+    coverage: &crate::vm::coverage::Report,
+    driver: &SimulationDriver,
+) -> Result<usize, AggregateReason> {
+    let mut weight = Weight::default();
+    failure.extra(&mut weight)?;
+    refusal.extra(&mut weight)?;
+    coverage.extra(&mut weight)?;
+    driver.stdout.extra(&mut weight)?;
+    driver.stderr.extra(&mut weight)?;
+    weight.elements::<HostOccurrence>(driver.host_occurrences().len())?;
+    for occurrence in driver.host_occurrences() {
+        occurrence.extra(&mut weight)?;
+    }
+    driver.files.extra(&mut weight)?;
+    if let Some(files) = driver.fault_files() {
+        files.extra(&mut weight)?;
+    }
+    weight.elements::<String>(driver.stdin.len())?;
+    for line in &driver.stdin {
+        line.extra(&mut weight)?;
+    }
+    if let Some(stdin) = driver.fault_stdin() {
+        weight.elements::<String>(stdin.len())?;
+        for line in stdin {
+            line.extra(&mut weight)?;
+        }
+    }
+    weight.elements::<usize>(driver.decisions().len())?;
+    weight.elements::<EffectEvent>(driver.effect_trace().len())?;
+    for event in driver.effect_trace() {
+        event.extra(&mut weight)?;
+    }
+    weight.elements::<u8>(driver.requested_exits().len())?;
+    if let Some(before) = driver.fault_files() {
+        for path in changed_paths(before, &driver.files) {
+            weight.add(size_of::<FileChange>())?;
+            path.extra(&mut weight)?;
+            if let Some(value) = before.get(path) {
+                value.extra(&mut weight)?;
+            }
+            if let Some(value) = driver.files.get(path) {
+                value.extra(&mut weight)?;
+            }
+        }
+    }
+    Ok(weight.0)
+}

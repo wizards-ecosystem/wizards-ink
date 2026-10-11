@@ -52,6 +52,20 @@ impl Recording {
     pub fn profile(&self) -> ExecutionProfile {
         self.profile
     }
+
+    pub(crate) fn matrix_parts(
+        seed: u64,
+        profile: ExecutionProfile,
+        decisions: Vec<usize>,
+        effects: Vec<EffectEvent>,
+    ) -> Self {
+        Self {
+            seed,
+            profile,
+            decisions,
+            effects,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -368,6 +382,16 @@ pub struct SimulationDriver {
     lowest_priority: u64,
 }
 
+pub(crate) struct MatrixRecord {
+    pub host_occurrences: Vec<HostOccurrence>,
+    pub fault_files: Option<BTreeMap<String, String>>,
+    pub fault_stdin: Option<Vec<String>>,
+    pub fault_now_ms: Option<i64>,
+    pub decisions: Vec<usize>,
+    pub effects: Vec<EffectEvent>,
+    pub requested_exits: Vec<u8>,
+}
+
 impl SimulationDriver {
     pub fn new(seed: u64) -> Self {
         Self::with_profile(seed, ExecutionProfile::default())
@@ -414,6 +438,18 @@ impl SimulationDriver {
         driver.strategy = ScheduleStrategy::Replay(recording.decisions);
         driver.expected_effects = Some(recording.effects);
         driver
+    }
+
+    pub(crate) fn take_matrix_record(&mut self) -> MatrixRecord {
+        MatrixRecord {
+            host_occurrences: std::mem::take(&mut self.host_occurrences),
+            fault_files: self.fault_files.take(),
+            fault_stdin: self.fault_stdin.take(),
+            fault_now_ms: self.fault_now_ms.take(),
+            decisions: std::mem::take(&mut self.decisions),
+            effects: std::mem::take(&mut self.trace),
+            requested_exits: std::mem::take(&mut self.exits),
+        }
     }
 
     pub fn recording(&self) -> Recording {

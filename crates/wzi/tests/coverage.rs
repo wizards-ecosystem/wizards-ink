@@ -63,7 +63,7 @@ fn coverage_preserves_plain_results_filters_permissions_and_typed_failures() {
         ]);
         assert_eq!(plain.status.code(), covered.status.code());
         let report = json(&covered);
-        assert_eq!(report["schemaVersion"], 1);
+        assert_eq!(report["schemaVersion"], 2);
         assert_eq!(report["backend"], "vm");
         assert_eq!(report["seed"], 47);
         assert_eq!(report["results"], json(&plain));
@@ -363,5 +363,177 @@ fn simulation_cli_consumes_every_world_field_and_replays_actual_guest_facts() {
     for case in matrix["cases"].as_array().unwrap() {
         assert_eq!(case["facts"], case["replay"]);
         assert_eq!(case["publicationAssessment"]["assessed"], false);
+    }
+}
+
+#[test]
+fn aggregate_cli_consumes_case_and_report_limits_and_preserves_ordinary_results() {
+    let fixture = Fixture::new(include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/coverage/fault_matrix_aggregate.wzi"
+    ));
+    let plain = fixture.run(&["test", "main.wzi", "--seed", "41", "--json"]);
+    assert!(plain.status.success());
+    for (flag, limit, reason, retained) in [
+        ("--matrix-max-cases", "4", "caseLimit", 2),
+        ("--matrix-report-bytes", "1", "reportBytes", 0),
+    ] {
+        let refused = fixture.run(&[
+            "test",
+            "main.wzi",
+            "--fault-matrix",
+            flag,
+            limit,
+            "--seed",
+            "41",
+            "--json",
+        ]);
+        assert!(!refused.status.success());
+        assert!(refused.stderr.is_empty());
+        let report = json(&refused);
+        assert_eq!(report["schemaVersion"], 2);
+        assert_eq!(report["results"], json(&plain));
+        assert_eq!(report["matrices"].as_array().unwrap().len(), retained);
+        assert_eq!(report["matrixRefusal"]["reason"], reason);
+        assert!(report["matrixInterrupted"].is_null());
+        if retained == 0 {
+            assert_eq!(
+                report["matrixRefusal"]["knownTargets"],
+                serde_json::Value::Null
+            );
+            assert_eq!(report["matrixRefusal"]["pendingTests"], 2);
+            assert_eq!(report["matrixUsage"]["reportBytes"], 0);
+            assert_eq!(report["matrixUsage"]["ordinarySteps"], 0);
+            assert_eq!(report["matrixUsage"]["admittedCases"], 0);
+        } else {
+            assert_eq!(report["matrices"][0]["matrix"]["complete"], true);
+            assert_eq!(report["matrices"][1]["matrix"]["complete"], false);
+            assert_eq!(report["matrixRefusal"]["knownTargets"], 8);
+            assert_eq!(report["matrixRefusal"]["completedPairs"], 0);
+            assert_eq!(report["matrixUsage"]["completedCases"], 4);
+        }
+        let human = fixture.run(&[
+            "test",
+            "main.wzi",
+            "--fault-matrix",
+            flag,
+            limit,
+            "--seed",
+            "41",
+        ]);
+        assert!(!human.status.success());
+        assert!(human.stderr.is_empty());
+        let text = String::from_utf8(human.stdout).unwrap();
+        assert!(text.contains("3 passed; 0 failed"));
+        assert!(text.contains("fault matrix refused: matrix-aggregate-"));
+        if retained == 0 {
+            assert!(text.contains("remaining target coverage: unknown"));
+        } else {
+            assert!(text.contains("reachable targets: 8; completed pairs: 0; remaining: 8"));
+        }
+    }
+}
+
+#[test]
+fn aggregate_cli_limits_are_required_and_validated_before_ordinary_publication() {
+    let fixture = Fixture::new(include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/coverage/fault_occurrences.wzi"
+    ));
+    for (flag, limit) in [
+        ("--matrix-max-cases", "4097"),
+        ("--matrix-total-steps-per-phase", "0"),
+        ("--matrix-total-steps-per-phase", "1000000001"),
+        ("--matrix-report-bytes", "0"),
+        ("--matrix-report-bytes", "268435457"),
+    ] {
+        let refused = fixture.run(&["test", "main.wzi", "--fault-matrix", flag, limit, "--json"]);
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stdout).contains("matrix-configuration"));
+        assert!(!fixture.0.join("a").exists());
+    }
+    for flag in [
+        "--matrix-max-cases",
+        "--matrix-total-steps-per-phase",
+        "--matrix-report-bytes",
+    ] {
+        let refused = fixture.run(&["test", "main.wzi", flag, "1"]);
+        assert!(!refused.status.success());
+        assert!(!fixture.0.join("a").exists());
+    }
+}
+
+#[test]
+fn aggregate_cli_work_refusal_preserves_ordinary_success_and_real_source_bound_failure() {
+    let fixture = Fixture::new(include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/coverage/fault_matrix_aggregate.wzi"
+    ));
+    let output = fixture.run(&[
+        "test",
+        "main.wzi",
+        "--filter",
+        "pure success",
+        "--fault-matrix",
+        "--matrix-total-steps-per-phase",
+        "1",
+        "--seed",
+        "41",
+        "--json",
+    ]);
+    assert!(!output.status.success());
+    assert!(output.stderr.is_empty());
+    let report = json(&output);
+    assert_eq!(report["schemaVersion"], 2);
+    assert_eq!(report["results"].as_array().unwrap().len(), 1);
+    assert_eq!(report["results"][0]["passed"], true);
+    assert_eq!(report["results"][0]["output"], "");
+    assert!(report["results"][0]["failure_detail"].is_null());
+    assert!(report["matrices"].as_array().unwrap().is_empty());
+    assert_eq!(report["matrixRefusal"]["reason"], "ordinarySteps");
+    assert_eq!(report["matrixRefusal"]["phase"], "baseline");
+    assert_eq!(
+        report["matrixRefusal"]["options"]["aggregateStepsPerPhase"],
+        1
+    );
+    assert!(report["matrixRefusal"]["knownTargets"].is_null());
+    assert_eq!(report["matrixUsage"]["ordinarySteps"], 1);
+    assert_eq!(report["matrixUsage"]["cleanupSteps"], 0);
+    assert_eq!(
+        report["matrixInterrupted"]["refusal"]["code"],
+        "matrix-aggregate-ordinary-limit"
+    );
+    assert_eq!(
+        report["matrixInterrupted"]["coverage"]["cleanupComplete"],
+        true
+    );
+    assert_eq!(report["matrixInterrupted"]["failure"]["kind"], "panic");
+    assert_eq!(
+        report["matrixInterrupted"]["coverage"]["sources"][0]["path"],
+        "main.wzi"
+    );
+    assert_eq!(report["matrixInterrupted"]["stdout"], "");
+    assert_eq!(report["matrixInterrupted"]["stderr"], "");
+    let human = fixture.run(&[
+        "test",
+        "main.wzi",
+        "--filter",
+        "pure success",
+        "--fault-matrix",
+        "--matrix-total-steps-per-phase",
+        "1",
+        "--seed",
+        "41",
+    ]);
+    assert!(!human.status.success());
+    assert!(human.stderr.is_empty());
+    let text = String::from_utf8(human.stdout).unwrap();
+    for expected in [
+        "1 passed; 0 failed",
+        "matrix-aggregate-ordinary-limit",
+        "phase baseline",
+        "remaining target coverage: unknown",
+        "interrupted guest failure:",
+        "main.wzi:",
+        "publication: unassessed (incomplete facts)",
+    ] {
+        assert!(text.contains(expected), "{text}");
     }
 }

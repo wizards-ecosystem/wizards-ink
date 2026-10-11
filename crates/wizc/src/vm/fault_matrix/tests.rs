@@ -81,10 +81,18 @@ fn fault_occurrences_are_structured_and_worlds_are_fresh() {
 #[test]
 fn matrix_step_limits_are_validated() {
     assert!(MatrixOptions::default().validate().is_ok());
-    assert!(MatrixOptions { steps_per_phase: 0 }.validate().is_err());
     assert!(
         MatrixOptions {
-            steps_per_phase: MatrixOptions::MAX_SUPPORTED_STEPS + 1
+            steps_per_phase: 0,
+            ..Default::default()
+        }
+        .validate()
+        .is_err()
+    );
+    assert!(
+        MatrixOptions {
+            steps_per_phase: MatrixOptions::MAX_SUPPORTED_STEPS + 1,
+            ..Default::default()
         }
         .validate()
         .is_err()
@@ -222,4 +230,275 @@ fn injection_snapshots_capture_mutable_stdin_and_clock_before_the_failure() {
     assert_eq!(driver.read_line().unwrap().as_deref(), Some("remaining"));
     assert_eq!(driver.now_ms, 25);
     assert!(driver.stdin.is_empty());
+}
+
+#[test]
+fn aggregate_options_refuse_unsupported_limits_without_clamping() {
+    assert_eq!(MatrixOptions::default().max_fault_cases, 256);
+    assert_eq!(
+        MatrixOptions::default().aggregate_steps_per_phase,
+        64_000_000
+    );
+    assert_eq!(MatrixOptions::default().max_report_bytes, 67_108_864);
+    for options in [
+        MatrixOptions {
+            max_fault_cases: 4_097,
+            ..Default::default()
+        },
+        MatrixOptions {
+            aggregate_steps_per_phase: 0,
+            ..Default::default()
+        },
+        MatrixOptions {
+            aggregate_steps_per_phase: 1_000_000_001,
+            ..Default::default()
+        },
+        MatrixOptions {
+            max_report_bytes: 0,
+            ..Default::default()
+        },
+        MatrixOptions {
+            max_report_bytes: 268_435_457,
+            ..Default::default()
+        },
+    ] {
+        assert!(options.validate().is_err());
+    }
+    assert!(
+        MatrixOptions {
+            max_fault_cases: 0,
+            max_report_bytes: 1,
+            aggregate_steps_per_phase: 1,
+            ..Default::default()
+        }
+        .validate()
+        .is_ok()
+    );
+}
+
+#[test]
+fn logical_payload_admission_and_real_reservation_failure_have_separate_outcomes() {
+    let mut ledger = bounds::Ledger::new(MatrixOptions {
+        max_report_bytes: 100,
+        max_fault_cases: 2,
+        ..Default::default()
+    })
+    .unwrap();
+    ledger.admit(100).unwrap();
+    assert_eq!(ledger.admit(1), Err(AggregateReason::ReportBytes));
+    assert_eq!(ledger.admit(usize::MAX), Err(AggregateReason::ReportBytes));
+    assert_eq!(ledger.usage.report_bytes, 100);
+    ledger.release(100);
+    assert_eq!(ledger.usage.report_bytes, 0);
+    assert_eq!(ledger.usage.peak_report_bytes, 100);
+    ledger.case().unwrap();
+    ledger.case().unwrap();
+    assert_eq!(ledger.case(), Err(AggregateReason::CaseLimit));
+    assert_eq!(ledger.usage.admitted_cases, 2);
+    let mut retained = vec![7u8];
+    assert_eq!(
+        bounds::reserve(&mut retained, usize::MAX),
+        Err(AggregateReason::ReportAllocation)
+    );
+    assert_eq!(retained, [7]);
+    bounds::reserve(&mut retained, 3).unwrap();
+    retained.extend([8, 9, 10]);
+    assert_eq!(retained, [7, 8, 9, 10]);
+}
+
+#[test]
+fn world_owner_inventory_includes_every_nested_key_value_and_collection_element() {
+    use std::mem::size_of;
+    let world = SimulationWorld::from_json(r#"{"files":{"/a":"first","/nested/b":"second"},"directories":["/empty"],"stdin":["line","remaining"],"env":{"MODE":"test"},"args":["argument"],"nowMs":17}"#).unwrap();
+    let expected = size_of::<SimulationWorld>()
+        + 3 * size_of::<(String, String)>()
+        + 4 * size_of::<String>()
+        + "/a".len()
+        + "first".len()
+        + "/nested/b".len()
+        + "second".len()
+        + "/empty".len()
+        + "line".len()
+        + "remaining".len()
+        + "MODE".len()
+        + "test".len()
+        + "argument".len();
+    assert_eq!(bounds::owned(&world).unwrap(), expected);
+    let mut exact = bounds::Ledger::new(MatrixOptions {
+        max_report_bytes: expected,
+        ..Default::default()
+    })
+    .unwrap();
+    exact.admit(expected).unwrap();
+    let mut one_under = bounds::Ledger::new(MatrixOptions {
+        max_report_bytes: expected - 1,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(one_under.admit(expected), Err(AggregateReason::ReportBytes));
+    assert_eq!(one_under.usage.report_bytes, 0);
+}
+
+#[test]
+fn retained_world_copy_is_fallible_and_preserves_normalization_and_duplicate_diagnostics() {
+    let world = SimulationWorld {
+        files: [("work\\input".to_string(), "data".to_string())].into(),
+        directories: ["empty/".to_string()].into(),
+        stdin: vec!["line".to_string(), "remaining".to_string()],
+        env: [("MODE".to_string(), "test".to_string())].into(),
+        args: vec!["argument".to_string()],
+        now_ms: 17,
+    };
+    let copy = copy_world(&world).unwrap();
+    assert_eq!(copy, world);
+    let normalized = copy.validate().unwrap();
+    assert_eq!(
+        normalized.files,
+        [("work/input".to_string(), "data".to_string())].into()
+    );
+    assert_eq!(normalized.directories, ["empty".to_string()].into());
+    assert_eq!(normalized.stdin, world.stdin);
+    assert_eq!(normalized.env, world.env);
+    assert_eq!(normalized.args, world.args);
+    assert_eq!(normalized.now_ms, 17);
+    assert_eq!(normalized_path("/".to_string()).unwrap(), "/");
+    for (raw, expected) in [
+        ("", "simulated paths must be nonempty and contain no NUL"),
+        ("a//b", "simulated path `a//b` is not canonical"),
+        ("a\\..\\b", "simulated path `a/../b` is not canonical"),
+    ] {
+        assert_eq!(
+            normalized_path(raw.to_string()).unwrap_err().message(),
+            expected
+        );
+    }
+    let duplicate = SimulationWorld {
+        files: [
+            ("a/b".to_string(), "one".to_string()),
+            ("a\\b".to_string(), "two".to_string()),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        copy_world(&duplicate).unwrap().validate().unwrap_err(),
+        "duplicate simulated file path `a/b`"
+    );
+    let duplicate = SimulationWorld {
+        directories: ["a/b".to_string(), "a\\b".to_string()].into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        copy_world(&duplicate).unwrap().validate().unwrap_err(),
+        "duplicate simulated directory path `a/b`"
+    );
+}
+
+#[test]
+fn borrowed_world_validation_preserves_canonical_identity_and_rejection_order() {
+    let world = SimulationWorld {
+        files: [("work\\input/".to_string(), "data".repeat(1024))].into(),
+        directories: ["empty\\".to_string(), "/".to_string()].into(),
+        stdin: vec!["line".to_string()],
+        env: [("MODE".to_string(), "test".to_string())].into(),
+        args: vec!["argument".to_string()],
+        now_ms: 17,
+    };
+    let before = world.clone();
+    let contents = world.files.values().next().unwrap().as_ptr();
+    world.validate_borrowed().unwrap();
+    assert_eq!(world, before);
+    assert_eq!(world.files.values().next().unwrap().as_ptr(), contents);
+    let normalized = world.validate().unwrap();
+    assert_eq!(normalized.files.keys().next().unwrap(), "work/input");
+    assert_eq!(
+        normalized.directories,
+        ["/".to_string(), "empty".to_string()].into()
+    );
+    let files = |paths: &[&str]| SimulationWorld {
+        files: paths
+            .iter()
+            .map(|path| (path.to_string(), "data".to_string()))
+            .collect(),
+        ..Default::default()
+    };
+    for (world, expected) in [
+        (files(&["/"]), "simulated root `/` is a directory"),
+        (
+            files(&["a/b", "a\\b", "z//bad"]),
+            "duplicate simulated file path `a/b`",
+        ),
+        (
+            files(&["a\\..\\b"]),
+            "simulated path `a/../b` is not canonical",
+        ),
+        (
+            files(&[""]),
+            "simulated paths must be nonempty and contain no NUL",
+        ),
+        (
+            files(&["a\0b"]),
+            "simulated paths must be nonempty and contain no NUL",
+        ),
+        (
+            files(&["a/b", "a\\b/child"]),
+            "simulated file `a/b` contains another path",
+        ),
+        (
+            SimulationWorld {
+                directories: ["a/b".to_string(), "a\\b/".to_string()].into(),
+                ..Default::default()
+            },
+            "duplicate simulated directory path `a/b`",
+        ),
+        (
+            SimulationWorld {
+                files: files(&["a/c", "a\\b", "a\\b/child"]).files,
+                directories: ["a/c".to_string()].into(),
+                ..Default::default()
+            },
+            "simulated file `a/b` contains another path",
+        ),
+        (
+            SimulationWorld {
+                files: files(&["a/b"]).files,
+                directories: ["a\\b/".to_string()].into(),
+                ..Default::default()
+            },
+            "simulated path `a/b` is both a file and a directory",
+        ),
+        (
+            SimulationWorld {
+                env: [("A=B".to_string(), "bad".to_string())].into(),
+                ..Default::default()
+            },
+            "simulated arguments or environment contain an invalid entry",
+        ),
+        (
+            SimulationWorld {
+                args: vec!["a\0b".to_string()],
+                ..Default::default()
+            },
+            "simulated arguments or environment contain an invalid entry",
+        ),
+    ] {
+        assert_eq!(world.validate_borrowed().unwrap_err(), expected);
+        assert_eq!(world.validate().unwrap_err(), expected);
+    }
+    for (path, expected) in [
+        ("é\\文/", "é/文"),
+        ("relative", "relative"),
+        ("/", "/"),
+        ("\\", "/"),
+    ] {
+        let world = SimulationWorld {
+            directories: [path.to_string()].into(),
+            ..Default::default()
+        };
+        world.validate_borrowed().unwrap();
+        assert_eq!(
+            world.validate().unwrap().directories,
+            [expected.to_string()].into()
+        );
+    }
 }
