@@ -62,6 +62,46 @@ const EVERY_COMMAND: &[&[&str]] = &[
 ];
 
 #[test]
+fn capabilities_reports_callable_declarations_without_widening_entry_authority() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../wizc/tests/fixtures/embedded/programs/authority/g053_manifest_rich_facts.wzi");
+    let root = fixture.parent().unwrap();
+    let file = fixture.file_name().unwrap().to_str().unwrap();
+    let output = wzi(root, &["capabilities", file, "--json"]);
+    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.stderr.is_empty());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["program"]["inferred"], serde_json::json!([]));
+    assert_eq!(value["package"]["inferred"][0]["effect"], "io");
+    let rows = value["package"]["declarations"].as_array().unwrap();
+    let answer = rows.iter().find(|row| row["name"] == "answer").unwrap();
+    assert_eq!(answer["callable"]["inferred"], serde_json::json!([]));
+    assert_eq!(answer["callable"]["declared"], serde_json::json!(["io"]));
+    assert_eq!(answer["callable"]["reserved"], serde_json::json!(["io"]));
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["declared_at"]["file"] == "<prelude>")
+            .count(),
+        6
+    );
+    assert_eq!(rows.iter().filter(|row| row["name"] == "choose").count(), 2);
+    assert_eq!(value["tests"]["declarations"].as_array().unwrap().len(), 2);
+    let output = wzi(root, &["capabilities", file]);
+    assert!(output.status.success(), "{}", out(&output));
+    for text in [
+        "Reserved headroom: io",
+        "Cleanup forwards: T",
+        "fuel scheduling can still occur",
+        "does not bound synchronous host-callback duration",
+    ] {
+        assert!(out(&output).contains(text), "{}", out(&output));
+    }
+    let output = wzi(root, &["run", file, "--deny-all"]);
+    assert!(output.status.success(), "{}", out(&output));
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+}
+
+#[test]
 fn every_command_works_inside_a_project() {
     let root = project("inside");
     for args in EVERY_COMMAND {
@@ -1458,7 +1498,7 @@ fn an_incomplete_manifest_answers_in_json_and_fails() {
     let why = manifest["unsound"].as_str().expect("a reason as data");
     assert!(why.contains("incomplete"), "{why}");
     assert_eq!(
-        manifest["program"][0]["effect"], "io",
+        manifest["program"]["inferred"][0]["effect"], "io",
         "the lower bound is still reported"
     );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));

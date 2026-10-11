@@ -307,11 +307,48 @@ fn a_rejected_import_answers_every_query_like_the_fixed_one() {
         serde_json::to_value(bare.effects().unwrap()).unwrap()
     );
 
-    let manifest = serde_json::to_value(wizc::authority::manifest(&written).unwrap()).unwrap();
+    let semantic_manifest = |session: &wizc::api::Session| {
+        let manifest = wizc::authority::manifest(session).unwrap();
+        for category in [&manifest.program, &manifest.package, &manifest.tests] {
+            for row in &category.declarations {
+                let module = session
+                    .modules
+                    .iter()
+                    .find(|module| module.path == row.declared_at.file)
+                    .unwrap();
+                let source = &module.source;
+                let offsets: Vec<_> = source
+                    .match_indices(&format!("fn {}", row.name))
+                    .map(|(start, _)| start + 3)
+                    .collect();
+                let start = row.declared_at.span.start as usize;
+                let end = row.declared_at.span.end as usize;
+                assert!(offsets.contains(&start), "{}: {:?}", row.name, offsets);
+                assert_eq!(end, start + row.name.len());
+                let point = |at: usize| wizc::api::At {
+                    line: source[..at].bytes().filter(|byte| *byte == b'\n').count() as u32,
+                    column: source[..at].rsplit('\n').next().unwrap().chars().count() as u32,
+                };
+                assert_eq!(row.declared_at.start, point(start));
+                assert_eq!(row.declared_at.end, point(end));
+            }
+        }
+        let mut value = serde_json::to_value(manifest).unwrap();
+        for category in ["program", "package", "tests"] {
+            for row in value[category]["declarations"].as_array_mut().unwrap() {
+                row.as_object_mut().unwrap().remove("declared_at");
+            }
+        }
+        value
+    };
+    let manifest = semantic_manifest(&written);
     assert!(manifest.to_string().contains("fs.read"), "{manifest}");
-    assert_eq!(
-        manifest,
-        serde_json::to_value(wizc::authority::manifest(&bare).unwrap()).unwrap()
+    assert_eq!(manifest, semantic_manifest(&bare));
+    let written_manifest = wizc::authority::manifest(&written).unwrap();
+    let bare_manifest = wizc::authority::manifest(&bare).unwrap();
+    assert_ne!(
+        written_manifest.program.declarations[0].declared_at.span,
+        bare_manifest.program.declarations[0].declared_at.span
     );
     assert!(written.diagnostics().unwrap().is_empty());
     assert_eq!(
