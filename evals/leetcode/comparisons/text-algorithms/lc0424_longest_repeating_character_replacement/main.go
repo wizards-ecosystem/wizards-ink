@@ -112,7 +112,9 @@ func main() {
 			if err != nil {
 				panic(err)
 			}
-			fmt.Fprintln(os.Stderr, string(encoded))
+			if _, err := fmt.Fprintln(os.Stderr, string(encoded)); err != nil {
+				panic(err)
+			}
 		}
 		flat := []int64{answer}
 		parts := make([]string, len(flat)+1)
@@ -120,6 +122,8 @@ func main() {
 		for i, value := range flat {
 			parts[i+1] = strconv.FormatInt(value, 10)
 		}
-		fmt.Println(strings.Join(parts, " "))
+		if _, err := fmt.Println(strings.Join(parts, " ")); err != nil {
+			panic(err)
+		}
 	}
 }

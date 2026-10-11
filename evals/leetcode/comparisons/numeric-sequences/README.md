@@ -86,6 +86,24 @@ applies to each process and must be finite and positive. Required failures,
 panics, timeouts and incomplete results retain raw artifacts and stop the run
 with `complete: false`.
 
+Go drivers check result and allocation-row writes and fail on delivery errors.
+The solver, result framing and counter interval stay unchanged. The retained
+[scorecards](scorecards.json) own the original driver source hashes, wrapper sizes,
+allocation values and process samples. Those records describe their measured
+drivers; checking writes does not turn them into measurements of a corrected binary.
+Solver size and readability judgments remain bound to the unchanged solver code.
+
+Across all three comparison families, the separate Windows output-delivery
+qualification passed 42 builds, 252 boundary checks and 86 complete Go populations.
+In the tested closed-pipe cases, historical drivers exited successfully while
+checked drivers failed with the observed Windows panic/exit 2. The closed-stderr
+diagnostic is deliberately unobserved: its attribution uses the exact successful
+twin, source order and captured empty stdout. The populations retain the original
+input order and labels, with the LC347 maximum-cardinality supplement counted
+separately. New typed allocation rows and whole-process observations keep their
+own source and binary identities; they do not replace the retained scorecards
+or establish a quiet timing ranking.
+
 Required allocation observations cover Python, Go, Rust and the Wizzy VM on
 the full inventory. Reference intervals start after input construction and
 one solver warmup. Python reports current/peak traced bytes; Go reports actual
