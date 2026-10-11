@@ -303,3 +303,240 @@ Scalar stair count 1..45; no array payload. Two scalar recurrence values impleme
 
 1..10000 piles 1..1000000000; n <= hours <= 1000000000. Both speed entry and hours helper are preserved. Feasibility is monotone; all counterparts use exact integer ceiling division and sums up to 1e13, with independent predecessor-speed minimality validation. Source cost: O(n log max pile) time; storage: O(1).
 
+
+## Current bounded native refresh (2026-10-11)
+
+The current observer passed one retained original-domain diagnostic input for each of
+the seventeen numeric algorithms: 17 serial native-mode processes, 34 complete phase
+frames and 96 independently checked answer integers. This is `tested` finite mixed
+native/VM execution and owning-teardown evidence. Every `main` wrapper still reports
+incomplete native-body support, so the result does not qualify full original-domain
+native execution or asymptotic cost.
+
+The refresh binds compiler graph
+`e6d628461a2236a8b86cb3b37ae342baf056130294c29f0b574eb7c3d6b432c2`
+and observer binary
+`6818a82c5efac83e34ef92164f90c2e4f5a2a679b60cbfafd2da52a119ba2710`.
+The earlier measurements above remain bound to graph `c0e250` and their exact old
+binaries. Source-only applicability argues the unchanged ordinary execution and
+logical-meter paths within its recorded limits; it does not turn old elapsed times
+into current costs. The full historical 4,203 original-domain and seven extension
+cases are preserved and were not repeated for this refresh.
+
+The new `bounded_native_refresh_2026_10_11` object in the
+[JSON scorecards](scorecards.json) preserves both bindings, all raw metrics and complete
+answers, actual process and source/input identities, every counter and transition,
+and the independent review digests. The
+[dated measurement record](../../../../docs/research/numeric-native-refresh-2026-10-11.md)
+explains the applicability and audit boundary.
+
+### Counter interval and phases
+
+Each number below is historical / current for the same bounded input and phase.
+Guest allocations and COW events are guest-heap counters, not host bytes or RSS.
+The interval includes guest file reading, parsing, input construction, solver,
+output formatting and guest teardown; compiler and VM construction precede reset.
+Reference-language allocator intervals above are different populations.
+
+`fresh-process` is the first wrapper activation of its observer process.
+`after-one-prior-wrapper` is the second activation on that same process/thread;
+both construct a fresh VM and driver before reset. These names do not promise a
+fresh OS thread or globally empty pool. The phases remain separate below.
+
+### Allocations and retained-state peaks
+
+| Problem | Phase | Allocations | COW | System allocations | Peak live | Peak pooled |
+| --- | --- | --- | --- | --- | --- | --- |
+| LC33 | fresh-process | 20 / 20 | 1 / 1 | 7 / 7 | 6 / 6 | 7 / 7 |
+| LC33 | after-one-prior-wrapper | 20 / 20 | 1 / 1 | 7 / 7 | 6 / 6 | 7 / 7 |
+| LC42 | fresh-process | 24 / 24 | 1 / 1 | 7 / 7 | 6 / 6 | 6 / 6 |
+| LC42 | after-one-prior-wrapper | 24 / 24 | 1 / 1 | 7 / 7 | 6 / 6 | 6 / 6 |
+| LC45 | fresh-process | 17 / 17 | 1 / 1 | 7 / 7 | 6 / 6 | 6 / 6 |
+| LC45 | after-one-prior-wrapper | 17 / 17 | 1 / 1 | 7 / 7 | 6 / 6 | 6 / 6 |
+| LC53 | fresh-process | 26 / 26 | 2 / 2 | 11 / 11 | 10 / 10 | 10 / 10 |
+| LC53 | after-one-prior-wrapper | 26 / 26 | 2 / 2 | 11 / 11 | 10 / 10 | 10 / 10 |
+| LC55 | fresh-process | 20 / 20 | 5 / 5 | 7 / 7 | 6 / 6 | 6 / 6 |
+| LC55 | after-one-prior-wrapper | 20 / 20 | 5 / 5 | 7 / 7 | 6 / 6 | 6 / 6 |
+| LC70 | fresh-process | 12 / 12 | 0 / 0 | 6 / 6 | 6 / 6 | 6 / 6 |
+| LC70 | after-one-prior-wrapper | 12 / 12 | 0 / 0 | 6 / 6 | 6 / 6 | 6 / 6 |
+| LC121 | fresh-process | 26 / 19 | 8 / 1 | 8 / 8 | 7 / 7 | 6 / 6 |
+| LC121 | after-one-prior-wrapper | 26 / 19 | 8 / 1 | 8 / 8 | 7 / 7 | 6 / 6 |
+| LC152 | fresh-process | 18 / 18 | 2 / 2 | 9 / 9 | 8 / 8 | 8 / 8 |
+| LC152 | after-one-prior-wrapper | 18 / 18 | 2 / 2 | 9 / 9 | 8 / 8 | 8 / 8 |
+| LC153 | fresh-process | 19 / 19 | 2 / 2 | 8 / 8 | 7 / 7 | 7 / 7 |
+| LC153 | after-one-prior-wrapper | 19 / 19 | 2 / 2 | 8 / 8 | 7 / 7 | 7 / 7 |
+| LC198 | fresh-process | 23 / 17 | 7 / 1 | 7 / 7 | 6 / 6 | 6 / 6 |
+| LC198 | after-one-prior-wrapper | 23 / 17 | 7 / 1 | 7 / 7 | 6 / 6 | 6 / 6 |
+| LC213 | fresh-process | 17 / 17 | 3 / 3 | 7 / 7 | 6 / 6 | 6 / 6 |
+| LC213 | after-one-prior-wrapper | 17 / 17 | 3 / 3 | 7 / 7 | 6 / 6 | 6 / 6 |
+| LC268 | fresh-process | 16 / 16 | 2 / 2 | 7 / 7 | 6 / 6 | 6 / 6 |
+| LC268 | after-one-prior-wrapper | 16 / 16 | 2 / 2 | 7 / 7 | 6 / 6 | 6 / 6 |
+| LC300 | fresh-process | 48 / 39 | 25 / 16 | 11 / 11 | 10 / 10 | 9 / 9 |
+| LC300 | after-one-prior-wrapper | 48 / 39 | 25 / 16 | 11 / 11 | 10 / 10 | 9 / 9 |
+| LC322 | fresh-process | 87 / 63 | 25 / 1 | 37 / 36 | 16 / 16 | 19 / 18 |
+| LC322 | after-one-prior-wrapper | 87 / 63 | 25 / 1 | 37 / 36 | 16 / 16 | 19 / 18 |
+| LC739 | fresh-process | 238 / 205 | 128 / 95 | 43 / 42 | 40 / 40 | 41 / 40 |
+| LC739 | after-one-prior-wrapper | 238 / 205 | 128 / 95 | 43 / 42 | 40 / 40 | 41 / 40 |
+| LC746 | fresh-process | 18 / 18 | 1 / 1 | 10 / 10 | 9 / 9 | 9 / 9 |
+| LC746 | after-one-prior-wrapper | 18 / 18 | 1 / 1 | 10 / 10 | 9 / 9 | 9 / 9 |
+| LC875 | fresh-process | 44 / 24 | 26 / 6 | 13 / 13 | 8 / 8 | 8 / 8 |
+| LC875 | after-one-prior-wrapper | 44 / 24 | 26 / 6 | 13 / 13 | 8 / 8 | 8 / 8 |
+
+### Owning teardown and immortal state
+
+All 34 current rows end with live, deferred and pooled counts zero. Those are observed
+terminal guest states; they do not establish zero host-memory use or a general pool
+guarantee. Deferred peaks and immortal allocations/hits remain separately visible.
+
+| Problem | Phase | Live | Deferred | Pooled | Peak deferred | Immortal allocations | Immortal hits |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| LC33 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 0 / 0 |
+| LC33 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 |
+| LC42 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 2 / 2 |
+| LC42 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 5 |
+| LC45 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 2 / 2 |
+| LC45 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 5 |
+| LC53 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 2 / 2 |
+| LC53 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 5 |
+| LC55 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 2 / 2 |
+| LC55 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 5 |
+| LC70 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 2 / 2 |
+| LC70 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 5 |
+| LC121 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 2 / 2 |
+| LC121 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 5 |
+| LC152 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 2 / 2 |
+| LC152 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 5 |
+| LC153 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 2 / 2 |
+| LC153 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 5 |
+| LC198 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 2 / 2 |
+| LC198 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 5 |
+| LC213 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 2 / 2 |
+| LC213 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 5 |
+| LC268 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 2 / 2 |
+| LC268 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 5 |
+| LC300 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 2 / 2 |
+| LC300 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 5 |
+| LC322 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 0 / 0 |
+| LC322 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 |
+| LC739 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 2 / 2 |
+| LC739 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 5 |
+| LC746 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 2 / 2 |
+| LC746 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 5 / 5 |
+| LC875 | fresh-process | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 | 0 / 0 |
+| LC875 | after-one-prior-wrapper | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 3 / 3 |
+
+### Native transitions and body admission
+
+Regional starts, exports, VM fallbacks and every body-admission field are unchanged
+from the corresponding historical rows. Nonzero native entry and a successful answer
+can coexist with incomplete native support; regional execution is not an all-bodies
+native guarantee. The JSON retains the other transition fields as well.
+
+| Problem | Phase | Region starts | Exports | VM fallbacks |
+| --- | --- | --- | --- | --- |
+| LC33 | fresh-process | 14 / 14 | 14 / 14 | 14 / 14 |
+| LC33 | after-one-prior-wrapper | 14 / 14 | 14 / 14 | 14 / 14 |
+| LC42 | fresh-process | 30 / 30 | 30 / 30 | 29 / 29 |
+| LC42 | after-one-prior-wrapper | 30 / 30 | 30 / 30 | 29 / 29 |
+| LC45 | fresh-process | 16 / 16 | 16 / 16 | 15 / 15 |
+| LC45 | after-one-prior-wrapper | 16 / 16 | 16 / 16 | 15 / 15 |
+| LC53 | fresh-process | 25 / 25 | 25 / 25 | 24 / 24 |
+| LC53 | after-one-prior-wrapper | 25 / 25 | 25 / 25 | 24 / 24 |
+| LC55 | fresh-process | 17 / 17 | 17 / 17 | 17 / 17 |
+| LC55 | after-one-prior-wrapper | 17 / 17 | 17 / 17 | 17 / 17 |
+| LC70 | fresh-process | 7 / 7 | 7 / 7 | 7 / 7 |
+| LC70 | after-one-prior-wrapper | 7 / 7 | 7 / 7 | 7 / 7 |
+| LC121 | fresh-process | 25 / 25 | 25 / 25 | 24 / 24 |
+| LC121 | after-one-prior-wrapper | 25 / 25 | 25 / 25 | 24 / 24 |
+| LC152 | fresh-process | 13 / 13 | 13 / 13 | 12 / 12 |
+| LC152 | after-one-prior-wrapper | 13 / 13 | 13 / 13 | 12 / 12 |
+| LC153 | fresh-process | 13 / 13 | 13 / 13 | 13 / 13 |
+| LC153 | after-one-prior-wrapper | 13 / 13 | 13 / 13 | 13 / 13 |
+| LC198 | fresh-process | 17 / 17 | 17 / 17 | 16 / 16 |
+| LC198 | after-one-prior-wrapper | 17 / 17 | 17 / 17 | 16 / 16 |
+| LC213 | fresh-process | 17 / 17 | 17 / 17 | 15 / 15 |
+| LC213 | after-one-prior-wrapper | 17 / 17 | 17 / 17 | 15 / 15 |
+| LC268 | fresh-process | 16 / 16 | 16 / 16 | 15 / 15 |
+| LC268 | after-one-prior-wrapper | 16 / 16 | 16 / 16 | 15 / 15 |
+| LC300 | fresh-process | 23 / 23 | 23 / 23 | 23 / 23 |
+| LC300 | after-one-prior-wrapper | 23 / 23 | 23 / 23 | 23 / 23 |
+| LC322 | fresh-process | 81 / 81 | 68 / 68 | 68 / 68 |
+| LC322 | after-one-prior-wrapper | 81 / 81 | 68 / 68 | 68 / 68 |
+| LC739 | fresh-process | 200 / 200 | 200 / 200 | 200 / 200 |
+| LC739 | after-one-prior-wrapper | 200 / 200 | 200 / 200 | 200 / 200 |
+| LC746 | fresh-process | 12 / 12 | 12 / 12 | 11 / 11 |
+| LC746 | after-one-prior-wrapper | 12 / 12 | 12 / 12 | 11 / 11 |
+| LC875 | fresh-process | 40 / 40 | 40 / 40 | 36 / 36 |
+| LC875 | after-one-prior-wrapper | 40 / 40 | 40 / 40 | 36 / 36 |
+
+Body entries below are identical in the historical and current rows. IDs and names
+come from the observer; `fn(..)` does not identify a named source helper.
+
+| Problem | Phase | Body ID, name and complete native support |
+| --- | --- | --- |
+| LC33 | fresh-process | 0 `search`: false; 1 `main`: false |
+| LC33 | after-one-prior-wrapper | 0 `search`: false; 1 `main`: false |
+| LC42 | fresh-process | 0 `trap`: false; 1 `main`: false |
+| LC42 | after-one-prior-wrapper | 0 `trap`: false; 1 `main`: false |
+| LC45 | fresh-process | 0 `min_jumps`: false; 1 `main`: false |
+| LC45 | after-one-prior-wrapper | 0 `min_jumps`: false; 1 `main`: false |
+| LC53 | fresh-process | 0 `max_subarray`: false; 1 `main`: false |
+| LC53 | after-one-prior-wrapper | 0 `max_subarray`: false; 1 `main`: false |
+| LC55 | fresh-process | 0 `can_jump`: false; 1 `main`: false |
+| LC55 | after-one-prior-wrapper | 0 `can_jump`: false; 1 `main`: false |
+| LC70 | fresh-process | 0 `climb_stairs`: true; 1 `main`: false |
+| LC70 | after-one-prior-wrapper | 0 `climb_stairs`: true; 1 `main`: false |
+| LC121 | fresh-process | 0 `max_profit`: false; 1 `main`: false |
+| LC121 | after-one-prior-wrapper | 0 `max_profit`: false; 1 `main`: false |
+| LC152 | fresh-process | 0 `maximum_product`: false; 1 `main`: false |
+| LC152 | after-one-prior-wrapper | 0 `maximum_product`: false; 1 `main`: false |
+| LC153 | fresh-process | 0 `find_min`: false; 1 `main`: false |
+| LC153 | after-one-prior-wrapper | 0 `find_min`: false; 1 `main`: false |
+| LC198 | fresh-process | 0 `rob`: false; 1 `main`: false |
+| LC198 | after-one-prior-wrapper | 0 `rob`: false; 1 `main`: false |
+| LC213 | fresh-process | 0 `rob_interval`: false; 1 `rob_circle`: false; 2 `main`: false |
+| LC213 | after-one-prior-wrapper | 0 `rob_interval`: false; 1 `rob_circle`: false; 2 `main`: false |
+| LC268 | fresh-process | 0 `missing_number`: false; 1 `main`: false |
+| LC268 | after-one-prior-wrapper | 0 `missing_number`: false; 1 `main`: false |
+| LC300 | fresh-process | 0 `lis_length`: false; 1 `main`: false |
+| LC300 | after-one-prior-wrapper | 0 `lis_length`: false; 1 `main`: false |
+| LC322 | fresh-process | 0 `coin_change`: false; 1 `main`: false; 8 `fn(..)`: true |
+| LC322 | after-one-prior-wrapper | 0 `coin_change`: false; 1 `main`: false; 8 `fn(..)`: true |
+| LC739 | fresh-process | 0 `daily_temperatures`: false; 1 `main`: false |
+| LC739 | after-one-prior-wrapper | 0 `daily_temperatures`: false; 1 `main`: false |
+| LC746 | fresh-process | 0 `min_cost`: false; 1 `main`: false |
+| LC746 | after-one-prior-wrapper | 0 `min_cost`: false; 1 `main`: false |
+| LC875 | fresh-process | 0 `min_eating_speed`: false; 1 `hours_needed`: false; 2 `main`: false |
+| LC875 | after-one-prior-wrapper | 0 `min_eating_speed`: false; 1 `hours_needed`: false; 2 `main`: false |
+
+### Observed counter changes
+
+No counter increased on these seventeen bounded inputs. Across both phases, COW
+counts total 478 historically and 280 currently; residual COW remains, including
+16 events per LC300 phase and 95 per LC739 phase. The six changed diagnostics below
+show current minus historical arithmetic. The exact JSON keeps all other deltas,
+including logical frees, reuse and system frees. These observations do not isolate
+the cost of a source operation or establish behavior at larger inputs.
+
+| Problem | Phase | Allocations delta | COW delta | Retains delta | Releases delta | System allocations delta |
+| --- | --- | --- | --- | --- | --- | --- |
+| LC121 | fresh-process | -7 | -7 | -7 | -14 | 0 |
+| LC121 | after-one-prior-wrapper | -7 | -7 | -7 | -14 | 0 |
+| LC198 | fresh-process | -6 | -6 | -6 | -12 | 0 |
+| LC198 | after-one-prior-wrapper | -6 | -6 | -6 | -12 | 0 |
+| LC300 | fresh-process | -9 | -9 | -9 | -18 | 0 |
+| LC300 | after-one-prior-wrapper | -9 | -9 | -9 | -18 | 0 |
+| LC322 | fresh-process | -24 | -24 | -24 | -48 | -1 |
+| LC322 | after-one-prior-wrapper | -24 | -24 | -24 | -48 | -1 |
+| LC739 | fresh-process | -33 | -33 | -33 | -66 | -1 |
+| LC739 | after-one-prior-wrapper | -33 | -33 | -33 | -66 | -1 |
+| LC875 | fresh-process | -20 | -20 | -20 | -40 | 0 |
+| LC875 | after-one-prior-wrapper | -20 | -20 | -20 | -40 | 0 |
+
+The independent artifact audit checked every complete answer from its literal input,
+including all 32 warmer-day distances, rather than only matching hashes or two guest
+outputs. The controller also completed one synthetic positive and sixteen negative
+nonguest guards for malformed rows, types, identities, full maps, cleanup and answers.
+The raw audit, original observations and unexecuted controller revisions remain
+distinct retained records. No timing ranking, human-reader result, held roadmap row
+or M1 signoff follows from this finite refresh.
