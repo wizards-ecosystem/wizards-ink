@@ -74,10 +74,14 @@ func main() {
 			if err != nil {
 				panic(err)
 			}
-			fmt.Fprintln(os.Stderr, string(encoded))
+			if _, err := fmt.Fprintln(os.Stderr, string(encoded)); err != nil {
+				panic(err)
+			}
 		}
 		if !found {
-			fmt.Println("R none")
+			if _, err := fmt.Println("R none"); err != nil {
+				panic(err)
+			}
 			continue
 		}
 		flat := []int64{answer}
@@ -86,9 +90,13 @@ func main() {
 			parts[i] = strconv.FormatInt(value, 10)
 		}
 		if len(parts) == 0 {
-			fmt.Println("R")
+			if _, err := fmt.Println("R"); err != nil {
+				panic(err)
+			}
 		} else {
-			fmt.Println("R " + strings.Join(parts, " "))
+			if _, err := fmt.Println("R " + strings.Join(parts, " ")); err != nil {
+				panic(err)
+			}
 		}
 	}
 }
