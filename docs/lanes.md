@@ -54,7 +54,7 @@ anything; the prefixes bound what it may write.
 | audit | evals/ docs/research/audit-suite-integration-2026-09-05.md | G-110 | none | G-110 is held |
 | surface | crates/wizc/src/syntax/ crates/wizc/src/ast.rs crates/wizc/src/ast/ crates/wizc/src/fmt/ crates/wizc/src/docgen.rs crates/wizc/src/explain.rs crates/wizc/src/naming.rs crates/wizc/src/naming/ crates/wizc/src/prelude.wzi crates/wizc/tests/fmt.rs crates/wizc/tests/explain.rs crates/wizc/tests/prelude.rs crates/wizc/tests/rename.rs crates/wizc/tests/vocabulary.rs crates/wizc/tests/fixtures/embedded/programs/fmt/ examples/ | G-046 | walker | G-046 is held |
 | capability-model | crates/wizc/tests/capabilities.rs crates/wizc/tests/authority.rs | G-072 | none | G-072 is held |
-| coverage | crates/wizc/src/runtime.rs crates/wizc/src/runtime/observations.rs crates/wizc/src/vm/coverage.rs crates/wizc/src/vm/mod.rs crates/wizc/src/vm/testing.rs crates/wizc/src/vm/fault_matrix.rs crates/wizc/src/vm/fault_matrix/tests.rs crates/wizc/tests/fault_matrix.rs crates/wizc/src/vm/exec.rs crates/wizc/src/vm/exec/ crates/wzi/src/observations.rs crates/wizc/tests/runtime_observations.rs crates/wzi/tests/runtime_observations.rs crates/wizc/tests/fixtures/embedded/programs/runtime_observations/ crates/wizc/src/vm/fault_matrix/bounds.rs crates/wizc/tests/fixtures/embedded/programs/coverage/fault_matrix_aggregate.wzi | G-054, G-058 | cli-testing | G-054 and G-058 are both held |
+| coverage | crates/wizc/src/runtime.rs crates/wizc/src/runtime/observations.rs crates/wizc/src/vm/coverage.rs crates/wizc/src/vm/mod.rs crates/wizc/src/vm/testing.rs crates/wizc/src/vm/fault_matrix.rs crates/wizc/src/vm/fault_matrix/tests.rs crates/wizc/tests/fault_matrix.rs crates/wizc/src/vm/exec.rs crates/wizc/src/vm/exec/ crates/wzi/src/observations.rs crates/wizc/tests/runtime_observations.rs crates/wzi/tests/runtime_observations.rs crates/wizc/tests/fixtures/embedded/programs/runtime_observations/ crates/wizc/src/vm/fault_matrix/bounds.rs crates/wizc/tests/fixtures/embedded/programs/coverage/fault_matrix_aggregate.wzi crates/wizc/tests/backend_artifact_store.rs crates/wizc/tests/backend_artifact_store/model.rs crates/wizc/tests/backend_artifact_store/oracle.rs crates/wizc/tests/fixtures/embedded/programs/backend_artifact_store/publication_after_failed_dependency.wzi | G-054, G-058 | cli-testing | G-054 and G-058 are both held |
 
 The fuzzing lane retired on 2026-09-22 when G-025 held
 ([declaration](research/milestone-declarations-2026-09-22.md)); `fuzz/`, its runner and its
@@ -144,6 +144,14 @@ continue. This changes scheduling only: predecessor and current-source performan
 qualification remain required before the corresponding acceptance or declaration.
 No other project's process or messaging is part of these stages.
 
+The current-feature artifact-store stage assigns the ordinary application to audit and
+the independent model, trace adapter, integration tests and incorrect guest to coverage.
+The integrator owns the application README and combined research record; the exact
+README carve-out below keeps it out of the source writer's grant. Application-dependent
+checks use a recorded composition after the reviewed producer is integrated. Every
+contributor retains the original base, exact paths and acceptance. These G-110/G-058
+steps add no compiler primitive and waive no foundation, performance or owner gate.
+
 ## Shared surfaces
 
 A surface is a path two lanes would otherwise both write. One lane holds it at a time.
@@ -170,6 +178,7 @@ released loan is deleted, because a loan nobody holds changes no grant.
 | ast-driver | crates/wizc/src/ast.rs | G-023 checks arena references and structural integrity | oracles | G-023 |
 | ast-parts | crates/wizc/src/ast/ | The arena invariant implementation and iterative traversal | oracles | G-023 |
 | cli-testing | crates/wzi/src/testing.rs | G-058 owns test command arguments and output; spine owns other CLI services | coverage | G-058 |
+| backend-artifact-readme | evals/backend-artifact-store/README.md | The integrator assembles application instructions and evidence while audit owns the program source | free | - |
 | native-iteration | crates/wizc/src/vm/exec.rs | G-023 corrects demonstrated native readonly-iteration materialization while coverage owns scheduling observations | free | - |
 | manifest-tests | crates/wizc/tests/authority.rs | G-053 qualifies controlled manifest facts while capability-model owns the authority-model tests | free | - |
 | interface-tests | crates/wizc/tests/traits.rs | G-046 qualifies hidden requirement dispatch while spine owns the checker tests beside it | free | - |
