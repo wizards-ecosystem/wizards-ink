@@ -1,0 +1,253 @@
+import std.fs as fs
+
+struct BuildRequest {
+    id: String
+    key: String
+    left: String
+    right: String
+}
+
+resource PendingRead {
+    request: String
+    slot: String
+    path: String
+    cleanup_depth: Int
+    completion: Channel<Result<String, fs.Error>>
+    outcome: Result<String, fs.Error>
+}
+
+fn retire(remaining: Int) {
+    if remaining > 0 {
+        retire(remaining - 1)
+    }
+}
+
+fn close(pending: PendingRead) uses io {
+    match pending {
+        PendingRead(request, slot, path: _, cleanup_depth, completion, outcome) => {
+            print("lease retire {request}/{slot}")
+            retire(cleanup_depth)
+            completion.send(outcome)
+            print("lease close {request}/{slot}")
+        }
+    }
+}
+
+fn pending_read(
+    request: String,
+    slot: String,
+    path: String,
+    completion: Channel<Result<String, fs.Error>>,
+    cleanup_depth: Int,
+) -> PendingRead {
+    PendingRead(
+        request: request,
+        slot: slot,
+        path: path,
+        cleanup_depth: cleanup_depth,
+        completion: completion,
+        outcome: Err(fs.Error.Other("abandoned dependency")),
+    )
+}
+
+fn prepare(
+    request: String,
+    slot: String,
+    path: String,
+    completion: Channel<Result<String, fs.Error>>,
+)
+    uses fs.read, io
+{
+    var pending = pending_read(request, slot, path, completion, 0)
+    print("lease enter {request}/{slot}")
+    pending.outcome = fs.read_text(pending.path)
+    close(pending)
+}
+
+fn publish(request: BuildRequest, body: String) -> Result<(), String> uses fs {
+    let path = "artifacts/{request.key}"
+    match fs.read_text(path) {
+        Ok(existing) => {
+            if existing != body {
+                return Err("collision")
+            }
+        }
+        Err(fs.Error.NotFound(_)) => {
+            match fs.write_text(path, body) {
+                Ok(_) => {}
+                Err(_) => return Err("artifact write")
+            }
+            match fs.read_text(path) {
+                Ok(stored) => {
+                    if stored != body {
+                        return Err("verification mismatch")
+                    }
+                }
+                Err(_) => return Err("verification read")
+            }
+        }
+        Err(_) => return Err("artifact lookup")
+    }
+    match fs.write_text(
+        "releases/{request.id}",
+        "release {request.id}\n{request.key}\n",
+    ) {
+        Ok(_) => Ok(())
+        Err(_) => Err("release write")
+    }
+}
+
+fn build(request: BuildRequest) -> Result<(), String> uses fs, io {
+    print("request begin {request.id}")
+    let left_done: Channel<Result<String, fs.Error>> = channel(1)
+    let right_done: Channel<Result<String, fs.Error>> = channel(1)
+    scope {
+        let left = spawn prepare(request.id, "left", request.left, left_done)
+        let right = spawn prepare(request.id, "right", request.right, right_done)
+        left.join()
+        right.join()
+    }
+    let prepared = (left_done.receive().unwrap(), right_done.receive().unwrap())
+    match prepared {
+        (Ok(left), Ok(right)) =>
+            publish(request, "artifact {request.key}\n{left}\n{right}\n")
+        _ => Err("required dependency")
+    }
+}
+
+fn run_requests(requests: List<BuildRequest>) uses fs, io {
+    for request in requests {
+        match build(request) {
+            Ok(_) => print("result {request.id} published")
+            Err(_) => print("result {request.id} rejected")
+        }
+    }
+}
+
+fn alpha(key: String) -> BuildRequest {
+    BuildRequest(id: "alpha", key: key, left: "deps/base", right: "deps/util")
+}
+
+fn cold() uses fs, io {
+    run_requests(
+        [
+            alpha("alpha-v1"),
+            BuildRequest(
+                id: "beta",
+                key: "beta-v1",
+                left: "deps/shared",
+                right: "deps/other",
+            ),
+        ],
+    )
+}
+
+fn fail_pending(request: String, path: String) uses io {
+    let completion: Channel<Result<String, fs.Error>> = channel(1)
+    let pending = pending_read(request, "left", path, completion, 0)
+    print("lease enter {request}/left")
+    panic("pending dependency failed")
+}
+
+fn wait_pending(ready: Channel<Int>, blocked: Channel<Int>) -> Int uses io {
+    let completion: Channel<Result<String, fs.Error>> = channel(1)
+    let pending = pending_read("cancelled", "left", "deps/base", completion, 0)
+    print("lease enter cancelled/left")
+    ready.send(1)
+    blocked.receive().unwrap()
+}
+
+fn fail_sibling() -> Int {
+    panic("cancel pending dependency")
+}
+
+fn descend(remaining: Int) -> Int {
+    if remaining == 0 { 0 } else { descend(remaining - 1) + 1 }
+}
+
+fn main() uses fs, io {
+    cold()
+}
+
+test "backend cold" {
+    cold()
+}
+
+test "backend warm" {
+    cold()
+}
+
+test "backend changed" {
+    run_requests([alpha("alpha-v2")])
+}
+
+test "backend collision" {
+    run_requests([alpha("alpha-v1")])
+}
+
+test "backend missing" {
+    run_requests([alpha("alpha-v1")])
+}
+
+test "backend mixed" {
+    run_requests(
+        [
+            BuildRequest(
+                id: "alpha",
+                key: "alpha-v1",
+                left: "deps/shared",
+                right: "deps/util",
+            ),
+            BuildRequest(
+                id: "beta",
+                key: "beta-v1",
+                left: "deps/shared",
+                right: "deps/other",
+            ),
+            BuildRequest(
+                id: "gamma",
+                key: "gamma-v1",
+                left: "deps/base",
+                right: "deps/util",
+            ),
+        ],
+    )
+}
+
+test "backend panic" {
+    print("request begin panic")
+    fail_pending("panic", "deps/base")
+}
+
+test "backend panic after publication" {
+    run_requests([alpha("alpha-v1")])
+    panic("after publication")
+}
+
+test "backend cancellation" {
+    print("request begin cancelled")
+    let ready: Channel<Int> = channel(0)
+    let blocked: Channel<Int> = channel(0)
+    scope {
+        let waiting = spawn wait_pending(ready, blocked)
+        let _ = ready.receive()
+        let _ = spawn fail_sibling()
+        let _ = waiting.join()
+    }
+}
+
+test "backend bounded depth" {
+    print("request begin bounded")
+    let completion: Channel<Result<String, fs.Error>> = channel(1)
+    let pending = pending_read("bounded", "left", "deps/base", completion, 0)
+    print("lease enter bounded/left")
+    let _ = descend(100000)
+}
+
+test "backend bounded cleanup" {
+    print("request begin cleanup")
+    let completion: Channel<Result<String, fs.Error>> = channel(1)
+    let pending = pending_read("cleanup", "left", "deps/base", completion, 100000)
+    print("lease enter cleanup/left")
+    close(pending)
+}
