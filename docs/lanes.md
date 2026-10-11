@@ -123,8 +123,9 @@ The next ready stages assign seventeen text-algorithm comparisons to audit, a
 controlled authority-transition query and its consumers to spine, and aggregate
 fault-matrix bounds to coverage. The completed native iteration and manifest-test
 steps release their shared holds. Coverage owns the existing matrix implementation
-and tests; its execution-file edit is limited by contract to the existing test's
-options literal. Spine remains the only writer of the query catalogue and CLI entry.
+and tests. Its execution-file grant covers the existing matrix-control initializer
+and options test literal; dispatch, native execution, scheduling and guest ownership
+remain outside that stage. Spine remains the only writer of the query catalogue and CLI entry.
 Exact contracts grant each stage's new files, which are registered when implemented.
 The integrator owns the combined effects, authority and tooling documentation.
 
