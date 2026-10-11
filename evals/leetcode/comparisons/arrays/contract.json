@@ -1,0 +1,161 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "denominator": 150,
+  "original_catalog_sha256": "5a0c59b1dfb2faf1df56a462bc879c03c4d8c2d6f21b4be5b54019c9d199f825",
+  "original_manifest_sha256": "0ee33b98850f0cefa3775b14806d49ca0218beeb6db0522bd54dce81719728b2",
+  "problems": [
+    {
+      "id": 1,
+      "directory": "lc0001_two_sum",
+      "source": "evals/leetcode/problems/lc0001_two_sum.wzi",
+      "source_sha256": "7a817bfd9558af04446755cf5acde3e01e3ccfefbdadeeb01c778812524384cc",
+      "solver": "two_sum",
+      "solver_sha256": "ad119fa3e6c94fc45528db1984a3a6a28a20b14e47480f45fb5bf982886ef36f",
+      "statement": "https://leetcode.com/problems/two-sum/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-2026-09-05.json",
+          "sha256": "8615671df935d9b42c45dbbfd4ac1f9fe6a71c9b0266e1a42b3d1f21b6d63cd7"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch10-2026-09-05.json",
+          "sha256": "f9383e8d4eca347c9686508595dcc804efcf411866de20d87245358c9cba5728"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "directory": "lc0011_container_with_most_water",
+      "source": "evals/leetcode/problems/lc0011_container_with_most_water.wzi",
+      "source_sha256": "d51101c98156ed8ae4f23d9b83d6df2cf4220015626a9c3286ea60196122ae5b",
+      "solver": "max_area",
+      "solver_sha256": "c5f7b037b42d698385e324ce4f14b3953bf89f4532d23d5b0e14df6802472db8",
+      "statement": "https://leetcode.com/problems/container-with-most-water/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch10-2026-09-05.json",
+          "sha256": "f9383e8d4eca347c9686508595dcc804efcf411866de20d87245358c9cba5728"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch4-2026-09-05.json",
+          "sha256": "1570cd5296444ee2c1e8a1d1dae86f8c8d5c96cba493f98aadfb69109a3657b5"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "directory": "lc0015_three_sum",
+      "source": "evals/leetcode/problems/lc0015_three_sum.wzi",
+      "source_sha256": "4cc9545e3e37c87194deaf85c817837005c34a7f9fb0f4fee5b656b0a74dc374",
+      "solver": "three_sum",
+      "solver_sha256": "997e623a09a874f8d19a6d6a8cbc42e05aecd836fbd41b7f32fd4300dc214fab",
+      "statement": "https://leetcode.com/problems/3sum/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch10-2026-09-05.json",
+          "sha256": "f9383e8d4eca347c9686508595dcc804efcf411866de20d87245358c9cba5728"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch2-2026-09-05.json",
+          "sha256": "2a9fc01b51080299e4091cd101e786a1ecc48f5d64f3633f653756e491ca42d2"
+        }
+      ]
+    },
+    {
+      "id": 128,
+      "directory": "lc0128_longest_consecutive_sequence",
+      "source": "evals/leetcode/problems/lc0128_longest_consecutive_sequence.wzi",
+      "source_sha256": "e3adad7258d13ed336d7bedd8fa4054bd43d5bfd143fb412a2489a9bfc3fc8d0",
+      "solver": "longest_consecutive",
+      "solver_sha256": "5784320d43cc9a77b1d2872154f298b28f5939b071b1d46e267b298e791e19ad",
+      "statement": "https://leetcode.com/problems/longest-consecutive-sequence/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch10-2026-09-05.json",
+          "sha256": "f9383e8d4eca347c9686508595dcc804efcf411866de20d87245358c9cba5728"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch4-2026-09-05.json",
+          "sha256": "1570cd5296444ee2c1e8a1d1dae86f8c8d5c96cba493f98aadfb69109a3657b5"
+        }
+      ]
+    },
+    {
+      "id": 167,
+      "directory": "lc0167_two_sum_ii_input_array_is_sorted",
+      "source": "evals/leetcode/problems/lc0167_two_sum_ii_input_array_is_sorted.wzi",
+      "source_sha256": "117ca8fbd10250a1c8886c6776012a3ceb6c0368b8a1a49c321d9b1402d9e268",
+      "solver": "two_sum_sorted",
+      "solver_sha256": "19f3b118baebb451d39f00e7ca29c73f6cb3530f0b21c28184bde397450bdf8b",
+      "statement": "https://leetcode.com/problems/two-sum-ii-input-array-is-sorted/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch10-2026-09-05.json",
+          "sha256": "f9383e8d4eca347c9686508595dcc804efcf411866de20d87245358c9cba5728"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch6-2026-09-05.json",
+          "sha256": "93e100a8cf12af2c2cf9f495021f0586a07b6fa22f8eb7505ff0383b41c063f3"
+        }
+      ]
+    },
+    {
+      "id": 217,
+      "directory": "lc0217_contains_duplicate",
+      "source": "evals/leetcode/problems/lc0217_contains_duplicate.wzi",
+      "source_sha256": "9ffc4a2882ecf77f24529f3636d83936238476e5c63489829493a245e15995d6",
+      "solver": "contains_duplicate",
+      "solver_sha256": "c17ece0d0f6df589ec77647f47169d0ea8f5729237e32a9de73e4214d807fe4b",
+      "statement": "https://leetcode.com/problems/contains-duplicate/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch10-2026-09-05.json",
+          "sha256": "f9383e8d4eca347c9686508595dcc804efcf411866de20d87245358c9cba5728"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch6-2026-09-05.json",
+          "sha256": "93e100a8cf12af2c2cf9f495021f0586a07b6fa22f8eb7505ff0383b41c063f3"
+        }
+      ]
+    },
+    {
+      "id": 238,
+      "directory": "lc0238_product_of_array_except_self",
+      "source": "evals/leetcode/problems/lc0238_product_of_array_except_self.wzi",
+      "source_sha256": "b85063eec876482795d1ab8484fbb046ee0eda0242bda9d87c123f5e7a5b8087",
+      "solver": "product_except_self",
+      "solver_sha256": "27b9d3d99fb148b37d0a7272a35d040b7a1777f5924af21e9670f00f3e83553e",
+      "statement": "https://leetcode.com/problems/product-of-array-except-self/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-2026-09-05.json",
+          "sha256": "8615671df935d9b42c45dbbfd4ac1f9fe6a71c9b0266e1a42b3d1f21b6d63cd7"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch10-2026-09-05.json",
+          "sha256": "f9383e8d4eca347c9686508595dcc804efcf411866de20d87245358c9cba5728"
+        }
+      ]
+    },
+    {
+      "id": 347,
+      "directory": "lc0347_top_k_frequent_elements",
+      "source": "evals/leetcode/problems/lc0347_top_k_frequent_elements.wzi",
+      "source_sha256": "a2288c58c584723692df59dc45817069718b6738248b64794fe86b56182b14d2",
+      "solver": "top_k_frequent",
+      "solver_sha256": "e47e2b501627c766c857481180023fab8878e637b165e5aa6fdf05805eca365c",
+      "statement": "https://leetcode.com/problems/top-k-frequent-elements/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch10-2026-09-05.json",
+          "sha256": "f9383e8d4eca347c9686508595dcc804efcf411866de20d87245358c9cba5728"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch6-2026-09-05.json",
+          "sha256": "93e100a8cf12af2c2cf9f495021f0586a07b6fa22f8eb7505ff0383b41c063f3"
+        }
+      ]
+    }
+  ]
+}

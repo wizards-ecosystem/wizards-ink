@@ -1,0 +1,43 @@
+// WZAUDIT: original solver with comparison input/output protocol.
+
+import std.env as env
+import std.fs as fs
+
+fn max_area(height: List<Int>) -> Int {
+    var lo = 0
+    var hi = height.len() - 1
+    var best = 0
+    while lo < hi {
+        best = max(best, (hi - lo) * min(height[lo], height[hi]))
+        if height[lo] < height[hi] {
+            lo += 1
+        } else {
+            hi -= 1
+        }
+    }
+    best
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        let parameter = fields[0].parse_int().unwrap()
+        assert parameter == 0
+        var numbers = List<Int>()
+        for i in 1..fields.len() {
+            numbers.push(fields[i].parse_int().unwrap())
+        }
+        let answer = max_area(numbers)
+        var parts = List<String>()
+        parts.push("{answer}")
+        if parts.len() == 0 {
+            print("R")
+        } else {
+            let encoded = parts.join(" ")
+            print("R {encoded}")
+        }
+    }
+}

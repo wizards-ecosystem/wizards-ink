@@ -1,0 +1,52 @@
+// WZAUDIT: original solver with comparison input/output protocol.
+
+import std.env as env
+import std.fs as fs
+
+fn two_sum_sorted(numbers: List<Int>, target: Int) -> (Int, Int)? {
+    var lo = 0
+    var hi = numbers.len() - 1
+    while lo < hi {
+        let total = numbers[lo] + numbers[hi]
+        if total == target {
+            return Some((lo + 1, hi + 1))
+        } else if total < target {
+            lo += 1
+        } else {
+            hi -= 1
+        }
+    }
+    None
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        let parameter = fields[0].parse_int().unwrap()
+        var numbers = List<Int>()
+        for i in 1..fields.len() {
+            numbers.push(fields[i].parse_int().unwrap())
+        }
+        let answer = two_sum_sorted(numbers, parameter)
+        var parts = List<String>()
+        match answer {
+            Some((a, b)) => {
+                parts.push("{a}")
+                parts.push("{b}")
+            }
+            None => {
+                print("R none")
+                continue
+            }
+        }
+        if parts.len() == 0 {
+            print("R")
+        } else {
+            let encoded = parts.join(" ")
+            print("R {encoded}")
+        }
+    }
+}
