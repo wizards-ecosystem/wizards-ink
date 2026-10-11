@@ -1,0 +1,41 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "date": "2026-10-11",
+  "reviewer": "Structured17 author source inspection; not independent human/runtime review",
+  "method": [
+    "Read complete two new source programs and tests against owner-approved primary domains.",
+    "Source-only statements; owning execution and independent reviews remain separately bound."
+  ],
+  "reviews": [
+    {
+      "id": 100,
+      "file": "problems/lc0100_same_tree.wzi",
+      "source_sha256": "a4d76dce542bf0b8771d04333080a77f1b450df5a04e7f3af256358edcba916d",
+      "primary_statement": "https://leetcode.com/problems/same-tree/description/",
+      "primary_statement_read": "2026-10-11",
+      "independent_reasoning": {
+        "candidate": "Actual derived recursive structural Eq compares both labels and ordered optional children. Separate equal constructions and final-depth label differences prevent alias-only evidence.",
+        "oracle": "Corpus independently pins examples/null shape/label endpoints/100-deep shape and final label; family oracle uses null-marked node positions and labels independently of runtime Eq.",
+        "cost": "O(n) structural comparison and O(h) pending borrowed pairs in actual runtime work-vector; one-line source does not imply allocation-free execution."
+      },
+      "judgment": "Author source inspection; independent source approval and actual runtime records are separate required evidence.",
+      "execution_pass_credit": 0
+    },
+    {
+      "id": 1046,
+      "file": "problems/lc1046_last_stone_weight.wzi",
+      "source_sha256": "0e0cb1210ff88155fb7d6c0c7f72de5d2143e37d5f267b5dbdb5d949ed14f338",
+      "primary_statement": "https://leetcode.com/problems/last-stone-weight/description/",
+      "primary_statement_read": "2026-10-11",
+      "independent_reasoning": {
+        "candidate": "Heap<Desc<Int>> exposes the two largest positive weights; replacing unequal weights by their positive difference strictly reduces multiset cardinality.",
+        "oracle": "Corpus sorted multiset simulation is independent of heap ordering; family frequency scan and bounded exhaustive controls give separate mathematical expectations.",
+        "cost": "Repeated heap pushes, at most n-1 smashes, O(n log n) operations and O(n) retained heap storage. Original n<=30, weights1..1000 keep arithmetic bounded."
+      },
+      "judgment": "Author source inspection; independent source approval and actual runtime records are separate required evidence.",
+      "execution_pass_credit": 0
+    }
+  ],
+  "runtime_status": "No pass credit transferred from family drivers or old82."
+}

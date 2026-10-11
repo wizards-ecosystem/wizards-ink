@@ -3,6 +3,8 @@
 import unittest
 import copy
 import json
+import importlib.util
+import io
 from pathlib import Path
 import tempfile
 from unittest.mock import patch
@@ -105,6 +107,23 @@ class ArrayOracles(unittest.TestCase):
 
 
 class OutputBoundary(unittest.TestCase):
+    def test_structured_median_wire_refuses_inexact_actual_float(self):
+        path = comparison.STRUCTURED / "lc0295_find_median_from_data_stream" / "main.py"
+        spec = importlib.util.spec_from_file_location("structured_median_driver", path)
+        driver = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(driver)
+        with tempfile.TemporaryDirectory() as directory:
+            cases = Path(directory) / "cases.txt"
+            cases.write_text("0 3 0 0 0 1 1\n", encoding="utf-8")
+            for value in (0.6, float("inf"), float("nan")):
+                with patch.object(driver.sys, "argv", [str(path), str(cases)]), patch.object(driver, "run_stream", return_value=[None, None, value]), patch("sys.stdout", new_callable=io.StringIO) as output:
+                    with self.assertRaises(AssertionError):
+                        driver.main()
+                    self.assertEqual(output.getvalue(), "")
+            with patch.object(driver.sys, "argv", [str(path), str(cases)]), patch("sys.stdout", new_callable=io.StringIO) as output:
+                driver.main()
+                self.assertEqual(output.getvalue(), "R 3 0 0 1 1\n")
+
     def test_matrix_family_preserves_array_order_and_complete_outputs(self):
         comparison.family_oracle("matrix-numeric-algorithms")
         selected = [{"name": "ascending-one-based", "problem": 167, "numbers": [2, 7, 11, 15],
@@ -183,24 +202,58 @@ class OutputBoundary(unittest.TestCase):
                 self.assertEqual(comparison.main([operation, "--output", "unused", "--timeout=1800", *paths]), 0)
                 self.assertEqual(invoked.call_args.args[1 if target == "build_drivers" else -1], 1800)
 
-    def test_wizzy_observer_requires_integer_schema_version(self):
+    def test_structured_family_requires_one_warmup_before_dispatch(self):
+        args = ["--family", "structured-algorithms", "--run", "--output", "unused.json",
+                "--build-receipt", "unused-builds", "--wzi-receipt", "unused-wzi", "--runs", "3"]
+        for warmups in ("0", "2"):
+            with patch.object(comparison, "measure") as invoked, patch("sys.stderr"):
+                with self.assertRaises(SystemExit) as error:
+                    comparison.main([*args, "--warmups", warmups])
+                self.assertEqual(error.exception.code, 2)
+                invoked.assert_not_called()
+        with patch.object(comparison, "measure") as invoked:
+            self.assertEqual(comparison.main([*args, "--warmups", "1"]), 0)
+            self.assertEqual(invoked.call_args.args[3:5], (3, 1))
+
+    def wizzy_observer_rows(self):
         counters = dict.fromkeys(("allocations", "system_allocations", "reuses", "retains", "releases", "logical_frees",
                                   "system_frees", "cow_clones", "immortal_allocations", "immortal_hits", "live", "peak_live",
                                   "pooled", "peak_pooled", "deferred", "peak_deferred", "deferred_enqueued", "deferred_drained",
                                   "deferred_turns", "max_deferred_batch", "unbudgeted_drained"), 0)
         transitions = dict.fromkeys(("call_exits", "spawn_exits", "vm_fallbacks", "region_starts", "closure_starts", "exports",
                                      "yields", "tree_copies", "tree_copied_fields", "tree_arena_resets", "tree_reclaimed_fields"), 0)
-        rows = [{"tag": "WZAUDIT", "schema": 1, "backend": "vm", "phase": phase,
-                 "boundary": "whole wrapper including input construction", "success": True, "failure": None,
+        return [{"tag": "WZAUDIT", "schema": 1, "backend": "vm", "phase": phase,
+                 "boundary": ("guest wrapper plus guest teardown; includes file reading, parsing, input construction, "
+                              "solver, output formatting; compiler and VM construction excluded"), "success": True, "failure": None,
                  "stdout": "", "stderr": "", "counters": counters, "transitions": transitions,
                  "body_admission": [{"body": 0, "name": "main", "complete_native_support": None}]}
                 for phase in ("fresh-process", "after-one-prior-wrapper")]
+
+    def test_wizzy_observer_requires_integer_schema_version(self):
+        rows = self.wizzy_observer_rows()
         encode = lambda values: "\n".join(json.dumps(row) for row in values)
         self.assertEqual(len(comparison.wizzy_allocation_rows(encode(rows), [], "vm")), 2)
         for version in (True, 1.0):
             malformed = copy.deepcopy(rows)
             malformed[0]["schema"] = version
             with self.assertRaisesRegex(ValueError, "wrong Wizzy observer identity"):
+                comparison.wizzy_allocation_rows(encode(malformed), [], "vm")
+
+    def test_wizzy_observer_requires_empty_text_stderr_and_actual_boundary(self):
+        rows = self.wizzy_observer_rows()
+        producer = Path(comparison.ARRAYS) / "observer/src/main.rs"
+        self.assertIn(json.dumps(rows[0]["boundary"]), producer.read_text(encoding="utf-8"))
+        encode = lambda values: "\n".join(json.dumps(row) for row in values)
+        self.assertEqual(len(comparison.wizzy_allocation_rows(encode(rows), [], "vm")), 2)
+        for stderr in (None, False, 0, [], {}, "guest error"):
+            malformed = copy.deepcopy(rows)
+            malformed[0]["stderr"] = stderr
+            with self.subTest(stderr=stderr), self.assertRaisesRegex(ValueError, "failed guest outcome"):
+                comparison.wizzy_allocation_rows(encode(malformed), [], "vm")
+        for boundary in (None, False, 0, [], "input construction", "solver only after input construction", "" ):
+            malformed = copy.deepcopy(rows)
+            malformed[0]["boundary"] = boundary
+            with self.subTest(boundary=boundary), self.assertRaisesRegex(ValueError, "wrapper boundary absent"):
                 comparison.wizzy_allocation_rows(encode(malformed), [], "vm")
 
     def test_build_receipt_rejects_missing_wrong_changed_and_unknown_rows(self):
@@ -219,6 +272,168 @@ class OutputBoundary(unittest.TestCase):
                 change(bad)
                 with self.assertRaises(ValueError):
                     comparison.validate_build_rows(bad)
+
+
+class ManifestLifecycle(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.suite = Path(self.temporary.name)
+        (self.suite / "problems").mkdir()
+        (self.suite / "results").mkdir()
+        self.catalog = [{"id": number, "slug": f"problem-{number}"} for number in range(1, 151)]
+        self.catalog_path = self.suite / "problems" / "catalog.json"
+        self.catalog_path.write_text(json.dumps({"problems": self.catalog}), encoding="utf-8")
+        self.recovery = self.suite / "results" / "recovery-2026-09-05.json"
+        self.recovery.write_text(json.dumps({"tag": "WZAUDIT", "authoring": []}), encoding="utf-8")
+        self.live = {"tag": "WZAUDIT", "schemaVersion": 2,
+                     "catalog_sha256": comparison.sha256(self.catalog_path),
+                     "recovery_sha256": comparison.sha256(self.recovery),
+                     "problems": [{"id": row["id"], "file": f"lc{row['id']:04d}_problem_{row['id']}.wzi",
+                                   "catalog": row, "present": False, "source_sha256": None,
+                                   "verification": {"status": "pass", "observations": []},
+                                   "implementation_review": {"status": "current-source-reviewed"}}
+                                  for row in self.catalog]}
+        self.live_path = self.suite / "problems" / "manifest.json"
+        self.save()
+        self.patcher = patch.object(comparison, "SUITE", self.suite)
+        self.patcher.start()
+
+    def tearDown(self):
+        self.patcher.stop()
+        self.temporary.cleanup()
+
+    def save(self):
+        self.live_path.write_text(json.dumps(self.live), encoding="utf-8")
+
+    def test_exact_archive_is_mandatory_and_cannot_fall_back_to_live(self):
+        digest = comparison.sha256(self.live_path)
+        contract = {"original_manifest_sha256": digest}
+        with self.assertRaisesRegex(ValueError, "archive"):
+            comparison.historical_manifest(contract)
+        archive = self.suite / "results" / ("manifest-baseline-" + digest + ".json")
+        archive.write_bytes(self.live_path.read_bytes())
+        self.assertEqual(comparison.historical_manifest(contract), self.live)
+        archive.write_bytes(archive.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "archive"):
+            comparison.historical_manifest(contract)
+
+    def test_live_identity_is_independent_of_serialized_freshness(self):
+        self.assertEqual(len(comparison.current_manifest()[0]["problems"]), 150)
+        original = copy.deepcopy(self.live)
+        for change in (lambda x: x["problems"].pop(),
+                       lambda x: x["problems"].append(x["problems"][0]),
+                       lambda x: x["problems"][0].update(id=True),
+                       lambda x: x["problems"][0].update(file="../outside.wzi"),
+                       lambda x: x["problems"][0].update(present=0),
+                       lambda x: x["problems"][0]["catalog"].update(slug="changed")):
+            self.live = copy.deepcopy(original)
+            change(self.live)
+            self.save()
+            with self.assertRaises(ValueError):
+                comparison.current_manifest()
+
+    def test_added_or_changed_source_requires_current_identity(self):
+        row = self.live["problems"][0]
+        source = self.suite / "problems" / row["file"]
+        source.write_text("fn main() {}", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "source identity"):
+            comparison.current_manifest()
+        row.update(present=True, source_sha256=comparison.sha256(source))
+        self.save()
+        comparison.current_manifest()
+        source.write_text("fn main() { let value = 1 }", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "source identity"):
+            comparison.current_manifest()
+
+    def test_current_file_spelling_retains_canonical_historical_names(self):
+        row = self.live["problems"][14]
+        row["file"] = "lc0015_three_sum.wzi"
+        source = self.suite / "problems" / row["file"]
+        source.write_text("fn main() {}", encoding="utf-8")
+        row.update(present=True, source_sha256=comparison.sha256(source))
+        self.save()
+        self.assertEqual(comparison.current_manifest()[0]["problems"][14]["file"], source.name)
+
+    def test_input_binding_creation_detects_review_and_previously_missing_run(self):
+        directory = self.suite / "comparisons" / "arrays"
+        directory.mkdir(parents=True)
+        (directory / "contract.json").write_text(json.dumps({"original_manifest_sha256": comparison.sha256(self.live_path)}), encoding="utf-8")
+        self.live["problems"][0]["verification"]["observations"] = [{"run": "results/missing-run.json"}]
+        self.save()
+        import build_manifest
+        with patch.object(comparison, "family_directory", return_value=directory), patch.object(comparison, "REPO", self.suite), patch.object(comparison, "ARRAYS", directory), patch.object(build_manifest, "SUITE", self.suite):
+            for name in ("review-batch99-2026-10-11.json", "missing-run.json"):
+                before = comparison.input_bindings()
+                path = self.suite / "results" / name
+                path.write_text(json.dumps({"tag": "WZAUDIT", "schema": 1, "reviewer": "synthetic implementation fixture", "reviews": []}) if name.startswith("review-") else "{}", encoding="utf-8")
+                after = comparison.input_bindings()
+                self.assertNotEqual(before, after)
+                added = {key: digest for key, digest in after.items() if key not in before}
+                self.assertEqual(list(added.values()), [comparison.sha256(path)])
+
+    def test_scope_context_creation_and_mutation_change_input_identity(self):
+        directory = self.suite / "comparisons" / "arrays"
+        directory.mkdir(parents=True)
+        (directory / "contract.json").write_text(json.dumps({"original_manifest_sha256": comparison.sha256(self.live_path)}), encoding="utf-8")
+        review = {"tag": "WZAUDIT", "schema": 1, "reviewer": "synthetic scope fixture",
+                  "catalog": {"path": "problems/catalog.json", "sha256": comparison.sha256(self.catalog_path), "denominator": 150},
+                  "law_sources": [{"path": "docs/context.md", "sha256": "a" * 64}],
+                  "records": [{"id": row["id"], "slug": row["slug"], "denominator_weight": 1,
+                               "reviewed_scope": {}, "implementation": {"status": "missing"},
+                               "primary_source": {"id": row["id"]},
+                               "original_prediction": dict.fromkeys(("wizzy_scope", "scope_reason", "needs"))}
+                              for row in self.catalog]}
+        (self.suite / "results" / "scope-review-2026-10-11.json").write_text(json.dumps(review), encoding="utf-8")
+        import build_manifest
+        with patch.object(comparison, "family_directory", return_value=directory), patch.object(comparison, "REPO", self.suite), patch.object(comparison, "ARRAYS", directory), patch.object(build_manifest, "SUITE", self.suite), patch.object(build_manifest, "REPO", self.suite):
+            before = comparison.input_bindings()
+            context = self.suite / "docs" / "context.md"
+            context.parent.mkdir()
+            context.write_text("scope context version1", encoding="utf-8")
+            created = comparison.input_bindings()
+            self.assertNotEqual(before, created)
+            self.assertEqual(created["docs/context.md"], comparison.sha256(context))
+            context.write_text("scope context version2", encoding="utf-8")
+            changed = comparison.input_bindings()
+            self.assertNotEqual(created, changed)
+            self.assertEqual(changed["docs/context.md"], comparison.sha256(context))
+
+    def test_recomputed_compiler_and_run_applicability_never_transfer_old_pass(self):
+        import build_manifest
+        row = self.live["problems"][0]
+        source = self.suite / "problems" / row["file"]
+        source.write_text("fn main() {}", encoding="utf-8")
+        row.update(present=True, source_sha256=comparison.sha256(source))
+        run = self.suite / "results" / "run.json"
+        payload = {"tag": "WZAUDIT", "schema": 2, "complete": True, "binary_stable": True,
+                   "compiler_inputs_stable": True, "timeout": 60,
+                   "provenance": {"source_binding": "built-from-recorded-inputs",
+                                  "compiler_inputs": {"sha256": "a" * 64},
+                                  "binary": {"sha256": "c" * 64}},
+                   "records": [{"dir": "problems", "file": row["file"],
+                                "source_sha256": row["source_sha256"], "source_stable": True,
+                                "outcome": "pass", "test_count": 1}]}
+        run.write_text(json.dumps(payload), encoding="utf-8")
+        contract = {"original_manifest_sha256": "d" * 64, "problems": [{"id": 1}]}
+        with patch.object(build_manifest, "SUITE", self.suite):
+            row["verification"]["observations"] = build_manifest.load_observations([run], "a" * 64)
+            self.save()
+            with patch.object(comparison, "compiler_identity", return_value={"sha256": "b" * 64}):
+                projection = comparison.current_applicability(contract)["selected"][0]
+                self.assertEqual(projection["verification"]["status"], "not-run")
+                self.assertEqual(projection["implementation_review"]["status"], "not-reviewed")
+                self.assertEqual(projection["verification"]["observations"][0]["record"]["outcome"], "pass")
+                self.assertFalse(projection["verification"]["observations"][0]["current_compiler"])
+            with patch.object(comparison, "compiler_identity", return_value={"sha256": "a" * 64}):
+                self.assertEqual(comparison.current_applicability(contract)["selected"][0]["verification"]["status"], "pass")
+                run.write_bytes(run.read_bytes() + b" ")
+                changed = comparison.current_applicability(contract)["selected"][0]
+                self.assertEqual(changed["verification"]["status"], "not-run")
+                self.assertEqual(changed["verification"]["observations"][0]["artifact_status"], "changed")
+                run.unlink()
+                missing = comparison.current_applicability(contract)["selected"][0]
+                self.assertEqual(missing["verification"]["status"], "not-run")
+                self.assertEqual(missing["verification"]["observations"][0]["artifact_status"], "missing")
 
 
 if __name__ == "__main__":

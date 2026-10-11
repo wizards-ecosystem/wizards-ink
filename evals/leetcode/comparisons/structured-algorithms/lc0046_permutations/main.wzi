@@ -1,0 +1,56 @@
+import std.env as env
+import std.fs as fs
+
+fn permutations(numbers: List<Int>) -> List<List<Int>> {
+    var values = numbers
+    var answer = List<List<Int>>()
+    collect_permutations(&values, 0, &answer)
+    answer
+}
+
+fn collect_permutations(
+    values: inout List<Int>,
+    start: Int,
+    answer: inout List<List<Int>>,
+) {
+    if start == values.len() {
+        answer.push(values)
+        return
+    }
+    for choice in start..values.len() {
+        values.swap(start, choice)
+        collect_permutations(&values, start + 1, &answer)
+        values.swap(start, choice)
+    }
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        assert values.len() >= 2
+        let count = values[1]
+        assert count >= 0 && count == values.len() - 2
+        let numbers = values[2..values.len()]
+        assert parameter == 0
+        let answer = permutations(numbers)
+        var parts = ["R", "{answer.len()}"]
+        for row in answer {
+            parts.push("{row.len()}")
+            for value in row {
+                parts.push("{value}")
+            }
+        }
+        print(parts.join(" "))
+    }
+}

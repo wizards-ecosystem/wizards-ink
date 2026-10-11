@@ -162,6 +162,7 @@ class RunnerTextBoundaryTests(unittest.TestCase):
                      "parameter": 0, "domain": "original", "analytic": None, "native_diagnostic": True}]
         contract = {"denominator": 150, "problems": [{"id": 3, "directory": "example",
                     "original_domain": "scalar text", "source_time": "linear", "source_auxiliary_storage": "map"}]}
+        applicability = {"boundary": "synthetic text fixture; actual applicability tested separately"}
         builds = {"builds": [{"name": name, "binary": name, "binary_sha256": "bound"}
                              for name in ("3-go", "3-rust-timing", "3-rust-observe", "wizzy-observe")],
                   "tools": {"python": {"path": "python"}}}
@@ -186,6 +187,7 @@ class RunnerTextBoundaryTests(unittest.TestCase):
                         patch.object(comparison, "check_drivers", return_value={}), \
                         patch.object(comparison, "input_bindings", return_value={}), \
                         patch.object(comparison, "compiler_identity", return_value={}), \
+                        patch.object(comparison, "current_applicability", return_value=applicability) as applicability_query, \
                         patch.object(comparison, "sha256", side_effect=file_hash), \
                         patch.object(comparison, "stable_tools", return_value=True), \
                         patch.object(comparison, "assess", return_value={"rows": 1}), \
@@ -198,8 +200,10 @@ class RunnerTextBoundaryTests(unittest.TestCase):
                             comparison.measure(output, Path(directory) / "builds.json", wzi, 2, 1, 60, "text-algorithms")
                     else:
                         comparison.measure(output, Path(directory) / "builds.json", wzi, 2, 1, 60, "text-algorithms")
+                applicability_query.assert_called_once_with(contract)
                 self.assertEqual(calls, 2)
                 result = json.loads(output.read_text())
+                self.assertEqual(result["current_applicability"], applicability)
                 self.assertEqual(result["complete"], not drift)
                 self.assertEqual(result["materialized_inputs_stable"], not drift)
 
@@ -207,6 +211,7 @@ class RunnerTextBoundaryTests(unittest.TestCase):
         selected = [{"name": "scalar", "problem": 3, "numbers": oracle.encode_strings(["e\u0301"]),
                      "parameter": 0, "domain": "extension", "analytic": None}]
         contract = {"denominator": 150, "problems": [{"id": 3, "directory": "example"}]}
+        applicability = {"boundary": "synthetic text fixture; actual applicability tested separately"}
         builds = {"builds": [{"name": "3-go", "binary": "go"}, {"name": "3-rust-timing", "binary": "rust"}],
                   "tools": {"python": {"path": "python"}}}
         with tempfile.TemporaryDirectory() as directory:
@@ -219,12 +224,15 @@ class RunnerTextBoundaryTests(unittest.TestCase):
                     patch.object(comparison, "check_drivers", return_value={}), \
                     patch.object(comparison, "input_bindings", return_value={}), \
                     patch.object(comparison, "compiler_identity", return_value={}), \
+                    patch.object(comparison, "current_applicability", return_value=applicability) as applicability_query, \
                     patch.object(comparison, "sha256", return_value="bound"), \
                     patch.object(comparison, "successful", return_value=True), \
                     patch.object(comparison, "write_json", wraps=comparison.write_json) as written, \
                     patch.object(comparison, "run", side_effect=RuntimeError("stop before dispatch")):
                 with self.assertRaisesRegex(RuntimeError, "stop before dispatch"):
                     comparison.measure(output, Path(directory) / "builds.json", wzi, 2, 1, 60, "text-algorithms")
+            applicability_query.assert_called_once_with(contract)
+            self.assertEqual(written.call_args.args[1]["current_applicability"], applicability)
             row = written.call_args.args[1]["records"][0]["cases"][0]
             self.assertEqual(row["wire_integers"], 4)
             self.assertEqual(row["scalar_lengths"], [2])

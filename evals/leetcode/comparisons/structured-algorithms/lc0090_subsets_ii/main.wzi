@@ -1,0 +1,54 @@
+import std.env as env
+import std.fs as fs
+
+fn subsets_with_duplicates(numbers: List<Int>) -> List<List<Int>> {
+    let ordered = numbers.sorted()
+    var answer: List<List<Int>> = [[]]
+    var previous_start = 0
+    for index in 0..ordered.len() {
+        let end = answer.len()
+        let start = if index > 0 && ordered[index] == ordered[index - 1] {
+            previous_start
+        } else {
+            0
+        }
+        for earlier in start..end {
+            var subset = answer[earlier]
+            subset.push(ordered[index])
+            answer.push(subset)
+        }
+        previous_start = end
+    }
+    answer
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        assert values.len() >= 2
+        let count = values[1]
+        assert count >= 0 && count == values.len() - 2
+        let numbers = values[2..values.len()]
+        assert parameter == 0
+        let answer = subsets_with_duplicates(numbers)
+        var parts = ["R", "{answer.len()}"]
+        for row in answer {
+            parts.push("{row.len()}")
+            for value in row {
+                parts.push("{value}")
+            }
+        }
+        print(parts.join(" "))
+    }
+}
