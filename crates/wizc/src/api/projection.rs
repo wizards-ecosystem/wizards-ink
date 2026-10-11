@@ -961,6 +961,15 @@ impl<'session, 'request> Projection<'session, 'request> {
         let meter = self.request.control();
         let info = self.session.checked.world.enum_info(id);
         let ty = self.show_variant(id, variant, true)?;
+        let callable = if info
+            .variants
+            .get(variant as usize)
+            .is_some_and(|(_, payload)| !payload.is_empty())
+        {
+            Some(self.empty_callable(false, None)?)
+        } else {
+            None
+        };
         let declared_at = self.openable(info.module, info.name_span)?;
         admit_aggregate_owner(meter)?;
         Ok(Symbol {
@@ -968,7 +977,8 @@ impl<'session, 'request> Projection<'session, 'request> {
             kind: SymbolKind::Variant,
             ty: Some(ty),
             assignable: false,
-            effects: Vec::new(),
+            required: Vec::new(),
+            callable,
             declared_at,
         })
     }
@@ -980,7 +990,7 @@ impl<'session, 'request> Projection<'session, 'request> {
     ) -> Result<Symbol, CompilerError> {
         let meter = self.request.control();
         let world = &self.session.checked.world;
-        let (kind, ty, effects) = match definition {
+        let (kind, ty, mut effects) = match definition {
             ValueDef::Fns(functions) if !functions.is_empty() => {
                 meter.work(1)?;
                 let id = functions[0];
@@ -1027,13 +1037,36 @@ impl<'session, 'request> Projection<'session, 'request> {
                 (SymbolKind::Builtin, shown, Vec::new())
             }
         };
+        let callable = match definition {
+            ValueDef::Fns(functions) if functions.len() == 1 => {
+                Some(self.function_facts(functions[0])?)
+            }
+            ValueDef::Fns(_) => Some(self.empty_callable(true, None)?),
+            ValueDef::Builtins(ids) if ids.len() == 1 => {
+                let facts = self.builtin_facts(ids[0])?;
+                effects = copy_selected_texts(meter, facts.inferred.iter().map(String::as_str))?;
+                Some(facts)
+            }
+            ValueDef::Builtins(_) => Some(self.empty_callable(true, None)?),
+            ValueDef::Const(id) => {
+                let ty = self
+                    .session
+                    .checked
+                    .const_tys
+                    .get(id.0 as usize)
+                    .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+                self.type_callable(ty)?
+            }
+            ValueDef::Variant(..) => return Err(meter.stop_error(CompilerError::Invalidated)),
+        };
         admit_aggregate_owner(meter)?;
         Ok(Symbol {
             name: copy_owned_text(meter, name)?,
             kind,
             ty,
             assignable: false,
-            effects,
+            required: effects,
+            callable,
             declared_at: None,
         })
     }
@@ -1052,7 +1085,8 @@ impl<'session, 'request> Projection<'session, 'request> {
                 kind: SymbolKind::Function,
                 ty: None,
                 assignable: false,
-                effects: Vec::new(),
+                required: Vec::new(),
+                callable: Some(self.empty_callable(true, None)?),
                 declared_at: None,
             });
         };
@@ -1068,13 +1102,19 @@ impl<'session, 'request> Projection<'session, 'request> {
             &names,
         )?;
         let effects = self.render_effects(&info.declared_effects)?;
+        let callable = if functions.len() == 1 {
+            self.function_facts(id)?
+        } else {
+            self.empty_callable(true, None)?
+        };
         admit_aggregate_owner(meter)?;
         Ok(Symbol {
             name: copy_owned_text(meter, name)?,
             kind: SymbolKind::Function,
             ty: Some(ty),
             assignable: false,
-            effects,
+            required: effects,
+            callable: Some(callable),
             declared_at: None,
         })
     }
@@ -1103,7 +1143,8 @@ impl<'session, 'request> Projection<'session, 'request> {
             kind,
             ty: None,
             assignable: false,
-            effects: Vec::new(),
+            required: Vec::new(),
+            callable: None,
             declared_at,
         })
     }
@@ -1121,6 +1162,7 @@ impl<'session, 'request> Projection<'session, 'request> {
             &names,
         )?;
         let effects = self.render_effects(&info.declared_effects)?;
+        let callable = self.function_facts(id)?;
         let declared_at = self.openable(info.module, info.name_span)?;
         admit_aggregate_owner(meter)?;
         Ok(Symbol {
@@ -1128,7 +1170,8 @@ impl<'session, 'request> Projection<'session, 'request> {
             kind: SymbolKind::Function,
             ty: Some(ty),
             assignable: false,
-            effects,
+            required: effects,
+            callable: Some(callable),
             declared_at,
         })
     }
@@ -1151,6 +1194,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         for (name, field) in &info.fields {
             meter.work(1)?;
             let ty = instantiate_owned_ty(meter, field, args)?;
+            let callable = self.type_callable(&ty)?;
             let shown = self.show(&ty)?;
             retire_ty(meter, &ty)?;
             admit_aggregate_owner(meter)?;
@@ -1159,7 +1203,8 @@ impl<'session, 'request> Projection<'session, 'request> {
                 kind: SymbolKind::Binding,
                 ty: Some(shown),
                 assignable: false,
-                effects: Vec::new(),
+                required: Vec::new(),
+                callable,
                 declared_at: None,
             };
             push_prepaid(meter, output, capacity, symbol)?;
@@ -1486,7 +1531,19 @@ impl<'session, 'request> Projection<'session, 'request> {
                                 break;
                             }
                         }
-                        visible.map(|id| self.function_member(id)).transpose()?
+                        visible
+                            .map(|id| -> Result<Symbol, CompilerError> {
+                                let mut symbol = self.function_member(id)?;
+                                if functions.len() != 1 {
+                                    let facts = symbol.callable.take().ok_or_else(|| {
+                                        meter.stop_error(CompilerError::Invalidated)
+                                    })?;
+                                    super::retirement::retire_callable(meter, &facts)?;
+                                    symbol.callable = Some(self.empty_callable(true, None)?);
+                                }
+                                Ok(symbol)
+                            })
+                            .transpose()?
                     }
                     ValueDef::Const(id) if world.const_info(*id).is_pub => {
                         Some(self.value_symbol(name, definition)?)
@@ -1542,13 +1599,17 @@ impl<'session, 'request> Projection<'session, 'request> {
                 meter.work(1)?;
                 let signature = world.builtin(id);
                 let ty = self.show_signature(&signature.params, &signature.ret, world)?;
+                let callable = self.builtin_facts(id)?;
+                let required =
+                    copy_selected_texts(meter, callable.inferred.iter().map(String::as_str))?;
                 admit_aggregate_owner(meter)?;
                 let symbol = Symbol {
                     name: copy_owned_text(meter, name)?,
                     kind: SymbolKind::Builtin,
                     ty: Some(ty),
                     assignable: false,
-                    effects: Vec::new(),
+                    required,
+                    callable: Some(callable),
                     declared_at: None,
                 };
                 push_prepaid(meter, output, capacity, symbol)?;
@@ -1618,6 +1679,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         let mut output_capacity = 0;
         for binding in &visible {
             meter.work(1)?;
+            let callable = self.type_callable(&binding.ty)?;
             let ty = self.show(&binding.ty)?;
             let declared_at = self.locate(index, binding.decl)?;
             admit_aggregate_owner(meter)?;
@@ -1630,7 +1692,8 @@ impl<'session, 'request> Projection<'session, 'request> {
                 },
                 ty: Some(ty),
                 assignable: binding.assignable,
-                effects: Vec::new(),
+                required: Vec::new(),
+                callable,
                 declared_at: Some(declared_at),
             };
             push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
@@ -1695,7 +1758,8 @@ impl<'session, 'request> Projection<'session, 'request> {
                         kind: SymbolKind::Variant,
                         ty: None,
                         assignable: false,
-                        effects: Vec::new(),
+                        required: Vec::new(),
+                        callable: None,
                         declared_at: None,
                     }
                 }
@@ -1736,7 +1800,8 @@ impl<'session, 'request> Projection<'session, 'request> {
                 },
                 ty: None,
                 assignable: false,
-                effects: Vec::new(),
+                required: Vec::new(),
+                callable: None,
                 declared_at: None,
             };
             push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
@@ -1749,7 +1814,8 @@ impl<'session, 'request> Projection<'session, 'request> {
                 kind: SymbolKind::Module,
                 ty: None,
                 assignable: false,
-                effects: Vec::new(),
+                required: Vec::new(),
+                callable: None,
                 declared_at: None,
             };
             push_prepaid(meter, &mut output, &mut output_capacity, symbol)?;
@@ -1877,7 +1943,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         let mut ranked = HoleFits::new_in(meter, expected, allowed, itself)?;
         for (candidate, symbol) in in_scope.iter().enumerate() {
             meter.work(1)?;
-            if symbol.ty.is_none() || !ranked.accepts_in(meter, &symbol.name, &symbol.effects)? {
+            if symbol.ty.is_none() || !ranked.accepts_in(meter, &symbol.name, &symbol.required)? {
                 continue;
             }
             let Some(ty) = self.lookup_ty(index, symbol)? else {
@@ -1890,7 +1956,7 @@ impl<'session, 'request> Projection<'session, 'request> {
                     index: candidate,
                     name: &symbol.name,
                     ty,
-                    effects: &symbol.effects,
+                    effects: &symbol.required,
                 },
             )?;
             meter.work(retirement)?;
@@ -1918,7 +1984,12 @@ impl<'session, 'request> Projection<'session, 'request> {
                     Kind::Refine => "refine",
                 },
                 ty: copy_owned_text(meter, ty)?,
-                effects: copy_selected_texts(meter, symbol.effects.iter().map(String::as_str))?,
+                required: copy_selected_texts(meter, symbol.required.iter().map(String::as_str))?,
+                callable: symbol
+                    .callable
+                    .as_ref()
+                    .map(|facts| copy_callable_facts(meter, facts))
+                    .transpose()?,
             };
             push_prepaid(meter, &mut output, &mut capacity, fit)?;
         }
@@ -2393,7 +2464,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         &self,
         what: String,
         ty: Option<String>,
-        effects: Vec<String>,
+        callable: Option<CallableFacts>,
         docs: String,
         span: Option<Location>,
     ) -> Result<Hover, CompilerError> {
@@ -2401,7 +2472,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         Ok(Hover {
             what,
             ty,
-            effects,
+            callable,
             docs,
             span,
         })
@@ -2423,10 +2494,17 @@ impl<'session, 'request> Projection<'session, 'request> {
             let ty = Some(shown);
             let span = self.field_location(id, field)?;
             return self
-                .hover_value(what, ty, Vec::new(), String::new(), span)
+                .hover_value(
+                    what,
+                    ty,
+                    Some(self.empty_callable(true, None)?),
+                    String::new(),
+                    span,
+                )
                 .map(Some);
         }
-        match self.callee_at(index, offset)? {
+        let callee = self.callee_at(index, offset)?;
+        match callee {
             Some(CallTarget::Fn(id)) => {
                 let info = self.session.checked.world.fn_info(id);
                 let names = WithParams {
@@ -2439,10 +2517,10 @@ impl<'session, 'request> Projection<'session, 'request> {
                     &info.ret,
                     &names,
                 )?);
-                let effects = self.render_effects(&info.declared_effects)?;
+                let callable = Some(self.function_facts(id)?);
                 let docs = copy_owned_text(meter, &info.docs)?;
                 let span = self.openable(info.module, info.span)?;
-                return self.hover_value(what, ty, effects, docs, span).map(Some);
+                return self.hover_value(what, ty, callable, docs, span).map(Some);
             }
             Some(CallTarget::StructCtor(id)) => {
                 let info = self.session.checked.world.struct_info(id);
@@ -2457,7 +2535,15 @@ impl<'session, 'request> Projection<'session, 'request> {
                 retire_ty(meter, &result)?;
                 let docs = copy_owned_text(meter, &info.docs)?;
                 let span = self.openable(info.module, info.span)?;
-                return self.hover_value(what, ty, Vec::new(), docs, span).map(Some);
+                return self
+                    .hover_value(
+                        what,
+                        ty,
+                        Some(self.empty_callable(false, None)?),
+                        docs,
+                        span,
+                    )
+                    .map(Some);
             }
             Some(CallTarget::Variant(id, variant)) => {
                 let info = self.session.checked.world.enum_info(id);
@@ -2469,7 +2555,15 @@ impl<'session, 'request> Projection<'session, 'request> {
                 let ty = Some(self.show_variant(id, variant, false)?);
                 let docs = copy_owned_text(meter, &info.docs)?;
                 let span = self.openable(info.module, info.span)?;
-                return self.hover_value(what, ty, Vec::new(), docs, span).map(Some);
+                return self
+                    .hover_value(
+                        what,
+                        ty,
+                        Some(self.empty_callable(false, None)?),
+                        docs,
+                        span,
+                    )
+                    .map(Some);
             }
             Some(CallTarget::Requirement {
                 interface,
@@ -2492,10 +2586,15 @@ impl<'session, 'request> Projection<'session, 'request> {
                     &requirement.ret,
                     &names,
                 )?);
-                let effects = self.render_effects(&requirement.declared_effects)?;
+                let declared = if requirement.uses_span.is_some() {
+                    Some(self.render_effects(&requirement.declared_effects)?)
+                } else {
+                    None
+                };
+                let callable = Some(self.empty_callable(true, declared)?);
                 let docs = copy_owned_text(meter, &requirement.docs)?;
                 let span = self.openable(info.module, requirement.span)?;
-                return self.hover_value(what, ty, effects, docs, span).map(Some);
+                return self.hover_value(what, ty, callable, docs, span).map(Some);
             }
             _ => {}
         }
@@ -2539,8 +2638,9 @@ impl<'session, 'request> Projection<'session, 'request> {
                         Some(self.locate(index, module.pat(pattern).span)?),
                     ),
                 };
+                let callable = self.type_callable(ty)?;
                 let ty = Some(self.show(ty)?);
-                return self.hover_value(what, ty, Vec::new(), docs, span).map(Some);
+                return self.hover_value(what, ty, callable, docs, span).map(Some);
             }
         }
         let Some(expression) = self.expr_at(index, offset)? else {
@@ -2559,30 +2659,44 @@ impl<'session, 'request> Projection<'session, 'request> {
         }
         retire_scalar_collection(meter, &widening)?;
         meter.lookup(4)?;
-        let (what, effects, docs) = match tables.name_res.get(&expression) {
+        let (what, callable, docs) = match tables.name_res.get(&expression) {
             Some(NameRes::Fn(id)) => {
                 let info = self.session.checked.world.fn_info(*id);
                 (
                     format_owned_text(meter, format_args!("fn {}", info.name))?,
-                    self.render_effects(&info.declared_effects)?,
+                    Some(self.function_facts(*id)?),
                     copy_owned_text(meter, &info.docs)?,
                 )
             }
+            Some(NameRes::Builtin(id)) => (
+                format_owned_text(
+                    meter,
+                    format_args!("fn {}", self.session.checked.world.builtin(*id).name),
+                )?,
+                Some(self.builtin_facts(*id)?),
+                String::new(),
+            ),
             Some(NameRes::Local(_)) => (
                 copy_owned_text(meter, "binding")?,
-                Vec::new(),
+                self.expression_callable(index, expression, offset)?,
                 String::new(),
             ),
             Some(NameRes::Capture(_)) => (
                 copy_owned_text(meter, "capture")?,
-                Vec::new(),
+                self.expression_callable(index, expression, offset)?,
                 String::new(),
             ),
             Some(NameRes::Const(id)) => {
                 let info = self.session.checked.world.const_info(*id);
+                let ty = self
+                    .session
+                    .checked
+                    .const_tys
+                    .get(id.0 as usize)
+                    .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
                 (
                     format_owned_text(meter, format_args!("const {}", info.name))?,
-                    Vec::new(),
+                    self.type_callable(ty)?,
                     copy_owned_text(meter, &info.docs)?,
                 )
             }
@@ -2590,30 +2704,263 @@ impl<'session, 'request> Projection<'session, 'request> {
                 let info = self.session.checked.world.struct_info(*id);
                 (
                     copy_owned_text(meter, &info.name)?,
-                    Vec::new(),
+                    Some(self.empty_callable(false, None)?),
                     copy_owned_text(meter, &info.docs)?,
                 )
             }
             Some(NameRes::Variant(id, variant)) => {
                 let info = self.session.checked.world.enum_info(*id);
                 meter.work(1)?;
-                let Some((variant, _)) = info.variants.get(*variant as usize) else {
+                let Some((variant, payload)) = info.variants.get(*variant as usize) else {
                     return Err(meter.stop_error(CompilerError::Invalidated));
                 };
                 (
                     format_owned_text(meter, format_args!("{}.{variant}", info.name))?,
-                    Vec::new(),
+                    if payload.is_empty() {
+                        None
+                    } else {
+                        Some(self.empty_callable(false, None)?)
+                    },
                     copy_owned_text(meter, &info.docs)?,
                 )
             }
             _ => (
                 copy_owned_text(meter, "expression")?,
-                Vec::new(),
+                match callee {
+                    Some(CallTarget::Builtin(id)) => Some(self.builtin_facts(id)?),
+                    _ => self.expression_callable(index, expression, offset)?,
+                },
                 String::new(),
             ),
         };
         let span = Some(self.locate(index, module.expr(expression).span)?);
-        self.hover_value(what, ty, effects, docs, span).map(Some)
+        self.hover_value(what, ty, callable, docs, span).map(Some)
+    }
+
+    fn expression_callable(
+        &self,
+        index: usize,
+        expression: ast::ExprId,
+        offset: u32,
+    ) -> Result<Option<CallableFacts>, CompilerError> {
+        let meter = self.meter();
+        let tables = &self.session.checked.module_tables[index];
+        meter.lookup(4)?;
+        if let Some(ty) = tables.expr_tys.get(&expression)
+            && !matches!(ty, Ty::Error)
+        {
+            return self.type_callable(ty);
+        }
+        let module = &self.session.modules[index].lowered.module;
+        if let ast::ExprKind::Name(name) = &module.expr(expression).kind {
+            let world = &self.session.checked.world;
+            meter.lookup(u64_len(meter, name.len())?)?;
+            let local = world.module(module_id(index)).values.get(name);
+            meter.lookup(u64_len(meter, name.len())?)?;
+            let prelude = world.prelude_values.get(name);
+            meter.lookup(u64_len(meter, name.len())?)?;
+            if matches!(
+                local.or(prelude),
+                Some(ValueDef::Fns(_) | ValueDef::Builtins(_))
+            ) || world.prelude_fns.contains_key(name)
+            {
+                return self.empty_callable(true, None).map(Some);
+            }
+        }
+        for candidate in &module.exprs {
+            meter.work(1)?;
+            let span = match &candidate.kind {
+                ast::ExprKind::Call { callee, .. } => module.expr(*callee).span,
+                ast::ExprKind::MethodCall { name, .. } => name.span,
+                _ => continue,
+            };
+            if span.start <= offset && offset <= span.end {
+                return self.empty_callable(true, None).map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    fn empty_callable(
+        &self,
+        unknown: bool,
+        declared: Option<Vec<String>>,
+    ) -> Result<CallableFacts, CompilerError> {
+        admit_aggregate_owner(self.meter())?;
+        Ok(CallableFacts {
+            inferred: Vec::new(),
+            declared,
+            behavior: Vec::new(),
+            unknown,
+            origins: Vec::new(),
+            reserved: Vec::new(),
+            forwards: Vec::new(),
+            cleanup_forwards: Vec::new(),
+        })
+    }
+
+    fn type_callable(&self, ty: &Ty) -> Result<Option<CallableFacts>, CompilerError> {
+        self.meter().work(1)?;
+        match ty {
+            Ty::Fn(..) => self.empty_callable(true, None).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    fn builtin_facts(
+        &self,
+        id: crate::check::types::BuiltinId,
+    ) -> Result<CallableFacts, CompilerError> {
+        use crate::check::world::{builtin_behavior, builtin_cleanup_params, builtin_effects};
+
+        let meter = self.meter();
+        let world = &self.session.checked.world;
+        meter.work(1)?;
+        let kind = world.builtin(id).kind;
+        let mut facts = self.empty_callable(false, None)?;
+        facts.inferred = copy_sorted_texts(meter, builtin_effects(kind).iter().copied())?;
+        let behavior = builtin_behavior(kind);
+        facts.behavior = copy_sorted_texts(
+            meter,
+            [
+                (behavior.state, "state"),
+                (behavior.suspend, "suspend"),
+                (behavior.nondeterministic, "nondeterministic"),
+                (behavior.terminate, "terminate"),
+                (behavior.nonportable, "nonportable"),
+            ]
+            .into_iter()
+            .filter_map(|(enabled, name)| enabled.then_some(name)),
+        )?;
+        let mut origins_capacity = 0;
+        for path in &facts.inferred {
+            meter.work(1)?;
+            let effect = world
+                .effects
+                .lookup_with_budget(meter, path)?
+                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+            let module = world
+                .effects
+                .owner(effect)
+                .map(|owner| world.module(owner).name.as_str())
+                .unwrap_or("std");
+            admit_aggregate_owner(meter)?;
+            let origin = CaptureOrigin {
+                module: copy_owned_text(meter, module)?,
+                effect: copy_owned_text(meter, world.effects.path(effect))?,
+                provenance: copy_owned_text(meter, "ambient")?,
+            };
+            push_prepaid(meter, &mut facts.origins, &mut origins_capacity, origin)?;
+        }
+        let mut cleanup_capacity = 0;
+        for parameter in builtin_cleanup_params(kind) {
+            meter.work(1)?;
+            let name = format_owned_text(meter, format_args!("T{parameter}"))?;
+            push_node(
+                meter,
+                &mut facts.cleanup_forwards,
+                &mut cleanup_capacity,
+                name,
+            )?;
+        }
+        meter.poll()?;
+        Ok(facts)
+    }
+
+    fn function_facts(&self, id: FnId) -> Result<CallableFacts, CompilerError> {
+        let meter = self.meter();
+        let world = &self.session.checked.world;
+        let index = id.0 as usize;
+        meter.work(1)?;
+        let info = world
+            .fns
+            .get(index)
+            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+        let found = self
+            .session
+            .checked
+            .effects
+            .fns
+            .get(index)
+            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+        let canonical = world.effects.canonical_in(meter, &found.ground)?;
+        let inferred = self.render_effects(&canonical)?;
+        canonical.retire_in(meter)?;
+        let declared = self.render_effects(&info.declared_effects)?;
+        let behavior = copy_sorted_texts(meter, found.facets.iter().map(|facet| facet.name()))?;
+        let mut origins = Vec::new();
+        let mut origins_capacity = 0;
+        let mut origin_key_bytes = 0u64;
+        for origin in &found.origins {
+            meter.work(1)?;
+            let module = world
+                .effects
+                .owner(origin.effect)
+                .map(|owner| world.module(owner).name.as_str())
+                .unwrap_or("std");
+            let effect = world.effects.path(origin.effect);
+            let provenance = origin.provenance.name();
+            add_len(meter, &mut origin_key_bytes, module.len())?;
+            add_len(meter, &mut origin_key_bytes, effect.len())?;
+            add_len(meter, &mut origin_key_bytes, provenance.len())?;
+            admit_aggregate_owner(meter)?;
+            let row = CaptureOrigin {
+                module: copy_owned_text(meter, module)?,
+                effect: copy_owned_text(meter, effect)?,
+                provenance: copy_owned_text(meter, provenance)?,
+            };
+            push_prepaid(meter, &mut origins, &mut origins_capacity, row)?;
+        }
+        meter.sort(u64_len(meter, origins.len())?, origin_key_bytes)?;
+        origins.sort_by(|left, right| {
+            (&left.module, &left.effect, &left.provenance).cmp(&(
+                &right.module,
+                &right.effect,
+                &right.provenance,
+            ))
+        });
+        let reserved = difference_texts(meter, &declared, &inferred)?;
+        let mut forwards = Vec::new();
+        let mut forwards_capacity = 0;
+        for parameter in &found.params {
+            meter.work(1)?;
+            let Some(parameter) = info.params.get(*parameter as usize) else {
+                return Err(meter.stop_error(CompilerError::Invalidated));
+            };
+            meter.work(1)?;
+            let Some(label) = parameter.label.as_deref() else {
+                continue;
+            };
+            let label = copy_owned_text(meter, label)?;
+            push_node(meter, &mut forwards, &mut forwards_capacity, label)?;
+        }
+        let mut cleanup_forwards = Vec::new();
+        let mut cleanup_capacity = 0;
+        for parameter in &found.cleanup_params {
+            meter.work(1)?;
+            let Some(name) = info.generic_names.get(*parameter as usize) else {
+                return Err(meter.stop_error(CompilerError::Invalidated));
+            };
+            let name = copy_owned_text(meter, name)?;
+            push_node(meter, &mut cleanup_forwards, &mut cleanup_capacity, name)?;
+        }
+        let declared = if info.uses_span.is_some() {
+            Some(declared)
+        } else {
+            retire_text_collection(meter, &declared)?;
+            None
+        };
+        admit_aggregate_owner(meter)?;
+        Ok(CallableFacts {
+            inferred,
+            declared,
+            behavior,
+            unknown: found.unknown,
+            origins,
+            reserved,
+            forwards,
+            cleanup_forwards,
+        })
     }
 
     fn effects(&mut self) -> Result<Vec<FnEffects>, CompilerError> {
@@ -2629,83 +2976,28 @@ impl<'session, 'request> Projection<'session, 'request> {
             if world.is_prelude(info.module) {
                 continue;
             }
-            let found = &self.session.checked.effects.fns[index];
-            let canonical = world.effects.canonical_in(meter, &found.ground)?;
-            let effects = self.render_effects(&canonical)?;
-            canonical.retire_in(meter)?;
-            let declared = self.render_effects(&info.declared_effects)?;
-            let behavior = copy_sorted_texts(meter, found.facets.iter().map(|facet| facet.name()))?;
-            let mut origins = Vec::new();
-            let mut origins_capacity = 0;
-            let mut origin_key_bytes = 0u64;
-            for origin in &found.origins {
-                meter.work(1)?;
-                let module = world
-                    .effects
-                    .owner(origin.effect)
-                    .map(|owner| world.module(owner).name.as_str())
-                    .unwrap_or("std");
-                let effect = world.effects.path(origin.effect);
-                let provenance = origin.provenance.name();
-                add_len(meter, &mut origin_key_bytes, module.len())?;
-                add_len(meter, &mut origin_key_bytes, effect.len())?;
-                add_len(meter, &mut origin_key_bytes, provenance.len())?;
-                admit_aggregate_owner(meter)?;
-                let row = CaptureOrigin {
-                    module: copy_owned_text(meter, module)?,
-                    effect: copy_owned_text(meter, effect)?,
-                    provenance: copy_owned_text(meter, provenance)?,
-                };
-                push_prepaid(meter, &mut origins, &mut origins_capacity, row)?;
-            }
-            meter.sort(u64_len(meter, origins.len())?, origin_key_bytes)?;
-            origins.sort_by(|left, right| {
-                (&left.module, &left.effect, &left.provenance).cmp(&(
-                    &right.module,
-                    &right.effect,
-                    &right.provenance,
-                ))
-            });
-            let reserved = difference_texts(meter, &declared, &effects)?;
-            let mut forwards = Vec::new();
-            let mut forwards_capacity = 0;
-            for parameter in &found.params {
-                meter.work(1)?;
-                let Some(parameter) = info.params.get(*parameter as usize) else {
-                    return Err(meter.stop_error(CompilerError::Invalidated));
-                };
-                meter.work(1)?;
-                let Some(label) = parameter.label.as_deref() else {
-                    continue;
-                };
-                let label = copy_owned_text(meter, label)?;
-                push_node(meter, &mut forwards, &mut forwards_capacity, label)?;
-            }
-            let mut cleanup_forwards = Vec::new();
-            let mut cleanup_capacity = 0;
-            for parameter in &found.cleanup_params {
-                meter.work(1)?;
-                let Some(name) = info.generic_names.get(*parameter as usize) else {
-                    return Err(meter.stop_error(CompilerError::Invalidated));
-                };
-                let name = copy_owned_text(meter, name)?;
-                push_node(meter, &mut cleanup_forwards, &mut cleanup_capacity, name)?;
-            }
-            let declared = if info.uses_span.is_some() {
-                Some(declared)
-            } else {
-                retire_text_collection(meter, &declared)?;
-                None
-            };
+            let CallableFacts {
+                inferred,
+                declared,
+                behavior,
+                unknown,
+                origins,
+                reserved,
+                forwards,
+                cleanup_forwards,
+            } = self.function_facts(FnId(
+                u32::try_from(index).map_err(|_| meter.overflow_error())?,
+            ))?;
+            retire_aggregate_owner(meter)?;
             admit_aggregate_owner(meter)?;
             let row = FnEffects {
                 module: copy_owned_text(meter, &world.module(info.module).name)?,
                 function: copy_owned_text(meter, &info.name)?,
                 is_pub: info.is_pub,
-                inferred: effects,
+                inferred,
                 declared,
                 behavior,
-                unknown: found.unknown,
+                unknown,
                 origins,
                 reserved,
                 forwards,
@@ -3330,6 +3622,45 @@ fn copy_selected_texts<'a>(
     Ok(output)
 }
 
+fn copy_callable_facts(
+    meter: &dyn Budget,
+    facts: &CallableFacts,
+) -> Result<CallableFacts, CompilerError> {
+    admit_aggregate_owner(meter)?;
+    let inferred = copy_selected_texts(meter, facts.inferred.iter().map(String::as_str))?;
+    let declared = facts
+        .declared
+        .as_ref()
+        .map(|names| copy_selected_texts(meter, names.iter().map(String::as_str)))
+        .transpose()?;
+    let behavior = copy_selected_texts(meter, facts.behavior.iter().map(String::as_str))?;
+    let mut origins = Vec::new();
+    let mut capacity = 0;
+    for origin in &facts.origins {
+        meter.work(1)?;
+        admit_aggregate_owner(meter)?;
+        let copied = CaptureOrigin {
+            module: copy_owned_text(meter, &origin.module)?,
+            effect: copy_owned_text(meter, &origin.effect)?,
+            provenance: copy_owned_text(meter, &origin.provenance)?,
+        };
+        push_prepaid(meter, &mut origins, &mut capacity, copied)?;
+    }
+    Ok(CallableFacts {
+        inferred,
+        declared,
+        behavior,
+        unknown: facts.unknown,
+        origins,
+        reserved: copy_selected_texts(meter, facts.reserved.iter().map(String::as_str))?,
+        forwards: copy_selected_texts(meter, facts.forwards.iter().map(String::as_str))?,
+        cleanup_forwards: copy_selected_texts(
+            meter,
+            facts.cleanup_forwards.iter().map(String::as_str),
+        )?,
+    })
+}
+
 fn difference_texts(
     meter: &dyn Budget,
     left: &[String],
@@ -3464,7 +3795,7 @@ pub(super) fn finish_members(
                 )),
                 None => None,
             };
-            let effects = copy_selected_texts(meter, symbol.effects.iter().map(String::as_str))?;
+            let effects = copy_selected_texts(meter, symbol.required.iter().map(String::as_str))?;
             let ty = symbol
                 .ty
                 .as_deref()
@@ -3584,7 +3915,7 @@ fn symbol_hash_bytes(meter: &dyn Budget, symbol: &Symbol) -> Result<u64, Compile
             .checked_add(u64_len(meter, ty.len())?)
             .ok_or_else(|| meter.overflow_error())?;
     }
-    for effect in &symbol.effects {
+    for effect in &symbol.required {
         total = total
             .checked_add(u64_len(meter, effect.len())?)
             .ok_or_else(|| meter.overflow_error())?;

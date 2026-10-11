@@ -1,0 +1,32 @@
+import std.io as io
+
+pub effect audit
+
+pub fn answer() -> Int uses audit, io {
+    1
+}
+
+pub fn choose(n: Int) -> Int {
+    n
+}
+
+pub fn choose(n: String) -> Int uses io {
+    print(n)
+    1
+}
+
+pub fn probe() -> Int uses io {
+    let number = answer()
+    let quiet = choose(1)
+    let loud = choose("body")
+    number + quiet + loud
+}
+
+pub fn spin() -> Int {
+    loop {}
+    1
+}
+
+pub fn observe_spin() -> Int {
+    spin()
+}

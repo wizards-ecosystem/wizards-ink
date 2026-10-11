@@ -2388,7 +2388,8 @@ fn completion_fields_follow_the_clients_declared_capabilities() {
             kind: SymbolKind::Constant,
             ty: None,
             assignable: false,
-            effects: vec![],
+            required: vec![],
+            callable: None,
             declared_at: None,
         },
         Symbol {
@@ -2396,7 +2397,8 @@ fn completion_fields_follow_the_clients_declared_capabilities() {
             kind: SymbolKind::Struct,
             ty: Some("Point".to_string()),
             assignable: false,
-            effects: vec![],
+            required: vec![],
+            callable: None,
             declared_at: None,
         },
     ];
@@ -2404,7 +2406,8 @@ fn completion_fields_follow_the_clients_declared_capabilities() {
         text: "answer".to_string(),
         kind: "exact",
         ty: "Int".to_string(),
-        effects: vec![],
+        required: vec![],
+        callable: None,
     }];
     let request = CompilerRequest::new(CompilerProfile::default());
     let baseline =
@@ -2793,14 +2796,16 @@ fn completion_projection_has_exact_work_and_storage_boundaries() {
         kind: SymbolKind::Constant,
         ty: Some("Int".to_string()),
         assignable: false,
-        effects: vec![],
+        required: vec![],
+        callable: None,
         declared_at: None,
     }];
     let ranked = [Fit {
         text: "answer()".to_string(),
         kind: "exact",
         ty: "Int".to_string(),
-        effects: vec![],
+        required: vec![],
+        callable: None,
     }];
     let run = |request: &CompilerRequest| {
         completion_items(request, &symbols, &ranked, ClientCapabilities::default())
@@ -4370,4 +4375,260 @@ fn an_unknown_method_is_an_error_not_a_hang() {
         &bye(),
     ]));
     assert_eq!(reply(&out, 2)["error"]["code"], json!(-32601));
+}
+
+fn assert_callable_text(text: &str, inferred: bool, expanded: bool) {
+    assert!(
+        text.contains(if inferred {
+            "Inferred authority: io"
+        } else {
+            "Inferred authority: none"
+        }),
+        "{text}"
+    );
+    assert!(
+        text.contains(if expanded {
+            "Declared ceiling: uses: audit, io"
+        } else {
+            "Declared ceiling: uses: io"
+        }),
+        "{text}"
+    );
+    assert!(
+        text.contains(if expanded {
+            "Reserved headroom: audit, io"
+        } else if inferred {
+            "Reserved headroom: none"
+        } else {
+            "Reserved headroom: io"
+        }),
+        "{text}"
+    );
+    assert!(
+        text.contains(if inferred {
+            "Behavior: state"
+        } else {
+            "Behavior: none"
+        }),
+        "{text}"
+    );
+    assert!(!text.contains("Callable facts incomplete"), "{text}");
+    assert!(text.contains("fuel scheduling can still occur"));
+    assert!(text.contains("this summary does not bound synchronous host-callback duration"));
+}
+
+#[test]
+fn callable_hover_and_completion_track_body_transitions_and_admission() {
+    use crate::serve::tests::{CALLABLE_TARGETS, callable_cases, callable_position};
+    let file = scratch("lsp-callables.wzi", CALLABLE_TARGETS);
+    let uri = to_uri(&file);
+    let mut messages = opened(&file, CALLABLE_TARGETS);
+    let cases = callable_cases();
+    for (index, (source, _, _)) in cases.iter().enumerate() {
+        let (line, character) = callable_position(source, "answer()");
+        messages.push(json!({ "jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+            "textDocument": { "uri": uri, "version": index + 2 }, "contentChanges": [{ "text": source }]
+        } }));
+        messages.push(json!({ "jsonrpc": "2.0", "id": index * 2 + 10, "method": "textDocument/hover", "params": {
+            "textDocument": { "uri": uri }, "position": { "line": line, "character": character }
+        } }));
+        messages.push(json!({ "jsonrpc": "2.0", "id": index * 2 + 11, "method": "textDocument/completion", "params": {
+            "textDocument": { "uri": uri }, "position": { "line": line, "character": character }
+        } }));
+    }
+    messages.extend(bye());
+    let out = talk(&messages);
+    for (index, (_, inferred, expanded)) in cases.iter().enumerate() {
+        let hover = reply(&out, index as i64 * 2 + 10);
+        assert_callable_text(
+            hover["result"]["contents"]["value"].as_str().unwrap(),
+            *inferred,
+            *expanded,
+        );
+        let completion = reply(&out, index as i64 * 2 + 11);
+        let answer = completion["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["label"] == "answer")
+            .unwrap();
+        let text = answer["documentation"]["value"].as_str().unwrap();
+        assert_callable_text(text, *inferred, *expanded);
+        assert!(text.contains(if *expanded {
+            "Required for admission: audit, io"
+        } else {
+            "Required for admission: io"
+        }));
+        let choose = completion["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["label"] == "choose")
+            .unwrap();
+        assert!(
+            choose["documentation"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("Callable facts incomplete")
+        );
+    }
+}
+
+#[test]
+fn callable_text_keeps_fuel_host_duration_and_unknown_bounds_distinct() {
+    use crate::serve::tests::{CALLABLE_TARGETS, callable_position};
+    let mut service = crate::queries::Service::new();
+    let file = "untitled:callable-behavior";
+    service
+        .open_buffer(file, CALLABLE_TARGETS.to_string())
+        .unwrap();
+    let (line, character) = callable_position(CALLABLE_TARGETS, "spin()");
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let position = LspPosition {
+        path: file.to_string(),
+        line,
+        character,
+    };
+    let (session, offset) = selected_position(&request, &service, &position).unwrap();
+    let hover = session
+        .hover_with_request(&request, file, offset)
+        .unwrap()
+        .unwrap();
+    let text = super::protocol::HoverText(&hover).to_string();
+    assert!(hover.callable.as_ref().unwrap().inferred.is_empty());
+    assert!(!hover.callable.as_ref().unwrap().unknown);
+    assert!(text.contains("Behavior: none"));
+    assert!(text.contains("fuel scheduling can still occur"));
+    hover.retire_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+
+    let source = include_str!(
+        "../../../wizc/tests/fixtures/embedded/programs/queries/g053_callable_stored.wzi"
+    );
+    service.open_buffer(file, source.to_string()).unwrap();
+    for needle in ["read_text(\"/input\")", "stored()"] {
+        let (line, character) = callable_position(source, needle);
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let position = LspPosition {
+            path: file.to_string(),
+            line,
+            character,
+        };
+        let (session, offset) = selected_position(&request, &service, &position).unwrap();
+        let hover = session
+            .hover_with_request(&request, file, offset)
+            .unwrap()
+            .unwrap();
+        let facts = hover.callable.as_ref().unwrap();
+        let text = super::protocol::HoverText(&hover).to_string();
+        if needle.starts_with("read_text") {
+            assert_eq!(facts.inferred, vec!["fs.read"]);
+            assert_eq!(facts.behavior, vec!["nonportable", "state"]);
+            assert!(!facts.unknown);
+        } else {
+            assert!(facts.unknown);
+            assert!(text.contains("Callable facts incomplete"));
+            assert!(text.contains("known lower bounds"));
+        }
+        assert!(text.contains("this summary does not bound synchronous host-callback duration"));
+        hover.retire_with_request(&request).unwrap();
+        request.try_publish().unwrap();
+    }
+}
+
+#[test]
+fn callable_publication_limits_keep_hover_and_completion_atomic() {
+    use crate::queries::QueryAnswer;
+    use crate::serve::tests::{CALLABLE_TARGETS, callable_position};
+    let file = "untitled:callable-publication";
+    let (line, column) = callable_position(CALLABLE_TARGETS, "choose(\"body\")");
+    let mut service = crate::queries::Service::new();
+    service
+        .open_buffer(file, CALLABLE_TARGETS.to_string())
+        .unwrap();
+    for completion in [false, true] {
+        let mut run = |request: &CompilerRequest| {
+            service.call_prepared_with_request(
+                request,
+                if completion { "symbols" } else { "hover" },
+                &json!({ "file": file, "line": line, "column": column }),
+                &[],
+                |answer| {
+                    match answer {
+                        QueryAnswer::Hover(Some(hover)) => super::transport::prepare_reply(
+                            request,
+                            Some(&json!(7)),
+                            &super::protocol::HoverReply {
+                                contents: super::protocol::MarkupContent {
+                                    kind: "markdown",
+                                    value: super::protocol::HoverText(hover),
+                                },
+                            },
+                        ),
+                        QueryAnswer::Symbols(symbols) => {
+                            let items = completion_items(
+                                request,
+                                symbols,
+                                &[],
+                                ClientCapabilities::default(),
+                            )?;
+                            super::transport::prepare_reply(
+                                request,
+                                Some(&json!(7)),
+                                &super::protocol::CompletionReply {
+                                    is_incomplete: false,
+                                    items: &items,
+                                },
+                            )
+                        }
+                        _ => panic!("requested a concrete callable projection"),
+                    }
+                    .map(|body| body.unwrap())
+                },
+            )
+        };
+        let baseline = CompilerRequest::new(CompilerProfile::default());
+        let expected = run(&baseline).unwrap();
+        assert!(expected.contains("Capture origins"));
+        let exact = CompilerRequest::new(
+            CompilerLimits {
+                answer_bytes: expected.len() as u64,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        assert_eq!(run(&exact).unwrap(), expected);
+        let one_under = CompilerRequest::new(
+            CompilerLimits {
+                answer_bytes: expected.len() as u64 - 1,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let error = run(&one_under).unwrap_err();
+        assert!(matches!(
+            error,
+            QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+        ));
+        let mut out = Vec::new();
+        super::transport::publish_query_request_failed(&mut out, &one_under, Some(json!(7)), error)
+            .unwrap();
+        let replies = unframe(&out);
+        assert_eq!(replies.len(), 1);
+        assert!(replies[0].get("result").is_none());
+        assert!(replies[0]["error"].is_object());
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        assert!(cancelled.cancel_handle().cancel());
+        assert!(matches!(
+            run(&cancelled),
+            Err(QueryError::Compiler(CompilerError::Cancelled))
+        ));
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+    assert_eq!(
+        service.session_of(file).unwrap().source(file).unwrap(),
+        Some(CALLABLE_TARGETS)
+    );
 }

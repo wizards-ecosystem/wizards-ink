@@ -366,6 +366,149 @@ pub mod tests {
             .collect()
     }
 
+    pub const CALLABLE_TARGETS: &str = include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/queries/g053_callable_targets.wzi"
+    );
+
+    pub fn callable_cases() -> Vec<(String, bool, bool)> {
+        callable_cases_for(CALLABLE_TARGETS)
+    }
+
+    pub fn callable_cases_for(base: &str) -> Vec<(String, bool, bool)> {
+        let unchanged = base.replacen("    1", "    2", 1);
+        let growth = base.replacen("    1", "    print(\"answering\")\n    1", 1);
+        let ceiling = base
+            .replacen("pub fn answer()", "pub effect audit\n\npub fn answer()", 1)
+            .replacen("uses io", "uses audit, io", 1);
+        vec![
+            (base.to_string(), false, false),
+            (unchanged, false, false),
+            (growth, true, false),
+            (base.to_string(), false, false),
+            (ceiling, false, true),
+        ]
+    }
+
+    pub fn callable_position(source: &str, needle: &str) -> (u32, u32) {
+        let at = source.rfind(needle).expect("query marker");
+        let head = &source[..at];
+        (
+            head.bytes().filter(|byte| *byte == b'\n').count() as u32,
+            head.rsplit('\n').next().unwrap().encode_utf16().count() as u32,
+        )
+    }
+
+    pub fn assert_callable_facts(facts: &Value, inferred: bool, expanded: bool) {
+        assert_eq!(
+            facts["inferred"],
+            if inferred { json!(["io"]) } else { json!([]) }
+        );
+        assert_eq!(
+            facts["declared"],
+            if expanded {
+                json!(["audit", "io"])
+            } else {
+                json!(["io"])
+            }
+        );
+        assert_eq!(
+            facts["behavior"],
+            if inferred {
+                json!(["state"])
+            } else {
+                json!([])
+            }
+        );
+        assert_eq!(facts["unknown"], json!(false));
+        assert_eq!(
+            facts["reserved"],
+            if expanded {
+                json!(["audit", "io"])
+            } else if inferred {
+                json!([])
+            } else {
+                json!(["io"])
+            }
+        );
+        assert_eq!(
+            facts["origins"],
+            if inferred {
+                json!([{ "module": "std", "effect": "io", "provenance": "ambient" }])
+            } else {
+                json!([])
+            }
+        );
+        assert_eq!(facts["forwards"], json!([]));
+        assert_eq!(facts["cleanup_forwards"], json!([]));
+    }
+
+    #[test]
+    fn callable_queries_publish_body_transitions_without_ceiling_drift() {
+        let file = scratch("serve-callables.wzi", CALLABLE_TARGETS);
+        let mut requests = vec![json!({ "id": 1, "method": "open", "params": { "file": file } })];
+        let cases = callable_cases();
+        for (index, (source, _, _)) in cases.iter().enumerate() {
+            let (line, column) = callable_position(source, "answer()");
+            requests.push(json!({ "id": index * 3 + 2, "method": "edit", "params": { "file": file, "source": source } }));
+            requests.push(json!({ "id": index * 3 + 3, "method": "hover", "params": { "file": file, "line": line, "column": column } }));
+            requests.push(json!({ "id": index * 3 + 4, "method": "symbols", "params": { "file": file, "line": line, "column": column } }));
+        }
+        requests.push(json!({ "id": 99, "method": "shutdown" }));
+        let out = serve(&requests);
+        for (index, (_, inferred, expanded)) in cases.iter().enumerate() {
+            let hover = &out[index * 3 + 3]["result"];
+            assert!(hover.get("effects").is_none());
+            assert_callable_facts(&hover["callable"], *inferred, *expanded);
+            let symbols = out[index * 3 + 4]["result"].as_array().unwrap();
+            let answer = symbols
+                .iter()
+                .find(|symbol| symbol["name"] == "answer")
+                .unwrap();
+            assert!(answer.get("effects").is_none());
+            assert_eq!(answer["required"], hover["callable"]["declared"]);
+            assert_eq!(answer["callable"], hover["callable"]);
+        }
+    }
+
+    #[test]
+    fn callable_context_json_keeps_required_authority_across_edits() {
+        let base = include_str!(
+            "../../wizc/tests/fixtures/embedded/programs/queries/g053_callable_admission.wzi"
+        );
+        let file = scratch("serve-callable-context.wzi", base);
+        let cases = callable_cases_for(base);
+        let mut requests = vec![json!({ "id": 1, "method": "open", "params": { "file": file } })];
+        for (index, (source, _, _)) in cases.iter().enumerate() {
+            let (line, column) = callable_position(source, "???");
+            requests.push(json!({ "id": index * 2 + 2, "method": "edit", "params": { "file": file, "source": source } }));
+            requests.push(json!({ "id": index * 2 + 3, "method": "contextFor", "params": { "file": file, "line": line, "column": column } }));
+        }
+        requests.push(json!({ "id": 99, "method": "shutdown" }));
+        let out = serve(&requests);
+        for (index, (_, inferred, expanded)) in cases.iter().enumerate() {
+            let result = &out[index * 2 + 3]["result"];
+            let hole = result;
+            let answer = hole["in_scope"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|symbol| symbol["name"] == "answer")
+                .unwrap();
+            assert_callable_facts(&answer["callable"], *inferred, *expanded);
+            assert_eq!(answer["required"], answer["callable"]["declared"]);
+            let fit = hole["fits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|fit| fit["text"] == "answer()");
+            assert_eq!(fit.is_some(), !expanded);
+            if let Some(fit) = fit {
+                assert_eq!(fit["required"], json!(["io"]));
+                assert_eq!(fit["callable"], answer["callable"]);
+            }
+        }
+    }
+
     #[test]
     fn the_banner_lists_every_query() {
         let out = serve(&[json!({ "id": 1, "method": "shutdown" })]);

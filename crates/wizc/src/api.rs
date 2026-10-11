@@ -139,7 +139,9 @@ pub struct Symbol {
     pub ty: Option<String>,
     /// Whether it can be assigned: a `var`, or an `inout` parameter.
     pub assignable: bool,
-    pub effects: Vec<String>,
+    /// Authority required by the established candidate admission rule.
+    pub required: Vec<String>,
+    pub callable: Option<CallableFacts>,
     pub declared_at: Option<Location>,
 }
 
@@ -148,7 +150,7 @@ pub struct Symbol {
 pub struct Hover {
     pub what: String,
     pub ty: Option<String>,
-    pub effects: Vec<String>,
+    pub callable: Option<CallableFacts>,
     /// The `///` lines above whatever this is.
     pub docs: String,
     pub span: Option<Location>,
@@ -184,6 +186,19 @@ pub struct FnEffects {
     pub cleanup_forwards: Vec<String>,
 }
 
+/// Checked callable facts; incomplete inference is a known lower bound.
+#[derive(Clone, Serialize)]
+pub struct CallableFacts {
+    pub inferred: Vec<String>,
+    pub declared: Option<Vec<String>>,
+    pub behavior: Vec<String>,
+    pub unknown: bool,
+    pub origins: Vec<CaptureOrigin>,
+    pub reserved: Vec<String>,
+    pub forwards: Vec<String>,
+    pub cleanup_forwards: Vec<String>,
+}
+
 #[derive(Clone, Serialize)]
 pub struct CaptureOrigin {
     pub module: String,
@@ -199,7 +214,8 @@ pub struct Fit {
     /// `exact` when it already has the type, `refine` when calling it does.
     pub kind: &'static str,
     pub ty: String,
-    pub effects: Vec<String>,
+    pub required: Vec<String>,
+    pub callable: Option<CallableFacts>,
 }
 
 /// What is written into a program to ask it what belongs at a position.

@@ -1,0 +1,17 @@
+import std.io as io
+
+pub fn answer() -> Int uses io {
+    1
+}
+
+fn quiet() -> Int {
+    2
+}
+
+fn pure_hole() -> Int {
+    ???
+}
+
+pub fn authorized_hole() -> Int uses io {
+    ???
+}

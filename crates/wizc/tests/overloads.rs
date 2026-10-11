@@ -1693,3 +1693,30 @@ fn a_noncallable_field_does_not_shadow_ufcs() {
     );
     assert_eq!(run(&opened), "5\n");
 }
+
+#[test]
+fn callable_facts_describe_the_selected_overload_not_the_name_group() {
+    let source = include_str!("fixtures/embedded/programs/queries/g053_callable_targets.wzi");
+    let checked = session(source);
+    assert!(!checked.checked.has_errors());
+    for (needle, expected) in [
+        ("choose(1)", Vec::<String>::new()),
+        ("choose(\"body\")", vec!["io".to_string()]),
+    ] {
+        let hover = checked
+            .hover("main.wzi", source.find(needle).unwrap() as u32)
+            .unwrap()
+            .unwrap();
+        let facts = hover.callable.unwrap();
+        assert_eq!(facts.inferred, expected);
+        assert!(!facts.unknown);
+    }
+    let at = source.find("let number").unwrap() as u32;
+    let choose = checked
+        .symbols("main.wzi", at)
+        .unwrap()
+        .into_iter()
+        .find(|symbol| symbol.name == "choose")
+        .unwrap();
+    assert!(choose.callable.unwrap().unknown);
+}

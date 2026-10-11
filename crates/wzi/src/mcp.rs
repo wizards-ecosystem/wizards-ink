@@ -2668,6 +2668,57 @@ mod tests {
     }
 
     #[test]
+    fn callable_queries_keep_both_mcp_twins_across_body_transitions() {
+        use crate::serve::tests::{
+            CALLABLE_TARGETS, assert_callable_facts, callable_cases, callable_position,
+        };
+        let file = scratch("mcp-callables.wzi", CALLABLE_TARGETS);
+        let cases = callable_cases();
+        let mut requests = vec![
+            initialize(1, super::LEGACY_PROTOCOL),
+            initialized(),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "open", "arguments": { "file": file } } }),
+        ];
+        for (index, (source, _, _)) in cases.iter().enumerate() {
+            let (line, column) = callable_position(source, "answer()");
+            requests.push(json!({ "jsonrpc": "2.0", "id": index * 2 + 3, "method": "tools/call", "params": { "name": "edit", "arguments": { "file": file, "source": source } } }));
+            requests.push(json!({ "jsonrpc": "2.0", "id": index * 2 + 4, "method": "tools/call", "params": { "name": "hover", "arguments": { "file": file, "line": line, "column": column } } }));
+        }
+        let out = talk(&requests);
+        let mut modern = super::Workspaces::confined(&std::env::temp_dir()).unwrap();
+        let workspace = modern.call("open", &json!({ "file": file })).unwrap()["workspace"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        for (index, (source, inferred, expanded)) in cases.iter().enumerate() {
+            let legacy = &out[index * 2 + 3]["result"];
+            let twin: Value =
+                serde_json::from_str(legacy["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(twin, legacy["structuredContent"]);
+            assert_callable_facts(&twin["callable"], *inferred, *expanded);
+            modern
+                .call(
+                    "edit",
+                    &json!({ "workspace": workspace, "file": file, "source": source }),
+                )
+                .unwrap();
+            let (line, column) = callable_position(source, "answer()");
+            let request = wizc::compiler_control::CompilerRequest::new(
+                wizc::compiler_control::CompilerProfile::default(),
+            );
+            let prepared = modern.call_prepared_with_request(&request, "hover", &json!({ "workspace": workspace, "file": file, "line": line, "column": column }),
+                |answer| super::prepare_modern_tool_response(&request, &json!(7), answer)).unwrap();
+            let reply: Value = serde_json::from_str(&prepared).unwrap();
+            let modern = &reply["result"];
+            assert_eq!(modern["resultType"], json!("complete"));
+            let modern_twin: Value =
+                serde_json::from_str(modern["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(modern_twin, modern["structuredContent"]);
+            assert_eq!(modern_twin["callable"], twin["callable"]);
+        }
+    }
+
+    #[test]
     fn a_tool_call_answers_in_both_shapes() {
         let file = scratch("mcp.wzi", PROGRAM);
         let out = talk(&[

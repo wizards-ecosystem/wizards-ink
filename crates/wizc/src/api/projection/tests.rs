@@ -632,3 +632,58 @@ fn selected_queries_refuse_a_mutated_dependency_snapshot() {
         assert_eq!(result, Err(CompilerError::Invalidated));
     }
 }
+
+#[test]
+fn callable_owned_projections_retire_nested_facts_at_exact_boundaries() {
+    let source =
+        include_str!("../../../tests/fixtures/embedded/programs/queries/g053_callable_targets.wzi");
+    let checked = session(source);
+    let at = offset(source, "choose(\"body\")");
+    let run_hover = |request: &CompilerRequest| {
+        let hover = checked.hover_with_request(request, "main.wzi", at)?;
+        let facts = hover.as_ref().unwrap().callable.as_ref().unwrap();
+        assert_eq!(facts.inferred, vec!["io"]);
+        assert_eq!(facts.origins.len(), 1);
+        let value = serde_json::to_value(&hover).unwrap();
+        hover.retire_with_request(request)?;
+        Ok(value)
+    };
+    boundary(
+        run_hover,
+        serde_json::to_value(checked.hover("main.wzi", at).unwrap()).unwrap(),
+    );
+    let run_symbols = |request: &CompilerRequest| {
+        let symbols = checked.symbols_with_request(request, "main.wzi", at)?;
+        let value = serde_json::to_value(&symbols).unwrap();
+        symbols.retire_with_request(request)?;
+        Ok(value)
+    };
+    boundary(
+        run_symbols,
+        serde_json::to_value(checked.symbols("main.wzi", at).unwrap()).unwrap(),
+    );
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/programs/queries/g053_callable_admission.wzi"
+    );
+    let checked = session(source);
+    let at = source.rfind("???").unwrap() as u32;
+    let run_context = |request: &CompilerRequest| {
+        let context = checked.context_for_with_request(request, "main.wzi", at)?;
+        let fits = &context.as_ref().unwrap().hole.fits;
+        assert!(
+            fits.iter()
+                .any(|fit| fit.text == "answer()" && fit.callable.is_some())
+        );
+        let value = serde_json::to_value(&context).unwrap();
+        context.retire_with_request(request)?;
+        Ok(value)
+    };
+    boundary(
+        run_context,
+        serde_json::to_value(checked.context_for("main.wzi", at).unwrap()).unwrap(),
+    );
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    assert!(cancelled.cancel_handle().cancel());
+    assert_eq!(run_context(&cancelled), Err(CompilerError::Cancelled));
+    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+}

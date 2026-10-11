@@ -1749,3 +1749,305 @@ fn qualified_modules_export_only_types_they_declare() {
         assert!(!shadowed.contains(&module_item.to_string()), "{shadowed:?}");
     }
 }
+
+const CALLABLE_TARGETS: &str =
+    include_str!("fixtures/embedded/programs/queries/g053_callable_targets.wzi");
+
+fn callable_json(session: &Session, source: &str, needle: &str) -> serde_json::Value {
+    let at = source.rfind(needle).unwrap() as u32 + if needle == "other.answer()" { 6 } else { 0 };
+    let hover = session.hover("main.wzi", at).unwrap().unwrap();
+    serde_json::to_value(hover.callable.expect("callable facts")).unwrap()
+}
+
+fn assert_answer_facts(facts: &serde_json::Value, inferred: bool, expanded: bool) {
+    use serde_json::json;
+    assert_eq!(
+        facts["inferred"],
+        if inferred { json!(["io"]) } else { json!([]) }
+    );
+    assert_eq!(
+        facts["declared"],
+        if expanded {
+            json!(["audit", "io"])
+        } else {
+            json!(["io"])
+        }
+    );
+    assert_eq!(
+        facts["behavior"],
+        if inferred {
+            json!(["state"])
+        } else {
+            json!([])
+        }
+    );
+    assert_eq!(facts["unknown"], json!(false));
+    assert_eq!(
+        facts["reserved"],
+        if expanded {
+            json!(["audit", "io"])
+        } else if inferred {
+            json!([])
+        } else {
+            json!(["io"])
+        }
+    );
+    assert_eq!(facts["forwards"], json!([]));
+    assert_eq!(facts["cleanup_forwards"], json!([]));
+    assert_eq!(
+        facts["origins"],
+        if inferred {
+            json!([{ "module": "std", "effect": "io", "provenance": "ambient" }])
+        } else {
+            json!([])
+        }
+    );
+}
+
+#[test]
+fn callable_queries_track_body_changes_separately_from_admission() {
+    let unchanged = CALLABLE_TARGETS.replacen("    1", "    2", 1);
+    let growth = CALLABLE_TARGETS.replacen("    1", "    print(\"answering\")\n    1", 1);
+    let ceiling =
+        include_str!("fixtures/embedded/programs/queries/g053_callable_targets_ceiling.wzi");
+    let mut edited = session(CALLABLE_TARGETS);
+    for (source, inferred, expanded) in [
+        (CALLABLE_TARGETS, false, false),
+        (unchanged.as_str(), false, false),
+        (growth.as_str(), true, false),
+        (CALLABLE_TARGETS, false, false),
+        (ceiling, false, true),
+    ] {
+        edited.edit("main.wzi", source.to_string()).unwrap();
+        let fresh = session(source);
+        assert!(
+            !edited.checked.has_errors(),
+            "{:?}",
+            edited.diagnostics().unwrap()
+        );
+        let facts = callable_json(&edited, source, "answer()");
+        assert_answer_facts(&facts, inferred, expanded);
+        assert_eq!(facts, callable_json(&fresh, source, "answer()"));
+        let offset = nth(source, "let number", 0);
+        let symbols = edited.symbols("main.wzi", offset).unwrap();
+        let answer = symbols
+            .iter()
+            .find(|symbol| symbol.name == "answer")
+            .unwrap();
+        assert_eq!(serde_json::to_value(&answer.callable).unwrap(), facts);
+        assert_eq!(
+            serde_json::to_value(&answer.required).unwrap(),
+            facts["declared"]
+        );
+        assert_eq!(
+            serde_json::to_value(symbols).unwrap(),
+            serde_json::to_value(fresh.symbols("main.wzi", offset).unwrap()).unwrap()
+        );
+        let row = edited
+            .effects()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.function == "answer")
+            .unwrap();
+        let mut row = serde_json::to_value(row).unwrap();
+        for key in ["module", "function", "pub"] {
+            row.as_object_mut().unwrap().remove(key);
+        }
+        assert_eq!(
+            row, facts,
+            "the shared producer preserves the FnEffects schema"
+        );
+    }
+}
+
+#[test]
+fn callable_queries_preserve_selected_targets_and_module_identity() {
+    use serde_json::json;
+    let checked = session(CALLABLE_TARGETS);
+    let quiet = callable_json(&checked, CALLABLE_TARGETS, "choose(1)");
+    let loud = callable_json(&checked, CALLABLE_TARGETS, "choose(\"body\")");
+    assert_eq!(quiet["inferred"], json!([]));
+    assert_eq!(quiet["unknown"], json!(false));
+    assert_eq!(loud["inferred"], json!(["io"]));
+    assert_eq!(loud["behavior"], json!(["state"]));
+    let symbols = checked
+        .symbols("main.wzi", nth(CALLABLE_TARGETS, "let number", 0))
+        .unwrap();
+    let choose = symbols
+        .iter()
+        .find(|symbol| symbol.name == "choose")
+        .unwrap();
+    assert!(
+        choose.callable.as_ref().unwrap().unknown,
+        "an overload group has no selected body"
+    );
+    assert!(choose.callable.as_ref().unwrap().inferred.is_empty());
+
+    let main = include_str!("fixtures/embedded/programs/queries/g053_callable_module.wzi");
+    let other =
+        include_str!("fixtures/embedded/programs/effects/public_authority_transition_increase.wzi");
+    let modules = vec![
+        project::analyze_source("main", "main.wzi", main.to_string()).unwrap(),
+        project::analyze_source("other", "other.wzi", other.to_string()).unwrap(),
+    ];
+    let checked = Session::from_modules(modules, 0).unwrap();
+    assert!(
+        !checked.checked.has_errors(),
+        "{:?}",
+        checked.diagnostics().unwrap()
+    );
+    assert_eq!(
+        callable_json(&checked, main, "other.answer()")["inferred"],
+        json!(["io"])
+    );
+    let members = checked
+        .members("main.wzi", nth(main, "other.answer()", 0) + 6)
+        .unwrap();
+    let answer = members
+        .iter()
+        .find(|symbol| symbol.name == "answer")
+        .unwrap_or_else(|| panic!("members: {}", serde_json::to_value(&members).unwrap()));
+    assert_eq!(
+        serde_json::to_value(&answer.callable).unwrap()["inferred"],
+        json!(["io"])
+    );
+    let local = checked
+        .symbols("main.wzi", nth(main, "let number", 0))
+        .unwrap();
+    let answer = local.iter().find(|symbol| symbol.name == "answer").unwrap();
+    assert!(answer.callable.as_ref().unwrap().inferred.is_empty());
+}
+
+#[test]
+fn callable_queries_leave_stored_requirements_and_unresolved_bodies_unknown() {
+    use serde_json::json;
+    let source = include_str!("fixtures/embedded/programs/queries/g053_callable_stored.wzi");
+    let checked = session(source);
+    assert!(
+        !checked.checked.has_errors(),
+        "{:?}",
+        checked.diagnostics().unwrap()
+    );
+    for needle in ["factory.make()", "stored()", "value.read()"] {
+        let at = if needle == "factory.make()" {
+            nth(source, needle, 0) + 8
+        } else if needle == "value.read()" {
+            nth(source, needle, 0) + 6
+        } else {
+            nth(source, needle, 0)
+        };
+        let hover = checked.hover("main.wzi", at).unwrap().unwrap();
+        let facts = serde_json::to_value(hover.callable.unwrap()).unwrap();
+        assert_eq!(facts["unknown"], json!(true), "{needle}");
+        assert_eq!(facts["inferred"], json!([]));
+        assert_eq!(
+            facts["declared"],
+            if needle == "value.read()" {
+                json!(["io"])
+            } else {
+                json!(null)
+            }
+        );
+    }
+    let builtin = callable_json(&checked, source, "read_line()");
+    assert_eq!(builtin["inferred"], json!(["io"]));
+    assert_eq!(builtin["behavior"], json!(["state", "suspend"]));
+    assert_eq!(builtin["unknown"], json!(false));
+    let symbols = checked
+        .symbols("main.wzi", nth(source, "let number", 0))
+        .unwrap();
+    assert!(
+        symbols
+            .iter()
+            .find(|symbol| symbol.name == "stored")
+            .unwrap()
+            .callable
+            .as_ref()
+            .unwrap()
+            .unknown
+    );
+    assert!(
+        symbols
+            .iter()
+            .find(|symbol| symbol.name == "factory")
+            .unwrap()
+            .callable
+            .is_none()
+    );
+    let incomplete =
+        include_str!("fixtures/embedded/programs/queries/g053_callable_incomplete.wzi");
+    let checked = session(incomplete);
+    assert!(checked.checked.has_errors());
+    assert_eq!(
+        callable_json(&checked, incomplete, "missing()")["unknown"],
+        json!(true)
+    );
+    assert_eq!(
+        callable_json(&checked, incomplete, "broken")["unknown"],
+        json!(true)
+    );
+}
+
+#[test]
+fn callable_module_members_track_edits_without_borrowing_a_local_body() {
+    let main = include_str!("fixtures/embedded/programs/queries/g053_callable_module.wzi");
+    let base =
+        include_str!("fixtures/embedded/programs/effects/public_authority_transition_base.wzi");
+    let unchanged = include_str!(
+        "fixtures/embedded/programs/effects/public_authority_transition_unchanged.wzi"
+    );
+    let growth =
+        include_str!("fixtures/embedded/programs/effects/public_authority_transition_increase.wzi");
+    let ceiling =
+        include_str!("fixtures/embedded/programs/effects/public_authority_transition_ceiling.wzi");
+    let make = |other: &str| {
+        Session::from_modules(
+            vec![
+                project::analyze_source("main", "main.wzi", main.to_string()).unwrap(),
+                project::analyze_source("other", "other.wzi", other.to_string()).unwrap(),
+            ],
+            0,
+        )
+        .unwrap()
+    };
+    let mut edited = make(base);
+    let at = nth(main, "other.answer()", 0) + 6;
+    for (source, inferred, expanded) in [
+        (base, false, false),
+        (unchanged, false, false),
+        (growth, true, false),
+        (base, false, false),
+        (ceiling, false, true),
+    ] {
+        edited.edit("other.wzi", source.to_string()).unwrap();
+        assert!(
+            !edited.checked.has_errors(),
+            "{:?}",
+            edited.diagnostics().unwrap()
+        );
+        let members = edited.members("main.wzi", at).unwrap();
+        let answer = members
+            .iter()
+            .find(|symbol| symbol.name == "answer")
+            .unwrap();
+        let facts = serde_json::to_value(&answer.callable).unwrap();
+        assert_answer_facts(&facts, inferred, expanded);
+        assert_eq!(
+            serde_json::to_value(&answer.required).unwrap(),
+            facts["declared"]
+        );
+        let hover = callable_json(&edited, main, "other.answer()");
+        assert_eq!(hover, facts);
+        let fresh = make(source);
+        assert_eq!(
+            serde_json::to_value(members).unwrap(),
+            serde_json::to_value(fresh.members("main.wzi", at).unwrap()).unwrap()
+        );
+        let locals = edited.symbols("main.wzi", at).unwrap();
+        let local = locals
+            .iter()
+            .find(|symbol| symbol.name == "answer")
+            .unwrap();
+        assert!(local.callable.as_ref().unwrap().inferred.is_empty());
+    }
+}

@@ -3,7 +3,7 @@ use std::fmt;
 
 use serde::Serialize;
 use serde_json::Value;
-use wizc::api::{At, Hover};
+use wizc::api::{At, CallableFacts, Hover};
 #[cfg(test)]
 use wizc::compiler_control::CompilerProfile;
 use wizc::compiler_control::CompilerRequest;
@@ -67,11 +67,15 @@ impl fmt::Display for HoverText<'_> {
         if let Some(ty) = self.0.ty.as_deref().filter(|ty| !ty.is_empty()) {
             write!(formatter, ": {ty}")?;
         }
-        if let Some((first, rest)) = self.0.effects.split_first() {
-            write!(formatter, "\n\nuses {first}")?;
-            for effect in rest {
-                write!(formatter, ", {effect}")?;
-            }
+        if let Some(facts) = &self.0.callable {
+            write!(
+                formatter,
+                "\n\n{}",
+                CallableText {
+                    facts,
+                    required: None
+                }
+            )?;
         }
         if !self.0.docs.is_empty() {
             write!(formatter, "\n\n---\n\n{}", self.0.docs)?;
@@ -84,6 +88,83 @@ impl Serialize for HoverText<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
+}
+
+pub(super) struct CallableText<'a> {
+    pub(super) facts: &'a CallableFacts,
+    pub(super) required: Option<&'a [String]>,
+}
+
+fn text_row(formatter: &mut fmt::Formatter<'_>, label: &str, values: &[String]) -> fmt::Result {
+    write!(formatter, "{label}: ")?;
+    if let Some((first, rest)) = values.split_first() {
+        formatter.write_str(first)?;
+        for value in rest {
+            write!(formatter, ", {value}")?;
+        }
+        Ok(())
+    } else {
+        formatter.write_str("none")
+    }
+}
+
+impl fmt::Display for CallableText<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let facts = self.facts;
+        if facts.unknown {
+            formatter.write_str("Callable facts incomplete; inferred authority and behavior are known lower bounds.\n\n")?;
+        }
+        if let Some(required) = self.required {
+            text_row(formatter, "Required for admission", required)?;
+            formatter.write_str("\n\n")?;
+        }
+        text_row(formatter, "Inferred authority", &facts.inferred)?;
+        formatter.write_str("\n\nDeclared ceiling: ")?;
+        if let Some(declared) = &facts.declared {
+            text_row(formatter, "uses", declared)?;
+        } else {
+            formatter.write_str(if facts.unknown {
+                "unknown"
+            } else {
+                "not declared"
+            })?;
+        }
+        formatter.write_str("\n\n")?;
+        text_row(formatter, "Reserved headroom", &facts.reserved)?;
+        formatter.write_str("\n\n")?;
+        text_row(formatter, "Behavior", &facts.behavior)?;
+        if !facts.origins.is_empty() {
+            formatter.write_str("\n\nCapture origins:")?;
+            for origin in &facts.origins {
+                write!(
+                    formatter,
+                    "\n{}: {} ({})",
+                    origin.module, origin.effect, origin.provenance
+                )?;
+            }
+        }
+        if !facts.forwards.is_empty() {
+            formatter.write_str("\n\n")?;
+            text_row(formatter, "Forwards", &facts.forwards)?;
+        }
+        if !facts.cleanup_forwards.is_empty() {
+            formatter.write_str("\n\n")?;
+            text_row(formatter, "Cleanup forwards", &facts.cleanup_forwards)?;
+        }
+        formatter.write_str("\n\nInferred suspension describes parking; fuel scheduling can still occur, and this summary does not bound synchronous host-callback duration.")
+    }
+}
+
+impl Serialize for CallableText<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct CallableDocumentation<'a> {
+    pub(super) kind: &'static str,
+    pub(super) value: CallableText<'a>,
 }
 
 #[derive(Serialize)]
@@ -103,6 +184,8 @@ pub(super) struct CompletionReply<'a> {
 pub(super) struct CompletionItem<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) detail: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) documentation: Option<CallableDocumentation<'a>>,
     pub(super) kind: u32,
     pub(super) label: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]

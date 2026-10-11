@@ -59,7 +59,11 @@ fn hover_reads_the_same_text() {
         .expect("a hover");
     assert_eq!(hover.what, "fn greet");
     assert_eq!(hover.docs, "Greets everyone, loudly.");
-    assert_eq!(hover.effects, vec!["io".to_string()]);
+    let facts = hover.callable.expect("the selected greet function");
+    assert_eq!(facts.inferred, vec!["io".to_string()]);
+    assert_eq!(facts.declared, Some(vec!["io".to_string()]));
+    assert_eq!(facts.behavior, vec!["state".to_string()]);
+    assert!(!facts.unknown);
 }
 
 #[test]

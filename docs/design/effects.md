@@ -119,6 +119,21 @@ authority freedom. `reserved` names declared headroom. `wzi effects` and generat
 documentation show inference and the ceiling separately. These result fields are
 implemented; package-update compatibility and audit enforcement remain later work.
 
+Hover, scope symbols, member candidates and typed-hole fits carry the same compiler-owned
+`callable` facts. A checked call describes its selected function, including the selected
+overload. An overload group without a selected target, a stored function value, or an
+interface requirement keeps `unknown: true`; its empty inferred set does not establish
+authority freedom. Noncallable values have no callable payload. Builtins report their
+authority and behavior metadata through the same projection.
+
+Symbols and fits separately name candidate admission authority `required`. This keeps
+the ceiling used to admit a candidate distinct from its current body's exercise: unused
+public `io` headroom still excludes the function from an authority-free typed hole.
+Growing or decreasing inference within that ceiling changes callable facts without
+changing admission. LSP hover and completion display these facts and uncertainty beside
+the signature. Inferred suspension describes parking; fuel scheduling can still occur,
+and the absence of `suspend` does not bound synchronous host-callback duration.
+
 ## Effect namespacing and extensibility
 
 - Nominal declarations display as a dotted hierarchy: `fs.read` and `fs.write` roll up to

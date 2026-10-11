@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use super::rename::retire_workspace_change;
 use super::{
-    CaptureOrigin, Definition, FileDiagnostic, Fit, FnEffects, HoleAt, HoleContext, Hover,
-    Location, RenameFailure, Symbol, WorkspaceChange,
+    CallableFacts, CaptureOrigin, Definition, FileDiagnostic, Fit, FnEffects, HoleAt, HoleContext,
+    Hover, Location, RenameFailure, Symbol, WorkspaceChange,
 };
 use crate::compiler_control::materialize::{
     Budget, retire_aggregate_owner, retire_collection, retire_text,
@@ -238,7 +238,10 @@ pub(super) fn retire_symbol(meter: &dyn Budget, symbol: &Symbol) -> Result<(), C
     if let Some(ty) = &symbol.ty {
         retire_text(meter, ty)?;
     }
-    retire_text_collection(meter, &symbol.effects)?;
+    retire_text_collection(meter, &symbol.required)?;
+    if let Some(callable) = &symbol.callable {
+        retire_callable(meter, callable)?;
+    }
     if let Some(location) = &symbol.declared_at {
         retire_location(meter, location)?;
     }
@@ -251,7 +254,9 @@ fn retire_hover(meter: &dyn Budget, hover: &Hover) -> Result<(), CompilerError> 
     if let Some(ty) = &hover.ty {
         retire_text(meter, ty)?;
     }
-    retire_text_collection(meter, &hover.effects)?;
+    if let Some(callable) = &hover.callable {
+        retire_callable(meter, callable)?;
+    }
     retire_text(meter, &hover.docs)?;
     if let Some(location) = &hover.span {
         retire_location(meter, location)?;
@@ -287,11 +292,36 @@ fn retire_capture_origin(meter: &dyn Budget, origin: &CaptureOrigin) -> Result<(
     retire_text(meter, &origin.provenance)
 }
 
+pub(super) fn retire_callable(
+    meter: &dyn Budget,
+    facts: &CallableFacts,
+) -> Result<(), CompilerError> {
+    retire_aggregate_owner(meter)?;
+    retire_text_collection(meter, &facts.inferred)?;
+    if let Some(declared) = &facts.declared {
+        retire_text_collection(meter, declared)?;
+    }
+    retire_text_collection(meter, &facts.behavior)?;
+    retire_collection(
+        meter,
+        facts.origins.iter(),
+        !facts.origins.is_empty(),
+        |meter, origin| retire_capture_origin(meter, origin),
+    )?;
+    retire_text_collection(meter, &facts.reserved)?;
+    retire_text_collection(meter, &facts.forwards)?;
+    retire_text_collection(meter, &facts.cleanup_forwards)
+}
+
 fn retire_fit(meter: &dyn Budget, fit: &Fit) -> Result<(), CompilerError> {
     retire_aggregate_owner(meter)?;
     retire_text(meter, &fit.text)?;
     retire_text(meter, &fit.ty)?;
-    retire_text_collection(meter, &fit.effects)
+    retire_text_collection(meter, &fit.required)?;
+    if let Some(callable) = &fit.callable {
+        retire_callable(meter, callable)?;
+    }
+    meter.poll()
 }
 
 pub(super) fn retire_hole(meter: &dyn Budget, hole: &HoleAt) -> Result<(), CompilerError> {
@@ -399,6 +429,23 @@ mod tests {
         }
     }
 
+    fn callable() -> CallableFacts {
+        CallableFacts {
+            inferred: vec!["io".to_string()],
+            declared: Some(vec!["io".to_string(), "time".to_string()]),
+            behavior: vec!["suspend".to_string()],
+            unknown: true,
+            origins: vec![CaptureOrigin {
+                module: "std".to_string(),
+                effect: "io".to_string(),
+                provenance: "ambient".to_string(),
+            }],
+            reserved: vec!["time".to_string()],
+            forwards: vec!["callback".to_string()],
+            cleanup_forwards: vec!["T".to_string()],
+        }
+    }
+
     fn context() -> HoleContext {
         let definition = || Definition {
             what: "fn answer".to_string(),
@@ -416,14 +463,16 @@ mod tests {
                     kind: super::super::SymbolKind::Function,
                     ty: Some("fn() -> Int".to_string()),
                     assignable: false,
-                    effects: vec!["io".to_string()],
+                    required: vec!["io".to_string()],
+                    callable: Some(callable()),
                     declared_at: Some(location()),
                 }],
                 fits: vec![Fit {
                     text: "answer()".to_string(),
                     kind: "refine",
                     ty: "Int".to_string(),
-                    effects: vec!["io".to_string()],
+                    required: vec!["io".to_string()],
+                    callable: Some(callable()),
                 }],
             },
             enclosing: Some(definition()),
@@ -436,7 +485,7 @@ mod tests {
         Hover {
             what: "answer".to_string(),
             ty: Some("Int".to_string()),
-            effects: vec!["io".to_string()],
+            callable: Some(callable()),
             docs: "Answers.".to_string(),
             span: Some(location()),
         }
@@ -534,7 +583,7 @@ mod tests {
 
     #[test]
     fn public_query_graphs_follow_the_exact_nested_owner_formula() {
-        const RETIREMENT_WORK: u64 = 91;
+        const RETIREMENT_WORK: u64 = 169;
         let exact = CompilerRequest::new(
             CompilerLimits {
                 work: RETIREMENT_WORK,

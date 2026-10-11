@@ -15,9 +15,10 @@ use super::metering::{
     request_size, request_work_product, request_work_sum,
 };
 use super::protocol::{
-    ClientCapabilities, CodeAction, CodeActionDiagnostic, CodeActionEdit, CompletionItem,
-    DefinitionReply, DocumentEdit, OneFileChanges, Range, RenameFile, SortText, TextDocumentEdit,
-    TextEdit, VersionedTextDocument, WorkspaceChangeEntry, WorkspaceChanges, WorkspaceEdit,
+    CallableDocumentation, CallableText, ClientCapabilities, CodeAction, CodeActionDiagnostic,
+    CodeActionEdit, CompletionItem, DefinitionReply, DocumentEdit, OneFileChanges, Range,
+    RenameFile, SortText, TextDocumentEdit, TextEdit, VersionedTextDocument, WorkspaceChangeEntry,
+    WorkspaceChanges, WorkspaceEdit,
 };
 use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
 use crate::queries::{QueryError, Service, request_error};
@@ -126,6 +127,13 @@ pub(super) fn completion_items<'a>(
             &mut capacity,
             CompletionItem {
                 detail: symbol.ty.as_deref(),
+                documentation: symbol.callable.as_ref().map(|facts| CallableDocumentation {
+                    kind: "markdown",
+                    value: CallableText {
+                        facts,
+                        required: Some(&symbol.required),
+                    },
+                }),
                 kind,
                 label: name,
                 preselect: (rank == Some(0) && capabilities.completion_preselect).then_some(true),

@@ -1,0 +1,8 @@
+pub fn broken() -> Int {
+    missing()
+}
+
+fn main() {
+    let f = broken
+    let value: Int = ???
+}

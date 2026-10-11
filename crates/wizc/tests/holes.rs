@@ -432,3 +432,78 @@ fn a_hole_the_run_reaches_says_what_belonged_there() {
         "reached a hole: `???` here has to be Int"
     );
 }
+
+#[test]
+fn callable_admission_keeps_headroom_when_body_inference_changes() {
+    use serde_json::json;
+    let base = include_str!("fixtures/embedded/programs/queries/g053_callable_admission.wzi");
+    let unchanged = base.replacen("    1", "    3", 1);
+    let growth = base.replacen("    1", "    print(\"answering\")\n    1", 1);
+    let ceiling =
+        include_str!("fixtures/embedded/programs/queries/g053_callable_admission_ceiling.wzi");
+    let mut edited = session(base);
+    for (source, exercised, expanded) in [
+        (base, false, false),
+        (unchanged.as_str(), false, false),
+        (growth.as_str(), true, false),
+        (base, false, false),
+        (ceiling, false, true),
+    ] {
+        edited.edit("main.wzi", source.to_string()).unwrap();
+        let fresh = session(source);
+        assert!(
+            !edited.checked.has_errors(),
+            "{:?}",
+            edited.diagnostics().unwrap()
+        );
+        let pure = source.find("???").unwrap() as u32;
+        let allowed = source.rfind("???").unwrap() as u32;
+        let pure_hole = edited.fits("main.wzi", pure).unwrap().unwrap();
+        let allowed_hole = edited.fits("main.wzi", allowed).unwrap().unwrap();
+        assert!(!pure_hole.fits.iter().any(|fit| fit.text == "answer()"));
+        assert!(pure_hole.fits.iter().any(|fit| fit.text == "quiet()"));
+        let symbol = pure_hole
+            .in_scope
+            .iter()
+            .find(|symbol| symbol.name == "answer")
+            .unwrap();
+        assert_eq!(
+            symbol.callable.as_ref().unwrap().inferred,
+            if exercised { vec!["io"] } else { vec![] }
+        );
+        assert_eq!(
+            symbol.required,
+            if expanded {
+                vec!["audit", "io"]
+            } else {
+                vec!["io"]
+            }
+        );
+        assert_eq!(
+            json!(symbol.callable.as_ref().unwrap().unknown),
+            json!(false)
+        );
+        let fit = allowed_hole.fits.iter().find(|fit| fit.text == "answer()");
+        assert_eq!(fit.is_some(), !expanded);
+        if let Some(fit) = fit {
+            assert_eq!(fit.required, vec!["io"]);
+            assert_eq!(
+                serde_json::to_value(&fit.callable).unwrap(),
+                serde_json::to_value(&symbol.callable).unwrap()
+            );
+        }
+        let context = edited.context_for("main.wzi", allowed).unwrap().unwrap();
+        assert_eq!(
+            serde_json::to_value(context).unwrap(),
+            serde_json::to_value(fresh.context_for("main.wzi", allowed).unwrap().unwrap()).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(pure_hole).unwrap(),
+            serde_json::to_value(fresh.fits("main.wzi", pure).unwrap().unwrap()).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(allowed_hole).unwrap(),
+            serde_json::to_value(fresh.fits("main.wzi", allowed).unwrap().unwrap()).unwrap()
+        );
+    }
+}

@@ -219,11 +219,18 @@ fn a_rejected_import_answers_every_query_like_the_fixed_one() {
         session: &wizc::api::Session,
         source: &str,
         needle: &str,
-    ) -> Option<(String, Option<String>, Vec<String>, String)> {
+    ) -> Option<(String, Option<String>, serde_json::Value, String)> {
         session
             .hover("main.wzi", offset(source, needle))
             .unwrap()
-            .map(|hover| (hover.what, hover.ty, hover.effects, hover.docs))
+            .map(|hover| {
+                (
+                    hover.what,
+                    hover.ty,
+                    serde_json::to_value(hover.callable).unwrap(),
+                    hover.docs,
+                )
+            })
     }
     fn definition_text(
         session: &wizc::api::Session,
