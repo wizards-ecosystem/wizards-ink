@@ -125,14 +125,14 @@ fn main() uses io {
 }
 ```
 
-`wzi effects` says so directly: `run: authority-free + whatever f does`. Adding `uses io` to `run`
+`wzi effects` says so directly: `run: inferred: authority-free + whatever f does`. Adding `uses io` to `run`
 is `dead-effect`, because `run` does no `io`; its argument does, at each call site that
 passes one.
 
 A bare `fn(A) -> B` in **data**, meaning a struct field or a return type, means authority-free. Storing
 or returning an effectful function is `escaping-effectful-fn`. This is the one place the
-promise "you never write effect syntax" draws a boundary, and it is drawn where every
-effect-typed language has drawn it.
+promise "you never write effect syntax" draws a boundary in the current language.
+Explicit rows for stored function types remain later work.
 
 Behavior facets remain exact while a concrete value is flow-sensitive. Erasing one behind
 a structural annotation makes its facets unknown; a deterministic or query-safe context
@@ -166,13 +166,16 @@ every behavior facet ([chapter 10](10-traits.md#calling-through-a-bound)).
 Recoverable failure is already visible in the type, as `Result`
 ([chapter 7](07-errors.md)).
 
-**Suspension is not displayed.** The accepted model reserves an internal `suspend` fact
-for functions that may yield the green thread, never a public `uses` label: under green
-threads nearly every I/O effect implies it, so showing it would be a tautology that
-doubles diff churn and quietly re-introduces function colouring. The compiler tracks it
-in the full summary. [ADR-0078](../decisions/0078-contracts-use-clauses-not-closed-syntax.md)
-supersedes `@nosuspend`: non-suspension is inferred and checked at contexts that require
-it, with no source annotation.
+**Suspension is not a `uses` label.** The compiler tracks possible suspension as the
+`suspend` behavior fact in its full summary. Callable queries and editor text expose
+that fact; trace and profiler reports distinguish actual parking from scheduling at
+fuel checkpoints. An absent `suspend` fact does not prevent a scheduling turn or bound
+the duration of a synchronous host callback
+([tooling observations](../design/tooling.md#runtime-observations)).
+[ADR-0078](../decisions/0078-contracts-use-clauses-not-closed-syntax.md) supersedes
+`@nosuspend`: a context requiring non-suspension must use the inferred predicate,
+with no source annotation. This is the accepted consumer contract, not a claim that
+the current source language has a separate non-suspending function form.
 
 **A `test` block needs no clause.** A test may do anything; it is not something another
 function calls.

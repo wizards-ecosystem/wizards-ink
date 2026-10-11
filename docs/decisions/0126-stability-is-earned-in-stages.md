@@ -12,6 +12,9 @@
 - Extends: [ADR-0016](0016-corpus-split-and-gates.md) (the self-hosting gate is a declared
   baseline, not a version survived)
 
+- Amended by: [ADR-0160](0160-private-progress-snapshots-preserve-incubation.md)
+  (private source-and-evidence progress snapshots do not create a compatibility baseline)
+
 ## Problem
 
 Owner decision D18 in the [source program](../research/archive/godfile-2026-09-03.md) is

@@ -4,6 +4,12 @@ These three gates define the Foundation baseline, the first public preview, and 
 stability. Each requires its stated evidence at the candidate revision; only the owner
 or named release delegate declares it held under [governance](../../GOVERNANCE.md).
 
+Private source-and-evidence snapshots under
+[ADR-0160](../decisions/0160-private-progress-snapshots-preserve-incubation.md)
+record experimental progress without declaring a gate, distributing a supported
+toolchain or creating a compatibility baseline. Their manifests preserve missing
+qualification; all three gates below remain unchanged.
+
 ## Timing decision
 
 The first public launch follows Gate 2. Gate 2 follows Gate 1, the Foundation and

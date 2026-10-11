@@ -17,7 +17,7 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 | Multicore | One host thread; the scheduler is single-threaded and schedule-deterministic, which is a property of this scheduler, not a language guarantee | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
 | Graph domains | Accepted and unbuilt; the ordinary heap stays acyclic and there is no cycle collector | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) |
 | Proofs | T1 through T7 are `specified`; none is `argued` or `mechanized` | [formal design](docs/design/formal.md) |
-| Release | No toolchain release or deployed site; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
+| Release | Private [progress snapshots](docs/research/progress-release-2026-10-11.md) distribute source and evidence only; no supported toolchain release or deployed site; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
 <!-- status:end -->
 
 A crate version, when one is spent, names the completed gate it corresponds to rather
@@ -92,11 +92,14 @@ restrictions; hosted platform qualification remains open.
   [owner observation record](docs/research/compiler-budgets-2026-09-06.md#2026-10-09-semantic-archive-owner-observations);
   shared payloads count per root/path, and caller snapshots are excluded. These ordinary
   observations do not refresh historical soak qualification.
-  The [current compiler matrix](benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
-  meets Tier A on the regular 100K workload. It also retains irregular, typed-hole and
-  self-hosting workloads, repeated edits, concurrent clients and resident-memory
-  observations. Current Tier B qualification remains due; it gates the Foundation
-  Baseline separately in the [program map](ROADMAP.md#program-map).
+  The [2026-10-10 compiler matrix](benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
+  meets Tier A on the regular 100K workload at its measured compiler, `0476ae39`.
+  It also retains irregular, typed-hole and self-hosting workloads, repeated edits,
+  concurrent clients and resident-memory observations. Later callable-query changes
+  affect a measured projection path, so current Tier A qualification remains pending;
+  those historical timings and memory observations do not qualify the changed path.
+  Current Tier B qualification remains due; it gates the Foundation Baseline separately
+  in the [program map](ROADMAP.md#program-map).
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
   editor operations it supports. One answer differs in precision: catalogued `members`
   returns a list, so a position that is no member access and one whose receiver admits
@@ -318,12 +321,15 @@ reservations are not released toolchains; the
 [official wizrt record](https://crates.io/api/v1/crates/wizrt) and
 [official wizrun record](https://crates.io/api/v1/crates/wizrun) were checked on
 2026-09-06.
-There is no toolchain release, deployed site or released editor integration.
-Publication waits on
+There is no supported toolchain release, deployed site or released editor integration.
+The private [2026-10-11 progress snapshot](docs/research/progress-release-2026-10-11.md)
+retains source and evidence under
+[ADR-0160](docs/decisions/0160-private-progress-snapshots-preserve-incubation.md);
+its attached manifest records actual publication and qualification. It establishes no
+compatibility baseline. Public publication waits on
 [Gate 2, the public preview](docs/launch/readiness.md#gate-2-public-preview), which comes
 after Gate 1 (the Foundation and Bootstrap Baseline) and after the v0.4 self-hosting fixed
-point; every Gate 2 blocker passes at one immutable candidate SHA before anything is
-published. The claim-by-claim position for public copy is
+point; every Gate 2 blocker passes at one immutable candidate SHA before public distribution. The claim-by-claim position for public copy is
 [docs/launch/claims.md](docs/launch/claims.md).
 
 ## Keeping this page true

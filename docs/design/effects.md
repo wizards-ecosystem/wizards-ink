@@ -81,8 +81,12 @@ and a task boundary is stated per boundary in
 
 Suspension is never displayed in `uses`: under green threads nearly every I/O operation
 implies it, so displaying it would double diff churn and re-introduce function coloring.
-It is tracked in the full summary. ADR-0078 resolves the old `@nosuspend` conflict:
-non-suspension is inferred and checked at a consuming context, never asserted in source.
+It is tracked in the full summary and exposed separately in callable queries and
+runtime observations. ADR-0078 resolves the old `@nosuspend` conflict: a context that
+requires non-suspension must consume the inferred predicate, never a source annotation.
+That accepted contract does not establish a currently implemented source-level
+non-suspension consumer. Fuel scheduling and synchronous host duration remain separate
+from the possible-suspension fact.
 
 Wizzy's rule:
 
@@ -245,18 +249,23 @@ implemented**: it needs the capability values of v0.3.)
 ## The core semantics: `uses` projects capture facts
 
 Committed by ADR-0023 and completed by ADR-0080: internally, a function carries nominal
-capture origins, forwarded capture variables, behavior facets, and uncertainty. This is
-the capture-set direction the 2025-26 literature converged on (Scala Capless, OOPSLA
-2025; Rows-and-Capabilities-as-Modal-Effects, 2025). The `uses` clause is its authority
-projection; nothing about the Dial-3 editing experience changes. What this buys:
+capture origins, forwarded capture variables, behavior facets, and uncertainty. The
+`uses` clause is its authority projection; nothing about the Dial-3 editing experience
+changes. System Capless motivates tracking captures hidden by generic abstractions;
+modal effect types offer a separate account of effects and capabilities. These are
+specific precedents, not a consensus or a proof of Wizzy's implementation. The
+[dated research comparison](../research/frontier-alignment-2026-10-11.md) separates their
+assumptions from Wizzy's invocation, cleanup and ownership obligations. What this buys:
 
 - Effects and capabilities ([authority.md](authority.md)) are **one theory at the
   core**, not two coordinated layers, so `uses fs.read` means "may use an `fs.read`-class
   capability," and the future authority-soundness theorem ([formal.md](formal.md)) is stated once.
-- Derived manifests gain a path from best-effort scopes to **soundness-backed** scopes
-  via capture tracking, the exact pressure the research predicted.
-- If modal effect types mature (OCaml's line), retargeting is a core swap behind an
-  unchanged surface.
+- Derived manifests expose compiler-derived captures and uncertainty. A soundness
+  argument still needs to connect those summaries to actual invocation and cleanup;
+  the cited capture calculi do not supply that argument for Wizzy.
+- A future change to the internal effect representation must preserve the accepted
+  authority projection and source contracts. A modal representation would require its
+  own implementation and preservation evidence.
 
 ## Static authority is not a runtime grant
 

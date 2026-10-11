@@ -194,6 +194,23 @@ contract. On acceptance the owner sets `Held by` back to `free` or deletes the l
 A surface that stays held across several tasks is evidence that a boundary is missing. The
 answer is a behavior-preserving split so each lane owns a file, not a looser rule.
 
+## Progress consolidation, 2026-10-11
+
+The owner requested complete branch consolidation, documentation cleanup and a release
+of current progress. The integrator owns this bounded operation and reserved-record
+updates. The source contributor supplies the branch and dirty-evidence inventory; the
+semantics contributor supplies the research and effects reconciliation; the execution
+contributor supplies the private release record. Their immutable exact-path contracts
+and frozen source packets retain separate original bases and independent reviews.
+
+The integrator reconciles previously incorporated branch histories, merges the three
+outstanding dependency/action updates, integrates the reviewed documents, and qualifies
+the combined source. The owner authorized the integrator's reviewed install-action
+pin update; the `ci-workflow` hold remains with runtime-tcb for subsequent work. Root
+remains the sole build and publication launcher. Evidence checkouts are preserved before
+branch cleanup. This operation releases no other shared hold, activates no launch lane,
+opens no gated implementation row and declares no milestone held.
+
 ## Parked ready rows
 
 A ready row is either assigned to a lane or parked here with the reason. Nothing ready is

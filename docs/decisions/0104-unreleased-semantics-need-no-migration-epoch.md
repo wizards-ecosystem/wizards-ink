@@ -8,6 +8,9 @@
   (the `opaque`, bare-import, and `[:]` clauses)
 - Extended by: [ADR-0126](0126-stability-is-earned-in-stages.md) (a declared internal language level joins the baseline creators)
 
+- Amended by: [ADR-0160](0160-private-progress-snapshots-preserve-incubation.md)
+  (private source-and-evidence progress snapshots do not create a compatibility baseline)
+
 ## Problem
 
 ADR-0057 assigned `String.len()` character-count semantics but the checker rejected every
