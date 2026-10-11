@@ -1,0 +1,176 @@
+import std.env as env
+import std.fs as fs
+
+struct TreeNode {
+    value: Int
+    left: TreeNode?
+    right: TreeNode?
+}
+
+fn max_depth(root: TreeNode?) -> Int {
+    match root {
+        None => 0
+        Some(TreeNode(left, right, ..)) => 1 + max(max_depth(left), max_depth(right))
+    }
+}
+
+fn from_level_order(items: List<Int?>) -> TreeNode? {
+    var rank_of = List<Int>()
+    var present = 0
+    for item in items {
+        rank_of.push(present)
+        if item.is_some() {
+            present += 1
+        }
+    }
+    node_at(items, rank_of, 0)
+}
+
+fn leaf(value: Int) -> TreeNode? {
+    Some(TreeNode(value, left: None, right: None))
+}
+
+fn left_chain(n: Int) -> TreeNode? {
+    var tree: TreeNode? = None
+    for i in 0..n {
+        tree = Some(TreeNode(value: i, left: tree, right: None))
+    }
+    tree
+}
+
+// A chain of n nodes that hangs on the left at even depths and on the right at odd ones.
+
+fn max_depth_by_levels(root: TreeNode?) -> Int {
+    var level = List<TreeNode>()
+    level.push_present(root)
+    var depth = 0
+    while level.len() > 0 {
+        depth += 1
+        var next = List<TreeNode>()
+        for node in level {
+            next.push_present(node.left)
+            next.push_present(node.right)
+        }
+        level = next
+    }
+    depth
+}
+
+fn node_at(items: List<Int?>, rank_of: List<Int>, at: Int) -> TreeNode? {
+    let value = match items.get(at) {
+        Some(Some(v)) => v
+        _ => return None
+    }
+    let first_child = 2 * rank_of[at] + 1
+    Some(
+        TreeNode(
+            value,
+            left: node_at(items, rank_of, first_child),
+            right: node_at(items, rank_of, first_child + 1),
+        ),
+    )
+}
+
+fn perfect(depth: Int) -> TreeNode? {
+    if depth == 0 {
+        return None
+    }
+    Some(TreeNode(value: depth, left: perfect(depth - 1), right: perfect(depth - 1)))
+}
+
+// Deterministic pseudo-random serialization: about one slot in four is null.
+
+fn push_present(nodes: inout List<TreeNode>, node: TreeNode?) {
+    match node {
+        Some(n) => nodes.push(n)
+        None => {}
+    }
+}
+
+// LeetCode's serialization: breadth-first, a null takes a slot but lists no children, so
+// the k-th present node's children sit at slots 2k + 1 and 2k + 2.
+
+fn scrambled(slots: Int) -> List<Int?> {
+    var items = List<Int?>()
+    var seed = 12345
+    for i in 0..slots {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        if seed % 4 == 0 {
+            items.push(None)
+        } else {
+            items.push(Some(i))
+        }
+    }
+    items
+}
+
+fn zigzag(n: Int) -> TreeNode? {
+    var tree: TreeNode? = None
+    for i in 0..n {
+        let (left, right) = if i % 2 == 0 { (tree, None) } else { (None, tree) }
+        tree = Some(TreeNode(value: i, left, right))
+    }
+    tree
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        var cursor = 1
+        var roots = List<TreeNode?>()
+        for _ in 0..1 {
+            assert cursor < values.len()
+            let count = values[cursor]
+            cursor += 1
+            assert count >= 0 && count <= values.len() - cursor
+            var labels = List<Int?>()
+            var ordinals = List<Int>()
+            var nodes = 0
+            var available = 1
+            for _ in 0..count {
+                assert available > 0 && cursor < values.len()
+                let tag = values[cursor]
+                cursor += 1
+                available -= 1
+                ordinals.push(nodes)
+                if tag == 0 {
+                    labels.push(None)
+                } else {
+                    assert tag == 1 && cursor < values.len()
+                    labels.push(Some(values[cursor]))
+                    cursor += 1
+                    nodes += 1
+                    available += 2
+                }
+            }
+            if count > 0 {
+                assert labels[0].is_some() && labels[count - 1].is_some()
+            }
+            var built: List<TreeNode?> = filled(count, None)
+            for reverse in 0..count {
+                let slot = count - 1 - reverse
+                let label = labels[slot] ?? continue
+                let first = 2 * ordinals[slot] + 1
+                let left = if first < count { built[first] } else { None }
+                let right = if first + 1 < count { built[first + 1] } else { None }
+                built[slot] = Some(TreeNode(value: label, left, right))
+            }
+            roots.push(if count == 0 { None } else { built[0] })
+        }
+        assert cursor == values.len() && parameter == 0
+        let answer = max_depth(roots[0])
+        var parts = ["R", "{answer}"]
+        print(parts.join(" "))
+    }
+}

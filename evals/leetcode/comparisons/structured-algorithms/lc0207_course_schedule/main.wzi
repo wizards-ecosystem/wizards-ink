@@ -1,0 +1,59 @@
+import std.env as env
+import std.fs as fs
+
+fn can_finish(course_count: Int, prerequisites: List<(Int, Int)>) -> Bool {
+    var unlocks = filled(course_count, List<Int>())
+    var indegree = filled(course_count, 0)
+    for (course, before) in prerequisites {
+        unlocks[before].push(course)
+        indegree[course] += 1
+    }
+    var ready = Deque<Int>()
+    for course in 0..course_count {
+        if indegree[course] == 0 {
+            ready.push_back(course)
+        }
+    }
+    var taken = 0
+    loop {
+        let course = ready.pop_front() ?? break
+        taken += 1
+        for next in unlocks[course] {
+            indegree[next] -= 1
+            if indegree[next] == 0 {
+                ready.push_back(next)
+            }
+        }
+    }
+    taken == course_count
+}
+
+// course i needs course i - 1, so the chain is a DAG until `close` adds (0, n - 1)
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        assert values.len() >= 2
+        let count = values[1]
+        assert count >= 0 && count <= (values.len() - 2) / 2
+        assert values.len() == 2 + 2 * count
+        var edges = List<(Int, Int)>()
+        for index in 0..count {
+            edges.push((values[2 + 2 * index], values[3 + 2 * index]))
+        }
+        let answer = can_finish(parameter, edges)
+        var parts = ["R", if answer { "1" } else { "0" }]
+        print(parts.join(" "))
+    }
+}

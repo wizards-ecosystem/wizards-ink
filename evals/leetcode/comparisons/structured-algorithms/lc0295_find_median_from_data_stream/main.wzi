@@ -1,0 +1,80 @@
+import std.env as env
+import std.fs as fs
+
+struct MedianFinder {
+    low: Heap<Desc<Int>>
+    high: Heap<Int>
+}
+
+fn median_finder() -> MedianFinder {
+    MedianFinder(low: Heap<Desc<Int>>(), high: Heap<Int>())
+}
+
+fn add_num(finder: inout MedianFinder, num: Int) {
+    finder.low.push(Desc(num))
+    let largest = finder.low.pop() ?? return
+    finder.high.push(largest.inner())
+    if finder.high.len() > finder.low.len() {
+        let smallest = finder.high.pop() ?? return
+        finder.low.push(Desc(smallest))
+    }
+}
+
+fn find_median(finder: MedianFinder) -> Float? {
+    let low_top = finder.low.peek() ?? return None
+    if finder.low.len() > finder.high.len() {
+        return Some(Float(low_top.inner()))
+    }
+    let high_top = finder.high.peek() ?? return None
+    Some(Float(low_top.inner() + high_top) / 2.0)
+}
+
+fn inner(wrapped: Desc<Int>) -> Int {
+    match wrapped {
+        Desc(value) => value
+    }
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        assert values.len() >= 2
+        let count = values[1]
+        assert count >= 0 && count <= values.len() - 2
+        var cursor = 2
+        var parts = ["R", "{count}"]
+        assert parameter == 0
+        var finder = median_finder()
+        for _ in 0..count {
+            assert cursor < values.len()
+            let operation = values[cursor]
+            cursor += 1
+            if operation == 0 {
+                assert cursor < values.len()
+                finder.add_num(values[cursor])
+                cursor += 1
+                parts.push("0")
+            } else {
+                assert operation == 1
+                let doubled = finder.find_median().unwrap() * 2.0
+                let encoded = Int(doubled)
+                assert Float(encoded) == doubled
+                parts.push("1")
+                parts.push("{encoded}")
+            }
+        }
+        assert cursor == values.len()
+        print(parts.join(" "))
+    }
+}

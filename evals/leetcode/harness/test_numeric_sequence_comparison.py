@@ -216,6 +216,54 @@ class NumericOracles(unittest.TestCase):
 
 
 class RunnerBoundaries(unittest.TestCase):
+    def build_completion_control(self, final_inputs):
+        tool = {"path": sys.executable, "sha256": comparison.sha256(sys.executable), "version": {}}
+        process = {"exit": 0, "timeout": False, "error": None, "panic": False,
+                   "stdout": '{"GOARCH":"amd64"}', "stderr": "", "seconds": 0.0}
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as patches:
+            root = Path(directory)
+            observer = root / "arrays" / "observer"
+            (observer / "src").mkdir(parents=True)
+            for name in ("Cargo.toml", "Cargo.lock", "src/main.rs"):
+                (observer / name).write_text("synthetic build control", encoding="utf-8")
+            def dispatch(command, timeout):
+                if "build" in command:
+                    binary = root / "target" / "release" / "wizzy-array-observer.exe"
+                    binary.parent.mkdir(parents=True, exist_ok=True)
+                    binary.write_bytes(b"synthetic binary; no compiler invoked")
+                return dict(process)
+            patches.enter_context(patch.dict(os.environ, {}, clear=True))
+            patches.enter_context(patch.object(comparison, "REPO", root))
+            patches.enter_context(patch.object(comparison, "SUITE", root))
+            patches.enter_context(patch.object(comparison, "ARRAYS", root / "arrays"))
+            patches.enter_context(patch.object(comparison, "load_contract", return_value={"problems": []}))
+            patches.enter_context(patch.object(comparison, "check_drivers", return_value={}))
+            patches.enter_context(patch.object(comparison, "input_bindings", side_effect=[{"initial": "same"}, final_inputs]))
+            patches.enter_context(patch.object(comparison, "compiler_identity", return_value={}))
+            patches.enter_context(patch.object(comparison, "rust_tool", return_value=tool))
+            patches.enter_context(patch.object(comparison, "tool_identity", return_value=tool))
+            invoked = patches.enter_context(patch.object(comparison, "run", side_effect=dispatch))
+            output = root / "build.json"
+            error = None
+            try:
+                comparison.build_drivers(output, 10, family="numeric-sequences")
+            except ValueError as failure:
+                error = failure
+            return json.loads(output.read_text()), error, invoked.call_count
+
+    def test_build_completion_rejects_new_input_identity(self):
+        record, error, calls = self.build_completion_control({"initial": "same", "new-review": "added"})
+        self.assertIsInstance(error, ValueError)
+        self.assertIn("inputs changed", str(error))
+        self.assertFalse(record["comparison_inputs_stable"])
+        self.assertEqual(calls, 2)
+
+    def test_build_completion_accepts_exact_same_input_map(self):
+        record, error, calls = self.build_completion_control({"initial": "same"})
+        self.assertIsNone(error)
+        self.assertTrue(record["comparison_inputs_stable"])
+        self.assertEqual(calls, 2)
+
     def test_matrix_family_keeps_numeric_inputs_and_native_boundary(self):
         comparison.family_oracle("matrix-numeric-algorithms")
         contract, selected = comparison.inventory("numeric-sequences")
@@ -334,6 +382,7 @@ class RunnerBoundaries(unittest.TestCase):
             patches.enter_context(patch.object(comparison, "input_bindings", return_value={}))
             patches.enter_context(patch.object(comparison, "compiler_identity", return_value={}))
             patches.enter_context(patch.object(comparison, "stable_tools", return_value=True))
+            patches.enter_context(patch.object(comparison, "current_applicability", return_value={"boundary": "synthetic measurement control; actual applicability has dedicated identity tests"}))
             patches.enter_context(patch.object(comparison, "wizzy_allocation_rows", return_value=[{"assessment": {"rows": 1}}]))
             patches.enter_context(patch.object(comparison, "allocation_rows", return_value=[{"case": 0}]))
             patches.enter_context(patch.object(comparison, "run", side_effect=process))

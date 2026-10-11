@@ -1,0 +1,66 @@
+import std.env as env
+import std.fs as fs
+
+fn network_delay_time(times: List<(Int, Int, Int)>, n: Int, k: Int) -> Int? {
+    let settled = shortest_times(times, n, k)
+    var delay = 0
+    for node in 1..=n {
+        delay = max(delay, settled[node] ?? return None)
+    }
+    Some(delay)
+}
+
+// Every node reaches every other: weight 1 to the next node, `far` to any other node.
+
+fn shortest_times(times: List<(Int, Int, Int)>, n: Int, source: Int) -> List<Int?> {
+    var adjacent = filled(n + 1, List<(Int, Int)>())
+    for (u, v, w) in times {
+        adjacent[u].push((v, w))
+    }
+    var settled: List<Int?> = filled(n + 1, None)
+    var pending = Heap<(Int, Int)>()
+    pending.push((0, source))
+    loop {
+        let (time, node) = pending.pop() ?? break
+        if settled[node].is_some() {
+            continue
+        }
+        settled[node] = Some(time)
+        for (next, weight) in adjacent[node] {
+            if settled[next].is_none() {
+                pending.push((time + weight, next))
+            }
+        }
+    }
+    settled
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        assert values.len() >= 3
+        let count = values[2]
+        assert count >= 0 && count <= (values.len() - 3) / 3
+        assert values.len() == 3 + 3 * count
+        var edges = List<(Int, Int, Int)>()
+        for index in 0..count {
+            edges.push(
+                (values[3 + 3 * index], values[4 + 3 * index], values[5 + 3 * index]),
+            )
+        }
+        let answer = network_delay_time(edges, values[1], parameter) ?? -1
+        var parts = ["R", "{answer}"]
+        print(parts.join(" "))
+    }
+}

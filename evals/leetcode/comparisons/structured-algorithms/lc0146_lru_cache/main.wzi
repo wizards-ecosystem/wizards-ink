@@ -1,0 +1,112 @@
+import std.env as env
+import std.fs as fs
+
+struct LruCache {
+    capacity: Int
+    nodes: List<Node>
+    slots: Map<Int, Int>
+}
+
+struct Node {
+    key: Int
+    value: Int
+    prev: Int
+    next: Int
+}
+
+fn lru_cache(capacity: Int) -> LruCache {
+    let sentinel = Node(key: 0, value: 0, prev: 0, next: 0)
+    LruCache(capacity, nodes: [sentinel], slots: Map<Int, Int>())
+}
+
+fn get(cache: inout LruCache, key: Int) -> Int? {
+    let slot = cache.slots[key] ?? return None
+    cache.unlink(slot)
+    cache.link_front(slot)
+    Some(cache.nodes[slot].value)
+}
+
+fn link_front(cache: inout LruCache, slot: Int) {
+    let first = cache.nodes[0].next
+    cache.nodes[slot].prev = 0
+    cache.nodes[slot].next = first
+    cache.nodes[first].prev = slot
+    cache.nodes[0].next = slot
+}
+
+fn put(cache: inout LruCache, key: Int, value: Int) {
+    match cache.slots[key] {
+        Some(slot) => {
+            cache.nodes[slot].value = value
+            cache.unlink(slot)
+            cache.link_front(slot)
+        }
+        None => {
+            let slot = if cache.slots.len() < cache.capacity {
+                cache.nodes.push(Node(key, value, prev: 0, next: 0))
+                cache.nodes.len() - 1
+            } else {
+                let lru = cache.nodes[0].prev
+                cache.unlink(lru)
+                let _ = cache.slots.remove(cache.nodes[lru].key)
+                cache.nodes[lru] = Node(key, value, prev: 0, next: 0)
+                lru
+            }
+            cache.slots[key] = slot
+            cache.link_front(slot)
+        }
+    }
+}
+
+// Reference model for the cross-check: entries ordered oldest first, linear time.
+
+fn unlink(cache: inout LruCache, slot: Int) {
+    let before = cache.nodes[slot].prev
+    let after = cache.nodes[slot].next
+    cache.nodes[before].next = after
+    cache.nodes[after].prev = before
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        assert values.len() >= 2
+        let count = values[1]
+        assert count >= 0 && count <= values.len() - 2
+        var cursor = 2
+        var parts = ["R", "{count}"]
+        var cache = lru_cache(parameter)
+        for _ in 0..count {
+            assert cursor < values.len()
+            let operation = values[cursor]
+            cursor += 1
+            assert cursor < values.len()
+            let key = values[cursor]
+            cursor += 1
+            if operation == 0 {
+                assert cursor < values.len()
+                cache.put(key, values[cursor])
+                cursor += 1
+                parts.push("0")
+            } else {
+                assert operation == 1
+                let value = cache.get(key) ?? -1
+                parts.push("1")
+                parts.push("{value}")
+            }
+        }
+        assert cursor == values.len()
+        print(parts.join(" "))
+    }
+}

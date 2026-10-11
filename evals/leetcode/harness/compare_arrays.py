@@ -1,4 +1,4 @@
-"""WZAUDIT: source-bound comparisons for four concrete comparison families."""
+"""WZAUDIT: source-bound comparisons for concrete comparison families."""
 
 import argparse
 import hashlib
@@ -18,6 +18,7 @@ ARRAYS = SUITE / "comparisons" / "arrays"
 NUMERIC_SEQUENCES = SUITE / "comparisons" / "numeric-sequences"
 TEXT_ALGORITHMS = SUITE / "comparisons" / "text-algorithms"
 MATRIX_NUMERIC = SUITE / "comparisons" / "matrix-numeric-algorithms"
+STRUCTURED = SUITE / "comparisons" / "structured-algorithms"
 
 
 def family_directory(family):
@@ -29,6 +30,8 @@ def family_directory(family):
         return TEXT_ALGORITHMS
     if family == "matrix-numeric-algorithms":
         return MATRIX_NUMERIC
+    if family == "structured-algorithms":
+        return STRUCTURED
     raise ValueError("unknown comparison family")
 
 
@@ -45,6 +48,9 @@ def family_oracle(family):
     if family == "matrix-numeric-algorithms":
         import matrix_numeric_oracles
         return matrix_numeric_oracles
+    if family == "structured-algorithms":
+        import structured_oracles
+        return structured_oracles
     raise ValueError("unknown comparison family")
 
 
@@ -79,6 +85,68 @@ def named_region(source, kind, name):
     return source[match.start():end].rstrip("\r\n")
 
 
+def historical_manifest(contract):
+    digest = contract["original_manifest_sha256"]
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("invalid original manifest identity")
+    path = SUITE / "results" / ("manifest-baseline-" + digest + ".json")
+    if not path.is_file() or sha256(path) != digest:
+        raise ValueError("exact historical manifest archive is missing or changed")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def current_manifest():
+    catalog_path = SUITE / "problems" / "catalog.json"
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))["problems"]
+    live = json.loads((SUITE / "problems" / "manifest.json").read_text(encoding="utf-8"))
+    if live.get("tag") != "WZAUDIT" or type(live.get("schemaVersion")) is not int or live["schemaVersion"] != 2 or live.get("catalog_sha256") != sha256(catalog_path):
+        raise ValueError("invalid current manifest or catalog identity")
+    definitions = {row["id"]: row for row in catalog if type(row.get("id")) is int}
+    if len(definitions) != 150 or len(definitions) != len(catalog) or not isinstance(live.get("problems"), list):
+        raise ValueError("current catalog requires exactly150 distinct identities")
+    identities, present = set(), set()
+    for row in live["problems"]:
+        number = row.get("id")
+        if type(number) is not int or number not in definitions or number in identities:
+            raise ValueError("invalid or duplicate current manifest identity")
+        identities.add(number)
+        file = row.get("file")
+        if not isinstance(file, str) or not re.fullmatch(f"lc{number:04d}_[a-z0-9_]+\\.wzi", file) or row.get("catalog") != definitions[number] or type(row.get("present")) is not bool:
+            raise ValueError("current manifest file or catalog row changed")
+        path = SUITE / "problems" / file
+        exists = path.is_file()
+        if row["present"] != exists or row.get("source_sha256") != (sha256(path) if exists else None):
+            raise ValueError("current manifest source identity changed")
+        if exists:
+            present.add(file)
+    if identities != set(definitions) or present != {path.name for path in (SUITE / "problems").glob("*.wzi")}:
+        raise ValueError("current manifest omits catalog or source identities")
+    return live, catalog
+
+
+def current_applicability(contract):
+    import build_manifest
+    live, catalog = current_manifest()
+    compiler = compiler_identity()["sha256"]
+    recovery_path = SUITE / "results" / "recovery-2026-09-05.json"
+    recovery = build_manifest.load_recovery(recovery_path)
+    if live.get("recovery_sha256") != sha256(recovery_path):
+        raise ValueError("current manifest recovery identity changed")
+    artifacts, reviews = build_manifest.load_reviews(SUITE / "results", SUITE / "problems" / "catalog.json")
+    observations = [item for row in live["problems"] for item in row.get("verification", {}).get("observations", [])]
+    refreshed = build_manifest.refresh_observations(observations, compiler)
+    unique = {(row["run_sha256"], row["record"]["dir"], row["record"]["file"]): row for row in refreshed}
+    entries = build_manifest.build_entries(recovery["authoring"], catalog, SUITE / "problems", live["problems"], unique.values(), compiler, reviews)
+    selected = {row["id"] for row in contract["problems"]}
+    return {"historical_manifest_sha256": contract["original_manifest_sha256"],
+            "current_manifest_sha256": sha256(SUITE / "problems" / "manifest.json"),
+            "compiler_inputs_sha256": compiler, "denominator": 150,
+            "present_count": sum(row["present"] for row in entries),
+            "review_artifacts": artifacts,
+            "selected": [row for row in entries if row["id"] in selected],
+            "boundary": "Current identity and applicability are recomputed. Serialized historical statuses are retained observations, never fresh qualification or an equality gate."}
+
+
 def load_contract(path=None, family="arrays"):
     oracle = family_oracle(family)
     if path is None:
@@ -92,9 +160,10 @@ def load_contract(path=None, family="arrays"):
         raise ValueError("wrong contract family")
     if document["tag"] != "WZAUDIT" or type(document["schema"]) is not int or document["schema"] != 1 or type(document["denominator"]) is not int or document["denominator"] != 150:
         raise ValueError("unsupported comparison contract or denominator")
-    for name in ("catalog", "manifest"):
-        if sha256(SUITE / "problems" / f"{name}.json") != document[f"original_{name}_sha256"]:
-            raise ValueError(f"original {name} changed")
+    if sha256(SUITE / "problems" / "catalog.json") != document["original_catalog_sha256"]:
+        raise ValueError("original catalog changed")
+    manifest = historical_manifest(document)
+    current_manifest()
     if not isinstance(document["problems"], list):
         raise ValueError("problem inventory must be a list")
     identities = []
@@ -104,10 +173,12 @@ def load_contract(path=None, family="arrays"):
             fields.update(("helpers", "original_domain", "original_manifest_row", "source_time", "source_auxiliary_storage"))
         if family == "text-algorithms":
             fields.update(("solver_region_sha256", "declarations"))
-        if family == "matrix-numeric-algorithms":
+        if family in ("matrix-numeric-algorithms", "structured-algorithms"):
             fields.add("solver_region_sha256")
+        if family == "structured-algorithms":
+            fields.add("declarations")
         strict(row, fields, "problem contract")
-        if family in ("text-algorithms", "matrix-numeric-algorithms") and (not isinstance(row["solver"], str) or not re.fullmatch(r"[a-z][a-z_]*", row["solver"])):
+        if family in ("text-algorithms", "matrix-numeric-algorithms", "structured-algorithms") and (not isinstance(row["solver"], str) or not re.fullmatch(r"[a-z][a-z_]*", row["solver"])):
             raise ValueError("invalid solver name")
         if type(row["id"]) is not int or row["id"] not in oracle.IDS or row["id"] in identities:
             raise ValueError("invalid or duplicate problem identity")
@@ -122,7 +193,6 @@ def load_contract(path=None, family="arrays"):
         if hashlib.sha256(body.encode()).hexdigest() != row["solver_sha256"] or not body.startswith(f"fn {row['solver']}(" ):
             raise ValueError("original solver binding changed")
         if family != "arrays":
-            manifest = json.loads((SUITE / "problems" / "manifest.json").read_text(encoding="utf-8"))
             original_row = next(item for item in manifest["problems"] if item["id"] == row["id"])
             if row["original_manifest_row"] != original_row:
                 raise ValueError("historical disposition changed")
@@ -134,7 +204,7 @@ def load_contract(path=None, family="arrays"):
             names = {row["solver"]}
             for helper in row["helpers"]:
                 helper_fields = {"name", "sha256"}
-                if family in ("text-algorithms", "matrix-numeric-algorithms"):
+                if family in ("text-algorithms", "matrix-numeric-algorithms", "structured-algorithms"):
                     helper_fields.add("region_sha256")
                 strict(helper, helper_fields, "original helper")
                 if not isinstance(helper["name"], str) or helper["name"] in names:
@@ -147,26 +217,28 @@ def load_contract(path=None, family="arrays"):
                                 if family == "numeric-sequences" else oracle.REQUIRED_HELPERS.get(row["id"], set()))
             if names - {row["solver"]} != expected_helpers:
                 raise ValueError("required helper inventory changed")
-        if family in ("text-algorithms", "matrix-numeric-algorithms"):
+        if family in ("text-algorithms", "matrix-numeric-algorithms", "structured-algorithms"):
             original_text = source.read_bytes().decode("utf-8")
             regions = [(row["solver"], row["solver_region_sha256"]),
                        *[(helper["name"], helper["region_sha256"]) for helper in row["helpers"]]]
             for name, expected_hash in regions:
                 if hashlib.sha256(named_region(original_text, "fn", name).encode()).hexdigest() != expected_hash:
                     raise ValueError("original full function region changed")
-        if family == "text-algorithms":
+        if family in ("text-algorithms", "structured-algorithms"):
             if not isinstance(row["declarations"], list):
                 raise ValueError("text declaration inventory must be a list")
             declarations = set()
+            kind = "struct" if family == "structured-algorithms" else "enum"
             for declaration in row["declarations"]:
                 strict(declaration, {"kind", "name", "sha256"}, "original text declaration")
-                if declaration["kind"] != "enum" or not isinstance(declaration["name"], str) or declaration["name"] in declarations:
+                if declaration["kind"] != kind or not isinstance(declaration["name"], str) or declaration["name"] in declarations:
                     raise ValueError("invalid or duplicate text declaration")
                 declarations.add(declaration["name"])
-                region = named_region(original_text, "enum", declaration["name"])
+                region = named_region(original_text, kind, declaration["name"])
                 if hashlib.sha256(region.encode()).hexdigest() != declaration["sha256"]:
                     raise ValueError("original enum region changed")
-            if declarations != ({"Op", "RpnError"} if row["id"] == 150 else set()):
+            expected = oracle.REQUIRED_STRUCTS.get(row["id"], set()) if family == "structured-algorithms" else {"Op", "RpnError"} if row["id"] == 150 else set()
+            if declarations != expected:
                 raise ValueError("required enum inventory changed")
         if not isinstance(row["statement"], str) or not row["statement"].startswith("https://leetcode.com/problems/"):
             raise ValueError("missing primary statement")
@@ -197,7 +269,7 @@ def check_drivers(contract, family="arrays"):
                         raise ValueError(f"changed Wizzy solver/helper {name}: {path}")
                 if family != "arrays" and set(re.findall(r"^fn (\w+)", current, re.MULTILINE)) != set(required) | {"main"}:
                     raise ValueError("unexpected comparison driver function")
-                if family in ("text-algorithms", "matrix-numeric-algorithms"):
+                if family in ("text-algorithms", "matrix-numeric-algorithms", "structured-algorithms"):
                     for name in required:
                         if named_region(current, "fn", name) != named_region(original, "fn", name):
                             raise ValueError("changed complete original function region")
@@ -207,6 +279,12 @@ def check_drivers(contract, family="arrays"):
                             raise ValueError("changed complete text enum region")
                     if set(re.findall(r"^enum (\w+)", current, re.MULTILINE)) != {item["name"] for item in problem["declarations"]}:
                         raise ValueError("unexpected text enum declaration")
+                if family == "structured-algorithms":
+                    for declaration in problem["declarations"]:
+                        if named_region(current, "struct", declaration["name"]) != named_region(original, "struct", declaration["name"]):
+                            raise ValueError("changed complete original struct region")
+                    if set(re.findall(r"^struct (\w+)", current, re.MULTILINE)) != {item["name"] for item in problem["declarations"]}:
+                        raise ValueError("unexpected structured declaration")
             bindings[path.relative_to(REPO).as_posix()] = sha256(path)
     helper = SUITE / "harness" / "rust_allocation.rs"
     if not helper.is_file():
@@ -282,10 +360,25 @@ def input_bindings(family="arrays"):
     files = [directory / "contract.json", directory / "cases.json"]
     oracle = {"arrays": "array_oracles.py", "numeric-sequences": "numeric_sequence_oracles.py",
               "text-algorithms": "text_algorithm_oracles.py",
-              "matrix-numeric-algorithms": "matrix_numeric_oracles.py"}[family]
+              "matrix-numeric-algorithms": "matrix_numeric_oracles.py",
+              "structured-algorithms": "structured_oracles.py"}[family]
     files.extend(SUITE / "harness" / name for name in
                  ("compare_arrays.py", "comparison_inputs.py", oracle, "evidence.py", "rust_allocation.rs"))
     files.extend(ARRAYS / "observer" / name for name in ("Cargo.toml", "Cargo.lock", "src/main.rs"))
+    contract = json.loads((directory / "contract.json").read_text(encoding="utf-8"))
+    files.extend((SUITE / "problems" / "catalog.json", SUITE / "problems" / "manifest.json",
+                  SUITE / "results" / ("manifest-baseline-" + contract["original_manifest_sha256"] + ".json"),
+                  SUITE / "results" / "recovery-2026-09-05.json", SUITE / "harness" / "build_manifest.py"))
+    import build_manifest
+    files.extend(path for path in (SUITE / "results").glob("*.json")
+                 if build_manifest.REVIEW_RE.fullmatch(path.name) or build_manifest.SCOPE_RE.fullmatch(path.name))
+    artifacts, _ = build_manifest.load_reviews(SUITE / "results", SUITE / "problems" / "catalog.json")
+    for artifact in artifacts:
+        files.extend(build_manifest.within(REPO, law["path"]) for law in artifact.get("law_sources", []))
+    live, _ = current_manifest()
+    for row in live["problems"]:
+        for observation in row.get("verification", {}).get("observations", []):
+            files.append(build_manifest.within(SUITE, observation["run"]))
     return {path.relative_to(REPO).as_posix(): sha256(path) for path in files if path.is_file()}
 
 
@@ -296,7 +389,8 @@ def build_drivers(output, timeout, resume=None, family="arrays"):
     bindings = check_drivers(contract, family)
     target = REPO / "target" / {"arrays": "array-comparisons", "numeric-sequences": "numeric-sequence-comparisons",
                                "text-algorithms": "text-algorithm-comparisons",
-                               "matrix-numeric-algorithms": "matrix-numeric"}[family]
+                               "matrix-numeric-algorithms": "matrix-numeric",
+                               "structured-algorithms": "structured"}[family]
     target.mkdir(parents=True, exist_ok=True)
     tools = {"rustc": rust_tool("rustc"), "cargo": rust_tool("cargo"),
              "go": tool_identity("go", ["version"]),
@@ -384,7 +478,7 @@ def build_drivers(output, timeout, resume=None, family="arrays"):
         binary = target / (problem["directory"] + "-go-" + sha256(go)[:16] + ".exe")
         build(f"{problem['id']}-go", [tools["go"]["path"], "build", "-p", "1", "-trimpath", "-o", binary, go], binary, [go])
         rust = directory / "main.rs"
-        crate_prefix = {"arrays": "array", "numeric-sequences": "numeric_sequence", "text-algorithms": "text_algorithm", "matrix-numeric-algorithms": "matrix_numeric"}[family]
+        crate_prefix = {"arrays": "array", "numeric-sequences": "numeric_sequence", "text-algorithms": "text_algorithm", "matrix-numeric-algorithms": "matrix_numeric", "structured-algorithms": "structured"}[family]
         for mode in ("timing", "observe"):
             binary = target / (problem["directory"] + "-rust-" + mode + "-" + sha256(rust)[:16] + ".exe")
             command = [tools["rustc"]["path"], "--edition=2024", "-Dwarnings", "-O",
@@ -401,7 +495,7 @@ def build_drivers(output, timeout, resume=None, family="arrays"):
         write_json(output, record)
         if not successful(lock_result):
             raise ValueError("observer dependency locking failed")
-    observer_target = REPO / "target" / "matrix-numeric" if family == "matrix-numeric-algorithms" else REPO / "target"
+    observer_target = target if family in ("matrix-numeric-algorithms", "structured-algorithms") else REPO / "target"
     binary = observer_target / "release" / "wizzy-array-observer.exe"
     build("wizzy-observe", [tools["cargo"]["path"], "build", "--offline", "--locked", "--release",
                            "--jobs", "1", "--manifest-path", manifest, "--target-dir", observer_target],
@@ -411,7 +505,7 @@ def build_drivers(output, timeout, resume=None, family="arrays"):
     record["tools_stable"] = stable_tools(tools)
     record["source_stable"] = bindings == check_drivers(contract, family)
     record["compiler_inputs_stable"] = record["compiler_inputs"] == compiler_identity()
-    record["comparison_inputs_stable"] = all(record["input_bindings"].get(key) == digest for key, digest in before_inputs.items())
+    record["comparison_inputs_stable"] = before_inputs == record["input_bindings"]
     write_json(output, record)
     if not all(record[name] for name in ("tools_stable", "source_stable", "compiler_inputs_stable", "comparison_inputs_stable")):
         raise ValueError("build inputs changed")
@@ -522,9 +616,10 @@ def wizzy_allocation_rows(text, selected, backend, family="arrays"):
                      "counters", "body_admission", "transitions"}, "Wizzy allocation row")
         if row["tag"] != "WZAUDIT" or type(row["schema"]) is not int or row["schema"] != 1 or row["backend"] != backend:
             raise ValueError("wrong Wizzy observer identity")
-        if row["success"] is not True or row["failure"] is not None or row["stderr"]:
+        if row["success"] is not True or row["failure"] is not None or type(row["stderr"]) is not str or row["stderr"] != "":
             raise ValueError("Wizzy observer returned failed guest outcome")
-        if not isinstance(row["boundary"], str) or "input construction" not in row["boundary"]:
+        if row["boundary"] != ("guest wrapper plus guest teardown; includes file reading, parsing, input construction, "
+                               "solver, output formatting; compiler and VM construction excluded"):
             raise ValueError("Wizzy wrapper boundary absent")
         for key, expected in (("counters", counters), ("transitions", transitions)):
             strict(row[key], expected, f"Wizzy {key}")
@@ -568,6 +663,7 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout, family="
     inputs = input_bindings(family)
     record = {"tag": "WZAUDIT", "schema": 1, "stamp": stamp(), "complete": False,
               "family": family, "denominator": contract["denominator"], "selected_count": len(family_oracle(family).IDS),
+              "current_applicability": current_applicability(contract),
               "source_bindings": sources, "input_bindings": inputs,
               "build_receipt": {"path": str(build_receipt), "sha256": sha256(build_receipt)},
               "wzi_receipt": {"path": str(wzi_receipt), "sha256": sha256(wzi_receipt)},
@@ -680,7 +776,7 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout, family="
                 error = str(failure)
             entry["native_diagnostic"] = {
                 "requirement_class": ("bounded diagnostic; full-domain native qualification remains open"
-                                      if family in ("text-algorithms", "matrix-numeric-algorithms") else
+                                      if family in ("text-algorithms", "matrix-numeric-algorithms", "structured-algorithms") else
                                       "bounded diagnostic; full-domain native qualification pending separate repair"),
                 "cases": [{"name": row["name"], "domain": row["domain"], "n": len(row["numbers"]), "parameter": row["parameter"]} for row in diagnostic],
                 "input": native_input,
@@ -713,7 +809,7 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout, family="
 def main(argv=None):
     supplied = {arg.split("=", 1)[0] for arg in (sys.argv[1:] if argv is None else argv) if arg.startswith("--")}
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--family", choices=("arrays", "numeric-sequences", "text-algorithms", "matrix-numeric-algorithms"), default="arrays")
+    parser.add_argument("--family", choices=("arrays", "numeric-sequences", "text-algorithms", "matrix-numeric-algorithms", "structured-algorithms"), default="arrays")
     parser.add_argument("--inventory", action="store_true")
     parser.add_argument("--build-drivers", action="store_true")
     parser.add_argument("--run", action="store_true")
@@ -729,7 +825,7 @@ def main(argv=None):
         parser.error("select exactly one operation")
     if not math.isfinite(args.timeout) or args.timeout <= 0 or args.runs < 2 or args.warmups < 0:
         parser.error("timeout must be finite and positive, runs at least two, warmups nonnegative")
-    if args.family in ("text-algorithms", "matrix-numeric-algorithms") and args.run and args.warmups != 1:
+    if args.family in ("text-algorithms", "matrix-numeric-algorithms", "structured-algorithms") and args.run and args.warmups != 1:
         parser.error("selected comparisons require exactly one warmup")
     if args.inventory:
         if supplied - {"--inventory", "--family"}:

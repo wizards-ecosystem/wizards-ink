@@ -1,0 +1,71 @@
+// WZAUDIT: LeetCode 100 Same Tree; ordered finite values, no node identity.
+
+struct Tree {
+    value: Int
+    left: Tree?
+    right: Tree?
+}
+
+fn is_same_tree(first: Tree?, second: Tree?) -> Bool {
+    first == second
+}
+
+fn leaf(value: Int) -> Tree? {
+    Some(Tree(value: value, left: None, right: None))
+}
+
+fn right_chain(count: Int) -> Tree? {
+    var root: Tree? = None
+    for i in 0..count {
+        root = Some(
+            Tree(value: if i % 2 == 0 { -10000 } else { 10000 }, left: None, right: root),
+        )
+    }
+    root
+}
+
+test "original examples and independently constructed equal values" {
+    let first = Some(Tree(value: 1, left: leaf(2), right: leaf(3)))
+    let second = Some(Tree(value: 1, left: leaf(2), right: leaf(3)))
+    assert is_same_tree(first, second)
+    assert !is_same_tree(
+        Some(Tree(value: 1, left: leaf(2), right: None)),
+        Some(Tree(value: 1, left: None, right: leaf(2))),
+    )
+    assert !is_same_tree(
+        Some(Tree(value: 1, left: leaf(2), right: leaf(1))),
+        Some(Tree(value: 1, left: leaf(1), right: leaf(2))),
+    )
+}
+
+test "empty trees null positions and signed label boundaries" {
+    assert is_same_tree(None, None)
+    assert !is_same_tree(None, leaf(0))
+    assert !is_same_tree(leaf(0), None)
+    assert is_same_tree(leaf(-10000), leaf(-10000))
+    assert !is_same_tree(leaf(-10000), leaf(10000))
+    assert !is_same_tree(leaf(1), Some(Tree(value: 1, left: leaf(1), right: None)))
+}
+
+test "full original count preserves deep shape and final label" {
+    assert is_same_tree(right_chain(100), right_chain(100))
+    assert !is_same_tree(right_chain(99), right_chain(100))
+    var left: Tree? = None
+    for i in 0..100 {
+        left = Some(
+            Tree(value: if i % 2 == 0 { -10000 } else { 10000 }, left: left, right: None),
+        )
+    }
+    assert !is_same_tree(left, right_chain(100))
+    var changed: Tree? = None
+    for i in 0..100 {
+        changed = Some(
+            Tree(
+                value: if i == 0 { 0 } else if i % 2 == 0 { -10000 } else { 10000 },
+                left: None,
+                right: changed,
+            ),
+        )
+    }
+    assert !is_same_tree(changed, right_chain(100))
+}

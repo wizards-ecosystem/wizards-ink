@@ -1,0 +1,78 @@
+// WZAUDIT: LeetCode 1046 Last Stone Weight; the original bounded multiset.
+
+fn last_stone_weight(stones: List<Int>) -> Int {
+    var heap = Heap<Desc<Int>>()
+    for stone in stones {
+        heap.push(Desc(stone))
+    }
+    while heap.len() > 1 {
+        let first = match heap.pop().unwrap() {
+            Desc(value) => value
+        }
+        let second = match heap.pop().unwrap() {
+            Desc(value) => value
+        }
+        if first != second {
+            heap.push(Desc(first - second))
+        }
+    }
+    match heap.pop() {
+        Some(Desc(value)) => value
+        None => 0
+    }
+}
+
+fn sorted_smash(stones: List<Int>) -> Int {
+    var work = stones.sorted()
+    while work.len() > 1 {
+        let first = work.pop().unwrap()
+        let second = work.pop().unwrap()
+        if first != second {
+            work.push(first - second)
+            work = work.sorted()
+        }
+    }
+    work.get(0) ?? 0
+}
+
+test "original examples and equal unequal pairs" {
+    assert last_stone_weight([2, 7, 4, 1, 8, 1]) == 1
+    assert last_stone_weight([1]) == 1
+    assert last_stone_weight([1000, 1000]) == 0
+    assert last_stone_weight([1, 1000]) == 999
+    assert last_stone_weight([1000, 999, 1]) == 0
+}
+
+test "full original count and weight maxima" {
+    var equal = List<Int>()
+    var alternating = List<Int>()
+    for i in 0..30 {
+        equal.push(1000)
+        alternating.push(if i % 2 == 0 { 1 } else { 1000 })
+    }
+    assert last_stone_weight(equal) == 0
+    assert last_stone_weight(alternating) == 985
+    assert last_stone_weight([1000]) == 1000
+}
+
+test "small exhaustive multisets agree with independent sorting" {
+    var count = 1
+    for size in 1..=5 {
+        count *= 3
+        for index in 0..count {
+            var code = index
+            var stones = List<Int>()
+            for _ in 0..size {
+                stones.push(
+                    match code % 3 {
+                        0 => 1
+                        1 => 2
+                        _ => 1000
+                    },
+                )
+                code /= 3
+            }
+            assert last_stone_weight(stones) == sorted_smash(stones)
+        }
+    }
+}

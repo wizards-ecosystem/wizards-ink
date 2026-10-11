@@ -1,0 +1,64 @@
+import std.env as env
+import std.fs as fs
+
+fn combination_sum_once(candidates: List<Int>, target: Int) -> List<List<Int>> {
+    var path = List<Int>()
+    var answer = List<List<Int>>()
+    collect_single_use(candidates.sorted(), 0, target, &path, &answer)
+    answer
+}
+
+fn collect_single_use(
+    values: List<Int>,
+    start: Int,
+    remaining: Int,
+    path: inout List<Int>,
+    answer: inout List<List<Int>>,
+) {
+    if remaining == 0 {
+        answer.push(path)
+        return
+    }
+    for index in start..values.len() {
+        if index > start && values[index] == values[index - 1] {
+            continue
+        }
+        let value = values[index]
+        if value > remaining {
+            break
+        }
+        path.push(value)
+        collect_single_use(values, index + 1, remaining - value, &path, &answer)
+        let _ = path.pop()
+    }
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        assert values.len() >= 2
+        let count = values[1]
+        assert count >= 0 && count == values.len() - 2
+        let numbers = values[2..values.len()]
+        let answer = combination_sum_once(numbers, parameter)
+        var parts = ["R", "{answer.len()}"]
+        for row in answer {
+            parts.push("{row.len()}")
+            for value in row {
+                parts.push("{value}")
+            }
+        }
+        print(parts.join(" "))
+    }
+}
