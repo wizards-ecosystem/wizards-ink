@@ -1954,10 +1954,10 @@ fn effects(file: Option<&Path>, json: bool) -> ExitCode {
             println!("{current}");
         }
         // An incomplete summary is a lower bound, never a proof of freedom.
-        let mut shown = match (row.effects.is_empty(), row.unknown) {
+        let mut shown = match (row.inferred.is_empty(), row.unknown) {
             (true, false) => "authority-free".to_string(),
             (true, true) => "nothing found yet".to_string(),
-            (false, _) => row.effects.join(", "),
+            (false, _) => row.inferred.join(", "),
         };
         if row.unknown {
             shown.push_str(" (incomplete: a hole or unresolved call may add more)");
@@ -1971,10 +1971,18 @@ fn effects(file: Option<&Path>, json: bool) -> ExitCode {
                 row.cleanup_forwards.join(", ")
             ));
         }
+        if let Some(declared) = &row.declared {
+            let ceiling = if declared.is_empty() {
+                "authority-free".to_string()
+            } else {
+                declared.join(", ")
+            };
+            shown.push_str(&format!(" (declared ceiling: {ceiling})"));
+        }
         if !row.reserved.is_empty() {
             shown.push_str(&format!(" (reserves {})", row.reserved.join(", ")));
         }
-        println!("  {}: {shown}", row.function);
+        println!("  {}: inferred: {shown}", row.function);
     }
     if rows.is_empty() {
         println!("no functions");

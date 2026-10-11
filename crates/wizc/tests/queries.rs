@@ -338,6 +338,10 @@ fn effects_answer_even_when_the_program_does_not_check() {
     let rows = session.effects().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].function, "f");
+    let shown = serde_json::to_value(&rows[0]).unwrap();
+    assert_eq!(shown["inferred"], serde_json::json!(rows[0].inferred));
+    assert!(shown.get("declared").is_some());
+    assert!(shown.get("effects").is_none());
 }
 
 #[test]

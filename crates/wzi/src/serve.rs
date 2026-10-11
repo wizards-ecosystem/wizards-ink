@@ -459,7 +459,7 @@ pub mod tests {
         let rows = out[8]["result"].as_array().expect("effects");
         assert!(
             rows.iter()
-                .any(|r| r["function"] == json!("main") && r["effects"] == json!(["io"]))
+                .any(|r| r["function"] == json!("main") && r["inferred"] == json!(["io"]))
         );
         assert!(out[9]["result"]["explanation"].is_string());
     }

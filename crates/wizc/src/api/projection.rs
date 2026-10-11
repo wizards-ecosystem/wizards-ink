@@ -2702,7 +2702,7 @@ impl<'session, 'request> Projection<'session, 'request> {
                 module: copy_owned_text(meter, &world.module(info.module).name)?,
                 function: copy_owned_text(meter, &info.name)?,
                 is_pub: info.is_pub,
-                effects,
+                inferred: effects,
                 declared,
                 behavior,
                 unknown: found.unknown,
@@ -2721,10 +2721,10 @@ impl<'session, 'request> Projection<'session, 'request> {
         }
         meter.sort(u64_len(meter, rows.len())?, key_bytes)?;
         rows.sort_by(|left, right| {
-            (&left.module, &left.function, left.effects.len()).cmp(&(
+            (&left.module, &left.function, left.inferred.len()).cmp(&(
                 &right.module,
                 &right.function,
-                right.effects.len(),
+                right.inferred.len(),
             ))
         });
         meter.poll()?;

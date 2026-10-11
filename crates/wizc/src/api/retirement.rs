@@ -263,7 +263,7 @@ fn retire_fn_effects(meter: &dyn Budget, effects: &FnEffects) -> Result<(), Comp
     retire_aggregate_owner(meter)?;
     retire_text(meter, &effects.module)?;
     retire_text(meter, &effects.function)?;
-    retire_text_collection(meter, &effects.effects)?;
+    retire_text_collection(meter, &effects.inferred)?;
     if let Some(declared) = &effects.declared {
         retire_text_collection(meter, declared)?;
     }
@@ -445,7 +445,7 @@ mod tests {
             module: "main".to_string(),
             function: "answer".to_string(),
             is_pub: true,
-            effects: vec!["io".to_string()],
+            inferred: vec!["io".to_string()],
             declared: Some(vec!["io".to_string()]),
             behavior: vec!["suspends".to_string()],
             unknown: false,

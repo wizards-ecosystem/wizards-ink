@@ -112,6 +112,13 @@ update can silently start exfiltrating data (the type system knew; no human saw)
 declaring effects only at public boundaries hides effect creep inside modules. Dial 3
 costs a little signature length, and the compiler pays the bookkeeping.
 
+Compiler authority results name the current body's exercise `inferred` and keep its
+written ceiling in `declared`, which is null when no clause is written. An `unknown`
+result leaves inference incomplete; an empty inferred set then does not establish
+authority freedom. `reserved` names declared headroom. `wzi effects` and generated
+documentation show inference and the ceiling separately. These result fields are
+implemented; package-update compatibility and audit enforcement remain later work.
+
 ## Effect namespacing and extensibility
 
 - Nominal declarations display as a dotted hierarchy: `fs.read` and `fs.write` roll up to
