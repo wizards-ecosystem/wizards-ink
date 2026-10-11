@@ -1,0 +1,56 @@
+// WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
+
+import std.env as env
+import std.fs as fs
+
+fn merge_intervals(intervals: List<(Int, Int)>) -> List<(Int, Int)> {
+    let ordered = intervals.sorted()
+    var (lo, hi) = ordered.get(0) ?? return []
+    var merged = List<(Int, Int)>()
+    for (start, end) in ordered {
+        if start <= hi {
+            hi = max(hi, end)
+        } else {
+            merged.push((lo, hi))
+            (lo, hi) = (start, end)
+        }
+    }
+    merged.push((lo, hi))
+    merged
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        let parsed = fields.map(
+            fn(field) {
+                let value = field.parse_int().unwrap()
+                assert "{value}" == field
+                value
+            },
+        )
+        let parameter = parsed[0]
+        let numbers = parsed[1..parsed.len()]
+        assert numbers.len() >= 1
+        let count = numbers[0]
+        assert count >= 0 && count <= (numbers.len() - 1) / 2
+        assert 2 * count == numbers.len() - 1
+        var pairs = List<(Int, Int)>()
+        for index in 0..count {
+            pairs.push((numbers[1 + index], numbers[1 + count + index]))
+        }
+        assert parameter == 0
+        let answer = merge_intervals(pairs)
+        var parts = ["R"]
+        parts.push("{answer.len()}")
+        for (first, second) in answer {
+            parts.push("{first}")
+            parts.push("{second}")
+        }
+        print(parts.join(" "))
+    }
+}

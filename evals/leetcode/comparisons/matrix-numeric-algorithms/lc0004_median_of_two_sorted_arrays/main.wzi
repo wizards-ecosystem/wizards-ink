@@ -1,0 +1,96 @@
+// WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
+
+import std.env as env
+import std.fs as fs
+
+fn find_median_sorted_arrays(nums1: List<Int>, nums2: List<Int>) -> Float? {
+    if nums1.len() > nums2.len() {
+        return find_median_sorted_arrays(nums2, nums1)
+    }
+    let m = nums1.len()
+    let n = nums2.len()
+    if m + n == 0 {
+        return None
+    }
+    let half = (m + n + 1) / 2
+    var lo = 0
+    var hi = m
+    while lo < hi {
+        let i = lo + (hi - lo) / 2
+        let j = half - i
+        if exceeds(last_before(nums2, j), nums1.get(i)) {
+            lo = i + 1
+        } else {
+            hi = i
+        }
+    }
+    let i = lo
+    let j = half - i
+    let left_max = larger(last_before(nums1, i), last_before(nums2, j)).unwrap()
+    if (m + n) % 2 == 1 {
+        Some(Float(left_max))
+    } else {
+        let right_min = smaller(nums1.get(i), nums2.get(j)).unwrap()
+        Some(Float(left_max + right_min) / 2.0)
+    }
+}
+
+fn last_before(xs: List<Int>, i: Int) -> Int? {
+    if i == 0 { None } else { xs.get(i - 1) }
+}
+
+fn exceeds(left: Int?, right: Int?) -> Bool {
+    match (left, right) {
+        (Some(l), Some(r)) => l > r
+        _ => false
+    }
+}
+
+fn larger(a: Int?, b: Int?) -> Int? {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(max(x, y))
+        (Some(x), None) => Some(x)
+        (None, other) => other
+    }
+}
+
+fn smaller(a: Int?, b: Int?) -> Int? {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(min(x, y))
+        (Some(x), None) => Some(x)
+        (None, other) => other
+    }
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        let parsed = fields.map(
+            fn(field) {
+                let value = field.parse_int().unwrap()
+                assert "{value}" == field
+                value
+            },
+        )
+        let parameter = parsed[0]
+        let numbers = parsed[1..parsed.len()]
+        assert numbers.len() >= 1
+        let count = numbers[0]
+        assert count >= 0 && count <= numbers.len() - 1
+        let values = numbers[1..1 + count]
+        let cursor = 1 + count
+        assert cursor < numbers.len()
+        let second_count = numbers[cursor]
+        assert second_count >= 0 && second_count == numbers.len() - cursor - 1
+        let second = numbers[cursor + 1..numbers.len()]
+        assert parameter == 0
+        let answer = find_median_sorted_arrays(values, second)
+        var parts = ["R"]
+        parts.push("{Int(answer.unwrap() * 2.0)}")
+        print(parts.join(" "))
+    }
+}

@@ -1,0 +1,70 @@
+// WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
+
+import std.env as env
+import std.fs as fs
+
+fn locate(matrix: List<List<Int>>, target: Int) -> (Int, Int)? {
+    let cols = matrix.get(0)?.len() ?? 0
+    var lo = 0
+    var hi = matrix.len() * cols - 1
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2
+        let row = mid / cols
+        let col = mid % cols
+        let probe = matrix[row][col]
+        if probe == target {
+            return Some((row, col))
+        }
+        if probe < target {
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    None
+}
+
+fn search_matrix(matrix: List<List<Int>>, target: Int) -> Bool {
+    locate(matrix, target).is_some()
+}
+
+// Cell (r, c) holds 3 * (r * cols + c), so every 3k + 1 and 3k + 2 is absent.
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        let parsed = fields.map(
+            fn(field) {
+                let value = field.parse_int().unwrap()
+                assert "{value}" == field
+                value
+            },
+        )
+        let parameter = parsed[0]
+        let numbers = parsed[1..parsed.len()]
+        assert numbers.len() >= 2
+        let rows = numbers[0]
+        let cols = numbers[1]
+        assert rows > 0 && cols > 0
+        assert rows <= numbers.len() - 2 && cols <= numbers.len() - 2
+        assert rows * cols == numbers.len() - 2
+        var matrix = List<List<Int>>()
+        for r in 0..rows {
+            var row = List<Int>()
+            for c in 0..cols {
+                let value = numbers[2 + r * cols + c]
+                row.push(value)
+            }
+            matrix.push(row)
+        }
+        let answer = search_matrix(matrix, parameter)
+        var parts = ["R"]
+        let value = if answer { 1 } else { 0 }
+        parts.push("{value}")
+        print(parts.join(" "))
+    }
+}

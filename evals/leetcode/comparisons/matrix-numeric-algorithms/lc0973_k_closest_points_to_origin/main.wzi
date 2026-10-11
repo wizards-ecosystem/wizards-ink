@@ -1,0 +1,56 @@
+// WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
+
+import std.env as env
+import std.fs as fs
+
+fn k_closest(points: List<(Int, Int)>, k: Int) -> List<(Int, Int)> {
+    var farthest = Heap<(Desc<Int>, Int, Int)>()
+    for (x, y) in points {
+        farthest.push((Desc(x * x + y * y), x, y))
+        if farthest.len() > k {
+            let _ = farthest.pop()
+        }
+    }
+    let kept = farthest.len()
+    var out = filled(kept, (0, 0))
+    for slot in 0..kept {
+        let (_, x, y) = farthest.pop() ?? break
+        out[kept - 1 - slot] = (x, y)
+    }
+    out
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        let parsed = fields.map(
+            fn(field) {
+                let value = field.parse_int().unwrap()
+                assert "{value}" == field
+                value
+            },
+        )
+        let parameter = parsed[0]
+        let numbers = parsed[1..parsed.len()]
+        assert numbers.len() >= 1
+        let count = numbers[0]
+        assert count >= 0 && count <= (numbers.len() - 1) / 2
+        assert 2 * count == numbers.len() - 1
+        var pairs = List<(Int, Int)>()
+        for index in 0..count {
+            pairs.push((numbers[1 + index], numbers[1 + count + index]))
+        }
+        let answer = k_closest(pairs, parameter)
+        var parts = ["R"]
+        parts.push("{answer.len()}")
+        for (first, second) in answer {
+            parts.push("{first}")
+            parts.push("{second}")
+        }
+        print(parts.join(" "))
+    }
+}

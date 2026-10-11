@@ -1,0 +1,80 @@
+// WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
+
+import std.env as env
+import std.fs as fs
+
+fn num_islands(grid: List<List<String>>) -> Int {
+    var sea = grid
+    let cols = (grid.get(0) ?? []).len()
+    var count = 0
+    for r in 0..grid.len() {
+        for c in 0..cols {
+            if sea[r][c] != "1" {
+                continue
+            }
+            count += 1
+            sink(&sea, r, c)
+        }
+    }
+    count
+}
+
+fn sink(sea: inout List<List<String>>, r: Int, c: Int) {
+    let rows = sea.len()
+    let cols = sea[0].len()
+    let steps = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+    var stack = [(r, c)]
+    sea[r][c] = "0"
+    loop {
+        let (y, x) = stack.pop() ?? break
+        for (dy, dx) in steps {
+            let ny = y + dy
+            let nx = x + dx
+            if ny < 0 || ny >= rows || nx < 0 || nx >= cols || sea[ny][nx] != "1" {
+                continue
+            }
+            sea[ny][nx] = "0"
+            stack.push((ny, nx))
+        }
+    }
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        let parsed = fields.map(
+            fn(field) {
+                let value = field.parse_int().unwrap()
+                assert "{value}" == field
+                value
+            },
+        )
+        let parameter = parsed[0]
+        let numbers = parsed[1..parsed.len()]
+        assert numbers.len() >= 2
+        let rows = numbers[0]
+        let cols = numbers[1]
+        assert rows > 0 && cols > 0
+        assert rows <= numbers.len() - 2 && cols <= numbers.len() - 2
+        assert rows * cols == numbers.len() - 2
+        var matrix = List<List<String>>()
+        for r in 0..rows {
+            var row = List<String>()
+            for c in 0..cols {
+                let value = numbers[2 + r * cols + c]
+                assert value == 0 || value == 1
+                row.push(if value == 0 { "0" } else { "1" })
+            }
+            matrix.push(row)
+        }
+        assert parameter == 0
+        let answer = num_islands(matrix)
+        var parts = ["R"]
+        parts.push("{answer}")
+        print(parts.join(" "))
+    }
+}

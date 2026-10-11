@@ -1,0 +1,41 @@
+// WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
+
+import std.env as env
+import std.fs as fs
+
+fn single_number(numbers: List<Int>) -> Int {
+    var result = 0
+    for value in numbers {
+        result = result.bit_xor(value)
+    }
+    result
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        let parsed = fields.map(
+            fn(field) {
+                let value = field.parse_int().unwrap()
+                assert "{value}" == field
+                value
+            },
+        )
+        let parameter = parsed[0]
+        let numbers = parsed[1..parsed.len()]
+        assert numbers.len() >= 1
+        let count = numbers[0]
+        assert count >= 0 && count <= numbers.len() - 1
+        let values = numbers[1..1 + count]
+        assert numbers.len() == 1 + count
+        assert parameter == 0
+        let answer = single_number(values)
+        var parts = ["R"]
+        parts.push("{answer}")
+        print(parts.join(" "))
+    }
+}
