@@ -145,9 +145,17 @@ an executed test run produces a schema-version 1 object containing `backend`, `s
 Configuration and compilation refusals retain their command-level error forms. Incomplete
 cleanup, an origin mismatch, an incomplete matrix, or an ordinary test failure makes the
 command fail.
+Each simulated case retains its typed guest failure. Human output renders its message,
+source location and stack through the ordinary failure renderer; JSON keeps the structured
+failure in the case's `facts.failure` field. An injected-case assertion or panic can be an
+expected response to the fault, so it does not by itself make execution and replay
+incomplete or fail the command. A test's ordinary assertions can state an application
+invariant, and their fault-case failures remain visible for review.
 The matrix retains post-fault file changes but marks publication `unassessed`: no generic
 CLI run has a program-specific contract that says which writes a failed operation may
-publish. With neither observation flag, selection, scheduling, output and failure behavior
+publish. Library callers can supply a publication assessor over the recorded case facts;
+its violations make the case incomplete while successful execution and replay remain a
+separate result. With neither observation flag, selection, scheduling, output and failure behavior
 stay on the ordinary test path.
 
 ## v0.2 commands

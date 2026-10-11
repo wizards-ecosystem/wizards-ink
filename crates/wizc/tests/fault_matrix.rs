@@ -228,7 +228,8 @@ fn supplied_publication_contract_checks_post_failure_writes_only() {
             },
         )
         .unwrap();
-        assert_eq!(report.execution_replay_complete, complete);
+        assert!(report.execution_replay_complete);
+        assert_eq!(report.complete, complete);
         assert!(
             report
                 .cases
@@ -237,6 +238,13 @@ fn supplied_publication_contract_checks_post_failure_writes_only() {
         );
         if test == 1 {
             assert_eq!(report.cases[0].publication_assessment.violations.len(), 1);
+            assert!(report.cases[0].execution_replay_complete);
+            assert!(
+                report.cases[0]
+                    .incomplete_reasons
+                    .iter()
+                    .any(|reason| reason == "publication-contract-violation")
+            );
             assert_eq!(
                 report.cases[0].facts.post_fault_file_changes[0].path,
                 "/published"
@@ -259,6 +267,74 @@ fn supplied_publication_contract_checks_post_failure_writes_only() {
             );
             assert_eq!(case.facts.files["/authorized"], "before");
             assert!(case.publication_assessment.violations.is_empty());
+        }
+    }
+}
+
+#[test]
+fn publication_assertions_keep_guest_failure_separate_from_replay_completion() {
+    use vm::fault_matrix::SimulationWorld;
+    use wizc::runtime::HostRequest;
+
+    let source =
+        include_str!("fixtures/embedded/programs/coverage/fault_publication_assertions.wzi");
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = vm::compile(&checked, &units).unwrap();
+    let world = SimulationWorld::from_json(r#"{"files":{"input":"data"}}"#).unwrap();
+    for test in [0, 1] {
+        let report = vm::fault_matrix::run(
+            &program,
+            &checked,
+            &units,
+            vm::fault_matrix::MatrixRequest {
+                test,
+                seed: 47,
+                profile: Default::default(),
+                world: &world,
+                options: MatrixOptions::default(),
+                assess_publication: None,
+            },
+        )
+        .unwrap();
+        assert!(report.execution_replay_complete && report.complete);
+        assert!(report.baseline.facts.failure.is_none());
+        let case = report
+            .cases
+            .iter()
+            .find(|case| {
+                matches!(
+                    &case.target.as_ref().unwrap().request,
+                    HostRequest::ReadText { path } if path == "input"
+                )
+            })
+            .unwrap();
+        assert_eq!(case.facts, case.replay);
+        assert!(!case.publication_assessment.assessed);
+        if test == 0 {
+            assert!(case.facts.failure.is_none());
+            assert!(!case.facts.files.contains_key("published"));
+        } else {
+            let failure = case.facts.failure.as_ref().unwrap();
+            assert!(failure.message.contains("assertion failed"));
+            assert_eq!(
+                &source[failure.span.start as usize..failure.span.end as usize],
+                "assert (!published || prerequisite)"
+            );
+            let wire = serde_json::to_value(&case.facts).unwrap();
+            assert_eq!(wire["failure"], failure.to_json());
+            assert_eq!(case.facts.files["published"], "data");
+            assert!(
+                case.facts
+                    .post_fault_file_changes
+                    .iter()
+                    .any(|change| change.path == "published")
+            );
         }
     }
 }
@@ -386,7 +462,7 @@ fn all_six_host_errors_keep_driver_outcomes_distinct_from_guest_mapping() {
                     .failure
                     .as_ref()
                     .unwrap()
-                    .to_string()
+                    .message
                     .contains("stdin failed")
             );
             assert_eq!(case.facts.stdin, ["line"]);
