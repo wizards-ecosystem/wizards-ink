@@ -61,7 +61,6 @@ fn prepare(
     var pending = pending_read(request, slot, path, completion, 0)
     print("lease enter {request}/{slot}")
     pending.outcome = fs.read_text(pending.path)
-    close(pending)
 }
 
 fn publish(request: BuildRequest, body: String) -> Result<(), String> uses fs {
@@ -249,5 +248,4 @@ test "backend bounded cleanup" {
     let completion: Channel<Result<String, fs.Error>> = channel(1)
     let pending = pending_read("cleanup", "left", "deps/base", completion, 100000)
     print("lease enter cleanup/left")
-    close(pending)
 }
