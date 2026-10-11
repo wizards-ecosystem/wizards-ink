@@ -216,6 +216,16 @@ class NumericOracles(unittest.TestCase):
 
 
 class RunnerBoundaries(unittest.TestCase):
+    def test_text_family_does_not_replace_numeric_inventory_or_diagnostic_population(self):
+        comparison.family_oracle("text-algorithms")
+        contract, selected = comparison.inventory("numeric-sequences")
+        self.assertEqual({row["id"] for row in contract["problems"]}, set(oracle.IDS))
+        self.assertEqual(sum(row["native_diagnostic"] for row in selected), 17)
+        self.assertTrue(all(row["problem"] in oracle.IDS for row in selected))
+        bindings = comparison.input_bindings("numeric-sequences")
+        self.assertIn("evals/leetcode/harness/numeric_sequence_oracles.py", bindings)
+        self.assertNotIn("evals/leetcode/harness/text_algorithm_oracles.py", bindings)
+
     def continuation_control(self, mutate):
         tool = {"path": sys.executable, "sha256": comparison.sha256(sys.executable), "version": {}}
         process = {"exit": 0, "timeout": False, "error": None, "panic": False, "stdout": '{"GOARCH":"amd64"}'}

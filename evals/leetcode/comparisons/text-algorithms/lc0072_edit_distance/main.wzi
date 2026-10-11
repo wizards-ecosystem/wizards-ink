@@ -1,0 +1,65 @@
+// WZAUDIT: preserved original text solvers with counted scalar transport.
+
+import std.env as env
+import std.fs as fs
+
+fn edit_distance(first: String, second: String) -> Int {
+    let a = first.chars()
+    let b = second.chars()
+    let (longer, shorter) = if a.len() >= b.len() { (a, b) } else { (b, a) }
+    var costs = filled(shorter.len() + 1, 0)
+    for index in 0..costs.len() {
+        costs[index] = index
+    }
+    for row in 1..=longer.len() {
+        var diagonal = costs[0]
+        costs[0] = row
+        for col in 1..=shorter.len() {
+            let above = costs[col]
+            let substitution = if longer[row - 1] == shorter[col - 1] { 0 } else { 1 }
+            costs[col] = min(diagonal + substitution, min(above + 1, costs[col - 1] + 1))
+            diagonal = above
+        }
+    }
+    costs[shorter.len()]
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 2
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        let count = values[1]
+        assert count >= 0 && count <= fields.len() - 2
+        var cursor = 2
+        var texts = List<String>()
+        for _ in 0..count {
+            assert cursor < fields.len()
+            let length = values[cursor]
+            cursor += 1
+            assert length >= 0 && length <= fields.len() - cursor
+            var pieces = List<String>()
+            for _ in 0..length {
+                pieces.push(values[cursor].character().unwrap())
+                cursor += 1
+            }
+            texts.push(pieces.join(""))
+        }
+        assert cursor == fields.len()
+        assert parameter == 0
+        assert texts.len() == 2
+        let answer = edit_distance(texts[0], texts[1])
+        var parts = ["R"]
+        parts.push("{answer}")
+        print(parts.join(" "))
+    }
+}

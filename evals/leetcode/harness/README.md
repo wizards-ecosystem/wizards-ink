@@ -4,14 +4,22 @@
 
 The [eight-array comparisons](../comparisons/arrays/README.md) and
 [seventeen numeric sequence comparisons](../comparisons/numeric-sequences/README.md)
+and [seventeen text comparisons](../comparisons/text-algorithms/README.md)
 use the same concrete `compare_arrays.py` runner. Its consumed `--family`
-selection chooses `arrays` (the default) or `numeric-sequences`, with shared
+selection chooses `arrays` (the default), `numeric-sequences` or `text-algorithms`, with shared
 strict input recipes and a separate oracle for each family. Source-bound
 inventories, complete output validators, actual allocation observers and
 contended process receipts remain separate from the recovered runner and its
-historical reports. Neither family rewrites `problems/manifest.json`.
-Numeric native observations are bounded diagnostics; arrays keep their
+historical reports. No comparison family rewrites `problems/manifest.json`.
+Numeric and text native observations are bounded diagnostics; arrays keep their
 required full native population.
+
+Text uses counted Unicode scalar integers for input strings and complete output
+strings/groups. LC3 follows scalar String semantics without an ASCII restriction;
+the other text tasks retain their original ASCII alphabets. Its closed selected
+family binds full original function and enum regions, its oracle and all recipes to
+build/run/continuation receipts. Required VM/tree/reference correctness remains
+separate from the 18 fixed native diagnostic inputs and full native nonqualification.
 
 The recovered-suite runners preserve complete command arguments, exit codes, stdout,
 stderr, timeouts,

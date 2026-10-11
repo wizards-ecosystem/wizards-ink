@@ -1,0 +1,80 @@
+// WZAUDIT: preserved original text solvers with counted scalar transport.
+
+import std.env as env
+import std.fs as fs
+
+fn check_inclusion(s1: String, s2: String) -> Bool {
+    let pattern = s1.chars()
+    let text = s2.chars()
+    let width = pattern.len()
+    if width > text.len() {
+        return false
+    }
+    var balance = filled(26, 0)
+    for i in 0..width {
+        balance[pattern[i].letter()] -= 1
+        balance[text[i].letter()] += 1
+    }
+    var unbalanced = balance.filter(fn(b) { b != 0 }).len()
+    for right in width..text.len() {
+        if unbalanced == 0 {
+            return true
+        }
+        unbalanced += balance.shift(text[right].letter(), 1)
+        unbalanced += balance.shift(text[right - width].letter(), -1)
+    }
+    unbalanced == 0
+}
+
+fn letter(c: String) -> Int {
+    c.code_point() - "a".code_point()
+}
+
+// Moves letter k's balance by delta; answers the change in the number of unbalanced letters.
+
+fn shift(balance: inout List<Int>, k: Int, delta: Int) -> Int {
+    let before = balance[k]
+    balance[k] += delta
+    if balance[k] == 0 { -1 } else if before == 0 { 1 } else { 0 }
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 2
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        let count = values[1]
+        assert count >= 0 && count <= fields.len() - 2
+        var cursor = 2
+        var texts = List<String>()
+        for _ in 0..count {
+            assert cursor < fields.len()
+            let length = values[cursor]
+            cursor += 1
+            assert length >= 0 && length <= fields.len() - cursor
+            var pieces = List<String>()
+            for _ in 0..length {
+                pieces.push(values[cursor].character().unwrap())
+                cursor += 1
+            }
+            texts.push(pieces.join(""))
+        }
+        assert cursor == fields.len()
+        assert parameter == 0
+        assert texts.len() == 2
+        let answer = check_inclusion(texts[0], texts[1])
+        var parts = ["R"]
+        let value = if answer { 1 } else { 0 }
+        parts.push("{value}")
+        print(parts.join(" "))
+    }
+}

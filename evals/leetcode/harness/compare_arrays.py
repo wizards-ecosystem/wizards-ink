@@ -1,4 +1,4 @@
-"""WZAUDIT: source-bound comparisons for two concrete numeric families."""
+"""WZAUDIT: source-bound comparisons for three concrete comparison families."""
 
 import argparse
 import hashlib
@@ -16,6 +16,7 @@ from evidence import REPO, SUITE, compiler_identity, executable, run, sha256, st
 
 ARRAYS = SUITE / "comparisons" / "arrays"
 NUMERIC_SEQUENCES = SUITE / "comparisons" / "numeric-sequences"
+TEXT_ALGORITHMS = SUITE / "comparisons" / "text-algorithms"
 
 
 def family_directory(family):
@@ -23,6 +24,8 @@ def family_directory(family):
         return ARRAYS
     if family == "numeric-sequences":
         return NUMERIC_SEQUENCES
+    if family == "text-algorithms":
+        return TEXT_ALGORITHMS
     raise ValueError("unknown comparison family")
 
 
@@ -33,6 +36,9 @@ def family_oracle(family):
     if family == "numeric-sequences":
         import numeric_sequence_oracles
         return numeric_sequence_oracles
+    if family == "text-algorithms":
+        import text_algorithm_oracles
+        return text_algorithm_oracles
     raise ValueError("unknown comparison family")
 
 
@@ -56,16 +62,27 @@ def named_solver(source, name):
     return primary_solver(source[matches[0].start():])
 
 
+def named_region(source, kind, name):
+    declarations = list(re.finditer(r"^(fn|enum|struct|test) ", source, re.MULTILINE))
+    matches = [(index, match) for index, match in enumerate(declarations)
+               if re.match(kind + " " + re.escape(name) + r"(?=[(< {])", source[match.start():])]
+    if len(matches) != 1:
+        raise ValueError("required named region must occur exactly once")
+    index, match = matches[0]
+    end = declarations[index + 1].start() if index + 1 < len(declarations) else len(source)
+    return source[match.start():end].rstrip("\r\n")
+
+
 def load_contract(path=None, family="arrays"):
     oracle = family_oracle(family)
     if path is None:
         path = family_directory(family) / "contract.json"
     document = json.loads(Path(path).read_text(encoding="utf-8"))
     fields = {"tag", "schema", "denominator", "original_catalog_sha256", "original_manifest_sha256", "problems"}
-    if family == "numeric-sequences":
+    if family != "arrays":
         fields.add("family")
     strict(document, fields, "comparison contract")
-    if family == "numeric-sequences" and document["family"] != family:
+    if family != "arrays" and document["family"] != family:
         raise ValueError("wrong contract family")
     if document["tag"] != "WZAUDIT" or type(document["schema"]) is not int or document["schema"] != 1 or type(document["denominator"]) is not int or document["denominator"] != 150:
         raise ValueError("unsupported comparison contract or denominator")
@@ -77,9 +94,13 @@ def load_contract(path=None, family="arrays"):
     identities = []
     for row in document["problems"]:
         fields = {"id", "directory", "source", "source_sha256", "solver", "solver_sha256", "statement", "prior_reviews"}
-        if family == "numeric-sequences":
+        if family != "arrays":
             fields.update(("helpers", "original_domain", "original_manifest_row", "source_time", "source_auxiliary_storage"))
+        if family == "text-algorithms":
+            fields.update(("solver_region_sha256", "declarations"))
         strict(row, fields, "problem contract")
+        if family == "text-algorithms" and (not isinstance(row["solver"], str) or not re.fullmatch(r"[a-z][a-z_]*", row["solver"])):
+            raise ValueError("invalid text solver name")
         if type(row["id"]) is not int or row["id"] not in oracle.IDS or row["id"] in identities:
             raise ValueError("invalid or duplicate problem identity")
         identities.append(row["id"])
@@ -92,7 +113,7 @@ def load_contract(path=None, family="arrays"):
         body = named_solver(source.read_bytes().decode("utf-8"), row["solver"])
         if hashlib.sha256(body.encode()).hexdigest() != row["solver_sha256"] or not body.startswith(f"fn {row['solver']}(" ):
             raise ValueError("original solver binding changed")
-        if family == "numeric-sequences":
+        if family != "arrays":
             manifest = json.loads((SUITE / "problems" / "manifest.json").read_text(encoding="utf-8"))
             original_row = next(item for item in manifest["problems"] if item["id"] == row["id"])
             if row["original_manifest_row"] != original_row:
@@ -104,16 +125,40 @@ def load_contract(path=None, family="arrays"):
                 raise ValueError("helper inventory must be a list")
             names = {row["solver"]}
             for helper in row["helpers"]:
-                strict(helper, {"name", "sha256"}, "original helper")
+                helper_fields = {"name", "sha256"}
+                if family == "text-algorithms":
+                    helper_fields.add("region_sha256")
+                strict(helper, helper_fields, "original helper")
                 if not isinstance(helper["name"], str) or helper["name"] in names:
                     raise ValueError("duplicate helper/entry name")
                 names.add(helper["name"])
                 original = named_solver(source.read_bytes().decode("utf-8"), helper["name"])
                 if hashlib.sha256(original.encode()).hexdigest() != helper["sha256"]:
                     raise ValueError("original helper binding changed")
-            expected_helpers = {213: {"rob_interval"}, 875: {"hours_needed"}}.get(row["id"], set())
+            expected_helpers = ({213: {"rob_interval"}, 875: {"hours_needed"}}.get(row["id"], set())
+                                if family == "numeric-sequences" else oracle.REQUIRED_HELPERS.get(row["id"], set()))
             if names - {row["solver"]} != expected_helpers:
                 raise ValueError("required helper inventory changed")
+        if family == "text-algorithms":
+            original_text = source.read_bytes().decode("utf-8")
+            regions = [(row["solver"], row["solver_region_sha256"]),
+                       *[(helper["name"], helper["region_sha256"]) for helper in row["helpers"]]]
+            for name, expected_hash in regions:
+                if hashlib.sha256(named_region(original_text, "fn", name).encode()).hexdigest() != expected_hash:
+                    raise ValueError("original full function region changed")
+            if not isinstance(row["declarations"], list):
+                raise ValueError("text declaration inventory must be a list")
+            declarations = set()
+            for declaration in row["declarations"]:
+                strict(declaration, {"kind", "name", "sha256"}, "original text declaration")
+                if declaration["kind"] != "enum" or not isinstance(declaration["name"], str) or declaration["name"] in declarations:
+                    raise ValueError("invalid or duplicate text declaration")
+                declarations.add(declaration["name"])
+                region = named_region(original_text, "enum", declaration["name"])
+                if hashlib.sha256(region.encode()).hexdigest() != declaration["sha256"]:
+                    raise ValueError("original enum region changed")
+            if declarations != ({"Op", "RpnError"} if row["id"] == 150 else set()):
+                raise ValueError("required enum inventory changed")
         if not isinstance(row["statement"], str) or not row["statement"].startswith("https://leetcode.com/problems/"):
             raise ValueError("missing primary statement")
         if not isinstance(row["prior_reviews"], list) or not row["prior_reviews"]:
@@ -141,8 +186,17 @@ def check_drivers(contract, family="arrays"):
                 for name in required:
                     if named_solver(current, name) != named_solver(original, name):
                         raise ValueError(f"changed Wizzy solver/helper {name}: {path}")
-                if family == "numeric-sequences" and set(re.findall(r"^fn (\w+)", current, re.MULTILINE)) != set(required) | {"main"}:
-                    raise ValueError("unexpected numeric driver function")
+                if family != "arrays" and set(re.findall(r"^fn (\w+)", current, re.MULTILINE)) != set(required) | {"main"}:
+                    raise ValueError("unexpected comparison driver function")
+                if family == "text-algorithms":
+                    for name in required:
+                        if named_region(current, "fn", name) != named_region(original, "fn", name):
+                            raise ValueError("changed complete text function region")
+                    for declaration in problem["declarations"]:
+                        if named_region(current, "enum", declaration["name"]) != named_region(original, "enum", declaration["name"]):
+                            raise ValueError("changed complete text enum region")
+                    if set(re.findall(r"^enum (\w+)", current, re.MULTILINE)) != {item["name"] for item in problem["declarations"]}:
+                        raise ValueError("unexpected text enum declaration")
             bindings[path.relative_to(REPO).as_posix()] = sha256(path)
     helper = SUITE / "harness" / "rust_allocation.rs"
     if not helper.is_file():
@@ -216,7 +270,8 @@ def stable_tools(tools):
 def input_bindings(family="arrays"):
     directory = family_directory(family)
     files = [directory / "contract.json", directory / "cases.json"]
-    oracle = "array_oracles.py" if family == "arrays" else "numeric_sequence_oracles.py"
+    oracle = {"arrays": "array_oracles.py", "numeric-sequences": "numeric_sequence_oracles.py",
+              "text-algorithms": "text_algorithm_oracles.py"}[family]
     files.extend(SUITE / "harness" / name for name in
                  ("compare_arrays.py", "comparison_inputs.py", oracle, "evidence.py", "rust_allocation.rs"))
     files.extend(ARRAYS / "observer" / name for name in ("Cargo.toml", "Cargo.lock", "src/main.rs"))
@@ -228,7 +283,8 @@ def build_drivers(output, timeout, resume=None, family="arrays"):
         raise ValueError("build receipt already exists")
     contract = load_contract(family=family)
     bindings = check_drivers(contract, family)
-    target = REPO / "target" / ("array-comparisons" if family == "arrays" else "numeric-sequence-comparisons")
+    target = REPO / "target" / {"arrays": "array-comparisons", "numeric-sequences": "numeric-sequence-comparisons",
+                               "text-algorithms": "text-algorithm-comparisons"}[family]
     target.mkdir(parents=True, exist_ok=True)
     tools = {"rustc": rust_tool("rustc"), "cargo": rust_tool("cargo"),
              "go": tool_identity("go", ["version"]),
@@ -316,10 +372,11 @@ def build_drivers(output, timeout, resume=None, family="arrays"):
         binary = target / (problem["directory"] + "-go-" + sha256(go)[:16] + ".exe")
         build(f"{problem['id']}-go", [tools["go"]["path"], "build", "-p", "1", "-trimpath", "-o", binary, go], binary, [go])
         rust = directory / "main.rs"
+        crate_prefix = {"arrays": "array", "numeric-sequences": "numeric_sequence", "text-algorithms": "text_algorithm"}[family]
         for mode in ("timing", "observe"):
             binary = target / (problem["directory"] + "-rust-" + mode + "-" + sha256(rust)[:16] + ".exe")
             command = [tools["rustc"]["path"], "--edition=2024", "-Dwarnings", "-O",
-                       "--check-cfg", "cfg(allocation_observer)", "--crate-name", f"{'array' if family == 'arrays' else 'numeric_sequence'}_{problem['id']}_{mode}"]
+                       "--check-cfg", "cfg(allocation_observer)", "--crate-name", f"{crate_prefix}_{problem['id']}_{mode}"]
             if mode == "observe":
                 command.extend(["--cfg", "allocation_observer", "--check-cfg", "cfg(test)"])
             build(f"{problem['id']}-rust-{mode}", [*command, rust, "-o", binary], binary,
@@ -519,6 +576,10 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout, family="
                  "cases": [{"name": x["name"], "domain": x["domain"], "n": len(x["numbers"]),
                             "parameter": x["parameter"]} for x in chosen],
                  "correctness": [], "samples": [], "allocations": [], "outcome": "incomplete"}
+        if family == "text-algorithms":
+            entry["cases"] = [{"name": row["name"], "domain": row["domain"], "parameter": row["parameter"],
+                               "wire_integers": len(row["numbers"]),
+                               "scalar_lengths": list(map(len, family_oracle(family).decode_input(row["numbers"])))} for row in chosen]
         record["records"].append(entry)
         for language, command in [*commands.items(), ("wizzy-tree", [wzi["binary"]["path"], "run", source / "main.wzi", "--tree-walk", "--", path])]:
             result = run(command, timeout)
@@ -588,12 +649,13 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout, family="
                 entry["outcome"] = "allocation-failed"
                 write_json(output, record)
                 raise ValueError(f"LC{number} {language}: {error}; retained {output}")
-        if family == "numeric-sequences":
+        if family != "arrays":
             entry["original_domain"] = problem["original_domain"]
             entry["source_cost"] = {"time": problem["source_time"], "auxiliary_storage": problem["source_auxiliary_storage"]}
             diagnostic = [row for row in chosen if row["native_diagnostic"]]
             native_path = folder / (problem["directory"] + ".native-diagnostic.inputs.txt")
             native_path.write_bytes(encode_cases(diagnostic).encode("utf-8"))
+            native_input = {"path": str(native_path), "sha256": sha256(native_path)}
             result = run([by_name["wizzy-observe"]["binary"], source / "main.wzi", native_path, "native"], timeout)
             error = None
             metrics = None
@@ -604,9 +666,11 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout, family="
             except (ValueError, KeyError, TypeError) as failure:
                 error = str(failure)
             entry["native_diagnostic"] = {
-                "requirement_class": "bounded diagnostic; full-domain native qualification pending separate repair",
+                "requirement_class": ("bounded diagnostic; full-domain native qualification remains open"
+                                      if family == "text-algorithms" else
+                                      "bounded diagnostic; full-domain native qualification pending separate repair"),
                 "cases": [{"name": row["name"], "domain": row["domain"], "n": len(row["numbers"]), "parameter": row["parameter"]} for row in diagnostic],
-                "input": {"path": str(native_path), "sha256": sha256(native_path)},
+                "input": native_input,
                 "outcome": "refused" if error else "complete", "error": error, "metrics": metrics,
                 "process": retain_process(result, folder, f"{number}-wizzy-native-bounded-diagnostic"),
             }
@@ -623,7 +687,7 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout, family="
     record["compiler_inputs_stable"] = wzi["compiler_inputs"] == compiler_identity()
     record["binaries_stable"] = all(sha256(row["binary"]) == row["binary_sha256"] for row in builds["builds"])
     record["materialized_inputs_stable"] = all(sha256(row["input"]["path"]) == row["input"]["sha256"] for row in record["records"])
-    if family == "numeric-sequences":
+    if family != "arrays":
         record["materialized_inputs_stable"] = record["materialized_inputs_stable"] and all(
             sha256(row["native_diagnostic"]["input"]["path"]) == row["native_diagnostic"]["input"]["sha256"] for row in record["records"])
     record["complete"] = all(record[name] for name in ("source_stable", "tools_stable", "compiler_inputs_stable", "binaries_stable", "materialized_inputs_stable"))
@@ -636,7 +700,7 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout, family="
 def main(argv=None):
     supplied = {arg.split("=", 1)[0] for arg in (sys.argv[1:] if argv is None else argv) if arg.startswith("--")}
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--family", choices=("arrays", "numeric-sequences"), default="arrays")
+    parser.add_argument("--family", choices=("arrays", "numeric-sequences", "text-algorithms"), default="arrays")
     parser.add_argument("--inventory", action="store_true")
     parser.add_argument("--build-drivers", action="store_true")
     parser.add_argument("--run", action="store_true")
@@ -652,6 +716,8 @@ def main(argv=None):
         parser.error("select exactly one operation")
     if not math.isfinite(args.timeout) or args.timeout <= 0 or args.runs < 2 or args.warmups < 0:
         parser.error("timeout must be finite and positive, runs at least two, warmups nonnegative")
+    if args.family == "text-algorithms" and args.run and args.warmups != 1:
+        parser.error("text comparisons require exactly one warmup")
     if args.inventory:
         if supplied - {"--inventory", "--family"}:
             parser.error("inventory does not consume result or build paths")

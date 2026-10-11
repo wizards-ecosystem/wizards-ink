@@ -1,0 +1,102 @@
+// WZAUDIT: preserved original text solvers with counted scalar transport.
+
+import std.env as env
+import std.fs as fs
+
+enum Op {
+    Add
+    Sub
+    Mul
+    Div
+}
+
+enum RpnError {
+    NoTokens
+    BadToken(String)
+    MissingOperand(String)
+    DivisionByZero
+    Overflow
+    Leftover(Int)
+}
+
+fn op_of(token: String) -> Op? {
+    match token {
+        "+" => Some(Add)
+        "-" => Some(Sub)
+        "*" => Some(Mul)
+        "/" => Some(Div)
+        _ => None
+    }
+}
+
+fn apply(op: Op, a: Int, b: Int) -> Result<Int, RpnError> {
+    let value = match op {
+        Add => a.checked_add(b)
+        Sub => a.checked_sub(b)
+        Mul => a.checked_mul(b)
+        Div if b == 0 => return Err(DivisionByZero)
+        Div => a.checked_div(b)
+    }
+    Ok(value ?? return Err(Overflow))
+}
+
+fn eval_rpn(tokens: List<String>) -> Result<Int, RpnError> {
+    var stack = List<Int>()
+    for token in tokens {
+        match op_of(token) {
+            Some(op) => {
+                let b = stack.pop() ?? return Err(MissingOperand(token))
+                let a = stack.pop() ?? return Err(MissingOperand(token))
+                stack.push(try apply(op, a, b))
+            }
+            None => match token.parse_int() {
+                Ok(n) => stack.push(n)
+                Err(_) => return Err(BadToken(token))
+            }
+        }
+    }
+    match stack.len() {
+        0 => Err(NoTokens)
+        1 => Ok(stack[0])
+        n => Err(Leftover(n))
+    }
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 2
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        let count = values[1]
+        assert count >= 0 && count <= fields.len() - 2
+        var cursor = 2
+        var texts = List<String>()
+        for _ in 0..count {
+            assert cursor < fields.len()
+            let length = values[cursor]
+            cursor += 1
+            assert length >= 0 && length <= fields.len() - cursor
+            var pieces = List<String>()
+            for _ in 0..length {
+                pieces.push(values[cursor].character().unwrap())
+                cursor += 1
+            }
+            texts.push(pieces.join(""))
+        }
+        assert cursor == fields.len()
+        assert parameter == 0
+        let answer = eval_rpn(texts).unwrap()
+        var parts = ["R"]
+        parts.push("{answer}")
+        print(parts.join(" "))
+    }
+}

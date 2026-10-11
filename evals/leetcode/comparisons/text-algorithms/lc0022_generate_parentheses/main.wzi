@@ -1,0 +1,82 @@
+// WZAUDIT: preserved original text solvers with counted scalar transport.
+
+import std.env as env
+import std.fs as fs
+
+fn generate_parenthesis(n: Int) -> List<String> {
+    var out = List<String>()
+    var partial = List<String>()
+    place(n, 0, 0, &partial, &out)
+    out
+}
+
+fn place(
+    n: Int,
+    opened: Int,
+    closed: Int,
+    partial: inout List<String>,
+    out: inout List<String>,
+) {
+    if closed == n {
+        out.push(partial.join(""))
+        return
+    }
+    if opened < n {
+        partial.push("(")
+        place(n, opened + 1, closed, &partial, &out)
+        let _ = partial.pop()
+    }
+    if closed < opened {
+        partial.push(")")
+        place(n, opened, closed + 1, &partial, &out)
+        let _ = partial.pop()
+    }
+}
+
+// Independent oracle: every well-formed string is "(" a ")" b with a of i pairs and b of
+// n - 1 - i pairs, which is also where the Catalan recurrence comes from.
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 2
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        let count = values[1]
+        assert count >= 0 && count <= fields.len() - 2
+        var cursor = 2
+        var texts = List<String>()
+        for _ in 0..count {
+            assert cursor < fields.len()
+            let length = values[cursor]
+            cursor += 1
+            assert length >= 0 && length <= fields.len() - cursor
+            var pieces = List<String>()
+            for _ in 0..length {
+                pieces.push(values[cursor].character().unwrap())
+                cursor += 1
+            }
+            texts.push(pieces.join(""))
+        }
+        assert cursor == fields.len()
+        assert texts.len() == 0
+        let answer = generate_parenthesis(parameter)
+        var parts = ["R"]
+        parts.push("{answer.len()}")
+        for word in answer {
+            parts.push("{word.len()}")
+            for character in word.chars() {
+                parts.push("{character.code_point()}")
+            }
+        }
+        print(parts.join(" "))
+    }
+}

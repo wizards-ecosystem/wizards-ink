@@ -1,4 +1,4 @@
-"""WZAUDIT: strict integer recipes consumed by both comparison families."""
+"""WZAUDIT: strict integer recipes consumed by three comparison families."""
 
 
 def strict(value, keys, where):
