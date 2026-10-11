@@ -105,6 +105,14 @@ class ArrayOracles(unittest.TestCase):
 
 
 class OutputBoundary(unittest.TestCase):
+    def test_text_family_addition_preserves_two_sum_ii_order_relation(self):
+        comparison.family_oracle("text-algorithms")
+        selected = [{"name": "ascending-one-based", "problem": 167, "numbers": [2, 7, 11, 15],
+                     "parameter": 9, "domain": "original", "analytic": None}]
+        self.assertEqual(comparison.assess(selected, "R 1 2\n")["rows"], 1)
+        with self.assertRaises(ValueError):
+            comparison.assess(selected, "R 2 1\n")
+
     def test_complete_and_empty_results(self):
         self.assertEqual(comparison.parse_output("R 0 1\nR\nR none\n", 3), [[0, 1], [], None])
 

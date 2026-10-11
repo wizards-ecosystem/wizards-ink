@@ -1,0 +1,67 @@
+// WZAUDIT: preserved original text solvers with counted scalar transport.
+
+import std.env as env
+import std.fs as fs
+
+fn is_palindrome(s: String) -> Bool {
+    let characters = s.chars()
+    var left = 0
+    var right = characters.len() - 1
+    while left < right {
+        if !characters[left].is_ascii_alphanumeric() {
+            left += 1
+            continue
+        }
+        if !characters[right].is_ascii_alphanumeric() {
+            right -= 1
+            continue
+        }
+        if characters[left].to_lower() != characters[right].to_lower() {
+            return false
+        }
+        left += 1
+        right -= 1
+    }
+    true
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 2
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        let count = values[1]
+        assert count >= 0 && count <= fields.len() - 2
+        var cursor = 2
+        var texts = List<String>()
+        for _ in 0..count {
+            assert cursor < fields.len()
+            let length = values[cursor]
+            cursor += 1
+            assert length >= 0 && length <= fields.len() - cursor
+            var pieces = List<String>()
+            for _ in 0..length {
+                pieces.push(values[cursor].character().unwrap())
+                cursor += 1
+            }
+            texts.push(pieces.join(""))
+        }
+        assert cursor == fields.len()
+        assert parameter == 0
+        assert texts.len() == 1
+        let answer = is_palindrome(texts[0])
+        var parts = ["R"]
+        let value = if answer { 1 } else { 0 }
+        parts.push("{value}")
+        print(parts.join(" "))
+    }
+}

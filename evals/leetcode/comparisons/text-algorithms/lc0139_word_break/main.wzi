@@ -1,0 +1,65 @@
+// WZAUDIT: preserved original text solvers with counted scalar transport.
+
+import std.env as env
+import std.fs as fs
+
+fn word_break(text: String, words: List<String>) -> Bool {
+    var dictionary = Set<String>()
+    var longest = 0
+    for word in words {
+        dictionary.add(word)
+        longest = max(longest, word.byte_count())
+    }
+    let length = text.byte_count()
+    var reachable = filled(length + 1, false)
+    reachable[0] = true
+    for end in 1..=length {
+        for start in max(0, end - longest)..end {
+            if reachable[start] && dictionary.contains(text.byte_slice(start..end)) {
+                reachable[end] = true
+                break
+            }
+        }
+    }
+    reachable[length]
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 2
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        let count = values[1]
+        assert count >= 0 && count <= fields.len() - 2
+        var cursor = 2
+        var texts = List<String>()
+        for _ in 0..count {
+            assert cursor < fields.len()
+            let length = values[cursor]
+            cursor += 1
+            assert length >= 0 && length <= fields.len() - cursor
+            var pieces = List<String>()
+            for _ in 0..length {
+                pieces.push(values[cursor].character().unwrap())
+                cursor += 1
+            }
+            texts.push(pieces.join(""))
+        }
+        assert cursor == fields.len()
+        assert parameter == 0
+        let answer = word_break(texts[0], texts[1..texts.len()])
+        var parts = ["R"]
+        let value = if answer { 1 } else { 0 }
+        parts.push("{value}")
+        print(parts.join(" "))
+    }
+}

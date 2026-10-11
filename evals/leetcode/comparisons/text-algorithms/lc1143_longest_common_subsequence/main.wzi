@@ -1,0 +1,63 @@
+// WZAUDIT: preserved original text solvers with counted scalar transport.
+
+import std.env as env
+import std.fs as fs
+
+fn longest_common_subsequence(text1: String, text2: String) -> Int {
+    let a = text1.chars()
+    let b = text2.chars()
+    let (rows, columns) = if a.len() >= b.len() { (a, b) } else { (b, a) }
+    var previous = filled(columns.len() + 1, 0)
+    var current = filled(columns.len() + 1, 0)
+    for c in rows {
+        for j in 0..columns.len() {
+            current[j + 1] = if c == columns[j] {
+                previous[j] + 1
+            } else {
+                max(previous[j + 1], current[j])
+            }
+        }
+        (previous, current) = (current, previous)
+    }
+    previous[columns.len()]
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 2
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        let count = values[1]
+        assert count >= 0 && count <= fields.len() - 2
+        var cursor = 2
+        var texts = List<String>()
+        for _ in 0..count {
+            assert cursor < fields.len()
+            let length = values[cursor]
+            cursor += 1
+            assert length >= 0 && length <= fields.len() - cursor
+            var pieces = List<String>()
+            for _ in 0..length {
+                pieces.push(values[cursor].character().unwrap())
+                cursor += 1
+            }
+            texts.push(pieces.join(""))
+        }
+        assert cursor == fields.len()
+        assert parameter == 0
+        assert texts.len() == 2
+        let answer = longest_common_subsequence(texts[0], texts[1])
+        var parts = ["R"]
+        parts.push("{answer}")
+        print(parts.join(" "))
+    }
+}
