@@ -346,3 +346,48 @@ files; unsafe helper and continuation-test code outside that set gains no covera
 credit from these counts. External-only nightly and fake-stack control hashes named
 earlier in the record were unavailable for independent verification. No job or test ran
 for this audit, and no current sanitizer result or held-row declaration follows from it.
+
+## Continuation gate expansion 2026 10 11
+
+The coverage gate now includes `native/continuation.rs`. At the delivery stage's base,
+`aa757f14ad838d11051556a812601ee440de109e`, the file contains three host-drivable unsafe
+blocks that the named-file gate omitted: `copy_window` forms a slice from the checked
+window, and `start_task` and `stage_call` obtain exclusive state pointers. The existing
+Miri test selection already includes their helper tests. Adding the file makes measured
+reach of all three blocks a gate obligation; it does not establish that reach.
+
+The file's other two blocks prepare the window end pointer and enter compiled code in
+`drive_chunk`. Both remain visible as compiled-entry exemptions (`argued`): their current
+execution context requires machine code. Pointer arithmetic itself is available to Miri.
+The existing bounds, executable-module lifetime and exclusive-pointer safety arguments
+are unchanged. The production-file diff changes only the two exemption comment prefixes;
+no runtime statement, existing test, selection filter or Miri skip changes.
+
+Static inspection of the expanded six-file scope finds 54 required blocks, two
+nonexecutable unsafe items and seven listed compiled-entry/publication exemptions. The
+five publication exemptions in `native.rs` remain independently pinned by the existing
+test. These are source inventory counts, not measured coverage or a proof of branch and
+ownership behavior.
+
+Four added Python controls anchor the five continuation statements independently of the
+gate's classification. Synthetic coverage succeeds when all three required blocks have
+positive counts. Separate controls refuse each block's zero count, each missing counted
+line and a missing continuation-file record; the two compiled-entry exemptions stay
+visible with zero counts. An immutable-base control passes the old gate while omitting
+continuation entirely, demonstrating the omission. All 21 gate controls and 31 ordinary
+native continuation tests passed (`tested`). Existing helper tests retain their null
+state, invalid window, refused-root and successful staging assertions.
+
+The task retains source digests, independent review, the original-base omission control
+and command receipts. Three initial Python attempts failed on inaccessible temporary
+directories; the unchanged suite then passed outside that sandbox restriction. Commit
+qualification composes this successful run with formatting, all-target compiler Clippy
+and the native continuation tests. Discovery selects the same 21 Python tests, so those
+tests were not repeated under another invocation spelling.
+
+Current-source unattended coverage, Miri and AddressSanitizer remain pending. The earlier
+dated results retain their original revisions and file scope. Synthetic coverage tests
+qualify the gate's refusal behavior, not execution coverage. Miri's exposed-provenance
+limit, Rust-only sanitizer instrumentation of JIT interactions and the native tier's
+disabled fake stack still apply. No nightly job ran for this stage, and neither G-026 nor
+M1 is declared held.
