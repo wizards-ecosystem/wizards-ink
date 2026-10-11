@@ -1,0 +1,56 @@
+import std.env as env
+import std.fs as fs
+
+fn is_anagram(s: String, t: String) -> Bool {
+    if s.len() != t.len() {
+        return false
+    }
+    var counts = filled(26, 0)
+    for c in s.chars() {
+        counts[letter_index(c)] += 1
+    }
+    for c in t.chars() {
+        counts[letter_index(c)] -= 1
+    }
+    counts == filled(26, 0)
+}
+
+fn letter_index(c: String) -> Int {
+    c.code_point() - "a".code_point()
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        assert parameter == 0
+        var cursor = 1
+        var texts = List<String>()
+        for _ in 0..2 {
+            assert cursor < values.len()
+            let count = values[cursor]
+            cursor += 1
+            assert count >= 0 && count <= values.len() - cursor
+            var pieces = List<String>()
+            for _ in 0..count {
+                pieces.push(values[cursor].character().unwrap())
+                cursor += 1
+            }
+            texts.push(pieces.join(""))
+        }
+        assert cursor == values.len()
+        let answer = is_anagram(texts[0], texts[1])
+        var parts = ["R", if answer { "1" } else { "0" }]
+        print(parts.join(" "))
+    }
+}

@@ -1,0 +1,91 @@
+import std.env as env
+import std.fs as fs
+
+struct Search {
+    n: Int
+    queens: List<Int>
+    columns: List<Bool>
+    diagonals: List<Bool>
+    antidiagonals: List<Bool>
+    boards: List<List<String>>
+}
+
+fn solve_n_queens(n: Int) -> List<List<String>> {
+    var search = Search(
+        n: n,
+        queens: [],
+        columns: filled(n, false),
+        diagonals: filled(2 * n - 1, false),
+        antidiagonals: filled(2 * n - 1, false),
+        boards: [],
+    )
+    search.place(0)
+    search.boards
+}
+
+// Independent checker: exactly one queen per row and column, none sharing a diagonal.
+
+fn place(search: inout Search, row: Int) {
+    if row == search.n {
+        search.boards.push(render(search.queens, search.n))
+        return
+    }
+    for col in 0..search.n {
+        let diagonal = row + col
+        let antidiagonal = row - col + search.n - 1
+        if search.columns[col] || search.diagonals[diagonal]
+            || search.antidiagonals[antidiagonal] {
+            continue
+        }
+        search.columns[col] = true
+        search.diagonals[diagonal] = true
+        search.antidiagonals[antidiagonal] = true
+        search.queens.push(col)
+        search.place(row + 1)
+        let _ = search.queens.pop()
+        search.columns[col] = false
+        search.diagonals[diagonal] = false
+        search.antidiagonals[antidiagonal] = false
+    }
+}
+
+fn render(queens: List<Int>, n: Int) -> List<String> {
+    queens.map(fn(col) { render_row(col, n) })
+}
+
+fn render_row(col: Int, n: Int) -> String {
+    let left = ".".repeat(col)
+    let right = ".".repeat(n - col - 1)
+    "{left}Q{right}"
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        assert values.len() == 1
+        let answer = solve_n_queens(parameter)
+        var parts = ["R", "{answer.len()}"]
+        for board in answer {
+            parts.push("{board.len()}")
+            for row in board {
+                let characters = row.chars()
+                parts.push("{characters.len()}")
+                for character in characters {
+                    parts.push("{character.code_point()}")
+                }
+            }
+        }
+        print(parts.join(" "))
+    }
+}

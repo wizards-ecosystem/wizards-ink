@@ -13,7 +13,7 @@ strict input recipes and a separate oracle for each family. Source-bound
 inventories, complete output validators, actual allocation observers and
 contended process receipts remain separate from the recovered runner and its
 historical reports. No comparison family rewrites `problems/manifest.json`.
-Numeric, text and matrix native observations are bounded diagnostics; arrays keep their
+Numeric, text, matrix and structured native observations are bounded diagnostics; arrays keep their
 required full native population.
 
 Text uses counted Unicode scalar integers for input strings and complete output
@@ -28,6 +28,20 @@ pairs. LC4 keeps its Float solver and emits an exact doubled median. Family admi
 checks primary semantic promises before dispatch; wrappers enforce canonical spelling
 and structural counts. Its 17 frozen native diagnostic examples remain separate from
 required VM/tree/reference maxima, full outputs and VM/reference cost populations.
+
+Structured generation/tree/graph/state inputs use counted vectors, ordered null-aware
+trees and complete command streams. Its actual recursive LC98/104 primaries retain
+the original 10,000-node depth obligation. Two newly implemented corpus programs
+(LC100 and LC1046) have separate source reviews and portable run records before live
+manifest reconciliation; driver results never substitute for a corpus-file pass.
+
+Comparison contracts require their exact content-addressed historical manifest archive.
+The current catalog/file/source inventory is independently validated and review/run
+applicability recomputed against current inputs. Historical serialized statuses remain
+observations, not freshness equality gates or transferred pass credit. Referenced review,
+run and law/context files participate in exact before/after input-map guards, including
+newly created artifacts. Missing or changed baseline archives are refused without a
+fallback; current source changes still require honest live inventory reconciliation.
 
 The recovered-suite runners preserve complete command arguments, exit codes, stdout,
 stderr, timeouts,

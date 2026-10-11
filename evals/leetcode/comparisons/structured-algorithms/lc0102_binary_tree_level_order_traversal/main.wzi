@@ -1,0 +1,97 @@
+import std.env as env
+import std.fs as fs
+
+struct Tree {
+    value: Int
+    left: Tree?
+    right: Tree?
+}
+
+fn level_order(root: Tree?) -> List<List<Int>> {
+    var levels = List<List<Int>>()
+    var queue = Deque<Tree>()
+    queue.push_back(root ?? return levels)
+    while queue.len() > 0 {
+        var values = List<Int>()
+        for _ in 0..queue.len() {
+            let node = queue.pop_front() ?? break
+            values.push(node.value)
+            for child in [node.left, node.right] {
+                queue.push_back(child ?? continue)
+            }
+        }
+        levels.push(values)
+    }
+    levels
+}
+
+// LeetCode's serialization: after the root, entries come in pairs, and pair k holds the
+// children of the k-th non-null entry. `ranks[i]` counts the non-null entries before i.
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        var cursor = 1
+        var roots = List<Tree?>()
+        for _ in 0..1 {
+            assert cursor < values.len()
+            let count = values[cursor]
+            cursor += 1
+            assert count >= 0 && count <= values.len() - cursor
+            var labels = List<Int?>()
+            var ordinals = List<Int>()
+            var nodes = 0
+            var available = 1
+            for _ in 0..count {
+                assert available > 0 && cursor < values.len()
+                let tag = values[cursor]
+                cursor += 1
+                available -= 1
+                ordinals.push(nodes)
+                if tag == 0 {
+                    labels.push(None)
+                } else {
+                    assert tag == 1 && cursor < values.len()
+                    labels.push(Some(values[cursor]))
+                    cursor += 1
+                    nodes += 1
+                    available += 2
+                }
+            }
+            if count > 0 {
+                assert labels[0].is_some() && labels[count - 1].is_some()
+            }
+            var built: List<Tree?> = filled(count, None)
+            for reverse in 0..count {
+                let slot = count - 1 - reverse
+                let label = labels[slot] ?? continue
+                let first = 2 * ordinals[slot] + 1
+                let left = if first < count { built[first] } else { None }
+                let right = if first + 1 < count { built[first + 1] } else { None }
+                built[slot] = Some(Tree(value: label, left, right))
+            }
+            roots.push(if count == 0 { None } else { built[0] })
+        }
+        assert cursor == values.len() && parameter == 0
+        let answer = level_order(roots[0])
+        var parts = ["R", "{answer.len()}"]
+        for row in answer {
+            parts.push("{row.len()}")
+            for value in row {
+                parts.push("{value}")
+            }
+        }
+        print(parts.join(" "))
+    }
+}

@@ -1,0 +1,106 @@
+import std.env as env
+import std.fs as fs
+
+struct Node {
+    val: Int
+    left: Node?
+    right: Node?
+}
+
+fn is_valid_bst(root: Node?) -> Bool {
+    within(root, None, None)
+}
+
+fn chain(n: Int) -> Node? {
+    var tree: Node? = None
+    for k in 0..n {
+        tree = node(n - 1 - k, None, tree)
+    }
+    tree
+}
+
+fn from_sorted(xs: List<Int>, lo: Int, hi: Int) -> Node? {
+    if lo >= hi {
+        return None
+    }
+    let mid = (lo + hi) / 2
+    node(xs[mid], from_sorted(xs, lo, mid), from_sorted(xs, mid + 1, hi))
+}
+
+fn leaf(v: Int) -> Node? {
+    Some(Node(val: v, left: None, right: None))
+}
+
+fn node(v: Int, left: Node?, right: Node?) -> Node? {
+    Some(Node(val: v, left, right))
+}
+
+fn within(tree: Node?, low: Int?, high: Int?) -> Bool {
+    let n = tree ?? return true
+    let above_low = low.map(fn(b) { b < n.val }) ?? true
+    let below_high = high.map(fn(b) { n.val < b }) ?? true
+    above_low && below_high && within(n.left, low, Some(n.val))
+        && within(n.right, Some(n.val), high)
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        var values = List<Int>()
+        for field in fields {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        var cursor = 1
+        var roots = List<Node?>()
+        for _ in 0..1 {
+            assert cursor < values.len()
+            let count = values[cursor]
+            cursor += 1
+            assert count >= 0 && count <= values.len() - cursor
+            var labels = List<Int?>()
+            var ordinals = List<Int>()
+            var nodes = 0
+            var available = 1
+            for _ in 0..count {
+                assert available > 0 && cursor < values.len()
+                let tag = values[cursor]
+                cursor += 1
+                available -= 1
+                ordinals.push(nodes)
+                if tag == 0 {
+                    labels.push(None)
+                } else {
+                    assert tag == 1 && cursor < values.len()
+                    labels.push(Some(values[cursor]))
+                    cursor += 1
+                    nodes += 1
+                    available += 2
+                }
+            }
+            if count > 0 {
+                assert labels[0].is_some() && labels[count - 1].is_some()
+            }
+            var built: List<Node?> = filled(count, None)
+            for reverse in 0..count {
+                let slot = count - 1 - reverse
+                let label = labels[slot] ?? continue
+                let first = 2 * ordinals[slot] + 1
+                let left = if first < count { built[first] } else { None }
+                let right = if first + 1 < count { built[first + 1] } else { None }
+                built[slot] = Some(Node(val: label, left, right))
+            }
+            roots.push(if count == 0 { None } else { built[0] })
+        }
+        assert cursor == values.len() && parameter == 0
+        let answer = is_valid_bst(roots[0])
+        var parts = ["R", if answer { "1" } else { "0" }]
+        print(parts.join(" "))
+    }
+}
