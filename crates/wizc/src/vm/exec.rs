@@ -3107,7 +3107,11 @@ impl<'a> Vm<'a> {
                 self.set_reg(base, dst, value);
             }
             Op::IterLen(dst, src) => {
-                let len = iter_len(&self.read_reg(base, src));
+                let len = match self.resolved_slot(base + src as usize) {
+                    #[cfg(not(target_family = "wasm"))]
+                    Slot::Native(crate::native::NativeObject::IntList(list)) => list.values().len(),
+                    _ => iter_len(&self.read_reg(base, src)),
+                };
                 self.set_int(base, dst, len as i64);
             }
             Op::IterAdvance(dst, src) => {
@@ -3131,7 +3135,13 @@ impl<'a> Vm<'a> {
                 at,
             ) => {
                 let at = self.read_int(base, at);
-                let value = iter_element(&self.read_reg(base, src), at as usize);
+                let value = match self.resolved_slot(base + src as usize) {
+                    #[cfg(not(target_family = "wasm"))]
+                    Slot::Native(crate::native::NativeObject::IntList(list)) => {
+                        Value::Int(list.values()[at as usize])
+                    }
+                    _ => iter_element(&self.read_reg(base, src), at as usize),
+                };
                 self.set_reg(base, dst, value);
             }
             Op::IterElem(
@@ -6470,6 +6480,625 @@ mod tests {
     use super::*;
     use crate::interp::ModuleUnit;
     use crate::project;
+
+    #[cfg(not(target_family = "wasm"))]
+    fn step_checked_iterator(vm: &mut Vm<'_>, pc: usize) -> crate::memory::RuntimeCounters {
+        let frame = vm.frames.last_mut().unwrap();
+        assert!(frame.native.is_none());
+        frame.pc = pc;
+        frame.native_suppressed_pc = Some(pc);
+        crate::memory::reset_runtime_counters();
+        vm.fuel = 1;
+        assert!(vm.step_instruction().unwrap().is_none());
+        assert_eq!(vm.frames.last().unwrap().pc, pc + 1);
+        let counters = crate::memory::runtime_counters();
+        crate::memory::stop_runtime_counters();
+        counters
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn native_readonly_iteration_preserves_absolute_borrows_and_current_mutations() {
+        use crate::interp::value::{NativeIntList, ValueProjection};
+        use crate::native::NativeObject;
+        let modules = project::with_prelude(vec![
+            project::analyze_source(
+                "main",
+                "main.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/native_fallback_cost/list_to_set32.wzi"
+                )
+                .to_owned(),
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&checked, &units).unwrap();
+        let native = crate::native::NativeProgram::compile(&program).unwrap();
+        let root = program.fns[checked.main_fn().unwrap().0 as usize];
+        let body = BodyId(
+            program
+                .bodies
+                .iter()
+                .position(|body| body.name == "distinct")
+                .unwrap() as u32,
+        );
+        let info = program.body(body);
+        let (len_pc, len_dst, len_src) = info
+            .code
+            .iter()
+            .enumerate()
+            .find_map(|(pc, op)| match *op {
+                Op::IterLen(dst, src) => Some((pc, dst, src)),
+                _ => None,
+            })
+            .unwrap();
+        let (copy_pc, copy_dst, copy_src, at) = info
+            .code
+            .iter()
+            .enumerate()
+            .find_map(|(pc, op)| match *op {
+                Op::IterElem(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                    at,
+                ) => Some((pc, dst, src, at)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(len_src, copy_src);
+        let src = copy_src;
+        let chain = (0..info.registers)
+            .find(|reg| ![src, len_dst, copy_dst, at].contains(reg))
+            .unwrap();
+        let site = Site {
+            module: info.module,
+            span: info.span,
+        };
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = crate::runtime::ProductionDriver::new(
+            Vec::new(),
+            crate::interp::eval::TEST_SEED,
+            &mut stdout,
+            &mut stderr,
+        );
+        let mut vm = Vm::new_native(&program, &checked, &mut driver, &native).unwrap();
+        vm.push_frame(
+            root,
+            Vec::new(),
+            Vec::new(),
+            Ret {
+                dst: 0,
+                caller_base: usize::MAX,
+                writebacks: 0,
+                named: false,
+                cache_const: None,
+            },
+            site,
+            CallAdmission::Guest,
+        )
+        .unwrap();
+        vm.push_frame(
+            body,
+            vec![Value::List(WzList::new(Vec::new()))],
+            Vec::new(),
+            Ret {
+                dst: 0,
+                caller_base: vm.frames[0].base,
+                writebacks: 0,
+                named: false,
+                cache_const: None,
+            },
+            site,
+            CallAdmission::Guest,
+        )
+        .unwrap();
+        let base = vm.frames[1].base;
+        let outer = vm.frames[0].base;
+        assert!(base > 0 && outer + 1 < base);
+        for borrowed in [false, true] {
+            let owner = if borrowed { outer } else { base + src as usize };
+            vm.regs[owner] = Slot::Native(NativeObject::IntList(
+                NativeIntList::from_list(WzList::new(vec![
+                    Value::Int(11),
+                    Value::Int(22),
+                    Value::Int(33),
+                ]))
+                .unwrap(),
+            ));
+            if borrowed {
+                vm.regs[outer + 1] = Slot::Borrowed(owner);
+                vm.regs[base + chain as usize] = Slot::Borrowed(outer + 1);
+                vm.regs[base + src as usize] = Slot::Borrowed(base + chain as usize);
+            }
+            let counts = step_checked_iterator(&mut vm, len_pc);
+            assert_eq!(vm.read_int(base, len_dst), 3);
+            assert_eq!(
+                (counts.cow_clones, counts.retains, counts.allocations),
+                (0, 0, 0)
+            );
+            vm.set_int(base, at, 2);
+            let counts = step_checked_iterator(&mut vm, copy_pc);
+            assert_eq!(vm.read_int(base, copy_dst), 33);
+            assert_eq!(
+                (counts.cow_clones, counts.retains, counts.allocations),
+                (0, 0, 0)
+            );
+            assert!(
+                matches!(&vm.regs[owner], Slot::Native(NativeObject::IntList(list)) if list.values() == [11, 22, 33])
+            );
+            if borrowed {
+                assert!(matches!(vm.regs[outer + 1], Slot::Borrowed(value) if value == owner));
+                assert!(
+                    matches!(vm.regs[base + chain as usize], Slot::Borrowed(value) if value == outer + 1)
+                );
+                assert!(
+                    matches!(vm.regs[base + src as usize], Slot::Borrowed(value) if value == base + chain as usize)
+                );
+            }
+            vm.regs[owner] = Slot::Native(NativeObject::IntList(NativeIntList::new()));
+            let counts = step_checked_iterator(&mut vm, len_pc);
+            assert_eq!(vm.read_int(base, len_dst), 0);
+            assert_eq!(
+                (counts.cow_clones, counts.retains, counts.allocations),
+                (0, 0, 0)
+            );
+        }
+        for shared in [false, true] {
+            let mut list = NativeIntList::from_list(WzList::new(vec![
+                Value::Int(11),
+                Value::Int(22),
+                Value::Int(33),
+            ]))
+            .unwrap();
+            crate::memory::reset_runtime_counters();
+            assert!(list.write(2, 99));
+            assert_eq!(crate::memory::runtime_counters().cow_clones, 0);
+            crate::memory::stop_runtime_counters();
+            let alias = shared.then(|| list.clone());
+            vm.regs[base + src as usize] = Slot::Native(NativeObject::IntList(list));
+            vm.set_int(base, at, 2);
+            let counts = step_checked_iterator(&mut vm, copy_pc);
+            let read = vm.read_int(base, copy_dst);
+            assert_eq!(read, 99);
+            assert_eq!(
+                (counts.cow_clones, counts.retains, counts.allocations),
+                (0, 0, 0)
+            );
+            crate::memory::reset_runtime_counters();
+            let Slot::Native(NativeObject::IntList(list)) = &mut vm.regs[base + src as usize]
+            else {
+                unreachable!()
+            };
+            assert!(list.write(2, 123));
+            assert_eq!(
+                crate::memory::runtime_counters().cow_clones,
+                u64::from(shared)
+            );
+            crate::memory::stop_runtime_counters();
+            assert_eq!(list.values(), [11, 22, 123]);
+            assert_eq!(read, 99);
+            if let Some(alias) = alias {
+                assert_eq!(alias.values(), [11, 22, 99]);
+                assert!(matches!(
+                    alias.into_list().as_slice(),
+                    [Value::Int(11), Value::Int(22), Value::Int(99)]
+                ));
+            }
+            let counts = step_checked_iterator(&mut vm, copy_pc);
+            assert_eq!(vm.read_int(base, copy_dst), 123);
+            assert_eq!(
+                (counts.cow_clones, counts.retains, counts.allocations),
+                (0, 0, 0)
+            );
+        }
+        vm.regs[outer] = Slot::Native(NativeObject::Guest(Value::Tuple(Heap::new(vec![
+            Value::List(WzList::new(vec![
+                Value::Int(41),
+                Value::Int(42),
+                Value::Int(43),
+            ])),
+        ]))));
+        vm.regs[base + src as usize] = Slot::BorrowedPlace {
+            owner: outer,
+            path: vec![ValueProjection::Field(0)],
+        };
+        let counts = step_checked_iterator(&mut vm, len_pc);
+        assert_eq!(vm.read_int(base, len_dst), 3);
+        assert_eq!(counts.cow_clones, 0);
+        assert!(counts.retains > 0);
+        vm.set_int(base, at, 2);
+        let counts = step_checked_iterator(&mut vm, copy_pc);
+        assert_eq!(vm.read_int(base, copy_dst), 43);
+        assert_eq!(counts.cow_clones, 0);
+        assert!(counts.retains > 0);
+        assert!(
+            matches!(&vm.regs[base + src as usize], Slot::BorrowedPlace { owner, path } if *owner == outer && matches!(path.as_slice(), [ValueProjection::Field(0)]))
+        );
+        assert!(matches!(
+            vm.regs[outer],
+            Slot::Native(NativeObject::Guest(Value::Tuple(_)))
+        ));
+        drop(vm);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn native_readonly_iteration_keeps_out_of_frame_import_probe_separate() {
+        use crate::interp::value::NativeIntList;
+        use crate::native::NativeObject;
+        let modules = project::with_prelude(vec![
+            project::analyze_source(
+                "main",
+                "main.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/native_fallback_cost/list_to_set32.wzi"
+                )
+                .to_owned(),
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&checked, &units).unwrap();
+        let native = crate::native::NativeProgram::compile(&program).unwrap();
+        let root = program.fns[checked.main_fn().unwrap().0 as usize];
+        let body = BodyId(
+            program
+                .bodies
+                .iter()
+                .position(|body| body.name == "distinct")
+                .unwrap() as u32,
+        );
+        let site = Site {
+            module: program.body(body).module,
+            span: program.body(body).span,
+        };
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = crate::runtime::ProductionDriver::new(
+            Vec::new(),
+            crate::interp::eval::TEST_SEED,
+            &mut stdout,
+            &mut stderr,
+        );
+        let mut vm = Vm::new_native(&program, &checked, &mut driver, &native).unwrap();
+        vm.push_frame(
+            root,
+            Vec::new(),
+            Vec::new(),
+            Ret {
+                dst: 0,
+                caller_base: usize::MAX,
+                writebacks: 0,
+                named: false,
+                cache_const: None,
+            },
+            site,
+            CallAdmission::Guest,
+        )
+        .unwrap();
+        vm.push_frame(
+            body,
+            vec![Value::List(WzList::new(Vec::new()))],
+            Vec::new(),
+            Ret {
+                dst: 0,
+                caller_base: vm.frames[0].base,
+                writebacks: 0,
+                named: false,
+                cache_const: None,
+            },
+            site,
+            CallAdmission::Guest,
+        )
+        .unwrap();
+        let outer = vm.frames[0].base;
+        let base = vm.frames[1].base;
+        assert!(base > 0 && outer < base);
+        vm.regs[outer] = Slot::Native(NativeObject::IntList(
+            NativeIntList::from_list(WzList::new(vec![Value::Int(11), Value::Int(22)])).unwrap(),
+        ));
+        vm.regs[base] = Slot::Borrowed(outer);
+        crate::memory::reset_runtime_counters();
+        vm.import_native(1);
+        let counts = crate::memory::runtime_counters();
+        crate::memory::stop_runtime_counters();
+        assert_eq!(
+            (counts.cow_clones, counts.retains, counts.allocations),
+            (1, 1, 1)
+        );
+        assert!(!vm.frames[1].native.as_ref().unwrap().borrowed(0));
+        assert!(!vm.frames[1].native.as_ref().unwrap().owned(0));
+        assert!(matches!(vm.regs[base], Slot::Borrowed(owner) if owner == outer));
+        assert!(
+            matches!(&vm.regs[outer], Slot::Native(NativeObject::IntList(list)) if list.values() == [11, 22])
+        );
+        vm.export_native(1);
+        assert!(matches!(vm.regs[base], Slot::Borrowed(owner) if owner == outer));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn native_readonly_iteration_keeps_consuming_materialization_and_holes() {
+        use crate::interp::value::NativeIntList;
+        use crate::native::NativeObject;
+        use crate::vm::code::{OwnershipClass, ScalarType};
+        let modules = project::with_prelude(vec![
+            project::analyze_source(
+                "main",
+                "main.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/native_fallback_cost/list_to_set32.wzi"
+                )
+                .to_owned(),
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let mut program = crate::vm::compile(&checked, &units).unwrap();
+        let root = program.fns[checked.main_fn().unwrap().0 as usize];
+        let info = &mut program.bodies[root.0 as usize];
+        info.code = vec![
+            Op::Int(0, 11),
+            Op::Int(1, 22),
+            Op::Int(2, 33),
+            Op::List(3, 0, 3),
+            Op::Int(4, 1),
+            Op::IterElem(5, Operand::local(3, OperandMode::Move), 4),
+            Op::Release(3),
+            Op::Unit(6),
+            Op::Return(6),
+        ];
+        info.registers = 7;
+        info.scalar = vec![true, true, true, false, true, true, true];
+        info.scalar_types = vec![
+            Some(ScalarType::Int),
+            Some(ScalarType::Int),
+            Some(ScalarType::Int),
+            None,
+            Some(ScalarType::Int),
+            Some(ScalarType::Int),
+            Some(ScalarType::Unit),
+        ];
+        info.scalar_results = vec![
+            Some(ScalarType::Int),
+            Some(ScalarType::Int),
+            Some(ScalarType::Int),
+            None,
+            Some(ScalarType::Int),
+            Some(ScalarType::Int),
+            None,
+            Some(ScalarType::Unit),
+            None,
+        ];
+        info.result_ownership = vec![OwnershipClass::None; info.code.len()];
+        info.result_ownership[3] = OwnershipClass::Counted;
+        info.unwind = vec![0; info.code.len()];
+        info.spans = vec![info.span; info.code.len()];
+        info.reuse_capacity = 0;
+        info.cells.clear();
+        info.failure_metadata = None;
+        let mut metadata = super::super::code::FailureMetadata {
+            instructions: vec![Vec::new(); program.body(root).code.len()],
+            ..Default::default()
+        };
+        metadata.complete(&program, program.body(root));
+        program.bodies[root.0 as usize].failure_metadata = Some(metadata);
+        crate::vm::verify::verify(&program).unwrap();
+        let native = crate::native::NativeProgram::compile(&program).unwrap();
+        let (pc, dst, src, at) = (5, 5, 3, 4);
+        let site = Site {
+            module: program.body(root).module,
+            span: program.body(root).span,
+        };
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = crate::runtime::ProductionDriver::new(
+            Vec::new(),
+            crate::interp::eval::TEST_SEED,
+            &mut stdout,
+            &mut stderr,
+        );
+        let mut vm = Vm::new_native(&program, &checked, &mut driver, &native).unwrap();
+        for _ in 0..2 {
+            vm.push_frame(
+                root,
+                Vec::new(),
+                Vec::new(),
+                Ret {
+                    dst: 0,
+                    caller_base: usize::MAX,
+                    writebacks: 0,
+                    named: false,
+                    cache_const: None,
+                },
+                site,
+                CallAdmission::Guest,
+            )
+            .unwrap();
+        }
+        let base = vm.frames[1].base;
+        assert!(base > 0);
+        for shared in [false, true] {
+            let list = NativeIntList::from_list(WzList::new(vec![
+                Value::Int(11),
+                Value::Int(22),
+                Value::Int(33),
+            ]))
+            .unwrap();
+            let alias = shared.then(|| list.clone());
+            vm.regs[base + src as usize] = Slot::Native(NativeObject::IntList(list));
+            vm.set_int(base, at, 1);
+            let counts = step_checked_iterator(&mut vm, pc);
+            assert_eq!(vm.read_int(base, dst), 22);
+            assert_eq!(counts.cow_clones, u64::from(shared));
+            assert_eq!(counts.allocations, u64::from(shared));
+            assert_eq!(counts.retains, 0);
+            assert!(
+                matches!(&vm.regs[base + src as usize], Slot::Direct(Value::List(list)) if matches!(list.as_slice(), [Value::Int(11), Value::Unit, Value::Int(33)]))
+            );
+            if let Some(alias) = alias {
+                assert_eq!(alias.values(), [11, 22, 33]);
+                assert!(matches!(
+                    alias.into_list().as_slice(),
+                    [Value::Int(11), Value::Int(22), Value::Int(33)]
+                ));
+            }
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn native_readonly_iteration_attributes_actual_fallback_operands() {
+        let modules = project::with_prelude(vec![
+            project::analyze_source(
+                "main",
+                "main.wzi",
+                include_str!(
+                    "../../tests/fixtures/embedded/programs/native_fallback_cost/list_to_set32.wzi"
+                )
+                .to_owned(),
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&checked, &units).unwrap();
+        let native = crate::native::NativeProgram::compile(&program).unwrap();
+        let root = program.fns[checked.main_fn().unwrap().0 as usize];
+        let distinct = BodyId(
+            program
+                .bodies
+                .iter()
+                .position(|body| body.name == "distinct")
+                .unwrap() as u32,
+        );
+        assert!(
+            !program
+                .body(distinct)
+                .code
+                .iter()
+                .any(|op| matches!(op, Op::IterAdvance(..)))
+        );
+        let site = Site {
+            module: program.body(root).module,
+            span: program.body(root).span,
+        };
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = crate::runtime::ProductionDriver::new(
+            Vec::new(),
+            crate::interp::eval::TEST_SEED,
+            &mut stdout,
+            &mut stderr,
+        );
+        let mut vm = Vm::new_native(&program, &checked, &mut driver, &native).unwrap();
+        vm.push_frame(
+            root,
+            Vec::new(),
+            Vec::new(),
+            Ret {
+                dst: 0,
+                caller_base: usize::MAX,
+                writebacks: 0,
+                named: false,
+                cache_const: None,
+            },
+            site,
+            CallAdmission::Guest,
+        )
+        .unwrap();
+        crate::memory::reset_runtime_counters();
+        let mut copies = Vec::new();
+        let mut lengths = Vec::new();
+        let mut complete = false;
+        for _ in 0..50000 {
+            let frame = vm.frames.last().unwrap();
+            let (body, base, pc) = (frame.body, frame.base, frame.pc);
+            let operand = match program.body(body).code.get(pc) {
+                Some(Op::IterLen(dst, src)) => Some(("len", *dst, *src, None)),
+                Some(Op::IterElem(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                    at,
+                )) => Some(("copy", *dst, *src, Some(*at))),
+                _ => None,
+            };
+            if body == distinct
+                && frame.native.is_none()
+                && let Some((operation, dst, src, at)) = operand
+            {
+                assert!(
+                    !native.supports_region(body, pc) || frame.native_suppressed_pc == Some(pc)
+                );
+                assert!(base > 0);
+                let Slot::Native(crate::native::NativeObject::IntList(list)) =
+                    vm.resolved_slot(base + src as usize)
+                else {
+                    panic!("native fallback retains its actual IntList owner");
+                };
+                assert_eq!(list.values(), &(0..32).collect::<Vec<_>>());
+                let expected = at.map_or(32, |at| vm.read_int(base, at));
+                crate::memory::reset_runtime_counters();
+                vm.fuel = 1;
+                vm.step_instruction().unwrap();
+                let counters = crate::memory::runtime_counters();
+                assert_eq!(vm.frames.last().unwrap().pc, pc + 1);
+                assert_eq!(vm.read_int(base, dst), expected);
+                assert!(
+                    matches!(vm.resolved_slot(base + src as usize), Slot::Native(crate::native::NativeObject::IntList(list)) if list.values() == (0..32).collect::<Vec<_>>())
+                );
+                if operation == "len" {
+                    lengths.push(counters);
+                } else {
+                    copies.push(counters);
+                }
+            } else {
+                vm.fuel = 1;
+                vm.step_instruction().unwrap();
+                if vm.frames.is_empty() {
+                    complete = true;
+                    break;
+                }
+            }
+        }
+        assert!(complete);
+        assert_eq!(lengths.len(), 1);
+        assert_eq!(copies.len(), 32);
+        drop(vm);
+        crate::memory::stop_runtime_counters();
+        assert_eq!(stdout, b"32\n");
+        assert!(stderr.is_empty());
+        for counters in lengths.into_iter().chain(copies) {
+            assert_eq!(
+                (counters.cow_clones, counters.retains, counters.allocations),
+                (0, 0, 0),
+                "{counters:?}"
+            );
+        }
+    }
 
     #[test]
     fn fresh_terminal_projections_transfer_their_result_without_a_retain() {
