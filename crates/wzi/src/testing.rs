@@ -83,6 +83,24 @@ pub(super) struct TestRun {
     /// Instruction quota for each ordinary and shielded-cleanup matrix phase
     #[arg(long, requires = "fault_matrix")]
     pub(super) matrix_steps_per_phase: Option<u64>,
+    #[arg(
+        long,
+        requires = "fault_matrix",
+        help = "Maximum injected case/replay pairs across all selected matrices"
+    )]
+    pub(super) matrix_max_cases: Option<u64>,
+    #[arg(
+        long,
+        requires = "fault_matrix",
+        help = "Cumulative instruction quota for each ordinary and shielded-cleanup phase"
+    )]
+    pub(super) matrix_total_steps_per_phase: Option<u64>,
+    #[arg(
+        long,
+        requires = "fault_matrix",
+        help = "Maximum logical retained matrix payload bytes (not host memory)"
+    )]
+    pub(super) matrix_report_bytes: Option<usize>,
 }
 
 pub(super) fn test(run: &TestRun) -> ExitCode {
@@ -91,6 +109,15 @@ pub(super) fn test(run: &TestRun) -> ExitCode {
         steps_per_phase: run
             .matrix_steps_per_phase
             .unwrap_or(wizc::vm::fault_matrix::MatrixOptions::default().steps_per_phase),
+        max_fault_cases: run
+            .matrix_max_cases
+            .unwrap_or(wizc::vm::fault_matrix::MatrixOptions::DEFAULT_MAX_FAULT_CASES),
+        aggregate_steps_per_phase: run
+            .matrix_total_steps_per_phase
+            .unwrap_or(wizc::vm::fault_matrix::MatrixOptions::DEFAULT_AGGREGATE_STEPS),
+        max_report_bytes: run
+            .matrix_report_bytes
+            .unwrap_or(wizc::vm::fault_matrix::MatrixOptions::DEFAULT_REPORT_BYTES),
     };
     if run.fault_matrix
         && let Err(message) = matrix_options.validate()
@@ -221,24 +248,38 @@ pub(super) fn test(run: &TestRun) -> ExitCode {
     } else {
         None
     };
-    let (coverage, matrices, outcome) = if let Some(observed) = observed_outcome {
-        (
-            Some(observed.coverage),
-            observed.matrices,
-            Ok(observed.outcome),
-        )
-    } else {
-        (
-            None,
-            Vec::new(),
-            if tree_walk {
-                interp::run_tests_with_profile(&analyzed.checked, &units, seed, filter, profile)
-            } else {
-                wizc::vm::run_tests_with_profile(&analyzed.checked, &units, seed, filter, profile)
-            },
-        )
-    };
-    let matrix_incomplete = matrices.iter().any(|entry| !entry.matrix.complete);
+    let (coverage, matrices, matrix_refusal, matrix_interrupted, matrix_usage, outcome) =
+        if let Some(observed) = observed_outcome {
+            (
+                Some(observed.coverage),
+                observed.matrices,
+                observed.matrix_refusal,
+                observed.matrix_interrupted,
+                observed.matrix_usage,
+                Ok(observed.outcome),
+            )
+        } else {
+            (
+                None,
+                Vec::new(),
+                None,
+                None,
+                None,
+                if tree_walk {
+                    interp::run_tests_with_profile(&analyzed.checked, &units, seed, filter, profile)
+                } else {
+                    wizc::vm::run_tests_with_profile(
+                        &analyzed.checked,
+                        &units,
+                        seed,
+                        filter,
+                        profile,
+                    )
+                },
+            )
+        };
+    let matrix_incomplete =
+        matrix_refusal.is_some() || matrices.iter().any(|entry| !entry.matrix.complete);
     let coverage_incomplete = coverage
         .as_ref()
         .is_some_and(|report| !report.cleanup_complete || !report.origin_errors.is_empty());
@@ -270,7 +311,7 @@ pub(super) fn test(run: &TestRun) -> ExitCode {
             })
             .collect();
         let payload = if let Some(coverage) = &coverage {
-            serde_json::json!({ "schemaVersion": 1, "backend": "vm", "seed": seed, "executionProfile": { "maxCallDepth": profile.max_call_depth() }, "results": payload, "coverage": coverage, "matrices": matrices })
+            serde_json::json!({ "schemaVersion": 2, "backend": "vm", "seed": seed, "executionProfile": { "maxCallDepth": profile.max_call_depth() }, "results": payload, "coverage": coverage, "matrices": matrices, "matrixRefusal": matrix_refusal, "matrixInterrupted": matrix_interrupted, "matrixUsage": matrix_usage })
         } else {
             serde_json::Value::Array(payload)
         };
@@ -345,6 +386,58 @@ pub(super) fn test(run: &TestRun) -> ExitCode {
         for error in &report.origin_errors {
             println!("coverage incomplete: {error}");
         }
+    }
+    if let Some(refusal) = matrix_refusal {
+        use wizc::vm::fault_matrix::AggregatePhase;
+        let phase = match refusal.phase {
+            AggregatePhase::Baseline => "baseline",
+            AggregatePhase::Case => "injected case",
+            AggregatePhase::Replay => "replay",
+            AggregatePhase::ReportAdmission => "report admission",
+        };
+        let test = &analyzed.checked.world().tests[refusal.test];
+        let module = test.module.0 as usize - wizc::check::world::STD_MODULES;
+        let source = &units[module].path;
+        print!(
+            "fault matrix refused: {} at test {} ({} in {source}); phase {phase}",
+            refusal.reason.code(),
+            refusal.test + 1,
+            test.name,
+        );
+        match refusal.target_index {
+            Some(target) => print!("; target {}", target + 1),
+            None => print!("; no target selected"),
+        }
+        println!("; pending tests {}", refusal.pending_tests);
+        match refusal.known_targets {
+            Some(targets) => println!(
+                "  reachable targets: {targets}; completed pairs: {}; remaining: {}",
+                refusal.completed_pairs,
+                targets - refusal.completed_pairs
+            ),
+            None => println!("  remaining target coverage: unknown"),
+        }
+        println!(
+            "  aggregate ordinary {}; cleanup {}; admitted cases {}; completed cases {}; retained logical bytes {}; cleanup incomplete {}",
+            refusal.usage.ordinary_steps,
+            refusal.usage.cleanup_steps,
+            refusal.usage.admitted_cases,
+            refusal.usage.completed_cases,
+            refusal.usage.report_bytes,
+            refusal.cleanup_incomplete
+        );
+    }
+    if let Some(facts) = &matrix_interrupted {
+        if let Some(failure) = &facts.failure {
+            println!("  interrupted guest failure:");
+            for line in interp::render_panic(failure, &units).lines() {
+                println!("    {line}");
+            }
+        }
+        println!(
+            "  interrupted cleanup complete {}; unfinished bodies {:?}; publication: unassessed (incomplete facts)",
+            facts.coverage.cleanup_complete, facts.coverage.unfinished_bodies
+        );
     }
     for entry in &matrices {
         println!(
