@@ -9,7 +9,7 @@ sidebar:
 version `0.0.1`. The table below is checked against `wzi --help` by a test; run
 `wzi <command> --help` for the complete options at your revision.
 
-Inside a project created by `wzi new`, every command that takes a file works without one:
+Inside a project created by `wzi new`, commands with an optional file argument use project defaults:
 `run` runs `src/main.wzi`, `test` runs every test block under `src/` and `tests/`, and the
 rest take the whole project.
 
@@ -23,6 +23,7 @@ rest take the whole project.
 | `new`            | Scaffold a project: `src/main.wzi`, `tests/`, and the agent instruction files. No manifest, because nothing reads one yet.                               |
 | `fix`            | Apply the compiler's machine-applicable fixes, above all `uses` clauses, as one checked transaction; `--check` reports without writing.                  |
 | `effects`        | Print the effect tree: what every function can do.                                                                                                       |
+| `authority-transition` | Compare a selected function's authority before and after a proposed file replacement, without applying the replacement. |
 | `doc`            | Render the `///` documentation of `pub` items to one self-contained HTML page (`--private` for the rest, `--json` for the same as data).                 |
 | `explain-memory` | Show what the memory engine decided: which values move or are updated in place rather than copied.                                                       |
 | `merge`          | Resolve a merge conflict that differs only in machine-maintained `uses` clauses; intended as a Git merge driver.                                         |
@@ -48,6 +49,33 @@ omitted fields keep their defaults. Invalid, unknown, duplicate, or unsupported
 settings fail before the command begins. Servers apply the profile separately to
 each request. The [compiler profile reference](../tooling/#declared-compiler-profile)
 defines all fields, accounting units, and refusal behavior.
+
+## Authority transitions
+
+The command requires two explicit files and the declaration-name position of the
+function in each. Positions are one-based lines and UTF-16 columns. Its invocation
+syntax is:
+
+```text
+wzi authority-transition FILE REPLACEMENT --before-line N --before-column N --after-line N --after-column N [--json]
+```
+
+`FILE` is the current entry source; `REPLACEMENT` supplies its proposed contents.
+The compiler checks both versions against the same other sources and imports. It
+does not run the guest program, change either file, or publish the candidate.
+The command uses the default compiler profile; it does not accept
+`--compiler-limits`.
+
+The report separates inferred authority exercise, the effects the function can
+exercise, from its effective authority bound, the permitted effects. Growth within
+an unchanged bound is an `Audit` assessment: the public authority-bound compatibility
+is `Compatible`, while inferred exercise is `Increased`. This compatibility result
+concerns the ground authority bound, not the complete callable contract or package
+compatibility. Invalid candidates and unsupported comparisons are explicitly
+unassessed; known facts do not turn an unknown comparison into approval. Exit status
+zero means a report was produced, not that the replacement passed an acceptance gate.
+See [authority-transition query](../tooling/#comparing-authority-before-an-edit) for supported
+edits, evidence, and uncertainty.
 
 ## Coverage and deterministic faults
 
@@ -76,10 +104,30 @@ simulation JSON configures only the matrix and accepts `files`, `directories`, `
 `N` is 1 through 100,000,000 and defaults to 1,000,000. An exhausted phase returns a
 typed incomplete matrix and a failing exit status.
 
+Three additional limits cover the whole matrix run, across tests:
+
+- `--matrix-max-cases N` bounds admitted injected case/replay pairs. It defaults to
+  256 and accepts 0 through 4,096. Baselines and replays still consume instructions.
+- `--matrix-total-steps-per-phase N` bounds aggregate ordinary execution and shielded
+  cleanup instructions, counted separately. It defaults to 64,000,000 and accepts
+  1 through 1,000,000,000.
+- `--matrix-report-bytes N` bounds retained logical matrix payload bytes. It defaults
+  to 67,108,864 and accepts 1 through 268,435,456.
+
+The byte metric includes owned text and elements using the host target's type sizes;
+it is not a bound on allocator capacity, process memory, serialization, or ordinary
+test execution. Ordinary tests still perform their authorized production effects
+before matrix admission. Refusal or interruption retains any known target count and
+marks remaining coverage incomplete; undiscovered target counts are unknown. The
+command returns a failing exit status. See
+[fault matrices](../tooling/#test-coverage-and-fault-matrix) for accounting and replay rules.
+
 Both flags conflict with `--tree-walk`. With `--json`, a run that reaches test execution
-returns a schema-version 1 object with the VM backend, seed, execution profile, unchanged
-test results, coverage, and matrices; preparation and compilation refusals retain their
-command-level error forms. Matrix publication is reported as `unassessed`: the CLI has no
+returns a schema-version 2 object with the VM backend, seed, execution profile, unchanged
+test results, coverage, matrices, `matrixUsage`, `matrixRefusal`, and
+`matrixInterrupted`. The last three fields are null for coverage-only runs;
+preparation and compilation refusals retain their command-level error forms.
+Matrix publication is reported as `unassessed`: the CLI has no
 program-specific contract for which state a failed operation may publish. Omitting both
 observation flags keeps the ordinary test selection, scheduling, output, and exit behavior.
 
