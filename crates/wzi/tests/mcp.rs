@@ -248,8 +248,22 @@ fn every_advertised_tool_can_be_called() {
         .expect("a list")
         .clone();
     assert!(tools.len() > 10, "only {} tools", tools.len());
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["name"] == "authorityTransition")
+    );
 
     let (root, file) = project_program("every-tool");
+    let file = file.replace('/', std::path::MAIN_SEPARATOR_STR);
+    let before = format!(
+        "{}fn greeting() uses io {{\n    print(\"sample\")\n}}\n",
+        std::fs::read_to_string(&file).expect("fixture source")
+    );
+    std::fs::write(&file, &before).expect("ordinary declaration fixture");
+    let declaration_offset = before.find("fn greeting").expect("ordinary declaration") + 3;
+    let after = before.replace("sample", "simple");
+    assert_ne!(before, after);
     let mut session = vec![
         initialize(1),
         initialized(),
@@ -275,6 +289,10 @@ fn every_advertised_tool_can_be_called() {
                 "column" => serde_json::json!(if name == "rename" { 8 } else { 10 }),
                 "code" => serde_json::json!("missing-effect"),
                 "new_name" => serde_json::json!("visitor"),
+                "source" => serde_json::json!(after),
+                "expectedRevision" => serde_json::json!(0),
+                "beforeLine" | "afterLine" => serde_json::json!(4),
+                "beforeColumn" | "afterColumn" => serde_json::json!(3),
                 other => panic!("a required argument this test does not know: {other}"),
             };
             arguments.insert(key.to_string(), value);
@@ -299,7 +317,58 @@ fn every_advertised_tool_can_be_called() {
             reply["result"]["isError"], true,
             "`{name}` reported a tool error: {reply}"
         );
+        if name == "authorityTransition" {
+            let transition = &reply["result"]["structuredContent"];
+            assert_eq!(transition["assessed"], true);
+            assert_eq!(transition["overall"], "noChange");
+            assert_eq!(transition["source_pair"]["file"], file);
+            assert_eq!(transition["source_pair"]["replacement"], after);
+            assert_eq!(transition["source_pair"]["base_revision"], 0);
+            assert_eq!(
+                transition["source_pair"]["before_offset"],
+                declaration_offset
+            );
+            assert_eq!(
+                transition["source_pair"]["after_offset"],
+                declaration_offset
+            );
+            let context = transition["source_pair"]["context"]
+                .as_array()
+                .expect("retained source context");
+            let original = context
+                .iter()
+                .find(|source| source["file"] == file)
+                .expect("original fixture in context");
+            assert_eq!(original["source"], before);
+            for side in ["before", "after"] {
+                assert_eq!(transition[side]["outcome"], "checked");
+                assert_eq!(transition[side]["inference_complete"], true);
+                assert_eq!(transition[side]["declaration"]["name"], "greeting");
+                assert_eq!(
+                    transition[side]["declaration"]["callable"]["inferred"],
+                    serde_json::json!(["io"])
+                );
+            }
+            let ground = transition["before"]["declaration"]["ground"]
+                .as_array()
+                .expect("inferred ground authority");
+            assert_eq!(ground.len(), 1);
+            assert_eq!(ground[0]["effect"], "io");
+            assert_eq!(
+                transition["before"]["declaration"]["ground"],
+                transition["after"]["declaration"]["ground"]
+            );
+            for axis in ["exercise", "ceiling", "behavior"] {
+                assert_eq!(transition[axis]["complete"], true);
+                assert_eq!(transition[axis]["added"], serde_json::json!([]));
+                assert_eq!(transition[axis]["removed"], serde_json::json!([]));
+            }
+        }
     }
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("published source"),
+        before
+    );
     let _ = std::fs::remove_dir_all(root);
 }
 
