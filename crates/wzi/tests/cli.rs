@@ -1335,11 +1335,24 @@ fn an_incomplete_summary_is_never_rendered_authority_free() {
     let output = wzi(&root, &["effects"]);
     let text = out(&output);
     assert!(
-        text.contains("helper: nothing found yet (incomplete"),
+        text.contains("helper: inferred: nothing found yet (incomplete"),
         "{text}"
     );
-    assert!(text.contains("main: io (incomplete"), "{text}");
+    assert!(text.contains("main: inferred: io (incomplete"), "{text}");
     assert!(!text.contains("authority-free"), "{text}");
+
+    let output = wzi(&root, &["effects", "--json"]);
+    assert!(output.status.success(), "{}", out(&output));
+    let packet: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let helper = packet["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["function"] == "helper")
+        .unwrap();
+    assert_eq!(helper["inferred"], serde_json::json!([]));
+    assert_eq!(helper["unknown"], true);
+    assert!(helper.get("effects").is_none());
 
     let output = wzi(&root, &["capabilities"]);
     assert!(!output.status.success(), "{}", out(&output));
@@ -1349,6 +1362,81 @@ fn an_incomplete_summary_is_never_rendered_authority_free() {
         out(&output)
     );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn effects_distinguishes_inferred_authority_from_public_ceilings() {
+    const BASE: &str = include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/effects/public_authority_transition_base.wzi"
+    );
+    const UNCHANGED: &str = include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/effects/public_authority_transition_unchanged.wzi"
+    );
+    const INCREASE: &str = include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/effects/public_authority_transition_increase.wzi"
+    );
+    const CEILING: &str = include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/effects/public_authority_transition_ceiling.wzi"
+    );
+
+    let root = project("public-authority-transitions");
+    for (source, inferred, declared, reserved, human) in [
+        (
+            BASE,
+            vec![],
+            vec!["io"],
+            vec!["io"],
+            "answer: inferred: authority-free (declared ceiling: io) (reserves io)",
+        ),
+        (
+            UNCHANGED,
+            vec![],
+            vec!["io"],
+            vec!["io"],
+            "answer: inferred: authority-free (declared ceiling: io) (reserves io)",
+        ),
+        (
+            INCREASE,
+            vec!["io"],
+            vec!["io"],
+            vec![],
+            "answer: inferred: io (declared ceiling: io)",
+        ),
+        (
+            BASE,
+            vec![],
+            vec!["io"],
+            vec!["io"],
+            "answer: inferred: authority-free (declared ceiling: io) (reserves io)",
+        ),
+        (
+            CEILING,
+            vec![],
+            vec!["audit", "io"],
+            vec!["audit", "io"],
+            "answer: inferred: authority-free (declared ceiling: audit, io) (reserves audit, io)",
+        ),
+    ] {
+        std::fs::write(root.join("src/main.wzi"), source).unwrap();
+        let output = wzi(&root, &["effects"]);
+        assert!(output.status.success(), "{}", out(&output));
+        assert!(out(&output).contains(human), "{}", out(&output));
+        let output = wzi(&root, &["effects", "--json"]);
+        assert!(output.status.success(), "{}", out(&output));
+        let shown: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let answer = shown["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["function"] == "answer")
+            .unwrap();
+        assert_eq!(answer["inferred"], serde_json::json!(inferred));
+        assert_eq!(answer["declared"], serde_json::json!(declared));
+        assert_eq!(answer["reserved"], serde_json::json!(reserved));
+        assert_eq!(answer["unknown"], false);
+        assert!(answer.get("effects").is_none());
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
 /// The JSON twin of `wzi capabilities` carries the incompleteness reason as

@@ -160,8 +160,8 @@ pub struct FnEffects {
     pub function: String,
     #[serde(rename = "pub")]
     pub is_pub: bool,
-    /// What the compiler proved it does.
-    pub effects: Vec<String>,
+    /// Authority inferred from the current body.
+    pub inferred: Vec<String>,
     /// The written authority ceiling, when the source has one.
     pub declared: Option<Vec<String>>,
     /// Derived behavior facts, separate from authority syntax.

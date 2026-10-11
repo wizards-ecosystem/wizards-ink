@@ -22,12 +22,12 @@ pub struct Entry {
     pub name: String,
     pub signature: String,
     /// Authority the current body is inferred to exercise.
-    pub effects: Vec<String>,
+    pub inferred: Vec<String>,
     /// The written authority ceiling, when the source has one.
     pub declared: Option<Vec<String>>,
     /// Declared authority the current body does not use.
     pub reserved: Vec<String>,
-    /// Whether a hole or unresolved call leaves `effects` a lower bound.
+    /// Whether a hole or unresolved call leaves `inferred` a lower bound.
     pub unknown: bool,
     pub docs: String,
 }
@@ -88,7 +88,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 } else {
                     braced(&info.generic_names, &fields.join("\n"))
                 },
-                effects: Vec::new(),
+                inferred: Vec::new(),
                 declared: None,
                 reserved: Vec::new(),
                 unknown: false,
@@ -129,7 +129,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 } else {
                     braced(&info.generic_names, &variants.join("\n"))
                 },
-                effects: Vec::new(),
+                inferred: Vec::new(),
                 declared: None,
                 reserved: Vec::new(),
                 unknown: false,
@@ -189,7 +189,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 kind: "interface",
                 name: info.name.clone(),
                 signature: braced(&info.generic_names, &requirements.join("\n")),
-                effects: Vec::new(),
+                inferred: Vec::new(),
                 declared: None,
                 reserved: Vec::new(),
                 unknown: false,
@@ -221,7 +221,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 format!(" -> {}", display(&info.ret, &names))
             };
             let found = &session.checked.effects.fns[position];
-            let effects: Vec<String> = world
+            let inferred: Vec<String> = world
                 .effects
                 .canonical(&found.ground)
                 .iter()
@@ -238,7 +238,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
             let reserved = declared
                 .iter()
                 .flatten()
-                .filter(|effect| !effects.contains(effect))
+                .filter(|effect| !inferred.contains(effect))
                 .cloned()
                 .collect();
             entries.push(Entry {
@@ -249,7 +249,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                     generics_prefix(&info.generic_names),
                     params.join(", ")
                 ),
-                effects,
+                inferred,
                 declared,
                 reserved,
                 unknown: found.unknown,
@@ -264,7 +264,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 kind: "let",
                 name: info.name.clone(),
                 signature: String::new(),
-                effects: Vec::new(),
+                inferred: Vec::new(),
                 declared: None,
                 reserved: Vec::new(),
                 unknown: false,
@@ -320,22 +320,22 @@ pub fn render(session: &Session, private: bool) -> String {
                 page.push_str(&format!("<pre>{}</pre>", escape(&entry.signature)));
             }
             if entry.unknown {
-                let found = if entry.effects.is_empty() {
+                let found = if entry.inferred.is_empty() {
                     "nothing found yet".to_string()
                 } else {
-                    format!("uses {}", escape(&entry.effects.join(", ")))
+                    format!("uses {}", escape(&entry.inferred.join(", ")))
                 };
                 page.push_str(&format!(
                     "<p class=\"uses\">inferred: {found} (incomplete: a hole or unresolved call may add more)</p>"
                 ));
-            } else if entry.effects.is_empty() && entry.kind == "fn" {
+            } else if entry.inferred.is_empty() && entry.kind == "fn" {
                 page.push_str(
                     "<p class=\"authority-free\">inferred authority: none. This does not imply purity</p>",
                 );
-            } else if !entry.effects.is_empty() {
+            } else if !entry.inferred.is_empty() {
                 page.push_str(&format!(
                     "<p class=\"uses\">inferred: uses {}</p>",
-                    escape(&entry.effects.join(", "))
+                    escape(&entry.inferred.join(", "))
                 ));
             }
             if let Some(declared) = &entry.declared {

@@ -151,8 +151,8 @@ pub fn later(n: Int) -> Int uses io {
 ```
 
 This is not `dead-effect`, and it is not silent either: `wzi effects` renders it
-`later: authority-free (reserves io)`. Reservation is only for `pub`; inside a module, a dead
-clause is a dead clause.
+`later: inferred: authority-free (declared ceiling: io) (reserves io)`. Reservation is
+only for `pub`; inside a module, a dead clause is a dead clause.
 
 An interface requirement's clause is a ceiling of the same kind: every implementation's
 inferred authority fits under it, checked where its conformance is declared

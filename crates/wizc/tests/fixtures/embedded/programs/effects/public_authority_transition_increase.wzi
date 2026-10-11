@@ -1,0 +1,6 @@
+import std.io as io
+
+pub fn answer() -> Int uses io {
+    print("answering")
+    1
+}

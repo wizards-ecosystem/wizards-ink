@@ -67,7 +67,7 @@ fn the_full_capture_summary_keeps_behavior_unknown_and_provenance() {
     let session = Session::from_modules(modules, 0).unwrap();
     let rows = session.effects().unwrap();
     let wait = rows.iter().find(|row| row.function == "wait").unwrap();
-    assert!(wait.effects.is_empty());
+    assert!(wait.inferred.is_empty());
     assert_eq!(wait.behavior, ["state", "suspend"]);
     assert!(!wait.unknown);
     let stop = rows.iter().find(|row| row.function == "stop").unwrap();
@@ -95,7 +95,13 @@ fn the_full_capture_summary_keeps_behavior_unknown_and_provenance() {
         0,
     )
     .unwrap();
-    assert!(marked.effects().unwrap()[0].unknown);
+    let rows = marked.effects().unwrap();
+    assert!(rows[0].unknown);
+    assert!(rows[0].inferred.is_empty());
+    let shown = serde_json::to_value(&rows[0]).unwrap();
+    assert_eq!(shown["inferred"], serde_json::json!([]));
+    assert_eq!(shown["unknown"], true);
+    assert!(shown.get("effects").is_none());
 }
 
 // ---- the contract ----
@@ -213,6 +219,62 @@ fn a_public_ceiling_may_reserve_an_effect_without_a_primitive() {
     clean(include_str!(
         "fixtures/embedded/programs/effects/a_public_ceiling_may_reserve_an_effect_without_a_primitive-01.wzi"
     ));
+}
+
+#[test]
+fn public_authority_transitions_separate_ceilings_from_exercise() {
+    use wizc::api::FnEffects;
+
+    const BASE: &str =
+        include_str!("fixtures/embedded/programs/effects/public_authority_transition_base.wzi");
+    const UNCHANGED: &str = include_str!(
+        "fixtures/embedded/programs/effects/public_authority_transition_unchanged.wzi"
+    );
+    const INCREASE: &str =
+        include_str!("fixtures/embedded/programs/effects/public_authority_transition_increase.wzi");
+    const CEILING: &str =
+        include_str!("fixtures/embedded/programs/effects/public_authority_transition_ceiling.wzi");
+
+    fn answer(session: &Session) -> FnEffects {
+        assert!(session.diagnostics().unwrap().is_empty());
+        session
+            .effects()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.function == "answer")
+            .unwrap()
+    }
+
+    let modules = vec![project::analyze_source("main", "main.wzi", BASE.into()).unwrap()];
+    let mut session = Session::from_modules(modules, 0).unwrap();
+    let base = answer(&session);
+    assert!(base.inferred.is_empty());
+    assert_eq!(base.declared, Some(vec!["io".to_string()]));
+    assert_eq!(base.reserved, ["io"]);
+
+    for (source, inferred, declared, reserved) in [
+        (UNCHANGED, vec![], vec!["io"], vec!["io"]),
+        (INCREASE, vec!["io"], vec!["io"], vec![]),
+        (BASE, vec![], vec!["io"], vec!["io"]),
+        (CEILING, vec![], vec!["audit", "io"], vec!["audit", "io"]),
+    ] {
+        session.edit("main.wzi", source.to_string()).unwrap();
+        let row = answer(&session);
+        assert!(row.is_pub);
+        assert!(!row.unknown);
+        assert_eq!(row.inferred, inferred);
+        assert_eq!(row.declared.unwrap(), declared);
+        assert_eq!(row.reserved, reserved);
+        let fresh = Session::from_modules(
+            vec![project::analyze_source("main", "main.wzi", source.into()).unwrap()],
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(session.effects().unwrap()).unwrap(),
+            serde_json::to_value(fresh.effects().unwrap()).unwrap()
+        );
+    }
 }
 
 // ---- higher-order functions are effect-polymorphic, silently ----
@@ -838,7 +900,7 @@ fn authority_follows_a_shadowed_fall_through() {
             .unwrap()
             .into_iter()
             .find(|row| row.module == module && row.function == function)
-            .map(|row| row.effects)
+            .map(|row| row.inferred)
             .unwrap_or_else(|| panic!("{module}.{function} missing"))
     };
     // `s.save(2)` takes the local function, which does nothing.

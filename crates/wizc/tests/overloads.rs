@@ -159,7 +159,7 @@ fn a_pub_clause_may_reserve_headroom() {
         .into_iter()
         .find(|row| row.function == "sync")
         .expect("sync");
-    assert!(row.effects.is_empty(), "it does nothing");
+    assert!(row.inferred.is_empty(), "it does nothing");
     assert_eq!(row.reserved, vec!["io".to_string()], "and reserves io");
 
     // A private clause has no compatibility to protect, so it is still wrong.

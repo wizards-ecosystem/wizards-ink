@@ -86,11 +86,17 @@ fn public_docs_separate_inferred_behavior_from_reserved_authority() {
         .find(|item| item.name == "sync")
         .expect("sync is documented");
     assert!(
-        sync.effects.is_empty(),
+        sync.inferred.is_empty(),
         "the current body exercises no authority"
     );
     assert_eq!(sync.declared, Some(vec!["io".to_string()]));
     assert_eq!(sync.reserved, vec!["io".to_string()]);
+    let shown = serde_json::to_value(sync).unwrap();
+    assert_eq!(shown["inferred"], serde_json::json!([]));
+    assert_eq!(shown["declared"], serde_json::json!(["io"]));
+    assert_eq!(shown["reserved"], serde_json::json!(["io"]));
+    assert_eq!(shown["unknown"], false);
+    assert!(shown.get("effects").is_none());
 
     let page = wizc::docgen::render(&session, false);
     assert!(
@@ -175,7 +181,11 @@ fn an_incomplete_summary_is_not_rendered_authority_free() {
         .find(|entry| entry.name == "shown")
         .expect("the public function");
     assert!(shown.unknown);
-    assert!(shown.effects.is_empty());
+    assert!(shown.inferred.is_empty());
+    let packet = serde_json::to_value(shown).unwrap();
+    assert_eq!(packet["inferred"], serde_json::json!([]));
+    assert_eq!(packet["unknown"], true);
+    assert!(packet.get("effects").is_none());
     let page = wizc::docgen::render(&session, false);
     assert!(page.contains("incomplete"), "{page}");
     assert!(!page.contains("inferred authority: none"), "{page}");

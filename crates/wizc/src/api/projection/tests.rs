@@ -417,6 +417,29 @@ fn whole_program_projections_share_exact_selected_request_boundaries() {
 }
 
 #[test]
+fn authority_projection_names_inference_and_ceiling_at_exact_boundaries() {
+    let session = session(include_str!(
+        "../../../tests/fixtures/embedded/programs/effects/public_authority_transition_base.wzi"
+    ));
+    boundary(
+        |request| session.effects_with_request(request),
+        serde_json::json!([{
+            "module": "main",
+            "function": "answer",
+            "pub": true,
+            "inferred": [],
+            "declared": ["io"],
+            "behavior": [],
+            "unknown": false,
+            "origins": [],
+            "reserved": ["io"],
+            "forwards": [],
+            "cleanup_forwards": [],
+        }]),
+    );
+}
+
+#[test]
 fn empty_whole_program_projections_need_no_storage() {
     let session = session("");
     empty_boundary(&session, Session::effects_with_request);
