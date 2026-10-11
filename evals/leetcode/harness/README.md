@@ -2,6 +2,12 @@
 
 # Running and reconciling the recovered suite
 
+The [eight-array comparison runner](../comparisons/arrays/README.md) uses
+`compare_arrays.py` and `array_oracles.py` for concrete Wizzy/Python/Go/Rust work.
+Its strict source-bound inventory, complete output validators, actual allocation
+observers and contended process receipts are separate from the recovered runner
+and its historical reports. Its result does not rewrite `problems/manifest.json`.
+
 The runners preserve complete command arguments, exit codes, stdout, stderr, timeouts,
 test rows, diagnostics, source hashes and binary hashes. Each invocation writes a new
 JSON record and Markdown summary. Existing historical records and `latest` files are

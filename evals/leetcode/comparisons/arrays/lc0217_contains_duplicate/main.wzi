@@ -1,0 +1,39 @@
+// WZAUDIT: original solver with comparison input/output protocol.
+
+import std.env as env
+import std.fs as fs
+
+fn contains_duplicate(numbers: List<Int>) -> Bool {
+    var seen = Set<Int>()
+    for x in numbers {
+        if seen.contains(x) {
+            return true
+        }
+        seen.add(x)
+    }
+    false
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        let parameter = fields[0].parse_int().unwrap()
+        assert parameter == 0
+        var numbers = List<Int>()
+        for i in 1..fields.len() {
+            numbers.push(fields[i].parse_int().unwrap())
+        }
+        let answer = contains_duplicate(numbers)
+        var parts = List<String>()
+        parts.push(if answer { "1" } else { "0" })
+        if parts.len() == 0 {
+            print("R")
+        } else {
+            let encoded = parts.join(" ")
+            print("R {encoded}")
+        }
+    }
+}

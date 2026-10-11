@@ -28,6 +28,7 @@ an audit program that disagrees with them is evidence, not a proposal.
 | `probes/*.wzi` | Targeted non-LeetCode programs: crash repros, diagnostics, limits, perf |
 | `harness/run_suite.py` | Runs selected algorithm cases through fmt, check, VM test, and tree-walk test; probes require reviewed expectations |
 | `harness/bench.py` | Wall-clock comparisons against Python, Node, and Go |
+| `comparisons/arrays/` | Eight original-domain array contracts with concrete Wizzy/Python/Go/Rust drivers and separate correctness, cost and readability evidence |
 | `results/` | Immutable historical records, new checkpointed runs, and reconciliation evidence; old `latest` files are retained historical artifacts |
 | `results/recovery-2026-09-05.json` | Historical worker returns, interruption counts, and artifact hashes recovered at takeover |
 
@@ -63,6 +64,13 @@ does not establish a relationship to the current source. Interrupted runs retain
 checkpoint after each case and can resume only matching successful cases. See the
 [runner contracts](harness/README.md) for reviewed probe expectations, resume rules,
 benchmark modes, and source-bound manifest reconciliation.
+
+The [array comparison set](comparisons/arrays/README.md) adds full original
+constraint maxima and independent result validators for eight named algorithms.
+Its scorecards retain the 150-task denominator and separate original contracts
+from tested extensions, process timings from solver intervals, and reviewer
+judgments from human-study evidence. It preserves the recovered suite's original
+programs and historical verification records.
 
 ## Status vocabulary
 
