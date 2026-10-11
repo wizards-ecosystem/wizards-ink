@@ -54,7 +54,7 @@ anything; the prefixes bound what it may write.
 | audit | evals/ docs/research/audit-suite-integration-2026-09-05.md | G-110 | none | G-110 is held |
 | surface | crates/wizc/src/syntax/ crates/wizc/src/ast.rs crates/wizc/src/ast/ crates/wizc/src/fmt/ crates/wizc/src/docgen.rs crates/wizc/src/explain.rs crates/wizc/src/naming.rs crates/wizc/src/naming/ crates/wizc/src/prelude.wzi crates/wizc/tests/fmt.rs crates/wizc/tests/explain.rs crates/wizc/tests/prelude.rs crates/wizc/tests/rename.rs crates/wizc/tests/vocabulary.rs crates/wizc/tests/fixtures/embedded/programs/fmt/ examples/ | G-046 | walker | G-046 is held |
 | capability-model | crates/wizc/tests/capabilities.rs crates/wizc/tests/authority.rs | G-072 | none | G-072 is held |
-| coverage | crates/wizc/src/runtime.rs crates/wizc/src/vm/coverage.rs crates/wizc/src/vm/mod.rs crates/wizc/src/vm/testing.rs crates/wizc/src/vm/exec.rs crates/wizc/src/vm/exec/ | G-054, G-058 | cli-testing cli-run host-observations | G-054 and G-058 are both held |
+| coverage | crates/wizc/src/runtime.rs crates/wizc/src/runtime/observations.rs crates/wizc/src/vm/coverage.rs crates/wizc/src/vm/mod.rs crates/wizc/src/vm/testing.rs crates/wizc/src/vm/exec.rs crates/wizc/src/vm/exec/ crates/wzi/src/observations.rs crates/wizc/tests/runtime_observations.rs crates/wzi/tests/runtime_observations.rs crates/wizc/tests/fixtures/embedded/programs/runtime_observations/ | G-054, G-058 | cli-testing cli-run host-observations | G-054 and G-058 are both held |
 
 The fuzzing lane retired on 2026-09-22 when G-025 held
 ([declaration](research/milestone-declarations-2026-09-22.md)); `fuzz/`, its runner and its
@@ -97,11 +97,10 @@ The integrator owns the combined tooling and concurrency documentation. The comp
 interface-test and documentation-generator steps release their shared holds; coverage
 holds the run entry and shared builtin dispatch for observations.
 
-Spine's CLI ownership now names its existing files and module directories so a new
-runtime-observation module can have its own owner. Exact contracts grant the collector,
-run-report publisher, observation tests and fixtures; the registry records those new
-paths when their implementations land. Coverage owns the existing coverage-driver
-delegation hook. Spine owns the documentation and import tests that consume callable
+Spine's CLI ownership names its existing files and module directories. Coverage owns
+the implemented runtime-observation collector, run-report publisher, observation tests
+and fixtures, together with the coverage-driver delegation hook. Spine owns the
+documentation and import tests that consume callable
 query facts. These exact grants repair the observed wrapper and retired-field failures;
 no broader runtime or query ownership changes. The checked query frontends remain with
 spine.
