@@ -31,6 +31,7 @@ an audit program that disagrees with them is evidence, not a proposal.
 | `comparisons/arrays/` | Eight original-domain array contracts with concrete Wizzy/Python/Go/Rust drivers and separate correctness, cost and readability evidence |
 | `comparisons/numeric-sequences/` | Seventeen original-domain search, scan and dynamic-programming contracts using the same concrete comparison runner; required VM/tree/reference evidence and separate bounded native diagnostics |
 | `comparisons/text-algorithms/` | Seventeen original-domain text contracts with counted scalar input/output, independent complete-output relations, required VM/tree/reference evidence and separately bounded native diagnostics |
+| `comparisons/matrix-numeric-algorithms/` | Seventeen original-domain matrix, interval, scalar and tuple contracts with compact recipes, complete counted outputs, required VM/tree/reference evidence and 17 separate native diagnostics |
 | `results/` | Immutable historical records, new checkpointed runs, and reconciliation evidence; old `latest` files are retained historical artifacts |
 | `results/recovery-2026-09-05.json` | Historical worker returns, interruption counts, and artifact hashes recovered at takeover |
 

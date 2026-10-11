@@ -1,0 +1,58 @@
+// WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
+
+import std.env as env
+import std.fs as fs
+
+fn max_sliding_window(nums: List<Int>, k: Int) -> List<Int> {
+    var maxima = List<Int>()
+    var candidates = Deque<Int>()
+    for i in 0..nums.len() {
+        // one index enters per step, so only i - k can have just left the window
+        if candidates.front() == Some(i - k) {
+            let _ = candidates.pop_front()
+        }
+        loop {
+            let last = candidates.back() ?? break
+            if nums[last] > nums[i] {
+                break
+            }
+            let _ = candidates.pop_back()
+        }
+        let leader = candidates.front() ?? i
+        candidates.push_back(i)
+        if i + 1 >= k {
+            maxima.push(nums[leader])
+        }
+    }
+    maxima
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        let parsed = fields.map(
+            fn(field) {
+                let value = field.parse_int().unwrap()
+                assert "{value}" == field
+                value
+            },
+        )
+        let parameter = parsed[0]
+        let numbers = parsed[1..parsed.len()]
+        assert numbers.len() >= 1
+        let count = numbers[0]
+        assert count >= 0 && count <= numbers.len() - 1
+        let values = numbers[1..1 + count]
+        assert numbers.len() == 1 + count
+        let answer = max_sliding_window(values, parameter)
+        var parts = ["R"]
+        for value in answer {
+            parts.push("{value}")
+        }
+        print(parts.join(" "))
+    }
+}

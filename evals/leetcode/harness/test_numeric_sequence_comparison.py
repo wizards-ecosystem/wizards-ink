@@ -216,6 +216,16 @@ class NumericOracles(unittest.TestCase):
 
 
 class RunnerBoundaries(unittest.TestCase):
+    def test_matrix_family_keeps_numeric_inputs_and_native_boundary(self):
+        comparison.family_oracle("matrix-numeric-algorithms")
+        contract, selected = comparison.inventory("numeric-sequences")
+        self.assertEqual({row["id"] for row in contract["problems"]}, set(oracle.IDS))
+        self.assertEqual(sum(row["native_diagnostic"] for row in selected), 17)
+        bindings = comparison.input_bindings("numeric-sequences")
+        self.assertIn("evals/leetcode/harness/numeric_sequence_oracles.py", bindings)
+        self.assertNotIn("evals/leetcode/harness/matrix_numeric_oracles.py", bindings)
+        self.assertEqual(comparison.family_directory("arrays"), comparison.ARRAYS)
+
     def test_text_family_does_not_replace_numeric_inventory_or_diagnostic_population(self):
         comparison.family_oracle("text-algorithms")
         contract, selected = comparison.inventory("numeric-sequences")

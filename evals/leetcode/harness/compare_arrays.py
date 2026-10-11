@@ -1,4 +1,4 @@
-"""WZAUDIT: source-bound comparisons for three concrete comparison families."""
+"""WZAUDIT: source-bound comparisons for four concrete comparison families."""
 
 import argparse
 import hashlib
@@ -17,6 +17,7 @@ from evidence import REPO, SUITE, compiler_identity, executable, run, sha256, st
 ARRAYS = SUITE / "comparisons" / "arrays"
 NUMERIC_SEQUENCES = SUITE / "comparisons" / "numeric-sequences"
 TEXT_ALGORITHMS = SUITE / "comparisons" / "text-algorithms"
+MATRIX_NUMERIC = SUITE / "comparisons" / "matrix-numeric-algorithms"
 
 
 def family_directory(family):
@@ -26,6 +27,8 @@ def family_directory(family):
         return NUMERIC_SEQUENCES
     if family == "text-algorithms":
         return TEXT_ALGORITHMS
+    if family == "matrix-numeric-algorithms":
+        return MATRIX_NUMERIC
     raise ValueError("unknown comparison family")
 
 
@@ -39,6 +42,9 @@ def family_oracle(family):
     if family == "text-algorithms":
         import text_algorithm_oracles
         return text_algorithm_oracles
+    if family == "matrix-numeric-algorithms":
+        import matrix_numeric_oracles
+        return matrix_numeric_oracles
     raise ValueError("unknown comparison family")
 
 
@@ -98,9 +104,11 @@ def load_contract(path=None, family="arrays"):
             fields.update(("helpers", "original_domain", "original_manifest_row", "source_time", "source_auxiliary_storage"))
         if family == "text-algorithms":
             fields.update(("solver_region_sha256", "declarations"))
+        if family == "matrix-numeric-algorithms":
+            fields.add("solver_region_sha256")
         strict(row, fields, "problem contract")
-        if family == "text-algorithms" and (not isinstance(row["solver"], str) or not re.fullmatch(r"[a-z][a-z_]*", row["solver"])):
-            raise ValueError("invalid text solver name")
+        if family in ("text-algorithms", "matrix-numeric-algorithms") and (not isinstance(row["solver"], str) or not re.fullmatch(r"[a-z][a-z_]*", row["solver"])):
+            raise ValueError("invalid solver name")
         if type(row["id"]) is not int or row["id"] not in oracle.IDS or row["id"] in identities:
             raise ValueError("invalid or duplicate problem identity")
         identities.append(row["id"])
@@ -126,7 +134,7 @@ def load_contract(path=None, family="arrays"):
             names = {row["solver"]}
             for helper in row["helpers"]:
                 helper_fields = {"name", "sha256"}
-                if family == "text-algorithms":
+                if family in ("text-algorithms", "matrix-numeric-algorithms"):
                     helper_fields.add("region_sha256")
                 strict(helper, helper_fields, "original helper")
                 if not isinstance(helper["name"], str) or helper["name"] in names:
@@ -139,13 +147,14 @@ def load_contract(path=None, family="arrays"):
                                 if family == "numeric-sequences" else oracle.REQUIRED_HELPERS.get(row["id"], set()))
             if names - {row["solver"]} != expected_helpers:
                 raise ValueError("required helper inventory changed")
-        if family == "text-algorithms":
+        if family in ("text-algorithms", "matrix-numeric-algorithms"):
             original_text = source.read_bytes().decode("utf-8")
             regions = [(row["solver"], row["solver_region_sha256"]),
                        *[(helper["name"], helper["region_sha256"]) for helper in row["helpers"]]]
             for name, expected_hash in regions:
                 if hashlib.sha256(named_region(original_text, "fn", name).encode()).hexdigest() != expected_hash:
                     raise ValueError("original full function region changed")
+        if family == "text-algorithms":
             if not isinstance(row["declarations"], list):
                 raise ValueError("text declaration inventory must be a list")
             declarations = set()
@@ -188,10 +197,11 @@ def check_drivers(contract, family="arrays"):
                         raise ValueError(f"changed Wizzy solver/helper {name}: {path}")
                 if family != "arrays" and set(re.findall(r"^fn (\w+)", current, re.MULTILINE)) != set(required) | {"main"}:
                     raise ValueError("unexpected comparison driver function")
-                if family == "text-algorithms":
+                if family in ("text-algorithms", "matrix-numeric-algorithms"):
                     for name in required:
                         if named_region(current, "fn", name) != named_region(original, "fn", name):
-                            raise ValueError("changed complete text function region")
+                            raise ValueError("changed complete original function region")
+                if family == "text-algorithms":
                     for declaration in problem["declarations"]:
                         if named_region(current, "enum", declaration["name"]) != named_region(original, "enum", declaration["name"]):
                             raise ValueError("changed complete text enum region")
@@ -271,7 +281,8 @@ def input_bindings(family="arrays"):
     directory = family_directory(family)
     files = [directory / "contract.json", directory / "cases.json"]
     oracle = {"arrays": "array_oracles.py", "numeric-sequences": "numeric_sequence_oracles.py",
-              "text-algorithms": "text_algorithm_oracles.py"}[family]
+              "text-algorithms": "text_algorithm_oracles.py",
+              "matrix-numeric-algorithms": "matrix_numeric_oracles.py"}[family]
     files.extend(SUITE / "harness" / name for name in
                  ("compare_arrays.py", "comparison_inputs.py", oracle, "evidence.py", "rust_allocation.rs"))
     files.extend(ARRAYS / "observer" / name for name in ("Cargo.toml", "Cargo.lock", "src/main.rs"))
@@ -284,7 +295,8 @@ def build_drivers(output, timeout, resume=None, family="arrays"):
     contract = load_contract(family=family)
     bindings = check_drivers(contract, family)
     target = REPO / "target" / {"arrays": "array-comparisons", "numeric-sequences": "numeric-sequence-comparisons",
-                               "text-algorithms": "text-algorithm-comparisons"}[family]
+                               "text-algorithms": "text-algorithm-comparisons",
+                               "matrix-numeric-algorithms": "matrix-numeric"}[family]
     target.mkdir(parents=True, exist_ok=True)
     tools = {"rustc": rust_tool("rustc"), "cargo": rust_tool("cargo"),
              "go": tool_identity("go", ["version"]),
@@ -372,7 +384,7 @@ def build_drivers(output, timeout, resume=None, family="arrays"):
         binary = target / (problem["directory"] + "-go-" + sha256(go)[:16] + ".exe")
         build(f"{problem['id']}-go", [tools["go"]["path"], "build", "-p", "1", "-trimpath", "-o", binary, go], binary, [go])
         rust = directory / "main.rs"
-        crate_prefix = {"arrays": "array", "numeric-sequences": "numeric_sequence", "text-algorithms": "text_algorithm"}[family]
+        crate_prefix = {"arrays": "array", "numeric-sequences": "numeric_sequence", "text-algorithms": "text_algorithm", "matrix-numeric-algorithms": "matrix_numeric"}[family]
         for mode in ("timing", "observe"):
             binary = target / (problem["directory"] + "-rust-" + mode + "-" + sha256(rust)[:16] + ".exe")
             command = [tools["rustc"]["path"], "--edition=2024", "-Dwarnings", "-O",
@@ -389,9 +401,10 @@ def build_drivers(output, timeout, resume=None, family="arrays"):
         write_json(output, record)
         if not successful(lock_result):
             raise ValueError("observer dependency locking failed")
-    binary = REPO / "target" / "release" / "wizzy-array-observer.exe"
+    observer_target = REPO / "target" / "matrix-numeric" if family == "matrix-numeric-algorithms" else REPO / "target"
+    binary = observer_target / "release" / "wizzy-array-observer.exe"
     build("wizzy-observe", [tools["cargo"]["path"], "build", "--offline", "--locked", "--release",
-                           "--jobs", "1", "--manifest-path", manifest, "--target-dir", REPO / "target"],
+                           "--jobs", "1", "--manifest-path", manifest, "--target-dir", observer_target],
           binary, [manifest, lock, manifest.parent / "src" / "main.rs"])
     record["input_bindings"] = input_bindings(family)
     record["complete"] = True
@@ -667,7 +680,7 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout, family="
                 error = str(failure)
             entry["native_diagnostic"] = {
                 "requirement_class": ("bounded diagnostic; full-domain native qualification remains open"
-                                      if family == "text-algorithms" else
+                                      if family in ("text-algorithms", "matrix-numeric-algorithms") else
                                       "bounded diagnostic; full-domain native qualification pending separate repair"),
                 "cases": [{"name": row["name"], "domain": row["domain"], "n": len(row["numbers"]), "parameter": row["parameter"]} for row in diagnostic],
                 "input": native_input,
@@ -700,7 +713,7 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout, family="
 def main(argv=None):
     supplied = {arg.split("=", 1)[0] for arg in (sys.argv[1:] if argv is None else argv) if arg.startswith("--")}
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--family", choices=("arrays", "numeric-sequences", "text-algorithms"), default="arrays")
+    parser.add_argument("--family", choices=("arrays", "numeric-sequences", "text-algorithms", "matrix-numeric-algorithms"), default="arrays")
     parser.add_argument("--inventory", action="store_true")
     parser.add_argument("--build-drivers", action="store_true")
     parser.add_argument("--run", action="store_true")
@@ -716,8 +729,8 @@ def main(argv=None):
         parser.error("select exactly one operation")
     if not math.isfinite(args.timeout) or args.timeout <= 0 or args.runs < 2 or args.warmups < 0:
         parser.error("timeout must be finite and positive, runs at least two, warmups nonnegative")
-    if args.family == "text-algorithms" and args.run and args.warmups != 1:
-        parser.error("text comparisons require exactly one warmup")
+    if args.family in ("text-algorithms", "matrix-numeric-algorithms") and args.run and args.warmups != 1:
+        parser.error("selected comparisons require exactly one warmup")
     if args.inventory:
         if supplied - {"--inventory", "--family"}:
             parser.error("inventory does not consume result or build paths")

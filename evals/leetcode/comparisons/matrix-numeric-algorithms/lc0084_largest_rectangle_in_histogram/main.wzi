@@ -1,0 +1,52 @@
+// WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
+
+import std.env as env
+import std.fs as fs
+
+fn largest_rectangle_area(heights: List<Int>) -> Int {
+    var best = 0
+    var rising = List<Int>()
+    for right in 0..=heights.len() {
+        let bar = heights.get(right) ?? 0
+        loop {
+            let top = rising.get(rising.len() - 1) ?? break
+            if heights[top] < bar {
+                break
+            }
+            let _ = rising.pop()
+            let left = rising.get(rising.len() - 1) ?? -1
+            best = max(best, heights[top] * (right - left - 1))
+        }
+        rising.push(right)
+    }
+    best
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        assert fields.len() >= 1
+        let parsed = fields.map(
+            fn(field) {
+                let value = field.parse_int().unwrap()
+                assert "{value}" == field
+                value
+            },
+        )
+        let parameter = parsed[0]
+        let numbers = parsed[1..parsed.len()]
+        assert numbers.len() >= 1
+        let count = numbers[0]
+        assert count >= 0 && count <= numbers.len() - 1
+        let values = numbers[1..1 + count]
+        assert numbers.len() == 1 + count
+        assert parameter == 0
+        let answer = largest_rectangle_area(values)
+        var parts = ["R"]
+        parts.push("{answer}")
+        print(parts.join(" "))
+    }
+}
