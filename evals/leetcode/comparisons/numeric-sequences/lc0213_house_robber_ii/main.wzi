@@ -1,0 +1,39 @@
+// WZAUDIT: unchanged original solver bodies with comparison input/output.
+
+import std.env as env
+import std.fs as fs
+
+fn rob_interval(houses: List<Int>, start: Int, end: Int) -> Int {
+    var before = 0
+    var best = 0
+    for index in start..end {
+        let next = max(best, before + houses[index])
+        before = best
+        best = next
+    }
+    best
+}
+
+fn rob_circle(houses: List<Int>) -> Int {
+    if houses.len() == 1 {
+        return houses[0]
+    }
+    max(rob_interval(houses, 0, houses.len() - 1), rob_interval(houses, 1, houses.len()))
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        let parameter = fields[0].parse_int().unwrap()
+        var numbers = List<Int>()
+        for i in 1..fields.len() {
+            numbers.push(fields[i].parse_int().unwrap())
+        }
+        assert parameter == 0
+        let answer = rob_circle(numbers)
+        print("R {answer}")
+    }
+}

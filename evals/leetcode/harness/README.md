@@ -2,13 +2,19 @@
 
 # Running and reconciling the recovered suite
 
-The [eight-array comparison runner](../comparisons/arrays/README.md) uses
-`compare_arrays.py` and `array_oracles.py` for concrete Wizzy/Python/Go/Rust work.
-Its strict source-bound inventory, complete output validators, actual allocation
-observers and contended process receipts are separate from the recovered runner
-and its historical reports. Its result does not rewrite `problems/manifest.json`.
+The [eight-array comparisons](../comparisons/arrays/README.md) and
+[seventeen numeric sequence comparisons](../comparisons/numeric-sequences/README.md)
+use the same concrete `compare_arrays.py` runner. Its consumed `--family`
+selection chooses `arrays` (the default) or `numeric-sequences`, with shared
+strict input recipes and a separate oracle for each family. Source-bound
+inventories, complete output validators, actual allocation observers and
+contended process receipts remain separate from the recovered runner and its
+historical reports. Neither family rewrites `problems/manifest.json`.
+Numeric native observations are bounded diagnostics; arrays keep their
+required full native population.
 
-The runners preserve complete command arguments, exit codes, stdout, stderr, timeouts,
+The recovered-suite runners preserve complete command arguments, exit codes, stdout,
+stderr, timeouts,
 test rows, diagnostics, source hashes and binary hashes. Each invocation writes a new
 JSON record and Markdown summary. Existing historical records and `latest` files are
 preserved. A checkpoint is saved after each case; `complete: false` means interrupted.

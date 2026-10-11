@@ -1,0 +1,32 @@
+// WZAUDIT: unchanged original solver bodies with comparison input/output.
+
+import std.env as env
+import std.fs as fs
+
+fn min_cost(cost: List<Int>) -> Int {
+    var previous = 0
+    var current = 0
+    for step in 2..=cost.len() {
+        let next = min(current + cost[step - 1], previous + cost[step - 2])
+        previous = current
+        current = next
+    }
+    current
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        let parameter = fields[0].parse_int().unwrap()
+        var numbers = List<Int>()
+        for i in 1..fields.len() {
+            numbers.push(fields[i].parse_int().unwrap())
+        }
+        assert parameter == 0
+        let answer = min_cost(numbers)
+        print("R {answer}")
+    }
+}

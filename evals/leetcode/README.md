@@ -29,6 +29,7 @@ an audit program that disagrees with them is evidence, not a proposal.
 | `harness/run_suite.py` | Runs selected algorithm cases through fmt, check, VM test, and tree-walk test; probes require reviewed expectations |
 | `harness/bench.py` | Wall-clock comparisons against Python, Node, and Go |
 | `comparisons/arrays/` | Eight original-domain array contracts with concrete Wizzy/Python/Go/Rust drivers and separate correctness, cost and readability evidence |
+| `comparisons/numeric-sequences/` | Seventeen original-domain search, scan and dynamic-programming contracts using the same concrete comparison runner; required VM/tree/reference evidence and separate bounded native diagnostics |
 | `results/` | Immutable historical records, new checkpointed runs, and reconciliation evidence; old `latest` files are retained historical artifacts |
 | `results/recovery-2026-09-05.json` | Historical worker returns, interruption counts, and artifact hashes recovered at takeover |
 
@@ -71,6 +72,13 @@ Its scorecards retain the 150-task denominator and separate original contracts
 from tested extensions, process timings from solver intervals, and reviewer
 judgments from human-study evidence. It preserves the recovered suite's original
 programs and historical verification records.
+
+The [numeric sequence family](comparisons/numeric-sequences/README.md) applies
+the same source-bound machinery to seventeen further named original contracts.
+Its required full-domain VM/tree/reference population remains distinct from
+bounded native diagnostics. The denominator stays 150, and these comparison
+stages do not by themselves establish 76 completed solutions or human-study
+acceptance.
 
 ## Status vocabulary
 

@@ -1,0 +1,45 @@
+// WZAUDIT: unchanged original solver bodies with comparison input/output.
+
+import std.env as env
+import std.fs as fs
+
+fn daily_temperatures(temperatures: List<Int>) -> List<Int> {
+    let n = temperatures.len()
+    var answer = filled(n, 0)
+    var pending = List<Int>()
+    for i in 0..n {
+        while pending.len() > 0
+            && temperatures[pending[pending.len() - 1]] < temperatures[i] {
+            let j = pending.pop() ?? break
+            answer[j] = i - j
+        }
+        pending.push(i)
+    }
+    answer
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        let parameter = fields[0].parse_int().unwrap()
+        var numbers = List<Int>()
+        for i in 1..fields.len() {
+            numbers.push(fields[i].parse_int().unwrap())
+        }
+        assert parameter == 0
+        let answer = daily_temperatures(numbers)
+        var parts = List<String>()
+        for value in answer {
+            parts.push("{value}")
+        }
+        if parts.len() == 0 {
+            print("R")
+        } else {
+            let encoded = parts.join(" ")
+            print("R {encoded}")
+        }
+    }
+}

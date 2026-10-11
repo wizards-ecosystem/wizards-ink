@@ -40,6 +40,13 @@ Run from the repository root with Python, Go, the pinned Rust toolchain and a
 source-attested release Wizzy binary available. Use a new path for every receipt;
 existing receipts are never overwritten.
 
+The same runner also consumes `--family numeric-sequences` for the separate
+[seventeen-task family](../numeric-sequences/README.md). Omitting `--family`
+continues to select arrays, whose full native population remains required.
+Build continuation additionally binds the selected family, shared input helper
+and selected oracle. Historical array measurements keep their original runner,
+case and compiler identities; they are not relabeled as new measurements.
+
 ```sh
 python -c "import os, sys; sys.path.insert(0, 'evals/leetcode/harness'); from evidence import DEFAULT_WZI, provenance, write_json; os.environ['CARGO_BUILD_JOBS']='1'; write_json('target/wzi-build.json', provenance(DEFAULT_WZI, build=True))"
 python evals/leetcode/harness/compare_arrays.py --inventory

@@ -1,0 +1,31 @@
+// WZAUDIT: unchanged original solver bodies with comparison input/output.
+
+import std.env as env
+import std.fs as fs
+
+fn max_subarray(numbers: List<Int>) -> Int {
+    var suffix = numbers[0]
+    var best = suffix
+    for index in 1..numbers.len() {
+        suffix = max(numbers[index], suffix + numbers[index])
+        best = max(best, suffix)
+    }
+    best
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        let parameter = fields[0].parse_int().unwrap()
+        var numbers = List<Int>()
+        for i in 1..fields.len() {
+            numbers.push(fields[i].parse_int().unwrap())
+        }
+        assert parameter == 0
+        let answer = max_subarray(numbers)
+        print("R {answer}")
+    }
+}

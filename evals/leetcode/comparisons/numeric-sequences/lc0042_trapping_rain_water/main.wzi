@@ -1,0 +1,41 @@
+// WZAUDIT: unchanged original solver bodies with comparison input/output.
+
+import std.env as env
+import std.fs as fs
+
+fn trap(height: List<Int>) -> Int {
+    var lo = 0
+    var hi = height.len() - 1
+    var lo_max = 0
+    var hi_max = 0
+    var water = 0
+    while lo < hi {
+        if height[lo] < height[hi] {
+            lo_max = max(lo_max, height[lo])
+            water += lo_max - height[lo]
+            lo += 1
+        } else {
+            hi_max = max(hi_max, height[hi])
+            water += hi_max - height[hi]
+            hi -= 1
+        }
+    }
+    water
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        let parameter = fields[0].parse_int().unwrap()
+        var numbers = List<Int>()
+        for i in 1..fields.len() {
+            numbers.push(fields[i].parse_int().unwrap())
+        }
+        assert parameter == 0
+        let answer = trap(numbers)
+        print("R {answer}")
+    }
+}

@@ -1,0 +1,49 @@
+// WZAUDIT: unchanged original solver bodies with comparison input/output.
+
+import std.env as env
+import std.fs as fs
+
+fn search(nums: List<Int>, target: Int) -> Int? {
+    var lo = 0
+    var hi = nums.len() - 1
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2
+        let probe = nums[mid]
+        if probe == target {
+            return Some(mid)
+        }
+        if nums[lo] <= probe {
+            if nums[lo] <= target && target < probe {
+                hi = mid - 1
+            } else {
+                lo = mid + 1
+            }
+        } else {
+            if probe < target && target <= nums[hi] {
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+    }
+    None
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        let parameter = fields[0].parse_int().unwrap()
+        var numbers = List<Int>()
+        for i in 1..fields.len() {
+            numbers.push(fields[i].parse_int().unwrap())
+        }
+        let answer = search(numbers, parameter)
+        match answer {
+            Some(value) => print("R {value}")
+            None => print("R none")
+        }
+    }
+}

@@ -1,0 +1,38 @@
+// WZAUDIT: unchanged original solver bodies with comparison input/output.
+
+import std.env as env
+import std.fs as fs
+
+fn find_min(nums: List<Int>) -> Int? {
+    var lo = 0
+    var hi = nums.len() - 1
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if nums[mid] > nums[hi] {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    nums.get(lo)
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        let parameter = fields[0].parse_int().unwrap()
+        var numbers = List<Int>()
+        for i in 1..fields.len() {
+            numbers.push(fields[i].parse_int().unwrap())
+        }
+        assert parameter == 0
+        let answer = find_min(numbers)
+        match answer {
+            Some(value) => print("R {value}")
+            None => print("R none")
+        }
+    }
+}

@@ -1,4 +1,4 @@
-"""WZAUDIT: source-bound comparisons for the eight integer-array contracts."""
+"""WZAUDIT: source-bound comparisons for two concrete numeric families."""
 
 import argparse
 import hashlib
@@ -11,10 +11,31 @@ import re
 import statistics
 import sys
 
-from array_oracles import IDS, cases, strict, validate_output
+from comparison_inputs import strict
 from evidence import REPO, SUITE, compiler_identity, executable, run, sha256, stamp, successful, write_json
 
 ARRAYS = SUITE / "comparisons" / "arrays"
+NUMERIC_SEQUENCES = SUITE / "comparisons" / "numeric-sequences"
+
+
+def family_directory(family):
+    if family == "arrays":
+        return ARRAYS
+    if family == "numeric-sequences":
+        return NUMERIC_SEQUENCES
+    raise ValueError("unknown comparison family")
+
+
+def family_oracle(family):
+    if family == "arrays":
+        import array_oracles
+        return array_oracles
+    if family == "numeric-sequences":
+        import numeric_sequence_oracles
+        return numeric_sequence_oracles
+    raise ValueError("unknown comparison family")
+
+
 LANGUAGES = {"wizzy": "wzi", "python": "py", "go": "go", "rust": "rs"}
 
 
@@ -28,10 +49,24 @@ def primary_solver(source):
     raise ValueError("unterminated original solver")
 
 
-def load_contract(path=ARRAYS / "contract.json"):
+def named_solver(source, name):
+    matches = list(re.finditer(r"^fn " + re.escape(name) + r"(?=[(<])", source, re.MULTILINE))
+    if len(matches) != 1:
+        raise ValueError("solver/helper must have one exact source declaration")
+    return primary_solver(source[matches[0].start():])
+
+
+def load_contract(path=None, family="arrays"):
+    oracle = family_oracle(family)
+    if path is None:
+        path = family_directory(family) / "contract.json"
     document = json.loads(Path(path).read_text(encoding="utf-8"))
-    strict(document, {"tag", "schema", "denominator", "original_catalog_sha256",
-                      "original_manifest_sha256", "problems"}, "comparison contract")
+    fields = {"tag", "schema", "denominator", "original_catalog_sha256", "original_manifest_sha256", "problems"}
+    if family == "numeric-sequences":
+        fields.add("family")
+    strict(document, fields, "comparison contract")
+    if family == "numeric-sequences" and document["family"] != family:
+        raise ValueError("wrong contract family")
     if document["tag"] != "WZAUDIT" or type(document["schema"]) is not int or document["schema"] != 1 or type(document["denominator"]) is not int or document["denominator"] != 150:
         raise ValueError("unsupported comparison contract or denominator")
     for name in ("catalog", "manifest"):
@@ -41,9 +76,11 @@ def load_contract(path=ARRAYS / "contract.json"):
         raise ValueError("problem inventory must be a list")
     identities = []
     for row in document["problems"]:
-        strict(row, {"id", "directory", "source", "source_sha256", "solver", "solver_sha256",
-                     "statement", "prior_reviews"}, "problem contract")
-        if type(row["id"]) is not int or row["id"] not in IDS or row["id"] in identities:
+        fields = {"id", "directory", "source", "source_sha256", "solver", "solver_sha256", "statement", "prior_reviews"}
+        if family == "numeric-sequences":
+            fields.update(("helpers", "original_domain", "original_manifest_row", "source_time", "source_auxiliary_storage"))
+        strict(row, fields, "problem contract")
+        if type(row["id"]) is not int or row["id"] not in oracle.IDS or row["id"] in identities:
             raise ValueError("invalid or duplicate problem identity")
         identities.append(row["id"])
         expected_directory = f"lc{row['id']:04d}_"
@@ -52,9 +89,31 @@ def load_contract(path=ARRAYS / "contract.json"):
         source = SUITE / "problems" / (row["directory"] + ".wzi")
         if row["source"] != source.relative_to(REPO).as_posix() or sha256(source) != row["source_sha256"]:
             raise ValueError("original source binding changed")
-        body = primary_solver(source.read_bytes().decode("utf-8"))
+        body = named_solver(source.read_bytes().decode("utf-8"), row["solver"])
         if hashlib.sha256(body.encode()).hexdigest() != row["solver_sha256"] or not body.startswith(f"fn {row['solver']}(" ):
             raise ValueError("original solver binding changed")
+        if family == "numeric-sequences":
+            manifest = json.loads((SUITE / "problems" / "manifest.json").read_text(encoding="utf-8"))
+            original_row = next(item for item in manifest["problems"] if item["id"] == row["id"])
+            if row["original_manifest_row"] != original_row:
+                raise ValueError("historical disposition changed")
+            for name in ("original_domain", "source_time", "source_auxiliary_storage"):
+                if not isinstance(row[name], str) or not row[name]:
+                    raise ValueError("missing original contract or source cost")
+            if not isinstance(row["helpers"], list):
+                raise ValueError("helper inventory must be a list")
+            names = {row["solver"]}
+            for helper in row["helpers"]:
+                strict(helper, {"name", "sha256"}, "original helper")
+                if not isinstance(helper["name"], str) or helper["name"] in names:
+                    raise ValueError("duplicate helper/entry name")
+                names.add(helper["name"])
+                original = named_solver(source.read_bytes().decode("utf-8"), helper["name"])
+                if hashlib.sha256(original.encode()).hexdigest() != helper["sha256"]:
+                    raise ValueError("original helper binding changed")
+            expected_helpers = {213: {"rob_interval"}, 875: {"hours_needed"}}.get(row["id"], set())
+            if names - {row["solver"]} != expected_helpers:
+                raise ValueError("required helper inventory changed")
         if not isinstance(row["statement"], str) or not row["statement"].startswith("https://leetcode.com/problems/"):
             raise ValueError("missing primary statement")
         if not isinstance(row["prior_reviews"], list) or not row["prior_reviews"]:
@@ -63,21 +122,27 @@ def load_contract(path=ARRAYS / "contract.json"):
             strict(review, {"path", "sha256"}, "retained review")
             if sha256(REPO / review["path"]) != review["sha256"]:
                 raise ValueError("retained review binding changed")
-    if set(identities) != set(IDS):
-        raise ValueError("contract must name exactly eight problems")
+    if set(identities) != set(oracle.IDS):
+        raise ValueError("contract must name the exact selected family")
     return document
 
 
-def check_drivers(contract):
+def check_drivers(contract, family="arrays"):
     bindings = {}
     for problem in contract["problems"]:
-        original = primary_solver((REPO / problem["source"]).read_bytes().decode("utf-8"))
+        original = (REPO / problem["source"]).read_bytes().decode("utf-8")
         for language, extension in LANGUAGES.items():
-            path = ARRAYS / problem["directory"] / ("main." + extension)
+            path = family_directory(family) / problem["directory"] / ("main." + extension)
             if not path.is_file():
                 raise ValueError(f"missing {language} driver: {path}")
-            if language == "wizzy" and primary_solver(path.read_bytes().decode("utf-8")) != original:
-                raise ValueError(f"changed Wizzy solver: {path}")
+            if language == "wizzy":
+                required = [problem["solver"], *[item["name"] for item in problem.get("helpers", [])]]
+                current = path.read_bytes().decode("utf-8")
+                for name in required:
+                    if named_solver(current, name) != named_solver(original, name):
+                        raise ValueError(f"changed Wizzy solver/helper {name}: {path}")
+                if family == "numeric-sequences" and set(re.findall(r"^fn (\w+)", current, re.MULTILINE)) != set(required) | {"main"}:
+                    raise ValueError("unexpected numeric driver function")
             bindings[path.relative_to(REPO).as_posix()] = sha256(path)
     helper = SUITE / "harness" / "rust_allocation.rs"
     if not helper.is_file():
@@ -102,18 +167,19 @@ def parse_output(text, count):
         if fields[1:] == ["none"]:
             outputs.append(None)
         else:
-            if any(not re.fullmatch(r"-?(0|[1-9][0-9]*)", value) for value in fields[1:]):
+            if any(not re.fullmatch(r"(0|-?[1-9][0-9]*)", value) for value in fields[1:]):
                 raise ValueError("malformed integer result")
             outputs.append([int(value) for value in fields[1:]])
     return outputs
 
 
-def assess(selected, text):
+def assess(selected, text, family="arrays"):
+    oracle = family_oracle(family)
     outputs = parse_output(text, len(selected))
     for row, output in zip(selected, outputs):
         analytic = row["analytic"]["answer"] if row["analytic"] is not None else None
         try:
-            validate_output(row["problem"], row["numbers"], row["parameter"], output,
+            oracle.validate_output(row["problem"], row["numbers"], row["parameter"], output,
                             original=row["domain"] == "original", analytic=analytic)
         except ValueError as error:
             raise ValueError(f"{row['name']}: {error}") from error
@@ -122,9 +188,9 @@ def assess(selected, text):
             "output_integer_count": sum(len(x) for x in outputs if x is not None)}
 
 
-def inventory():
-    contract = load_contract()
-    selected = cases(json.loads((ARRAYS / "cases.json").read_text(encoding="utf-8")))
+def inventory(family="arrays"):
+    contract = load_contract(family=family)
+    selected = family_oracle(family).cases(json.loads((family_directory(family) / "cases.json").read_text(encoding="utf-8")))
     return contract, selected
 
 
@@ -147,20 +213,22 @@ def stable_tools(tools):
     return all(sha256(value["path"]) == value["sha256"] for value in tools.values())
 
 
-def input_bindings():
-    files = [ARRAYS / "contract.json", ARRAYS / "cases.json"]
+def input_bindings(family="arrays"):
+    directory = family_directory(family)
+    files = [directory / "contract.json", directory / "cases.json"]
+    oracle = "array_oracles.py" if family == "arrays" else "numeric_sequence_oracles.py"
     files.extend(SUITE / "harness" / name for name in
-                 ("compare_arrays.py", "array_oracles.py", "evidence.py", "rust_allocation.rs"))
+                 ("compare_arrays.py", "comparison_inputs.py", oracle, "evidence.py", "rust_allocation.rs"))
     files.extend(ARRAYS / "observer" / name for name in ("Cargo.toml", "Cargo.lock", "src/main.rs"))
     return {path.relative_to(REPO).as_posix(): sha256(path) for path in files if path.is_file()}
 
 
-def build_drivers(output, timeout, resume=None):
+def build_drivers(output, timeout, resume=None, family="arrays"):
     if output.exists():
         raise ValueError("build receipt already exists")
-    contract = load_contract()
-    bindings = check_drivers(contract)
-    target = REPO / "target" / "array-comparisons"
+    contract = load_contract(family=family)
+    bindings = check_drivers(contract, family)
+    target = REPO / "target" / ("array-comparisons" if family == "arrays" else "numeric-sequence-comparisons")
     target.mkdir(parents=True, exist_ok=True)
     tools = {"rustc": rust_tool("rustc"), "cargo": rust_tool("cargo"),
              "go": tool_identity("go", ["version"]),
@@ -177,27 +245,39 @@ def build_drivers(output, timeout, resume=None):
                   "GOROOT", "GOEXPERIMENT", "CGO_ENABLED"], 30)
     if not successful(go_env):
         raise ValueError("Go target identity unavailable")
-    record = {"tag": "WZAUDIT", "schema": 1, "complete": False, "tools": tools,
+    record = {"tag": "WZAUDIT", "schema": 1, "family": family, "complete": False, "tools": tools,
               "source_bindings": bindings, "compiler_inputs": compiler_identity(),
               "build_environment": dict(environment, CARGO_BUILD_JOBS="1", RUSTC=tools["rustc"]["path"],
                                         GO111MODULE="off", GOWORK="off"),
-              "go_environment": go_env, "builds": [], "input_bindings": input_bindings()}
+              "go_environment": go_env, "builds": [], "input_bindings": input_bindings(family)}
     previous = {}
     if resume is not None:
         prior = json.loads(resume.read_text(encoding="utf-8"))
-        if prior.get("tag") != "WZAUDIT" or prior.get("schema") != 1:
-            raise ValueError("unsupported build continuation")
+        build_receipt_fields(prior, finished=False)
+        if prior.get("tag") != "WZAUDIT" or type(prior.get("schema")) is not int or prior.get("schema") != 1 or prior.get("family") != family:
+            raise ValueError("unsupported build continuation family")
+        if prior.get("input_bindings") != record["input_bindings"] or prior.get("source_bindings") != record["source_bindings"]:
+            raise ValueError("build continuation comparison inputs changed")
         if prior.get("compiler_inputs") != record["compiler_inputs"]:
             raise ValueError("build continuation compiler changed")
         if prior.get("build_environment") != record["build_environment"]:
             raise ValueError("build continuation environment changed")
+        if not successful(prior["go_environment"]) or json.loads(prior["go_environment"]["stdout"]) != json.loads(go_env["stdout"]):
+            raise ValueError("build continuation Go target changed")
         for name, tool in tools.items():
             old = prior["tools"][name]
             if old["path"] != tool["path"] or old["sha256"] != tool["sha256"]:
                 raise ValueError("build continuation tool changed")
+        for row in prior["builds"]:
+            strict(row, {"name", "process", "sources", "profile", "binary", "binary_sha256", "source_stable", "pass"}, "continued build row")
+            if not isinstance(row["name"], str):
+                raise ValueError("continued build name must be a string")
         names = [row["name"] for row in prior["builds"]]
         if len(names) != len(set(names)):
             raise ValueError("duplicate continuation build")
+        expected = {f"{n}-{language}" for n in family_oracle(family).IDS for language in ("go", "rust-timing", "rust-observe")} | {"wizzy-observe"}
+        if not set(names) <= expected:
+            raise ValueError("unknown continuation build")
         previous = {row["name"]: row for row in prior["builds"] if row["pass"] is True}
         record["prior_receipt"] = {"path": str(resume), "sha256": sha256(resume)}
         record["reused_builds"] = []
@@ -231,7 +311,7 @@ def build_drivers(output, timeout, resume=None):
 
     helper = SUITE / "harness" / "rust_allocation.rs"
     for problem in contract["problems"]:
-        directory = ARRAYS / problem["directory"]
+        directory = family_directory(family) / problem["directory"]
         go = directory / "main.go"
         binary = target / (problem["directory"] + "-go-" + sha256(go)[:16] + ".exe")
         build(f"{problem['id']}-go", [tools["go"]["path"], "build", "-p", "1", "-trimpath", "-o", binary, go], binary, [go])
@@ -239,7 +319,7 @@ def build_drivers(output, timeout, resume=None):
         for mode in ("timing", "observe"):
             binary = target / (problem["directory"] + "-rust-" + mode + "-" + sha256(rust)[:16] + ".exe")
             command = [tools["rustc"]["path"], "--edition=2024", "-Dwarnings", "-O",
-                       "--check-cfg", "cfg(allocation_observer)", "--crate-name", f"array_{problem['id']}_{mode}"]
+                       "--check-cfg", "cfg(allocation_observer)", "--crate-name", f"{'array' if family == 'arrays' else 'numeric_sequence'}_{problem['id']}_{mode}"]
             if mode == "observe":
                 command.extend(["--cfg", "allocation_observer", "--check-cfg", "cfg(test)"])
             build(f"{problem['id']}-rust-{mode}", [*command, rust, "-o", binary], binary,
@@ -256,10 +336,10 @@ def build_drivers(output, timeout, resume=None):
     build("wizzy-observe", [tools["cargo"]["path"], "build", "--offline", "--locked", "--release",
                            "--jobs", "1", "--manifest-path", manifest, "--target-dir", REPO / "target"],
           binary, [manifest, lock, manifest.parent / "src" / "main.rs"])
-    record["input_bindings"] = input_bindings()
+    record["input_bindings"] = input_bindings(family)
     record["complete"] = True
     record["tools_stable"] = stable_tools(tools)
-    record["source_stable"] = bindings == check_drivers(contract)
+    record["source_stable"] = bindings == check_drivers(contract, family)
     record["compiler_inputs_stable"] = record["compiler_inputs"] == compiler_identity()
     record["comparison_inputs_stable"] = all(record["input_bindings"].get(key) == digest for key, digest in before_inputs.items())
     write_json(output, record)
@@ -268,25 +348,35 @@ def build_drivers(output, timeout, resume=None):
     return record
 
 
-def load_builds(path, contract):
-    record = json.loads(path.read_text(encoding="utf-8"))
-    allowed = {"tag", "schema", "complete", "tools", "source_bindings", "compiler_inputs",
-               "build_environment", "go_environment", "builds", "input_bindings", "tools_stable",
-               "source_stable", "compiler_inputs_stable", "comparison_inputs_stable"}
+def build_receipt_fields(record, *, finished):
+    required = {"tag", "schema", "family", "complete", "tools", "source_bindings", "compiler_inputs",
+                "build_environment", "go_environment", "builds", "input_bindings"}
+    stability = {"tools_stable", "source_stable", "compiler_inputs_stable", "comparison_inputs_stable"}
+    optional = stability | {"lock_creation"}
+    if not isinstance(record, dict):
+        raise ValueError("build receipt must be an object")
+    allowed = required | (stability if finished else set()) | (set(record) & optional)
     if "lock_creation" in record:
         allowed.add("lock_creation")
     if "prior_receipt" in record:
         allowed.update(("prior_receipt", "reused_builds"))
     strict(record, allowed, "build receipt")
-    if record["tag"] != "WZAUDIT" or type(record["schema"]) is not int or record["schema"] != 1 or record["complete"] is not True:
+    if type(record["complete"]) is not bool or not isinstance(record["builds"], list):
+        raise ValueError("invalid build completion or inventory")
+
+
+def load_builds(path, contract, family="arrays"):
+    record = json.loads(path.read_text(encoding="utf-8"))
+    build_receipt_fields(record, finished=True)
+    if record["tag"] != "WZAUDIT" or type(record["schema"]) is not int or record["schema"] != 1 or record["complete"] is not True or record["family"] != family:
         raise ValueError("unfinished or unsupported build receipt")
     if not all(record[name] is True for name in ("tools_stable", "source_stable", "compiler_inputs_stable", "comparison_inputs_stable")):
         raise ValueError("build stability refused")
-    if record["source_bindings"] != check_drivers(contract) or record["input_bindings"] != input_bindings():
+    if record["source_bindings"] != check_drivers(contract, family) or record["input_bindings"] != input_bindings(family):
         raise ValueError("comparison inputs changed after build")
     if record["compiler_inputs"] != compiler_identity() or not stable_tools(record["tools"]):
         raise ValueError("compiler or tool changed after build")
-    validate_build_rows(record["builds"])
+    validate_build_rows(record["builds"], family)
     if "prior_receipt" in record:
         strict(record["prior_receipt"], {"path", "sha256"}, "prior build receipt")
         if sha256(record["prior_receipt"]["path"]) != record["prior_receipt"]["sha256"]:
@@ -296,8 +386,8 @@ def load_builds(path, contract):
     return record
 
 
-def validate_build_rows(rows):
-    expected = {f"{n}-{language}" for n in IDS for language in ("go", "rust-timing", "rust-observe")} | {"wizzy-observe"}
+def validate_build_rows(rows, family="arrays"):
+    expected = {f"{n}-{language}" for n in family_oracle(family).IDS for language in ("go", "rust-timing", "rust-observe")} | {"wizzy-observe"}
     if not isinstance(rows, list) or any(not isinstance(x, dict) for x in rows):
         raise ValueError("build inventory must be object rows")
     for row in rows:
@@ -347,7 +437,7 @@ def allocation_rows(language, text, count):
     return rows
 
 
-def wizzy_allocation_rows(text, selected, backend):
+def wizzy_allocation_rows(text, selected, backend, family="arrays"):
     rows = [json.loads(line) for line in text.splitlines()]
     if len(rows) != 2 or any(not isinstance(row, dict) for row in rows) or [x.get("phase") for x in rows] != ["fresh-process", "after-one-prior-wrapper"]:
         raise ValueError("missing fresh/warmed Wizzy observation")
@@ -386,16 +476,16 @@ def wizzy_allocation_rows(text, selected, backend):
                 raise ValueError("wrong body admission evidence class")
         if backend == "vm" and any(row["transitions"].values()):
             raise ValueError("VM-only observation claims native transitions")
-        row["assessment"] = assess(selected, row["stdout"])
+        row["assessment"] = assess(selected, row["stdout"], family)
         del row["stdout"]
     return rows
 
 
-def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout):
+def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout, family="arrays"):
     if output.exists():
         raise ValueError("comparison record already exists")
-    contract, selected = inventory()
-    builds = load_builds(build_receipt, contract)
+    contract, selected = inventory(family)
+    builds = load_builds(build_receipt, contract, family)
     wzi = json.loads(wzi_receipt.read_text(encoding="utf-8"))
     if wzi.get("source_binding") != "built-from-recorded-inputs" or not successful(wzi["build"]):
         raise ValueError("Wizzy compiler needs a successful retained source-bound build")
@@ -404,10 +494,10 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout):
     folder = output.with_suffix(".artifacts")
     folder.mkdir(parents=True, exist_ok=False)
     by_name = {x["name"]: x for x in builds["builds"]}
-    sources = check_drivers(contract)
-    inputs = input_bindings()
+    sources = check_drivers(contract, family)
+    inputs = input_bindings(family)
     record = {"tag": "WZAUDIT", "schema": 1, "stamp": stamp(), "complete": False,
-              "denominator": contract["denominator"], "selected_count": len(IDS),
+              "family": family, "denominator": contract["denominator"], "selected_count": len(family_oracle(family).IDS),
               "source_bindings": sources, "input_bindings": inputs,
               "build_receipt": {"path": str(build_receipt), "sha256": sha256(build_receipt)},
               "wzi_receipt": {"path": str(wzi_receipt), "sha256": sha256(wzi_receipt)},
@@ -420,7 +510,7 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout):
         chosen = [x for x in selected if x["problem"] == number]
         path = folder / (problem["directory"] + ".inputs.txt")
         path.write_bytes(encode_cases(chosen).encode("utf-8"))
-        source = ARRAYS / problem["directory"]
+        source = family_directory(family) / problem["directory"]
         commands = {"wizzy": [wzi["binary"]["path"], "run", source / "main.wzi", "--", path],
                     "python": [builds["tools"]["python"]["path"], source / "main.py", path],
                     "go": [by_name[f"{number}-go"]["binary"], path],
@@ -437,7 +527,7 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout):
             try:
                 if not successful(result):
                     raise ValueError("execution failed")
-                assessment = assess(chosen, result["stdout"])
+                assessment = assess(chosen, result["stdout"], family)
             except ValueError as failure:
                 error = str(failure)
             entry["correctness"].append({"language": language, "assessment": assessment, "error": error,
@@ -456,7 +546,7 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout):
                 try:
                     if not successful(result):
                         raise ValueError("sample execution failed")
-                    assessment = assess(chosen, result["stdout"])
+                    assessment = assess(chosen, result["stdout"], family)
                 except ValueError as failure:
                     error = str(failure)
                     assessment = None
@@ -468,7 +558,8 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout):
                     entry["outcome"] = "sample-failed"
                     write_json(output, record)
                     raise ValueError(f"LC{number} {language}: {error}; retained {output}")
-        for language in ("python", "go", "rust", "wizzy-vm", "wizzy-native"):
+        required_observers = ("python", "go", "rust", "wizzy-vm", "wizzy-native") if family == "arrays" else ("python", "go", "rust", "wizzy-vm")
+        for language in required_observers:
             if language.startswith("wizzy-"):
                 command = [by_name["wizzy-observe"]["binary"], source / "main.wzi", path, language.removeprefix("wizzy-")]
             elif language == "rust":
@@ -482,9 +573,9 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout):
                 if not successful(result):
                     raise ValueError("instrumented execution failed")
                 if language.startswith("wizzy-"):
-                    metrics = wizzy_allocation_rows(result["stdout"], chosen, language.removeprefix("wizzy-"))
+                    metrics = wizzy_allocation_rows(result["stdout"], chosen, language.removeprefix("wizzy-"), family)
                 else:
-                    assess(chosen, result["stdout"])
+                    assess(chosen, result["stdout"], family)
                     metrics = allocation_rows(language, result["stderr"], len(chosen))
                 entry["allocations"].append({"language": language, "metrics": metrics,
                                              "process": retain_process(result, folder, f"{number}-{language}-allocations"), "error": None})
@@ -497,6 +588,29 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout):
                 entry["outcome"] = "allocation-failed"
                 write_json(output, record)
                 raise ValueError(f"LC{number} {language}: {error}; retained {output}")
+        if family == "numeric-sequences":
+            entry["original_domain"] = problem["original_domain"]
+            entry["source_cost"] = {"time": problem["source_time"], "auxiliary_storage": problem["source_auxiliary_storage"]}
+            diagnostic = [row for row in chosen if row["native_diagnostic"]]
+            native_path = folder / (problem["directory"] + ".native-diagnostic.inputs.txt")
+            native_path.write_bytes(encode_cases(diagnostic).encode("utf-8"))
+            result = run([by_name["wizzy-observe"]["binary"], source / "main.wzi", native_path, "native"], timeout)
+            error = None
+            metrics = None
+            try:
+                if not successful(result):
+                    raise ValueError("bounded native diagnostic execution refused")
+                metrics = wizzy_allocation_rows(result["stdout"], diagnostic, "native", family)
+            except (ValueError, KeyError, TypeError) as failure:
+                error = str(failure)
+            entry["native_diagnostic"] = {
+                "requirement_class": "bounded diagnostic; full-domain native qualification pending separate repair",
+                "cases": [{"name": row["name"], "domain": row["domain"], "n": len(row["numbers"]), "parameter": row["parameter"]} for row in diagnostic],
+                "input": {"path": str(native_path), "sha256": sha256(native_path)},
+                "outcome": "refused" if error else "complete", "error": error, "metrics": metrics,
+                "process": retain_process(result, folder, f"{number}-wizzy-native-bounded-diagnostic"),
+            }
+            write_json(output, record)
         entry["process_seconds"] = {language: {
             "samples": [x["process"]["seconds"] for x in entry["samples"] if x["language"] == language and not x["warmup"]],
             "median": statistics.median(x["process"]["seconds"] for x in entry["samples"] if x["language"] == language and not x["warmup"]),
@@ -504,14 +618,17 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout):
         entry["outcome"] = "pass-original-and-explicit-extensions"
         write_json(output, record)
         print(f"LC{number}: checked {len(chosen)} cases across four languages and independent tree path", flush=True)
-    record["complete"] = True
-    record["source_stable"] = sources == check_drivers(contract) and inputs == input_bindings()
+    record["source_stable"] = sources == check_drivers(contract, family) and inputs == input_bindings(family)
     record["tools_stable"] = stable_tools(builds["tools"]) and sha256(wzi["binary"]["path"]) == wzi["binary"]["sha256"]
     record["compiler_inputs_stable"] = wzi["compiler_inputs"] == compiler_identity()
     record["binaries_stable"] = all(sha256(row["binary"]) == row["binary_sha256"] for row in builds["builds"])
     record["materialized_inputs_stable"] = all(sha256(row["input"]["path"]) == row["input"]["sha256"] for row in record["records"])
+    if family == "numeric-sequences":
+        record["materialized_inputs_stable"] = record["materialized_inputs_stable"] and all(
+            sha256(row["native_diagnostic"]["input"]["path"]) == row["native_diagnostic"]["input"]["sha256"] for row in record["records"])
+    record["complete"] = all(record[name] for name in ("source_stable", "tools_stable", "compiler_inputs_stable", "binaries_stable", "materialized_inputs_stable"))
     write_json(output, record)
-    if not all(record[name] for name in ("source_stable", "tools_stable", "compiler_inputs_stable", "binaries_stable", "materialized_inputs_stable")):
+    if not record["complete"]:
         raise ValueError("comparison inputs changed")
     return record
 
@@ -519,6 +636,7 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout):
 def main(argv=None):
     supplied = {arg.split("=", 1)[0] for arg in (sys.argv[1:] if argv is None else argv) if arg.startswith("--")}
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--family", choices=("arrays", "numeric-sequences"), default="arrays")
     parser.add_argument("--inventory", action="store_true")
     parser.add_argument("--build-drivers", action="store_true")
     parser.add_argument("--run", action="store_true")
@@ -535,25 +653,25 @@ def main(argv=None):
     if not math.isfinite(args.timeout) or args.timeout <= 0 or args.runs < 2 or args.warmups < 0:
         parser.error("timeout must be finite and positive, runs at least two, warmups nonnegative")
     if args.inventory:
-        if supplied - {"--inventory"}:
+        if supplied - {"--inventory", "--family"}:
             parser.error("inventory does not consume result or build paths")
     elif not args.output:
         parser.error("operation requires --output")
     if args.build_drivers:
         if supplied & {"--build-receipt", "--wzi-receipt", "--runs", "--warmups"}:
             parser.error("build operation does not consume receipts")
-        build_drivers(args.output, args.timeout, args.resume_builds)
+        build_drivers(args.output, args.timeout, args.resume_builds, family=args.family)
         return 0
     if args.run:
         if args.resume_builds:
             parser.error("run does not consume build continuation")
         if not args.build_receipt or not args.wzi_receipt:
             parser.error("run requires --build-receipt and --wzi-receipt")
-        measure(args.output, args.build_receipt, args.wzi_receipt, args.runs, args.warmups, args.timeout)
+        measure(args.output, args.build_receipt, args.wzi_receipt, args.runs, args.warmups, args.timeout, family=args.family)
         return 0
-    contract, selected = inventory()
+    contract, selected = inventory(args.family)
     print(json.dumps({"denominator": contract["denominator"], "selected": len(contract["problems"]),
-                      "cases": {problem: sum(x["problem"] == problem for x in selected) for problem in IDS}}, indent=2))
+                      "cases": {problem: sum(x["problem"] == problem for x in selected) for problem in family_oracle(args.family).IDS}, "family": args.family}, indent=2))
     return 0
 
 
