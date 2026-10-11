@@ -233,3 +233,115 @@ Sandbox temporary-directory ACL failures remain retained; unchanged focused test
 21 focused harness controls pass. Rust allocator and Wizzy counter success/panic boundary controls pass; actual missing-file guest panic controls retain failure records for VM and native mode. Full human studies, broader algorithm qualification, quiet-host release comparisons and M1 owner signoff remain separate requirements.
 
 Retained run SHA-256: `8af25dcf3a49e11eb2f3d2d5a1f6292629f690ab68504b071b907ea4753174ec`. Independent source-review SHA-256: `1b0004b29769fbc57f5e5b4876b3ece125a7c7e43e170fcf764a3621be93f04e`. The JSON names the complete receipts and checked sources. Required commit/integration checks and the final committed-source review binding are attached to the stage handoff; these scorecards do not claim a merge has occurred.
+
+## Refreshed native-mode evidence
+
+A separately audited refresh at `e40e61b0302ffe4bad69782220a623a53dc39639`
+passed all nine identical-input populations: the original 1,073-case batch (1,063
+original cases and ten labeled extensions) plus the one-case LC347 maximum supplement.
+Its 18 processes produced 36 complete rows and 4,296 independently checked result
+frames. The preceding timings and historical counters retain their original compiler
+graph; this refresh collected no timing samples.
+
+Every named native-mode body has `complete_native_support=false`. These programs
+execute native regions with VM fallback. Every VM row has zero native transitions and
+null native support; every native row has nonzero regional entry. Successful mixed
+execution does not establish complete native admission.
+
+Both phases construct a fresh VM and driver outside the interval on the same
+process/thread. `after-one-prior-wrapper` is the second activation after one prior
+wrapper. Source analysis and WIR/native compilation precede counter reset. The interval
+includes file reading, parsing, input construction, solver work, formatting/output and
+guest teardown. These runtime event counts exclude total host allocator/RSS costs and
+are not comparable as solver-only bytes to the reference-language windows above.
+
+All rows end with `live=0` and `deferred=0`. Pooled storage and immortal state remain
+separate fields; these zero retained ownership counts do not promise an empty pool.
+The JSON preserves every current counter, transition and body admission for both phases.
+
+### Historical and refreshed COW counts
+
+Each value below occurs in both phases. COW means a runtime copy-on-write event,
+not a count of copied bytes.
+
+| Population | Historical VM | Refreshed VM | Historical native | Refreshed native |
+| --- | ---: | ---: | ---: | ---: |
+| LC1 | 0 | 0 | 402 | 402 |
+| LC11 | 0 | 0 | 121 | 121 |
+| LC15 | 113 | 113 | 227 | 170 |
+| LC128 | 0 | 0 | 200561 | 0 |
+| LC167 | 0 | 0 | 133 | 133 |
+| LC217 | 0 | 0 | 200452 | 0 |
+| LC238 | 0 | 0 | 100689 | 123 |
+| LC347 | 20472 | 20472 | 647994 | 426507 |
+| LC347-maximum | 20001 | 20001 | 360009 | 240006 |
+
+The [readonly iteration repair](../../../../docs/research/native-iteration-cost-2026-10-11.md)
+isolates extra owning-list materialization at two native scalar iterator reads. Its
+mutation, alias, consuming-Move, projected-place and out-of-frame import controls remain
+distinct. This larger refresh establishes complete-program applicability to unchanged
+finite populations; different compiler graphs mean it does not isolate every intervening
+runtime change. Remaining native COW costs, including 426,507 events for LC347 and
+240,006 for its maximum supplement, are not attributed to individual operations. No
+all-COW-eliminated or native asymptotic claim follows.
+
+### Current wrapper observations
+
+These rows retain phase identity, allocation/reuse events, ownership, pool state and
+native entry/fallback observations. All other fields remain in `native_refresh.populations`
+in the JSON.
+
+| Population / backend / phase | Allocations / system allocations / reuses | COW | Live / deferred / pooled | Peak pooled | Regional starts / VM fallbacks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| LC1 / vm / fresh-process | 32427 / 10681 / 21746 | 0 | 0 / 0 / 0 | 125 | 0 / 0 |
+| LC1 / vm / after-one-prior-wrapper | 32427 / 10681 / 21746 | 0 | 0 / 0 / 0 | 125 | 0 / 0 |
+| LC1 / native / fresh-process | 32829 / 10815 / 22014 | 402 | 0 / 0 / 0 | 126 | 32349 / 32349 |
+| LC1 / native / after-one-prior-wrapper | 32829 / 10815 / 22014 | 402 | 0 / 0 / 0 | 126 | 32349 / 32349 |
+| LC11 / vm / fresh-process | 301171 / 100126 / 201045 | 0 | 0 / 0 / 0 | 161 | 0 / 0 |
+| LC11 / vm / after-one-prior-wrapper | 301171 / 100126 / 201045 | 0 | 0 / 0 / 0 | 161 | 0 / 0 |
+| LC11 / native / fresh-process | 301292 / 100247 / 201045 | 121 | 0 / 0 / 0 | 161 | 602026 / 601905 |
+| LC11 / native / after-one-prior-wrapper | 301292 / 100247 / 201045 | 121 | 0 / 0 / 0 | 161 | 602026 / 601905 |
+| LC15 / vm / fresh-process | 4492585 / 4485703 / 6882 | 113 | 0 / 0 / 0 | 282 | 0 / 0 |
+| LC15 / vm / after-one-prior-wrapper | 4492585 / 4485703 / 6882 | 113 | 0 / 0 / 0 | 282 | 0 / 0 |
+| LC15 / native / fresh-process | 4492642 / 4485703 / 6939 | 170 | 0 / 0 / 0 | 282 | 5628737 / 5628737 |
+| LC15 / native / after-one-prior-wrapper | 4492642 / 4485703 / 6939 | 170 | 0 / 0 / 0 | 282 | 5628737 / 5628737 |
+| LC128 / vm / fresh-process | 401455 / 200239 / 201216 | 0 | 0 / 0 / 0 | 166 | 0 / 0 |
+| LC128 / vm / after-one-prior-wrapper | 401455 / 200239 / 201216 | 0 | 0 / 0 / 0 | 166 | 0 / 0 |
+| LC128 / native / fresh-process | 401455 / 200239 / 201216 | 0 | 0 / 0 / 0 | 166 | 1102991 / 1102991 |
+| LC128 / native / after-one-prior-wrapper | 401455 / 200239 / 201216 | 0 | 0 / 0 / 0 | 166 | 1102991 / 1102991 |
+| LC167 / vm / fresh-process | 61887 / 30547 / 31340 | 0 | 0 / 0 / 0 | 124 | 0 / 0 |
+| LC167 / vm / after-one-prior-wrapper | 61887 / 30547 / 31340 | 0 | 0 / 0 / 0 | 124 | 0 / 0 |
+| LC167 / native / fresh-process | 62020 / 30547 / 31473 | 133 | 0 / 0 / 0 | 125 | 31664 / 31664 |
+| LC167 / native / after-one-prior-wrapper | 62020 / 30547 / 31473 | 133 | 0 / 0 / 0 | 125 | 31664 / 31664 |
+| LC217 / vm / fresh-process | 401410 / 200226 / 201184 | 0 | 0 / 0 / 0 | 136 | 0 / 0 |
+| LC217 / vm / after-one-prior-wrapper | 401410 / 200226 / 201184 | 0 | 0 / 0 / 0 | 136 | 0 / 0 |
+| LC217 / native / fresh-process | 401410 / 200226 / 201184 | 0 | 0 / 0 / 0 | 136 | 601960 / 601960 |
+| LC217 / native / after-one-prior-wrapper | 401410 / 200226 / 201184 | 0 | 0 / 0 / 0 | 136 | 601960 / 601960 |
+| LC238 / vm / fresh-process | 201667 / 100286 / 101381 | 0 | 0 / 0 / 0 | 114 | 0 / 0 |
+| LC238 / vm / after-one-prior-wrapper | 201667 / 100286 / 101381 | 0 | 0 / 0 / 0 | 114 | 0 / 0 |
+| LC238 / native / fresh-process | 201790 / 100409 / 101381 | 123 | 0 / 0 / 0 | 115 | 302438 / 302438 |
+| LC238 / native / after-one-prior-wrapper | 201790 / 100409 / 101381 | 123 | 0 / 0 / 0 | 115 | 302438 / 302438 |
+| LC347 / vm / fresh-process | 564861 / 121485 / 443376 | 20472 | 0 / 0 / 0 | 198 | 0 / 0 |
+| LC347 / vm / after-one-prior-wrapper | 564861 / 121485 / 443376 | 20472 | 0 / 0 / 0 | 198 | 0 / 0 |
+| LC347 / native / fresh-process | 970896 / 322775 / 648121 | 426507 | 0 / 0 / 0 | 198 | 690145 / 690145 |
+| LC347 / native / after-one-prior-wrapper | 970896 / 322775 / 648121 | 426507 | 0 / 0 / 0 | 198 | 690145 / 690145 |
+| LC347-maximum / vm / fresh-process | 360001 / 119994 / 240007 | 20001 | 0 / 0 / 0 | 108 | 0 / 0 |
+| LC347-maximum / vm / after-one-prior-wrapper | 360001 / 119994 / 240007 | 20001 | 0 / 0 / 0 | 108 | 0 / 0 |
+| LC347-maximum / native / fresh-process | 580006 / 219995 / 360011 | 240006 | 0 / 0 / 0 | 108 | 400019 / 400019 |
+| LC347-maximum / native / after-one-prior-wrapper | 580006 / 219995 / 360011 | 240006 | 0 / 0 / 0 | 108 | 400019 / 400019 |
+
+The refreshed compiler/runtime graph is
+`7dd5a051b962949ee48caba022c6984ae932977dc1e47b8d491f225008596189`,
+with 2,189 bound components. Terminal report SHA-256
+`d2b39c86b1a2bea7603fe3fab51f76575a45291a4e4035fddb6c445bf6a3e687`
+retains every stream. Independent raw-output audit
+`1c05dbf89d016f18106b11ab94940ff2bdeb95cded045c7169faa1550591ec01`
+checked all frames, including 14,058,452 integers, against qualified historical Python
+outputs with direct pair/top-k checks. Final evidence review
+`2fd07fff60b215bd27922eb6ea6e4e00b73a88f39585a8a421bd2b2af36593bc`
+binds the source, binary, inputs and handoff. No observer, guest or reference-language
+invocation was repeated during documentation closure.
+
+The [dated refresh record](../../../../docs/research/arrays-native-refresh-2026-10-11.md)
+describes the retained receipts and limits. No remaining catalog domain, quiet-host
+release result, roadmap row or M1 signoff is established.
