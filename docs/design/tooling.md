@@ -138,6 +138,60 @@ without a `suspend` fact. These queries do not promise a wall-clock latency boun
 Compiler-budget, cancellation, allocation and invalidation failures remain typed query
 failures; no partial callable result is published after refusal.
 
+## Comparing authority before an edit
+
+`wzi authority-transition FILE REPLACEMENT --before-line N --before-column N
+--after-line N --after-column N` compares a selected function with the candidate in
+`REPLACEMENT`. Both positions must select the function's declaration name; CLI lines
+and UTF-16 columns start at one. The replacement is analyzed without writing either
+file or publishing a new session revision. `--json` returns the complete structured
+report. This source comparison is `implemented`; installed-package update auditing
+remains later work. A successful CLI exit means a completed query report; it does not
+approve the edit or establish that the candidate checks. Invalid and unassessed
+candidates remain explicit in that report.
+
+The compiler binds the answer to the entry, edited file, exact base revision,
+replacement text, both byte offsets, other loaded sources and their revisions, and
+the compiler profile and accounting version. The shared serve/MCP operation is
+`authorityTransition`; its positions use zero-based UTF-16 coordinates. These clients
+consume the same compiler result. Its required `expectedRevision` is an unsigned
+64-bit revision; a stale revision fails before candidate preparation. There is no
+separate LSP operation.
+
+The admitted comparison keeps imports, declaration membership, non-authority headers,
+visibility, types and interfaces fixed. Function bodies and authority declarations
+may change. A changed import, renamed or deleted function, header change, arbitrary
+call-site selector or uncertain correspondence produces an explicit unassessed result.
+This is an authority comparison, not a complete API-compatibility certificate.
+
+| Result | Meaning |
+| --- | --- |
+| `exercise` | Added and removed nominal authority in the inferred ground set |
+| `ceiling` | Added and removed nominal authority in the effective bound: the written clause when present, otherwise inference |
+| `forwarding` | Changes to parameter positions whose callable authority is forwarded |
+| `cleanup` | Changes to type-parameter positions whose structural cleanup can run |
+| `nonescaping` | Changes to actual `fn` parameter positions inferred to keep their captures within the call |
+| `behavior` and `provenance` | Changed behavior facets and capture origins |
+| `public_compatibility` | Compatibility of a public function's effective ground-authority bound, or `notApplicable` for private functions |
+
+Nominal authority records its owning module and source, so equally spelled effects
+from different owners remain distinct. Adding an effect namespace member can widen a
+bound even when its printed `uses` clause stays the same. Newly exercising existing
+public headroom changes inference; widening the public bound is effect-breaking.
+Forwarding and cleanup changes are reported separately; this classification does not
+certify compatibility of full callable rows.
+For a valid, complete admitted pair, the overall result is `noChange` only when every
+reported axis is unchanged, `audit` for increased exercise inside an unchanged bound,
+and otherwise `changed`. An unassessed pair never receives an overall no-change or
+compatibility assurance.
+
+Each snapshot retains its check outcome, diagnostics and inference completeness.
+Known lower bounds remain visible when inference is incomplete; an apparent removal
+then does not prove an authority decrease. Invalid clauses cannot authorize a
+headroom claim. Budget, cancellation, allocation and stale-revision failures remain
+typed operation outcomes. Every exit discards the candidate; no incomplete comparison
+is published after an operation refusal.
+
 ## Runtime observations
 
 `wzi run [file] --observations <directory>` writes `observations.json` and
@@ -251,11 +305,49 @@ refused. `--matrix-steps-per-phase N` sets separate ordinary-execution and
 shielded-cleanup quotas from 1 through 100,000,000; the default is 1,000,000 for each
 phase.
 
+One request also bounds all selected simulated matrices together. Baselines and
+independent replays consume the same cumulative instruction allowances; a baseline
+does not consume an injected-case slot.
+When the remaining aggregate allowance equals the per-phase allowance, exhaustion
+keeps the existing per-phase refusal. A subsequent simulated execution can then
+encounter a zero aggregate allowance.
+
+| Option | Default | Accepted range | Bound |
+| --- | ---: | ---: | --- |
+| `--matrix-max-cases N` | 256 | 0..4096 | Injected case/replay pairs across selected tests |
+| `--matrix-total-steps-per-phase N` | 64000000 | 1..1000000000 | Cumulative instructions, independently for ordinary execution and shielded cleanup |
+| `--matrix-report-bytes N` | 67108864 | 1..268435456 | Logical retained matrix payload bytes |
+
+These bounds are `implemented` admission limits for the test harness. They do not
+change guest call depth, execution profiles or the ordinary production test run.
+Invalid bounds are rejected before guest effects. Exhaustion stops later simulated
+matrices, retains completed ordinary results and any admitted matrix prefix, and
+reports one typed refusal. Remaining target coverage is unknown when baseline
+discovery or retention did not complete. A zero-case quota permits a complete matrix
+only when its baseline has no reachable injection target.
+
+Logical payload counts each report shell and its owned text and collection elements,
+including worlds, source identities, failures, streams, host requests, recording
+copies, replay facts and publication violations. Admission precedes retention or a
+new report-owned copy. The unit uses the current target's type sizes and UTF-8 lengths;
+it excludes spare capacity, allocator and tree-node overhead, rendering buffers,
+ordinary results and peak live simulation/guest storage. It is not a host-memory or
+serialized-output bound. The fixed request wrapper and one fixed refusal envelope
+are excluded. The envelope owns no variable-sized payload; nested reports and
+interrupted facts in the wrapper are charged separately. A one-byte budget can therefore
+return ordinary results with zero retained matrix payload and an explicit refusal.
+
 Both observation modes conflict with `--tree-walk`; an unsupported backend is refused
-rather than reported as zero coverage. `--simulation` and `--matrix-steps-per-phase`
+rather than reported as zero coverage. `--simulation` and every `--matrix-*` option
 require `--fault-matrix`. Human output adds coverage and case summaries. With `--json`,
-an executed test run produces a schema-version 1 object containing `backend`, `seed`,
+an executed test run produces a schema-version 2 object containing `backend`, `seed`,
 `executionProfile`, the unchanged ordinary `results`, `coverage`, and `matrices`.
+`matrixUsage` records cumulative instructions, case counts and logical payload;
+`matrixRefusal` carries the single terminal refusal, when present. `matrixInterrupted`
+retains an interrupted case's real facts only when their payload was admitted. It is
+not a completed case or a successful publication assessment. Coverage-only observed
+JSON has these three fields null. Ordinary unobserved JSON remains the existing
+results array, without an observation envelope.
 Configuration and compilation refusals retain their command-level error forms. Incomplete
 cleanup, an origin mismatch, an incomplete matrix, or an ordinary test failure makes the
 command fail.
@@ -269,7 +361,8 @@ The matrix retains post-fault file changes but marks publication `unassessed`: n
 CLI run has a program-specific contract that says which writes a failed operation may
 publish. Library callers can supply a publication assessor over the recorded case facts;
 its violations make the case incomplete while successful execution and replay remain a
-separate result. With neither observation flag, selection, scheduling, output and failure behavior
+separate result. An assessor is never called on incomplete execution/replay facts.
+With neither observation flag, selection, scheduling, output and failure behavior
 stay on the ordinary test path.
 
 ## v0.2 commands
@@ -315,6 +408,7 @@ value to that declaration.
 | `wzi build` | Portable bytecode image. **Shipped for the closed v1 subset.** |
 | `wzi build --wasm` | Component Model module. Planned, not shipped. |
 | `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)). **Shipped.** |
+| `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). **Shipped.** |
 | `wzi add <pkg>` | Add dependency with capability-diff approval |
 | `wzi audit` | Effect/capability/unsafe deltas across dependency updates |
 | `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. **Shipped**, reporting what the engine decides today: which places are ownership-threaded rather than copied, and how many hops of a path each write uniquifies. |

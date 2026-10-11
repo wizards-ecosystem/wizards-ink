@@ -193,6 +193,13 @@ failures use the existing typed operation outcomes; the command publishes no par
 manifest after those refusals. Loading, analysis, aggregation, rendering and retirement
 share one compiler request.
 
+The implemented [authority-transition comparison](tooling.md#comparing-authority-before-an-edit)
+shows how one selected function's authority changes under an unpublished candidate edit.
+It distinguishes increased exercise inside public headroom from an expanded public
+bound, preserving nominal owners, capture facts and uncertainty. Its fixed-import and
+fixed-header comparison is not an installed-package manifest diff or an approval for
+an upgrade. Those package boundaries still require the system described below.
+
 Scoped capability attenuation remains future: the root value exists, but nothing
 narrows it yet, so there is no observed attenuation for a manifest to record. Installed
 package manifests are designed to consume this analysis and the package initialization
