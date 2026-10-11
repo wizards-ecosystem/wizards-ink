@@ -46,6 +46,7 @@ FILES = (
     "crates/wizc/src/compiler_control/allocation.rs",
     "crates/wizc/src/check/types/unify.rs",
     "crates/wizc/src/native.rs",
+    "crates/wizc/src/native/continuation.rs",
 )
 
 SOURCES = "crates/wizc/src"

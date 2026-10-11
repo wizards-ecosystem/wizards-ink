@@ -224,6 +224,111 @@ class FilterTests(unittest.TestCase):
         )
 
 
+class ContinuationTests(unittest.TestCase):
+    def setUp(self):
+        self.relative = "crates/wizc/src/native/continuation.rs"
+        self.source = (miri_scope.ROOT / self.relative).read_text(encoding="utf-8")
+        identities = [
+            ("window end", "", "state.machine_end = unsafe {", True),
+            ("compiled entry", "", "unsafe { (compiled.entry)", True),
+            ("window copy", "", "let slots = unsafe {", False),
+            (
+                "spawn state",
+                'pub(super) unsafe extern "C" fn start_task(',
+                "let Some(state) = (unsafe {",
+                False,
+            ),
+            (
+                "staging state",
+                'pub(super) unsafe extern "C" fn stage_call(',
+                "let Some(state) = (unsafe {",
+                False,
+            ),
+        ]
+        self.identities = {}
+        for name, anchor, statement, exempt in identities:
+            offset = self.source.index(statement, self.source.index(anchor))
+            line = self.source.count("\n", 0, offset) + 1
+            self.identities[line] = (name, exempt)
+        self.host_lines = [line for line, (_, exempt) in self.identities.items() if not exempt]
+
+    def counts(self):
+        records = {}
+        for relative in miri_scope.FILES:
+            source = (miri_scope.ROOT / relative).read_text(encoding="utf-8")
+            lines = source.splitlines()
+            records[str(miri_scope.ROOT / relative)] = {
+                site.first: 0 if miri_scope.jit_only(lines, site) else 1
+                for site in unsafe_sites(source)
+                if site.kind == "block"
+            }
+        return records
+
+    def rows(self, records):
+        with TemporaryDirectory() as directory:
+            report = Path(directory) / "synthetic.lcov"
+            report.write_text(lcov(records), encoding="utf-8")
+            return check(report, miri_scope.ROOT, miri_scope.FILES)
+
+    def test_actual_sites_are_three_required_host_blocks_and_two_entry_contexts(self):
+        self.assertIn(self.relative, miri_scope.FILES)
+        sites = unsafe_sites(self.source)
+        self.assertEqual(len(self.identities), 5)
+        self.assertEqual([(site.kind, site.first, site.last) for site in sites], [
+            ("block", line, line) for line in self.identities
+        ])
+        lines = self.source.splitlines()
+        for site in sites:
+            name, exempt = self.identities[site.first]
+            with self.subTest(site=name):
+                self.assertEqual(miri_scope.jit_only(lines, site), exempt)
+
+    def test_positive_host_reach_lists_both_unreached_compiled_entry_exemptions(self):
+        rows = self.rows(self.counts())
+        self.assertTrue(holds(rows))
+        continuation = [row for row in rows if row.file == self.relative]
+        self.assertEqual(len(continuation), 5)
+        for row in continuation:
+            _, exempt = self.identities[row.site.first]
+            self.assertEqual(row.status, f"{JIT_ONLY}, {UNREACHED}" if exempt else REACHED)
+        text = render(rows)
+        self.assertIn("JIT-only blocks, listed and not required: 7", text)
+        for row in continuation:
+            if self.identities[row.site.first][1]:
+                self.assertIn(f"jit-only: {self.relative}:{row.site.first}-{row.site.last}", text)
+
+    def test_each_host_block_zero_or_uncounted_refuses_with_all_other_files_reached(self):
+        for line in self.host_lines:
+            for status in (UNREACHED, UNCOUNTED):
+                with self.subTest(site=self.identities[line][0], status=status):
+                    records = self.counts()
+                    counts = records[str(miri_scope.ROOT / self.relative)]
+                    if status == UNREACHED:
+                        counts[line] = 0
+                    else:
+                        del counts[line]
+                    rows = self.rows(records)
+                    self.assertFalse(holds(rows))
+                    failed = [row for row in rows if row.status not in (REACHED, ITEM)
+                              and not miri_scope.exempt(row)]
+                    self.assertEqual([(row.file, row.site.first, row.status) for row in failed],
+                                     [(self.relative, line, status)])
+                    self.assertIn(f"unreached: {self.relative}:{line}-{line} ({status})", render(rows))
+
+    def test_an_omitted_continuation_refuses_even_when_all_old_files_are_covered(self):
+        records = self.counts()
+        records.pop(str(miri_scope.ROOT / self.relative), None)
+        rows = self.rows(records)
+        self.assertFalse(holds(rows))
+        failed = [row for row in rows if row.status not in (REACHED, ITEM)
+                  and not miri_scope.exempt(row)]
+        self.assertEqual([(row.file, row.site.first, row.status) for row in failed],
+                         [(self.relative, line, MISSING) for line in self.host_lines])
+        for line in self.host_lines:
+            with self.subTest(site=self.identities[line][0]):
+                self.assertIn(f"unreached: {self.relative}:{line}-{line} ({MISSING})", render(rows))
+
+
 class SiteTests(unittest.TestCase):
     def test_comments_and_literals_are_blanked_but_keep_their_lines(self):
         text = masked(HEAP)
