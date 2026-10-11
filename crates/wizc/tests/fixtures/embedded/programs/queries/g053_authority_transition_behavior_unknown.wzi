@@ -1,0 +1,4 @@
+pub fn answer(ch: Channel<Int>) -> Int? {
+    let _ = ch.receive()
+    ???
+}

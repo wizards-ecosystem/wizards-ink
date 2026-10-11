@@ -39,6 +39,7 @@ use crate::project::{self, ModuleData};
 use crate::span::Span;
 use crate::syntax::token::TokenKind;
 
+mod authority_transition;
 mod diagnostics;
 mod edit;
 mod fix;
@@ -50,6 +51,12 @@ mod retirement;
 mod sarif;
 mod view;
 
+pub use authority_transition::{
+    AuthorityChange, AuthorityDelta, AuthorityTransition, CeilingChange, CeilingDelta,
+    NominalAuthority, OriginDelta, PositionDelta, PublicCompatibility, TextDelta,
+    TransitionDeclaration, TransitionOutcome, TransitionOverall, TransitionProfile,
+    TransitionSnapshot, TransitionSource, TransitionSourcePair,
+};
 pub use diagnostics::workspace_diagnostics_with_request;
 pub use edit::PreparedSessionEdit;
 pub use fix::MachineFixSource;

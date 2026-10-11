@@ -1,0 +1,7 @@
+pub fn answer(n: Int) -> Int {
+    n
+}
+
+pub fn answer(n: String) -> Int {
+    1
+}

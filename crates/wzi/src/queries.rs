@@ -20,8 +20,9 @@ use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
 use wizc::api::{
-    FileDiagnostic, FnEffects, HoleAt, HoleContext, Hover, Location, OwnedSarifReport, ProgramView,
-    RetainedInputUsage, RetireWithRequest, Session, SourcePositions, Symbol, WorkspaceChange,
+    At, AuthorityTransition, FileDiagnostic, FnEffects, HoleAt, HoleContext, Hover, Location,
+    OwnedSarifReport, ProgramView, RetainedInputUsage, RetireWithRequest, Session, SourcePositions,
+    Symbol, WorkspaceChange,
 };
 #[cfg(test)]
 use wizc::compiler_control::CompilerProfile;
@@ -59,6 +60,7 @@ pub(crate) enum QueryAnswer<'request> {
     Fits(Option<HoleAt>),
     ContextFor(Option<HoleContext>),
     Effects(Vec<FnEffects>),
+    AuthorityTransition(Box<AuthorityTransition>),
     Formatted(String),
     FormatDiagnostics(Vec<Diagnostic>),
     Explain {
@@ -95,6 +97,7 @@ impl Serialize for QueryAnswer<'_> {
             Self::Fits(hole) => hole.serialize(serializer),
             Self::ContextFor(context) => context.serialize(serializer),
             Self::Effects(effects) => effects.serialize(serializer),
+            Self::AuthorityTransition(transition) => transition.serialize(serializer),
             Self::Formatted(text) => FormattedAnswer { text }.serialize(serializer),
             Self::FormatDiagnostics(diagnostics) => {
                 FormatDiagnosticsAnswer { diagnostics }.serialize(serializer)
@@ -136,6 +139,7 @@ impl QueryAnswer<'_> {
             Self::Fits(hole) => hole.retire_with_request(request),
             Self::ContextFor(context) => context.retire_with_request(request),
             Self::Effects(effects) => effects.retire_with_request(request),
+            Self::AuthorityTransition(transition) => transition.retire_with_request(request),
             Self::Formatted(text) => text.retire_with_request(request),
             Self::FormatDiagnostics(diagnostics) => diagnostics.retire_with_request(request),
             Self::Explain {
@@ -765,6 +769,7 @@ enum QueryKind {
     Fits,
     ContextFor,
     Effects,
+    AuthorityTransition,
     Format,
     Explain,
     Explained,
@@ -950,6 +955,31 @@ pub const QUERIES: &[Query] = &[
         name: "effects",
         summary: "What every function in the program can do.",
         params: &[],
+    },
+    Query {
+        kind: QueryKind::AuthorityTransition,
+        name: "authorityTransition",
+        summary: "Compare a source declaration with a noncommitting candidate; authority, capture facts and uncertainty remain distinct.",
+        params: &[
+            text(
+                "file",
+                ParamRule::Required,
+                "path of exactly one retained ordinary source",
+            ),
+            text(
+                "source",
+                ParamRule::Required,
+                "complete replacement source; never published",
+            ),
+            position("expectedRevision", "actual published source revision"),
+            position("beforeLine", "zero-based declaration-name line"),
+            position("beforeColumn", "zero-based UTF-16 declaration-name column"),
+            position("afterLine", "zero-based candidate declaration-name line"),
+            position(
+                "afterColumn",
+                "zero-based UTF-16 candidate declaration-name column",
+            ),
+        ],
     },
     Query {
         kind: QueryKind::Format,
@@ -1438,6 +1468,58 @@ impl Service {
                     || prepare_query_answer(request, QueryAnswer::Edited, prepare),
                 )
             }
+            QueryKind::AuthorityTransition => {
+                let file = value_text(request, &params["file"], "file")?;
+                let source = value_text(request, &params["source"], "source")?;
+                let revision = params["expectedRevision"].as_u64().ok_or_else(|| {
+                    request_error(
+                        request,
+                        format_args!("expectedRevision must be an unsigned integer"),
+                    )
+                })?;
+                if let Some(root) = &self.root {
+                    root.admit_with_request(request, Path::new(file))?;
+                }
+                let mut selected = None;
+                for (index, program) in self.programs.iter().enumerate() {
+                    request.work(1)?;
+                    if program
+                        .session
+                        .index_of_with_request(request, file)?
+                        .is_some()
+                    {
+                        if selected.is_some() {
+                            return Err(request_error(
+                                request,
+                                format_args!("`{file}` belongs to more than one published program"),
+                            ));
+                        }
+                        selected = Some(index);
+                    }
+                }
+                let index = selected
+                    .ok_or_else(|| request_error(request, format_args!("`{file}` is not open")))?;
+                let before = At {
+                    line: number(request, &params["beforeLine"], "beforeLine")?,
+                    column: number(request, &params["beforeColumn"], "beforeColumn")?,
+                };
+                let after = At {
+                    line: number(request, &params["afterLine"], "afterLine")?,
+                    column: number(request, &params["afterColumn"], "afterColumn")?,
+                };
+                let answer = self.programs[index]
+                    .session
+                    .authority_transition_utf16_with_request(
+                        request, file, source, revision, before, after,
+                    )?;
+                let response = prepare_query_answer(
+                    request,
+                    QueryAnswer::AuthorityTransition(answer),
+                    prepare,
+                )?;
+                request.try_publish()?;
+                Ok(response)
+            }
             kind => {
                 let value = self.read_query(request, kind, params)?;
                 let response = prepare_query_answer(request, value, prepare)?;
@@ -1468,10 +1550,12 @@ impl Service {
         params: &Value,
     ) -> Result<QueryAnswer<'request>, QueryError> {
         match kind {
-            QueryKind::Open | QueryKind::Edit => Err(request_error(
-                request,
-                format_args!("a read-only query cannot open or edit a program"),
-            )),
+            QueryKind::Open | QueryKind::Edit | QueryKind::AuthorityTransition => {
+                Err(request_error(
+                    request,
+                    format_args!("a read-only query cannot open or edit a program"),
+                ))
+            }
             QueryKind::Diagnostics => {
                 self.any_open_with_request(request)?;
                 Ok(QueryAnswer::Diagnostics(self.view().diagnostics(request)?))
@@ -3759,6 +3843,80 @@ mod tests {
         assert_eq!(after_rename.message, rename.message);
 
         std::fs::remove_dir_all(root).expect("remove scratch directory");
+    }
+
+    #[test]
+    fn authority_transition_preserves_service_state_on_callback_failure_and_cancellation() {
+        let before = "pub fn answer() -> Int { 1 }\n";
+        let file = crate::serve::tests::scratch("query_authority_transition.wzi", before);
+        let params = json!({"file":file,"source":"pub fn answer() -> Int { 2 }\n","expectedRevision":0,"beforeLine":0,"beforeColumn":7,"afterLine":0,"afterColumn":7});
+        let mut service = Service::new();
+        service.call("open", &json!({"file":file})).unwrap();
+        let current = service.current;
+        let buffers = service.buffers.clone();
+        let retained = service.programs[0].session.retained();
+        for failure in ["ordinary", "cancel", "allocation", "panic"] {
+            let request = CompilerRequest::new(CompilerProfile::default());
+            let callback = std::panic::AssertUnwindSafe(|| {
+                service.call_prepared_with_request(
+                    &request,
+                    "authorityTransition",
+                    &params,
+                    &[],
+                    |_| match failure {
+                        "ordinary" => Err(QueryError::Request("serialization refused".into())),
+                        "cancel" => {
+                            request.cancel_handle().cancel();
+                            Ok(())
+                        }
+                        "allocation" => Err(request.fail(CompilerError::AllocationFailed).into()),
+                        _ => panic!("serializer panic"),
+                    },
+                )
+            });
+            let result = std::panic::catch_unwind(callback);
+            match failure {
+                "panic" => assert!(result.is_err()),
+                "cancel" => assert_eq!(
+                    result.unwrap(),
+                    Err(QueryError::Compiler(CompilerError::Cancelled))
+                ),
+                "allocation" => assert_eq!(
+                    result.unwrap(),
+                    Err(QueryError::Compiler(CompilerError::AllocationFailed))
+                ),
+                _ => assert!(matches!(result.unwrap(), Err(QueryError::Request(_)))),
+            }
+            assert_eq!(service.current, current);
+            assert_eq!(service.buffers, buffers);
+            let session = &service.programs[0].session;
+            assert_eq!(session.revision(&file).unwrap(), Some(0));
+            assert_eq!(session.source(&file).unwrap(), Some(before));
+            assert_eq!(session.retained().semantic, retained.semantic);
+            assert!(service.call("effects", &json!({})).unwrap().is_array());
+        }
+        assert_eq!(
+            service.call("authorityTransition", &params).unwrap()["overall"],
+            "noChange"
+        );
+        let mut extra = params.clone();
+        extra["ignored"] = json!(true);
+        assert!(
+            service
+                .call("authorityTransition", &extra)
+                .unwrap_err()
+                .to_string()
+                .contains("no `ignored` parameter")
+        );
+        let mut absent = params;
+        absent.as_object_mut().unwrap().remove("expectedRevision");
+        assert!(
+            service
+                .call("authorityTransition", &absent)
+                .unwrap_err()
+                .to_string()
+                .contains("needs `expectedRevision`")
+        );
     }
 
     #[test]

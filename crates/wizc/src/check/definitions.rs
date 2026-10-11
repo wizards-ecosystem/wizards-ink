@@ -9,6 +9,163 @@ pub(super) use body::BodyResult;
 pub(super) use dependencies::LookupRecorder;
 pub(crate) use identity::SourceModule;
 
+pub(crate) struct AuthorityHeaders {
+    records: Vec<AuthorityHeader>,
+    imports: Vec<String>,
+    protected: Vec<String>,
+}
+
+struct AuthorityHeader {
+    key: Arc<identity::Identity>,
+    outline: outline::Outline,
+}
+
+impl Retirement for AuthorityHeader {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.key, &self.outline])
+    }
+}
+
+impl Retirement for AuthorityHeaders {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.records, &self.imports, &self.protected])
+    }
+}
+
+impl AuthorityHeaders {
+    pub(crate) fn difference(
+        &self,
+        budget: &dyn Budget,
+        other: &Self,
+    ) -> Result<Option<&'static str>, CompilerError> {
+        use crate::compiler_control::materialize::text_eq;
+        budget.work(1)?;
+        if self.imports.len() != other.imports.len() {
+            return Ok(Some("changed import bindings or graph"));
+        }
+        for (before, after) in self.imports.iter().zip(&other.imports) {
+            if !text_eq(budget, before, after)? {
+                return Ok(Some("changed import bindings or graph"));
+            }
+        }
+        if self.records.len() != other.records.len()
+            || self.protected.len() != other.protected.len()
+        {
+            return Ok(Some("changed non-authority declaration membership"));
+        }
+        for (before, after) in self.records.iter().zip(&other.records) {
+            budget.work(1)?;
+            if !before.key.same(budget, &after.key)?
+                || !before.outline.same(budget, &after.outline)?
+            {
+                return Ok(Some(
+                    "changed non-authority declaration header or visibility",
+                ));
+            }
+        }
+        for (before, after) in self.protected.iter().zip(&other.protected) {
+            if !text_eq(budget, before, after)? {
+                return Ok(Some("changed constant, test or conformance declaration"));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn retire(self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        retire::finish(budget, self, Ok(()))
+    }
+}
+
+impl super::Checked {
+    pub(crate) fn authority_headers(
+        &self,
+        budget: &dyn Budget,
+        modules: &[crate::project::ModuleData],
+    ) -> Result<AuthorityHeaders, CompilerError> {
+        use crate::ast::Item;
+        use outline::Outline;
+        with_inference_sources(budget, modules, None, |sources| {
+            let keys = identity::DefinitionKeys::create(budget, &self.world, sources)?;
+            let mut records = retire::admit(budget, 1, Vec::new)?;
+            let mut capacity = 0;
+            let mut append = |key: &Arc<identity::Identity>, outline| {
+                let needed = records
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| budget.overflow_error())?;
+                reserve_vec(budget, &mut records, &mut capacity, needed)?;
+                budget.nodes(1)?;
+                let row = RetirementPermit::new(budget, 1)?;
+                let key = identity::Identity::share(budget, key)?;
+                records.push(row.create(|| AuthorityHeader { key, outline }).into_inner());
+                Ok::<_, CompilerError>(())
+            };
+            for (index, key) in keys.functions.iter().enumerate() {
+                budget.work(1)?;
+                if matches!(self.world.fns[index].site, crate::ast::ItemId::Main) {
+                    continue;
+                }
+                append(
+                    key,
+                    Outline::authority_header(budget, &self.world, &keys, sources, index)?,
+                )?;
+            }
+            for (index, key) in keys.structs.iter().enumerate() {
+                append(key, Outline::structure(budget, &self.world, &keys, index)?)?;
+            }
+            for (index, key) in keys.enums.iter().enumerate() {
+                append(
+                    key,
+                    Outline::enumeration(budget, &self.world, &keys, index)?,
+                )?;
+            }
+            for (index, key) in keys.interfaces.iter().enumerate() {
+                append(key, Outline::interface(budget, &self.world, &keys, index)?)?;
+            }
+            let mut protected = retire::admit(budget, 1, Vec::new)?;
+            let mut protected_capacity = 0;
+            let mut imports = retire::admit(budget, 1, Vec::new)?;
+            let mut import_capacity = 0;
+            for source in sources {
+                budget.work(1)?;
+                for item in &source.ast.items {
+                    budget.work(1)?;
+                    let span = match item {
+                        Item::Import(item) => item.span,
+                        Item::Const(item) => item.span,
+                        Item::Test(item) => item.span,
+                        Item::Conform(item) => item.span,
+                        _ => continue,
+                    };
+                    let text = identity::source_slice(budget, source.text, span)?;
+                    let (values, capacity) = if matches!(item, Item::Import(_)) {
+                        (&mut imports, &mut import_capacity)
+                    } else {
+                        (&mut protected, &mut protected_capacity)
+                    };
+                    let needed = values
+                        .len()
+                        .checked_add(1)
+                        .ok_or_else(|| budget.overflow_error())?;
+                    reserve_vec(budget, values, capacity, needed)?;
+                    let row = RetirementPermit::new(budget, 1)?;
+                    let text = identity::owned_text(budget, text)?;
+                    values.push(row.create(|| text).into_inner());
+                }
+            }
+            retire::finish(budget, keys, Ok(()))?;
+            budget.nodes(1)?;
+            Ok(RetirementPermit::new(budget, 1)?
+                .create(|| AuthorityHeaders {
+                    records,
+                    imports,
+                    protected,
+                })
+                .into_inner())
+        })
+    }
+}
+
 use crate::check::transaction::retire::{self, Retirement};
 use crate::compiler_control::{
     CompilerError,
@@ -2227,5 +2384,56 @@ pub(super) mod globals {
             self.current.bodies[position].linearity = Some(stored);
             Ok(assembly)
         }
+    }
+}
+
+#[cfg(test)]
+mod authority_transition_headers {
+    use crate::api::Session;
+    use crate::compiler_control::{CompilerProfile, CompilerRequest};
+    #[test]
+    fn source_header_is_independent_of_channel_body_exercise() {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let session = Session::from_buffer_with_request(
+            &request,
+            "main.wzi",
+            "pub fn answer(ch: Channel<Int>) -> Int? { None }\n",
+        )
+        .unwrap();
+        request.try_publish().unwrap();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let before = session
+            .checked
+            .authority_headers(request.control(), &session.modules)
+            .unwrap();
+        let after = Session::from_buffer_with_request(
+            &request,
+            "main.wzi",
+            "pub fn answer(ch: Channel<Int>) -> Int? { ch.receive() }\n",
+        )
+        .unwrap();
+        let headers = after
+            .checked
+            .authority_headers(request.control(), &after.modules)
+            .unwrap();
+        for (old, new) in before.records.iter().zip(&headers.records) {
+            assert!(
+                old.key.same(request.control(), &new.key).unwrap(),
+                "key {}:{}",
+                old.key.module,
+                old.key.name
+            );
+            assert!(
+                old.outline.same(request.control(), &new.outline).unwrap(),
+                "{}:{}\nbefore: {}\nafter: {}",
+                old.key.module,
+                old.key.name,
+                old.outline.describe(),
+                new.outline.describe()
+            );
+        }
+
+        headers.retire(request.control()).unwrap();
+        before.retire(request.control()).unwrap();
     }
 }

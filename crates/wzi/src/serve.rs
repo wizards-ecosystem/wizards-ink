@@ -608,6 +608,39 @@ pub mod tests {
     }
 
     #[test]
+    fn authority_transition_discards_the_candidate_and_rejects_stale_revisions() {
+        let before = "pub fn answer() -> Int { 1 }\n";
+        let after = "pub fn answer() -> Int { 2 }\n";
+        let file = scratch("authority_transition.wzi", before);
+        let params = json!({"file":file,"source":after,"expectedRevision":0,"beforeLine":0,"beforeColumn":7,"afterLine":0,"afterColumn":7});
+        let mut stale = params.clone();
+        stale["expectedRevision"] = json!(1);
+        let out = serve(&[
+            json!({"id":1,"method":"open","params":{"file":file}}),
+            json!({"id":2,"method":"authorityTransition","params":params}),
+            json!({"id":3,"method":"authorityTransition","params":stale}),
+            json!({"id":4,"method":"effects"}),
+            json!({"id":5,"method":"shutdown"}),
+        ]);
+        assert_eq!(
+            out[2]["result"]["overall"],
+            json!("noChange"),
+            "{}",
+            out[2]["result"]
+        );
+        assert_eq!(out[2]["result"]["source_pair"]["replacement"], json!(after));
+        assert_eq!(out[3]["error"]["code"], json!("compiler-invalidated"));
+        assert!(
+            out[4]["result"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["function"] == "answer" && row["inferred"] == json!([]))
+        );
+        assert_eq!(std::fs::read_to_string(file).unwrap(), before);
+    }
+
+    #[test]
     fn an_edit_is_re_checked() {
         let file = scratch("edit.wzi", PROGRAM);
         let broken = "fn main() {\n    print(\"hi\")\n}\n";

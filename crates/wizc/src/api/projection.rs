@@ -2874,7 +2874,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         Ok(facts)
     }
 
-    fn function_facts(&self, id: FnId) -> Result<CallableFacts, CompilerError> {
+    pub(super) fn function_facts(&self, id: FnId) -> Result<CallableFacts, CompilerError> {
         let meter = self.meter();
         let world = &self.session.checked.world;
         let index = id.0 as usize;

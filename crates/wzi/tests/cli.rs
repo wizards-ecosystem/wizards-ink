@@ -42,6 +42,53 @@ fn project(name: &str) -> PathBuf {
     root.join("app")
 }
 
+#[test]
+fn authority_transition_uses_one_based_declaration_coordinates_without_writing_sources() {
+    let root =
+        std::env::temp_dir().join(format!("wizzy-authority-transition-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let before = "pub fn answer() -> Int { 1 }\n";
+    let after = "pub fn answer() -> Int { 2 }\n";
+    std::fs::write(root.join("before.wzi"), before).unwrap();
+    std::fs::write(root.join("after.wzi"), after).unwrap();
+    let args = [
+        "authority-transition",
+        "before.wzi",
+        "after.wzi",
+        "--before-line",
+        "1",
+        "--before-column",
+        "8",
+        "--after-line",
+        "1",
+        "--after-column",
+        "8",
+    ];
+    let result = wzi(&root, &args);
+    assert!(result.status.success(), "{}", out(&result));
+    assert!(out(&result).contains("Assessment: NoChange"));
+    assert!(out(&result).contains("public authority-bound compatibility: Compatible"));
+    let mut json_args = args.to_vec();
+    json_args.push("--json");
+    let result = wzi(&root, &json_args);
+    assert!(result.status.success(), "{}", out(&result));
+    let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(value["overall"], "noChange");
+    assert_eq!(value["source_pair"]["replacement"], after);
+    assert_eq!(
+        value["before"]["declaration"]["declared_at"]["start"]["column"],
+        7
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("before.wzi")).unwrap(),
+        before
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("after.wzi")).unwrap(),
+        after
+    );
+}
+
 const EVERY_COMMAND: &[&[&str]] = &[
     &["check"],
     &["check", "--json"],
