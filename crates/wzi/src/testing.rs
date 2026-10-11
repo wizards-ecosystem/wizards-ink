@@ -351,13 +351,12 @@ pub(super) fn test(run: &TestRun) -> ExitCode {
             "fault matrix {}: {} cases; {}",
             entry.test,
             entry.matrix.cases.len(),
-            if entry.matrix.complete {
+            if entry.matrix.execution_replay_complete {
                 "execution and replay complete"
             } else {
                 "incomplete"
             }
         );
-        println!("publication: unassessed (no program contract supplied)");
         for case in std::iter::once(&entry.matrix.baseline).chain(&entry.matrix.cases) {
             if let Some(target) = &case.target {
                 println!(
@@ -365,6 +364,28 @@ pub(super) fn test(run: &TestRun) -> ExitCode {
                     target.index + 1,
                     target.request
                 );
+            } else {
+                println!("  simulated baseline");
+            }
+            if let Some(failure) = &case.facts.failure {
+                println!("  guest failure:");
+                for line in interp::render_panic(failure, &units).lines() {
+                    println!("    {line}");
+                }
+            }
+            match &case.publication_assessment {
+                assessment if !assessment.assessed => {
+                    println!("  publication: unassessed (no program contract supplied)");
+                }
+                assessment if assessment.violations.is_empty() => {
+                    println!("  publication: assessed; no contract violation");
+                }
+                assessment => {
+                    println!("  publication: assessed; contract violated");
+                    for violation in &assessment.violations {
+                        println!("    {violation}");
+                    }
+                }
             }
             if let Some(refusal) = &case.facts.refusal {
                 println!(

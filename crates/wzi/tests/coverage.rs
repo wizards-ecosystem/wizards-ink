@@ -160,6 +160,79 @@ fn matrix_cli_replays_fresh_cases_and_marks_publication_unassessed() {
 }
 
 #[test]
+fn matrix_human_report_renders_publication_assertion_origin_without_claiming_assessment() {
+    let source = include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/coverage/fault_publication_assertions.wzi"
+    );
+    for filter in ["respects its prerequisite", "ignores its prerequisite"] {
+        let fixture = Fixture::new(source);
+        std::fs::write(fixture.0.join("input"), "production").unwrap();
+        std::fs::write(
+            fixture.0.join("world.json"),
+            r#"{"files":{"input":"data"}}"#,
+        )
+        .unwrap();
+        let args = [
+            "test",
+            "main.wzi",
+            "--fault-matrix",
+            "--filter",
+            filter,
+            "--simulation",
+            "world.json",
+            "--seed",
+            "47",
+        ];
+        let text = fixture.run(&args);
+        assert!(
+            text.status.success(),
+            "{}",
+            String::from_utf8_lossy(&text.stdout)
+        );
+        let human = String::from_utf8(text.stdout).unwrap();
+        assert!(human.contains("execution and replay complete"));
+        assert!(human.contains("publication: unassessed (no program contract supplied)"));
+        assert!(!human.contains("publication: assessed"));
+        let json_args = args.into_iter().chain(["--json"]).collect::<Vec<_>>();
+        let output = fixture.run(&json_args);
+        assert!(output.status.success());
+        let report = json(&output);
+        let matrix = &report["matrices"][0]["matrix"];
+        assert_eq!(matrix["complete"], true);
+        assert_eq!(matrix["executionReplayComplete"], true);
+        let case = matrix["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["target"]["index"] == 0)
+            .unwrap();
+        assert_eq!(case["facts"], case["replay"]);
+        assert_eq!(case["publicationAssessment"]["assessed"], false);
+        if filter == "ignores its prerequisite" {
+            let failure = &case["facts"]["failure"];
+            assert_eq!(failure["kind"], "panic");
+            assert!(
+                failure["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("assertion failed")
+            );
+            let start = failure["span"]["start"].as_u64().unwrap() as usize;
+            let line = source[..start].lines().count();
+            assert!(human.contains("guest failure:"));
+            assert!(human.contains("assertion failed"));
+            assert!(human.contains(&format!("main.wzi:{line}:")), "{human}");
+            assert!(human.contains("post-fault file published"));
+            assert_eq!(case["facts"]["files"]["published"], "data");
+        } else {
+            assert!(case["facts"]["failure"].is_null());
+            assert!(!human.contains("guest failure:"));
+            assert!(case["facts"]["files"]["published"].is_null());
+        }
+    }
+}
+
+#[test]
 fn simulation_flags_and_unknown_or_duplicate_world_fields_are_refused_before_guest() {
     let fixture = Fixture::new(include_str!(
         "../../wizc/tests/fixtures/embedded/programs/coverage/fault_occurrences.wzi"

@@ -277,7 +277,8 @@ pub struct FileChange {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaseFacts {
-    pub failure: Option<serde_json::Value>,
+    #[serde(serialize_with = "serialize_failure")]
+    pub failure: Option<crate::interp::Panic>,
     pub stdout: String,
     pub stderr: String,
     pub host_occurrences: Vec<crate::runtime::HostOccurrence>,
@@ -295,6 +296,19 @@ pub struct CaseFacts {
     pub quota: MatrixUsage,
     pub refusal: Option<MatrixLimit>,
     pub coverage: super::coverage::Report,
+}
+
+fn serialize_failure<S>(
+    failure: &Option<crate::interp::Panic>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    failure
+        .as_ref()
+        .map(crate::interp::Panic::to_json)
+        .serialize(serializer)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -428,8 +442,7 @@ fn run_case(
         && replay.refusal.is_none()
         && applied_fault_matches(target.as_ref(), &facts)
         && applied_fault_matches(target.as_ref(), &replay)
-        && replay_divergence.is_none()
-        && publication_assessment.violations.is_empty();
+        && replay_divergence.is_none();
     let mut incomplete_reasons = Vec::new();
     if target.is_none() && facts.failure.is_some() {
         incomplete_reasons.push("baseline-guest-failure".to_string());
@@ -517,7 +530,7 @@ fn execute(
             .map_err(|error| error.to_string())?;
         vm.enable_coverage()?;
         vm.bound_matrix(options)?;
-        let failure = vm.call_test(test).err().map(|failure| failure.to_json());
+        let failure = vm.call_test(test).err().map(|failure| *failure);
         (
             failure,
             vm.matrix_usage().expect("matrix quota"),
