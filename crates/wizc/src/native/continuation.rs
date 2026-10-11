@@ -64,12 +64,12 @@ impl NativeProgram {
                 state.stack_floor =
                     direct_stack_floor(here, stack::stack_low_below(here), self.stack_reserve);
                 state.machine_base = windows.as_mut_ptr();
-                // SAFETY: one past the end of the window buffer.
+                // SAFETY: JIT-only. One past this compiled entry's borrowed window buffer.
                 state.machine_end = unsafe { state.machine_base.add(windows.len()) };
                 state.machine_stride = self.machine_stride;
                 let registers = state.registers.as_mut_ptr();
                 let state_ptr = std::ptr::from_mut(&mut *state);
-                // SAFETY: `entry` has the `NativeFn` ABI and stays executable
+                // SAFETY: JIT-only. `entry` has the `NativeFn` ABI and stays executable
                 // through `self._module`; all three pointers name live,
                 // exclusively accessed storage for this call, and the window
                 // buffer stays borrowed until it returns.
