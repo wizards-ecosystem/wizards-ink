@@ -23,6 +23,19 @@ pub(in crate::check) struct Outline {
 }
 
 impl Outline {
+    #[cfg(test)]
+    pub(super) fn describe(&self) -> String {
+        self.atoms
+            .iter()
+            .map(|atom| match atom {
+                Atom::Scalar(value) => format!("scalar:{value}"),
+                Atom::Text(value) => format!("text:{value}"),
+                Atom::Definition(value) => format!("definition:{}:{}", value.module, value.name),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     pub(super) fn freeze(self, budget: &dyn Budget) -> Result<Arc<Self>, CompilerError> {
         budget.nodes(1)?;
         budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
@@ -311,6 +324,58 @@ impl Outline {
         for param in &info.effect_params {
             output.scalar(budget, u64::from(*param))?;
         }
+        match info.conformance {
+            Some(id) => {
+                output.scalar(budget, 1)?;
+                output.definition(budget, &keys.conformances[id.0 as usize])?;
+            }
+            None => output.scalar(budget, 0)?,
+        }
+        Ok(output)
+    }
+
+    pub(super) fn authority_header(
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        keys: &DefinitionKeys,
+        sources: &[SourceModule<'_>],
+        index: usize,
+    ) -> Result<Self, CompilerError> {
+        let info = &world.fns[index];
+        let source_index = (info.module.0 as usize)
+            .checked_sub(crate::check::world::STD_MODULES)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        budget.lookup(1)?;
+        let source = sources
+            .get(source_index)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let mut output = Self::new(budget)?;
+        output.scalar(budget, u64::from(info.is_pub))?;
+        output.bounds(budget, &info.bounds, &info.generic_names)?;
+        output.witnesses(budget, keys, &info.witnesses)?;
+        output.count(budget, info.params.len())?;
+        for param in &info.params {
+            output.scalar(budget, u64::from(param.inout))?;
+            match &param.label {
+                Some(label) => {
+                    output.scalar(budget, 1)?;
+                    output.text(budget, label)?;
+                }
+                None => output.scalar(budget, 0)?,
+            }
+            output.ty(budget, &param.ty, &keys.structs, &keys.enums)?;
+            match param.default {
+                Some(default) => {
+                    output.scalar(budget, 1)?;
+                    output.text(
+                        budget,
+                        source_slice(budget, source.text, source.ast.expr(default).span)?,
+                    )?;
+                }
+                None => output.scalar(budget, 0)?,
+            }
+        }
+        output.ty(budget, &info.ret, &keys.structs, &keys.enums)?;
         match info.conformance {
             Some(id) => {
                 output.scalar(budget, 1)?;

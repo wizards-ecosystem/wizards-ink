@@ -1,0 +1,4 @@
+pub fn answer(f: fn() -> Int) -> Int {
+    let _ = f
+    1
+}

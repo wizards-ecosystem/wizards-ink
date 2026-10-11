@@ -2719,6 +2719,45 @@ mod tests {
     }
 
     #[test]
+    fn authority_transition_is_one_noncommitting_operation_in_both_mcp_eras() {
+        let before = "pub fn answer() -> Int { 1 }\n";
+        let file = scratch("mcp_authority_transition.wzi", before);
+        let arguments = json!({"file":file,"source":"pub fn answer() -> Int { 2 }\n","expectedRevision":0,"beforeLine":0,"beforeColumn":7,"afterLine":0,"afterColumn":7});
+        let replies = talk(&[
+            initialize(1, super::LEGACY_PROTOCOL),
+            initialized(),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open","arguments":{"file":file}}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"authorityTransition","arguments":arguments}}),
+        ]);
+        let legacy = &replies[2]["result"];
+        let twin: Value =
+            serde_json::from_str(legacy["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(twin, legacy["structuredContent"]);
+        assert_eq!(twin["overall"], "noChange");
+        let mut workspaces = super::Workspaces::confined(&std::env::temp_dir()).unwrap();
+        let workspace = workspaces.call("open", &json!({"file":file})).unwrap()["workspace"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut arguments = arguments;
+        arguments["workspace"] = json!(workspace);
+        let request = wizc::compiler_control::CompilerRequest::new(
+            wizc::compiler_control::CompilerProfile::default(),
+        );
+        let prepared = workspaces
+            .call_prepared_with_request(&request, "authorityTransition", &arguments, |answer| {
+                super::prepare_modern_tool_response(&request, &json!(7), answer)
+            })
+            .unwrap();
+        let modern: Value = serde_json::from_str(&prepared).unwrap();
+        let modern_twin: Value =
+            serde_json::from_str(modern["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(modern_twin, modern["result"]["structuredContent"]);
+        assert_eq!(modern_twin, twin);
+        assert_eq!(std::fs::read_to_string(file).unwrap(), before);
+    }
+
+    #[test]
     fn a_tool_call_answers_in_both_shapes() {
         let file = scratch("mcp.wzi", PROGRAM);
         let out = talk(&[

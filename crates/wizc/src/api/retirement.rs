@@ -20,6 +20,110 @@ pub trait RetireWithRequest {
     fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError>;
 }
 
+impl RetireWithRequest for Box<super::AuthorityTransition> {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        retire_aggregate_owner(request.control())?;
+        (*self).retire_with_request(request)
+    }
+}
+
+impl RetireWithRequest for super::AuthorityTransition {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let meter = request.control();
+        let result = (|| {
+            retire_aggregate_owner(meter)?;
+            retire_aggregate_owner(meter)?;
+            retire_text(meter, &self.source_pair.entry)?;
+            retire_text(meter, &self.source_pair.file)?;
+            retire_text(meter, &self.source_pair.replacement)?;
+            retire_collection(
+                meter,
+                self.source_pair.context.iter(),
+                !self.source_pair.context.is_empty(),
+                |meter, source| {
+                    retire_aggregate_owner(meter)?;
+                    retire_text(meter, &source.module)?;
+                    retire_text(meter, &source.file)?;
+                    retire_text(meter, &source.source)
+                },
+            )?;
+            retire_aggregate_owner(meter)?;
+            for snapshot in [&self.before, &self.after] {
+                retire_aggregate_owner(meter)?;
+                retire_collection(
+                    meter,
+                    snapshot.diagnostics.iter(),
+                    !snapshot.diagnostics.is_empty(),
+                    retire_file_diagnostic,
+                )?;
+                if let Some(declaration) = &snapshot.declaration {
+                    retire_aggregate_owner(meter)?;
+                    retire_text(meter, &declaration.module)?;
+                    retire_text(meter, &declaration.name)?;
+                    retire_location(meter, &declaration.declared_at)?;
+                    retire_callable(meter, &declaration.callable)?;
+                    retire_nominal_collection(meter, &declaration.ground)?;
+                    retire_nominal_collection(meter, &declaration.effective_bound)?;
+                    retire_positions(meter, &declaration.forwarding_positions)?;
+                    retire_positions(meter, &declaration.cleanup_positions)?;
+                    retire_positions(meter, &declaration.nonescaping_positions)?;
+                }
+            }
+            for (added, removed) in [
+                (&self.exercise.added, &self.exercise.removed),
+                (&self.ceiling.added, &self.ceiling.removed),
+            ] {
+                retire_aggregate_owner(meter)?;
+                retire_nominal_collection(meter, added)?;
+                retire_nominal_collection(meter, removed)?;
+            }
+            for delta in [&self.forwarding, &self.cleanup, &self.nonescaping] {
+                retire_aggregate_owner(meter)?;
+                retire_positions(meter, &delta.added)?;
+                retire_positions(meter, &delta.removed)?;
+            }
+            retire_aggregate_owner(meter)?;
+            retire_text_collection(meter, &self.behavior.added)?;
+            retire_text_collection(meter, &self.behavior.removed)?;
+            retire_aggregate_owner(meter)?;
+            for origins in [&self.provenance.added, &self.provenance.removed] {
+                retire_collection(
+                    meter,
+                    origins.iter(),
+                    !origins.is_empty(),
+                    retire_capture_origin,
+                )?;
+            }
+            meter.poll()
+        })();
+        drop(self);
+        result
+    }
+}
+
+fn retire_positions(meter: &dyn Budget, positions: &[u32]) -> Result<(), CompilerError> {
+    retire_collection(
+        meter,
+        positions.iter(),
+        !positions.is_empty(),
+        |_, _| Ok(()),
+    )
+}
+
+fn retire_nominal_collection(
+    meter: &dyn Budget,
+    atoms: &[super::NominalAuthority],
+) -> Result<(), CompilerError> {
+    retire_collection(meter, atoms.iter(), !atoms.is_empty(), |meter, atom| {
+        retire_aggregate_owner(meter)?;
+        retire_text(meter, &atom.module)?;
+        if let Some(file) = &atom.file {
+            retire_text(meter, file)?;
+        }
+        retire_text(meter, &atom.effect)
+    })
+}
+
 impl RetireWithRequest for crate::authority::Manifest {
     fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
         let meter = request.control();
@@ -663,6 +767,169 @@ mod tests {
         );
         assert_eq!(cancelled.usage(), CompilerUsage::default());
         assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    fn transition_graph() -> super::super::AuthorityTransition {
+        use super::super::*;
+        let atom = || NominalAuthority {
+            module: "main".into(),
+            file: Some("main.wzi".into()),
+            effect: "cache.read".into(),
+        };
+        let origin = || CaptureOrigin {
+            module: "main".into(),
+            effect: "cache.read".into(),
+            provenance: "ambient".into(),
+        };
+        let snapshot = || TransitionSnapshot {
+            outcome: TransitionOutcome::Checked,
+            inference_complete: true,
+            diagnostics: Vec::new(),
+            declaration: Some(TransitionDeclaration {
+                module: "main".into(),
+                name: "answer".into(),
+                is_pub: true,
+                declared_at: location(),
+                callable: callable(),
+                ground: vec![atom()],
+                effective_bound: vec![atom()],
+                forwarding_positions: vec![0],
+                cleanup_positions: vec![0],
+                nonescaping_positions: vec![0],
+            }),
+        };
+        let position = || PositionDelta {
+            complete: true,
+            added: vec![0],
+            removed: vec![1],
+        };
+        AuthorityTransition {
+            source_pair: TransitionSourcePair {
+                entry: "main.wzi".into(),
+                file: "main.wzi".into(),
+                base_revision: 0,
+                before_offset: 7,
+                after_offset: 7,
+                replacement: "pub fn answer() { 2 }".into(),
+                context: vec![TransitionSource {
+                    module: "main".into(),
+                    file: "main.wzi".into(),
+                    source: "pub fn answer() { 1 }".into(),
+                    revision: Some(0),
+                }],
+            },
+            profile: TransitionProfile {
+                accounting_version: 1,
+                limits: CompilerLimits::V1,
+            },
+            before: snapshot(),
+            after: snapshot(),
+            assessed: true,
+            reason: None,
+            exercise: AuthorityDelta {
+                complete: true,
+                change: AuthorityChange::Mixed,
+                added: vec![atom()],
+                removed: vec![atom()],
+            },
+            ceiling: CeilingDelta {
+                complete: true,
+                change: CeilingChange::Mixed,
+                added: vec![atom()],
+                removed: vec![atom()],
+            },
+            forwarding: position(),
+            cleanup: position(),
+            nonescaping: position(),
+            behavior: TextDelta {
+                complete: true,
+                added: vec!["suspend".into()],
+                removed: vec!["state".into()],
+            },
+            provenance: OriginDelta {
+                complete: true,
+                added: vec![origin()],
+                removed: vec![origin()],
+            },
+            public_compatibility: PublicCompatibility::EffectBreaking,
+            overall: TransitionOverall::Changed,
+        }
+    }
+
+    #[test]
+    fn authority_transitions_follow_an_independent_nested_owner_count() {
+        // Root/profile/source pair 12, snapshots 102, deltas 26/15/7/13.
+        const WORK: u64 = 175;
+        let exact = CompilerRequest::new(
+            CompilerLimits {
+                work: WORK,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        transition_graph().retire_with_request(&exact).unwrap();
+        assert_eq!(
+            exact.usage(),
+            CompilerUsage {
+                work: WORK,
+                ..CompilerUsage::default()
+            }
+        );
+        exact.try_publish().unwrap();
+        let short = CompilerRequest::new(
+            CompilerLimits {
+                work: WORK - 1,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        assert_eq!(
+            transition_graph()
+                .retire_with_request(&short)
+                .unwrap_err()
+                .code(),
+            "compiler-budget-exceeded"
+        );
+        assert_eq!(short.usage().work, WORK - 1);
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        cancelled.cancel_handle().cancel();
+        assert_eq!(
+            transition_graph().retire_with_request(&cancelled),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(cancelled.usage(), CompilerUsage::default());
+    }
+
+    #[test]
+    fn boxed_authority_transition_retires_its_additional_owner() {
+        for work in [176, 175] {
+            let request = CompilerRequest::new(
+                CompilerLimits {
+                    work,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            let result = Box::new(transition_graph()).retire_with_request(&request);
+            if work == 176 {
+                result.unwrap();
+                assert_eq!(request.usage().work, 176);
+                request.try_publish().unwrap();
+            } else {
+                assert_eq!(result.unwrap_err().code(), "compiler-budget-exceeded");
+                assert_eq!(request.usage().work, 175);
+            }
+        }
+        let request = CompilerRequest::new(CompilerProfile::default());
+        request.cancel_handle().cancel();
+        assert_eq!(
+            Box::new(transition_graph()).retire_with_request(&request),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(request.usage(), CompilerUsage::default());
     }
 
     fn manifest_graph() -> crate::authority::Manifest {

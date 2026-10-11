@@ -365,6 +365,25 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Compare declaration authority with a replacement source that is never published
+    AuthorityTransition {
+        file: PathBuf,
+        replacement: PathBuf,
+        /// One-based declaration-name line
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        before_line: u32,
+        /// One-based UTF-16 declaration-name column
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        before_column: u32,
+        /// One-based candidate declaration-name line
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        after_line: u32,
+        /// One-based UTF-16 candidate declaration-name column
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        after_column: u32,
+        #[arg(long)]
+        json: bool,
+    },
     /// Render `///` documentation to one self-contained HTML page
     Doc {
         /// Entry file, or a whole project when omitted
@@ -517,6 +536,27 @@ fn main() -> ExitCode {
             json,
         } => fix(compiler.profile(), file.as_deref(), check, json),
         Command::Effects { file, json } => effects(file.as_deref(), json),
+        Command::AuthorityTransition {
+            file,
+            replacement,
+            before_line,
+            before_column,
+            after_line,
+            after_column,
+            json,
+        } => authority_transition(
+            &file,
+            &replacement,
+            wizc::api::At {
+                line: before_line - 1,
+                column: before_column - 1,
+            },
+            wizc::api::At {
+                line: after_line - 1,
+                column: after_column - 1,
+            },
+            json,
+        ),
         Command::Doc {
             file,
             out,
@@ -1115,6 +1155,254 @@ fn check(
     } else {
         ExitCode::FAILURE
     }
+}
+
+fn authority_transition(
+    file: &Path,
+    replacement: &Path,
+    before: wizc::api::At,
+    after: wizc::api::At,
+    json: bool,
+) -> ExitCode {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let format = Format::of(json);
+    let result = (|| {
+        let mut session = open_session_with_request(&request, Some(file))?;
+        let file = project::module_path_text_with_request(&request, file)?;
+        let revision = session
+            .revision_with_request(&request, file)?
+            .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+        let source = project::read_source_with_request(&request, replacement)?;
+        let transition = session.authority_transition_utf16_with_request(
+            &request, file, &source, revision, before, after,
+        )?;
+        source.retire_with_request(&request)?;
+        let mut output = compiler::Output::new(&request)?;
+        if json {
+            output.stdout().push_json_pretty(&transition)?;
+            output.stdout().push_str("\n")?;
+        } else {
+            output.stdout().push_format(format_args!(
+                "Authority transition for {} at base revision {} (candidate not published)\n",
+                transition.source_pair.file, transition.source_pair.base_revision
+            ))?;
+            output.stdout().push_format(format_args!("Assessment: {:?}; public authority-bound compatibility: {:?}\nInferred authority exercise: {:?}; effective authority bound: {:?}\n",transition.overall,transition.public_compatibility,transition.exercise.change,transition.ceiling.change))?;
+            output.stdout().push_format(format_args!(
+                "Entry: {}; declaration byte offsets: {} -> {}; replacement: {} bytes\nProfile: accounting version {}; limits {:?}\n",
+                transition.source_pair.entry, transition.source_pair.before_offset,
+                transition.source_pair.after_offset, transition.source_pair.replacement.len(),
+                transition.profile.accounting_version, transition.profile.limits
+            ))?;
+            for source in &transition.source_pair.context {
+                request.work(1)?;
+                output.stdout().push_format(format_args!(
+                    "  Context {}: {}; revision {:?}; {} bytes\n",
+                    source.module,
+                    source.file,
+                    source.revision,
+                    source.source.len()
+                ))?;
+            }
+            if let Some(reason) = transition.reason {
+                output
+                    .stdout()
+                    .push_format(format_args!("Unassessed: {reason}\n"))?;
+            }
+            for (label, snapshot) in [
+                ("Before", &transition.before),
+                ("Candidate", &transition.after),
+            ] {
+                request.work(1)?;
+                output.stdout().push_format(format_args!(
+                    "{label}: {:?}; inference complete: {}\n",
+                    snapshot.outcome, snapshot.inference_complete
+                ))?;
+                if let Some(declaration) = &snapshot.declaration {
+                    output.stdout().push_format(format_args!(
+                        "  {}.{} at {}:{}:{}\n",
+                        declaration.module,
+                        declaration.name,
+                        declaration.declared_at.file,
+                        declaration.declared_at.start.line + 1,
+                        declaration.declared_at.start.column + 1
+                    ))?;
+                    render_manifest_row(
+                        &request,
+                        output.stdout(),
+                        "Inferred authority",
+                        &declaration.callable.inferred,
+                    )?;
+                    if let Some(declared) = &declaration.callable.declared {
+                        render_manifest_row(
+                            &request,
+                            output.stdout(),
+                            "Declared authority",
+                            declared,
+                        )?;
+                    } else {
+                        output.stdout().push_str(
+                            "  Declared authority: absent (effective bound is inferred)\n",
+                        )?;
+                    }
+                    render_manifest_row(
+                        &request,
+                        output.stdout(),
+                        "Reserved headroom",
+                        &declaration.callable.reserved,
+                    )?;
+                    render_transition_atoms(
+                        &request,
+                        output.stdout(),
+                        "Ground nominal authority",
+                        &declaration.ground,
+                    )?;
+                    render_transition_atoms(
+                        &request,
+                        output.stdout(),
+                        "Effective nominal bound",
+                        &declaration.effective_bound,
+                    )?;
+                    output.stdout().push_format(format_args!(
+                        "  Unknown callable facts: {}; nonescaping fn parameter positions (zero-based): {:?}\n",
+                        declaration.callable.unknown, declaration.nonescaping_positions
+                    ))?;
+                    render_manifest_row(
+                        &request,
+                        output.stdout(),
+                        "Behavior",
+                        &declaration.callable.behavior,
+                    )?;
+                    render_manifest_row(
+                        &request,
+                        output.stdout(),
+                        "Forwarded parameters",
+                        &declaration.callable.forwards,
+                    )?;
+                    render_manifest_row(
+                        &request,
+                        output.stdout(),
+                        "Cleanup type parameters",
+                        &declaration.callable.cleanup_forwards,
+                    )?;
+                    for origin in &declaration.callable.origins {
+                        request.work(1)?;
+                        output.stdout().push_format(format_args!(
+                            "  Origin: {}.{}; {}\n",
+                            origin.module, origin.effect, origin.provenance
+                        ))?;
+                    }
+                }
+                for diagnostic in &snapshot.diagnostics {
+                    request.work(1)?;
+                    output.stdout().push_format(format_args!(
+                        "  {}:{}:{} {:?} [{}]: {}\n",
+                        diagnostic.file,
+                        diagnostic.start.line + 1,
+                        diagnostic.start.column + 1,
+                        diagnostic.diagnostic.severity,
+                        diagnostic.diagnostic.code,
+                        diagnostic.diagnostic.message
+                    ))?;
+                }
+            }
+            for (label, complete, added, removed) in [
+                (
+                    "Authority exercise",
+                    transition.exercise.complete,
+                    &transition.exercise.added,
+                    &transition.exercise.removed,
+                ),
+                (
+                    "Effective bound",
+                    transition.ceiling.complete,
+                    &transition.ceiling.added,
+                    &transition.ceiling.removed,
+                ),
+            ] {
+                output
+                    .stdout()
+                    .push_format(format_args!("{label} comparison complete: {complete}\n"))?;
+                render_transition_atoms(&request, output.stdout(), "Added", added)?;
+                render_transition_atoms(&request, output.stdout(), "Removed", removed)?;
+            }
+            for (label, delta) in [
+                ("Callback forwarding", &transition.forwarding),
+                ("Generic cleanup", &transition.cleanup),
+                ("Nonescaping fn parameters", &transition.nonescaping),
+            ] {
+                output.stdout().push_format(format_args!(
+                    "{label}: comparison complete {}; added {:?}; removed {:?} (zero-based positions)\n",
+                    delta.complete, delta.added, delta.removed
+                ))?;
+            }
+            output.stdout().push_format(format_args!(
+                "Behavior comparison complete: {}\n",
+                transition.behavior.complete
+            ))?;
+            render_manifest_row(
+                &request,
+                output.stdout(),
+                "Added behavior",
+                &transition.behavior.added,
+            )?;
+            render_manifest_row(
+                &request,
+                output.stdout(),
+                "Removed behavior",
+                &transition.behavior.removed,
+            )?;
+            output.stdout().push_format(format_args!(
+                "Provenance comparison complete: {}\n",
+                transition.provenance.complete
+            ))?;
+            for (label, origins) in [
+                ("Added", &transition.provenance.added),
+                ("Removed", &transition.provenance.removed),
+            ] {
+                for origin in origins {
+                    request.work(1)?;
+                    output.stdout().push_format(format_args!(
+                        "  {label} origin: {}.{}; {}\n",
+                        origin.module, origin.effect, origin.provenance
+                    ))?;
+                }
+            }
+            output.stdout().push_str("\nInferred suspension describes parking; fuel scheduling can still occur, and this summary does not bound synchronous host-callback duration.\nThis compares admitted authority and capture facts; it is not a signature, behavior or package certificate.\n")?;
+        }
+        transition.retire_with_request(&request)?;
+        output.finish()
+    })();
+    let output = match result {
+        Ok(output) => output,
+        Err(error) => return fail_request(format, &request, error),
+    };
+    if let Err(error) = request.try_publish() {
+        return fail(format, error);
+    }
+    output.print();
+    ExitCode::SUCCESS
+}
+
+fn render_transition_atoms(
+    request: &CompilerRequest,
+    output: &mut wizc::compiler_control::CompilerAnswer<'_>,
+    label: &str,
+    atoms: &[wizc::api::NominalAuthority],
+) -> Result<(), CompilerError> {
+    if atoms.is_empty() {
+        return output.push_format(format_args!("  {label}: none observed\n"));
+    }
+    output.push_format(format_args!("  {label}:\n"))?;
+    for atom in atoms {
+        request.work(1)?;
+        output.push_format(format_args!(
+            "    {}.{} ({})\n",
+            atom.module,
+            atom.effect,
+            atom.file.as_deref().unwrap_or("builtin")
+        ))?;
+    }
+    Ok(())
 }
 
 fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {

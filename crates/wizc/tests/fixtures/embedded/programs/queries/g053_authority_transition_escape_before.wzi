@@ -1,0 +1,3 @@
+pub fn answer(f: fn() -> Int) -> Int {
+    1
+}

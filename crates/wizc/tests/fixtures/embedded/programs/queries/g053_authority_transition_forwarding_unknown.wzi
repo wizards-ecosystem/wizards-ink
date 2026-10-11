@@ -1,0 +1,5 @@
+pub fn answer<T>(x: T, f: fn() -> Int) -> T {
+    let _ = f()
+    let _ = x
+    ???
+}

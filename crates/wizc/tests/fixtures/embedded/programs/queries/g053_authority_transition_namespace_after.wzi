@@ -1,0 +1,7 @@
+pub effect cache.read
+
+pub effect cache.write
+
+pub fn answer() -> Int uses cache {
+    1
+}
