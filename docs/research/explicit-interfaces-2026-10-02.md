@@ -765,3 +765,54 @@ native-enabled VM and compare output, exit code and failure. That selection perm
 regional fallback and does not prove complete native compilation. These distinctions
 correct the earlier prose; no test or expectation changed for the audit. Fresh combined
 qualification and G-046's hold dependencies and owner declaration remain outstanding.
+
+## 2026-10-10 resource requirement-call controls
+
+Three additional fixtures are `tested` by `cargo test -p wizc --test traits --locked
+requirement_resource_ -- --nocapture`, run from the repository root with the default
+execution profile and FIFO simulation scheduling. Each forwards an `inout` resource
+through two generic functions before calling its interface requirement. The three tests
+pass, and `complete_fixture_programs_are_canonical` passes with their sources included.
+
+`requirement_resource_error_writes_back_on_both_returns` checks both `Ok(1)` and
+`Err("rejected")`: the caller sees one entry after either return and explicitly closes
+each ledger once with that entry. The tree walker, VM and native-enabled VM agree on
+the successful exit and exact output. An ordinary `Err` returns, so its `inout` receiver
+is written back under [the resource rules](../spec/12-resources.md#every-exit-cleans-up).
+
+`requirement_resource_panic_closes_the_active_receiver_once` first checks a successful
+return and writeback. Its next call panics after adding one entry. All three backends
+close that active receiver once, then the caller's untouched guard once, and render the
+same failure with frames `record`, `invoke`, `relay`, `main`. Panic never returns or
+writes back; the active callee owns the receiver's cleanup.
+
+`requirement_resource_cancellation_closes_the_suspended_receiver_once` uses a channel
+handshake to reach the requirement after it adds an entry. Its success control resumes
+that requirement, joins the task with result `9`, and observes ledger cleanup before
+guard cleanup. Its abnormal control leaves the requirement suspended and starts a
+failing sibling. The VM and native-enabled VM close the suspended receiver once with
+one entry, then its task's untouched guard once, and render the same sibling failure.
+The tree walker explicitly refuses this concurrency program with `VM_ONLY` before
+printing anything; it supplies no cancellation execution evidence.
+
+The existing `nominal_resource_dictionary_inout_preserves_success_and_abnormal_ownership`
+test in `vm/exec/depth_tests/plans.rs` already covers VM and native-enabled success,
+panic, suppressed cleanup panic, depth refusal, and cancellation immediately before and
+after dictionary dispatch. The new fixtures extend that scope to ordinary `Err`
+writeback, two forwarding layers, main-root panic traces, and suspension followed by
+resumption or sibling-driven cancellation.
+
+The focused run records the native tier's actual transitions. None of the user-module
+bodies compiles whole natively in any of the three fixtures. These are regional execution
+and fallback observations, not evidence that hidden requirement calls execute wholly
+as native code.
+
+| Fixture | Native region starts | VM fallbacks | Spawn exits | Continuation exports |
+| --- | --- | --- | --- | --- |
+| `requirement_resource_error.wzi` | 12 | 12 | 0 | 12 |
+| `requirement_resource_panic.wzi` | 12 | 12 | 0 | 12 |
+| `requirement_resource_cancellation.wzi` | 23 | 20 | 3 | 23 |
+
+These controls establish the stated `tested` behavior; they add no interface syntax or
+failure rule. Combined qualification, G-046's hold dependencies and the owner's
+declaration remain separate from this focused result.

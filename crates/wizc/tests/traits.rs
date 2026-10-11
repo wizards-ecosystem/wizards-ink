@@ -889,12 +889,20 @@ fn an_interface_bound_dispatches_on_every_backend() {
     );
 }
 
+struct BackendOutcome {
+    backend: &'static str,
+    code: u8,
+    failure: Option<String>,
+    stdout: String,
+    native: Option<wizc::native::NativeTransitions>,
+}
+
 /// The exit code, failure and output of `source` on the tree walker, the VM
 /// and the native tier, each run under `profile`.
 fn outcomes_everywhere(
     source: &'static str,
     profile: wizc::execution::ExecutionProfile,
-) -> Vec<(&'static str, u8, Option<String>, String)> {
+) -> Vec<BackendOutcome> {
     std::thread::spawn(move || {
         let loaded = project::with_prelude(group(source, &[])).unwrap();
         let checked = project::check_modules(&loaded, 0).unwrap();
@@ -905,8 +913,20 @@ fn outcomes_everywhere(
         let launch = wizc::authority::Launch::unflagged(&checked);
         let program = wizc::vm::compile(&checked, &units).expect("the program compiles");
         let native = wizc::native::NativeProgram::compile(&program).expect("it lowers natively");
+        let complete_bodies: Vec<_> = program
+            .bodies()
+            .iter()
+            .enumerate()
+            .filter(|(index, body)| {
+                body.module == checked.entry()
+                    && native.supports(wizc::vm::code::BodyId(*index as u32))
+            })
+            .map(|(_, body)| body.name.as_str())
+            .collect();
+        eprintln!("native whole-body candidates: {complete_bodies:?}");
         let mut outcomes = Vec::new();
         for backend in ["tree walker", "VM", "native tier"] {
+            wizc::native::reset_transitions();
             let mut driver = wizc::runtime::SimulationDriver::with_profile(
                 wizc::interp::eval::TEST_SEED,
                 profile,
@@ -935,12 +955,126 @@ fn outcomes_everywhere(
                     }),
                 ),
             };
-            outcomes.push((backend, outcome.code, outcome.failure, driver.stdout));
+            let native = (backend == "native tier").then(wizc::native::transitions);
+            outcomes.push(BackendOutcome {
+                backend,
+                code: outcome.code,
+                failure: outcome.failure,
+                stdout: driver.stdout,
+                native,
+            });
         }
         outcomes
     })
     .join()
     .expect("no panic")
+}
+
+#[test]
+fn requirement_resource_error_writes_back_on_both_returns() {
+    let outcomes = outcomes_everywhere(
+        include_str!("fixtures/embedded/programs/interfaces/requirement_resource_error.wzi"),
+        wizc::execution::ExecutionProfile::default(),
+    );
+    for BackendOutcome {
+        backend,
+        code,
+        failure,
+        stdout,
+        native,
+    } in outcomes
+    {
+        assert_eq!(code, 0, "{backend}: {failure:?}");
+        assert_eq!(failure, None, "{backend}");
+        assert_eq!(
+            stdout,
+            "Ok(1)\naccepted has 1\nclosed accepted: 1\nErr(\"rejected\")\nrejected has 1\nclosed rejected: 1\n",
+            "{backend}"
+        );
+        if let Some(native) = native {
+            eprintln!("requirement_resource_error native tier: {native:?}");
+        }
+    }
+}
+
+#[test]
+fn requirement_resource_panic_closes_the_active_receiver_once() {
+    let outcomes = outcomes_everywhere(
+        include_str!("fixtures/embedded/programs/interfaces/requirement_resource_panic.wzi"),
+        wizc::execution::ExecutionProfile::default(),
+    );
+    for BackendOutcome {
+        backend,
+        code,
+        failure,
+        stdout,
+        native,
+    } in &outcomes
+    {
+        assert_eq!(*code, 1, "{backend}");
+        assert_eq!(
+            stdout, "1 1\nclosed accepted: 1\nclosed failing: 1\nclosed guard: 0\n",
+            "{backend}"
+        );
+        let failure = failure.as_deref().expect("the requirement panics");
+        assert!(
+            failure.starts_with("panic: requirement failed\n"),
+            "{backend}: {failure}"
+        );
+        let frames: Vec<_> = failure
+            .lines()
+            .filter_map(|line| line.strip_prefix("  in "))
+            .map(|frame| frame.split(" at ").next().unwrap_or(frame))
+            .collect();
+        assert_eq!(frames, ["record", "invoke", "relay", "main"], "{backend}");
+        assert_eq!(Some(failure), outcomes[0].failure.as_deref(), "{backend}");
+        if let Some(native) = native {
+            eprintln!("requirement_resource_panic native tier: {native:?}");
+        }
+    }
+}
+
+#[test]
+fn requirement_resource_cancellation_closes_the_suspended_receiver_once() {
+    let outcomes = outcomes_everywhere(
+        include_str!("fixtures/embedded/programs/interfaces/requirement_resource_cancellation.wzi"),
+        wizc::execution::ExecutionProfile::default(),
+    );
+    for BackendOutcome {
+        backend,
+        code,
+        failure,
+        stdout,
+        native,
+    } in &outcomes
+    {
+        assert_eq!(*code, 1, "{backend}");
+        if *backend == "tree walker" {
+            assert_eq!(stdout, "", "{backend}");
+            assert!(
+                failure
+                    .as_deref()
+                    .unwrap()
+                    .starts_with(&format!("panic: {}\n", wizc::interp::VM_ONLY)),
+                "{backend}: {failure:?}"
+            );
+            continue;
+        }
+        assert_eq!(
+            stdout,
+            "closed completed: 1\nclosed guard-completed: 0\n9\nclosed cancelled: 1\nclosed guard-cancelled: 0\n",
+            "{backend}"
+        );
+        let failure = failure.as_deref().expect("the sibling panics");
+        assert!(
+            failure.starts_with("panic: sibling failed\n"),
+            "{backend}: {failure}"
+        );
+        assert_eq!(Some(failure), outcomes[1].failure.as_deref(), "{backend}");
+        if let Some(native) = native {
+            eprintln!("requirement_resource_cancellation native tier: {native:?}");
+        }
+    }
 }
 
 /// A call through a bound is an ordinary call, so the guest-call depth limit
@@ -973,7 +1107,14 @@ fn a_call_through_a_bound_meets_the_depth_limit_like_any_call() {
             ),
             profile,
         );
-        for (backend, code, failure, stdout) in &outcomes {
+        for BackendOutcome {
+            backend,
+            code,
+            failure,
+            stdout,
+            ..
+        } in &outcomes
+        {
             assert_eq!(*code, 1, "{backend}");
             assert_eq!(stdout, output, "{backend}");
             let failure = failure.as_deref().expect("a failure");
@@ -990,7 +1131,7 @@ fn a_call_through_a_bound_meets_the_depth_limit_like_any_call() {
                 .map(|frame| frame.split(" at ").next().unwrap_or(frame))
                 .collect();
             assert_eq!(traced, frames, "{backend}: {failure}");
-            assert_eq!(Some(failure), outcomes[0].2.as_deref(), "{backend}");
+            assert_eq!(Some(failure), outcomes[0].failure.as_deref(), "{backend}");
         }
     }
 }
