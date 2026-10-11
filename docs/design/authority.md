@@ -157,13 +157,47 @@ the primitives G-070 and G-134 deliver in their own stages.
 
 ## Layer 4: manifests (computed, never promised)
 
-`wzi capabilities` computes a program's requirement set from inferred capture summaries.
-The package manifest is designed to consume the same analysis.
-The command consumes nominal origins/provenance, forwarded higher-order positions,
-cleanup type positions, behavior facets, and explicit unknown marks. Scoped capability
-attenuation remains future: the root value exists, but nothing narrows it yet, so there is
-no observed attenuation for a manifest to record. The derivation rule
-([research/authority.md](../research/authority.md)):
+`wzi capabilities [file]` reports inferred requirements and source-located declarations
+for the current checked program. This report is `implemented`; installed-package
+manifests and upgrade approval remain designed. `--json` exposes the same completed
+report as the human output.
+
+| Category | Inferred requirements | Declarations |
+| --- | --- | --- |
+| `program` | Ground authority inferred for the resolved `main` | That entry function, when present |
+| `package` | Union of ground authority from all public functions in the checked source set | Every such function, including authority-free functions and the six public compiler-prelude functions |
+| `tests` | Union of ground authority from actual test blocks | Every test block, including authority-free tests |
+
+Each category has `inferred` and `declarations` fields. Each declaration records its
+`module`, `name`, `declared_at` location and the shared `callable` facts described in
+[tooling.md](tooling.md#callable-facts-in-queries-and-editors). Function locations cover
+their names; test locations cover their full blocks. Prelude locations use the retained
+virtual source `<prelude>` and do not create an editor jump target. Separate overloads
+retain separate locations. `package` describes the loaded source set, not an installed
+package or a promise that every public function runs from `main`.
+
+Declared ceilings remain attached to individual declarations. They are never merged
+into inferred requirements or into a category-wide ceiling. Forwarded callable authority
+and generic cleanup positions remain separate facts, so middleware does not acquire an
+ambient requirement for whatever its caller supplies. A requirement's `reached_by` names
+come from loaded public-function summaries for both `program` and `package`, and from
+actual test summaries for `tests`. They do not describe the entry function's call paths.
+A private `main` can have an inferred requirement with no `reached_by` names when no
+public function carries that authority.
+
+A declaration with `unknown: true` reports known lower bounds. The top-level `unsound`
+reason identifies an incomplete manifest, which the CLI prints with a failing exit
+status. A wrong `uses` clause or an import mark with exact recovery does not, by itself,
+erase complete inference. Compiler-budget, cancellation, allocation and invalidation
+failures use the existing typed operation outcomes; the command publishes no partial
+manifest after those refusals. Loading, analysis, aggregation, rendering and retirement
+share one compiler request.
+
+Scoped capability attenuation remains future: the root value exists, but nothing
+narrows it yet, so there is no observed attenuation for a manifest to record. Installed
+package manifests are designed to consume this analysis and the package initialization
+effects. Their derivation rule is recorded in
+[research/authority.md](../research/authority.md):
 
 - **Categories are conservative by construction**: the union of the package's *ground effects* (effects of its
   public API and init code, with effect variables excluded, so a `retry(f)` middleware

@@ -126,8 +126,11 @@ candidate. This is distinct from `callable.inferred`: an authority-free hole rej
 a public function reserving `io` because admission uses its ceiling, even when its
 current body does no I/O. Newly exercising that headroom changes inference; widening
 the public ceiling changes the compatibility promise
-([ADR-0034](../decisions/0034-effect-versioning.md)). Current capability manifests
-remain a separate reporting surface; package-update auditing is later work.
+([ADR-0034](../decisions/0034-effect-versioning.md)). The current
+[capability report](authority.md#layer-4-manifests-computed-never-promised)
+uses the same callable facts for each source-located declaration, alongside separate
+inferred requirement sets for the entry, loaded public functions and test blocks.
+Installed-package update auditing remains later work.
 
 The `suspend` fact describes possible suspension, not a measured wait. A task may yield
 at a fuel checkpoint without parking, and a synchronous host callback may take time

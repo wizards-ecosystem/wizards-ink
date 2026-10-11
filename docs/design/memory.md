@@ -175,6 +175,15 @@ detaches at the same checked COW boundary as the VM. Direct JIT append windows a
 to uniquely owned compact storage; release builds validate the published length/capacity,
 tree pointer, handle width, and suspended register window before rebuilding Rust slices or
 lengths ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
+
+During VM fallback, reading a compact native integer list's length or copying an element
+reads its current scalar storage directly. Direct slots and absolute borrowed-slot chains are
+`tested` without a guest-list reconstruction at those two operations. Consuming element
+moves still materialize their owning list, and a separate out-of-frame import probe can
+still reconstruct a guest list. The [native iteration record](../research/native-iteration-cost-2026-10-11.md)
+separates those paths and their measured costs; it makes no general native performance
+claim.
+
 Tree import, cross-arena transfer, and materialization use explicit worklists, so runtime
 value depth never consumes the parser's host-stack allowance.
 Compact native task records use last-handle retirement and a reusable slot arena; an
