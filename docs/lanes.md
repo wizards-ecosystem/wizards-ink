@@ -49,12 +49,12 @@ anything; the prefixes bound what it may write.
 | Lane | Owns | Rows | Holds | Exit |
 | --- | --- | --- | --- | --- |
 | oracles | crates/wizc/tests/core_oracle.rs crates/wizc/tests/scalar_oracle.rs crates/wizc/tests/differential.rs crates/wizc/tests/properties.rs crates/wizc/tests/call_depth_oracle.rs crates/wizc/tests/core_reference/ crates/wizc/tests/shrink/ scripts/scalar_oracle_vectors.py docs/research/semantic-oracles-2026-09-05.md crates/wizc/src/vm/code.rs crates/wizc/src/vm/compile.rs crates/wizc/src/vm/compile/ crates/wizc/src/vm/memory.rs crates/wizc/src/vm/memory/ crates/wizc/src/vm/verify.rs crates/wizc/src/vm/verify/ crates/wizc/src/native.rs crates/wizc/src/native/ crates/wizc/src/artifact.rs crates/wizc/src/repl.rs crates/wizc/src/inventory.rs crates/wizc/tests/memory/ crates/wizc/tests/call_depth_reference/ | G-023 | value walker-parts syntax ast-driver ast-parts lowering lowering-driver | G-023 is held |
-| spine | crates/wizc/src/db.rs crates/wizc/src/db/ crates/wizc/src/api.rs crates/wizc/src/api/ crates/wizc/src/compiler_control.rs crates/wizc/src/compiler_control/ crates/wzi/src/compiler/ crates/wzi/src/compiler.rs crates/wzi/src/edit.rs crates/wzi/src/lsp/ crates/wzi/src/lsp.rs crates/wzi/src/main.rs crates/wzi/src/mcp.rs crates/wzi/src/output.rs crates/wzi/src/queries/ crates/wzi/src/queries.rs crates/wzi/src/scaffold.rs crates/wzi/src/serve.rs crates/wzi/src/testing.rs crates/wzi/src/wire.rs crates/wizc/tests/incremental.rs crates/wizc/tests/retention.rs crates/wizc/tests/resilience.rs crates/wizc/tests/queries.rs scripts/compiler_memory_gate.py scripts/test_compiler_memory_gate.py benchmarks/scale/ docs/research/compiler-budgets-2026-09-06.md docs/research/compiler-owned-query-spine-2026-09-12.md docs/research/module-structure-plan-2026-09-12.md crates/wizc/src/check/ crates/wizc/src/project.rs crates/wizc/tests/traits.rs crates/wizc/examples/scale_bench.rs benchmarks/editor-retention/ crates/wizc/src/project/analysis.rs crates/wizc/src/project/materialize.rs crates/wizc/src/project/provenance.rs crates/wizc/src/project/provenance/ docs/research/compiler-owned-spine-2026-10-02.md | G-024, G-028, G-053 | rename-api projection-api | G-024 and G-028 are both held |
+| spine | crates/wizc/src/db.rs crates/wizc/src/db/ crates/wizc/src/api.rs crates/wizc/src/api/ crates/wizc/src/compiler_control.rs crates/wizc/src/compiler_control/ crates/wzi/src/compiler/ crates/wzi/src/compiler.rs crates/wzi/src/edit.rs crates/wzi/src/lsp/ crates/wzi/src/lsp.rs crates/wzi/src/main.rs crates/wzi/src/mcp.rs crates/wzi/src/output.rs crates/wzi/src/queries/ crates/wzi/src/queries.rs crates/wzi/src/scaffold.rs crates/wzi/src/serve.rs crates/wzi/src/testing.rs crates/wzi/src/wire.rs crates/wizc/tests/incremental.rs crates/wizc/tests/retention.rs crates/wizc/tests/resilience.rs crates/wizc/tests/queries.rs crates/wizc/tests/docs.rs crates/wizc/tests/imports.rs scripts/compiler_memory_gate.py scripts/test_compiler_memory_gate.py benchmarks/scale/ docs/research/compiler-budgets-2026-09-06.md docs/research/compiler-owned-query-spine-2026-09-12.md docs/research/module-structure-plan-2026-09-12.md crates/wizc/src/check/ crates/wizc/src/project.rs crates/wizc/tests/traits.rs crates/wizc/examples/scale_bench.rs benchmarks/editor-retention/ crates/wizc/src/project/analysis.rs crates/wizc/src/project/materialize.rs crates/wizc/src/project/provenance.rs crates/wizc/src/project/provenance/ docs/research/compiler-owned-spine-2026-10-02.md | G-024, G-028, G-053 | rename-api projection-api | G-024 and G-028 are both held |
 | runtime-tcb | crates/wizc/src/interp/ crates/wizc/src/project/loading/access/directory/ crates/wizrt/ crates/wizc/tests/memory.rs crates/wizc/tests/in_place.rs crates/wizc/tests/type_drop.rs benchmarks/memory/ | G-026 | allocator allocator-parts ci-workflow | G-026 is held |
 | audit | evals/ docs/research/audit-suite-integration-2026-09-05.md | G-110 | none | G-110 is held |
 | surface | crates/wizc/src/syntax/ crates/wizc/src/ast.rs crates/wizc/src/ast/ crates/wizc/src/fmt/ crates/wizc/src/docgen.rs crates/wizc/src/explain.rs crates/wizc/src/naming.rs crates/wizc/src/naming/ crates/wizc/src/prelude.wzi crates/wizc/tests/fmt.rs crates/wizc/tests/explain.rs crates/wizc/tests/prelude.rs crates/wizc/tests/rename.rs crates/wizc/tests/vocabulary.rs crates/wizc/tests/fixtures/embedded/programs/fmt/ examples/ | G-046 | walker | G-046 is held |
 | capability-model | crates/wizc/tests/capabilities.rs crates/wizc/tests/authority.rs | G-072 | none | G-072 is held |
-| coverage | crates/wizc/src/runtime.rs crates/wizc/src/vm/mod.rs crates/wizc/src/vm/testing.rs crates/wizc/src/vm/exec.rs crates/wizc/src/vm/exec/ | G-054, G-058 | cli-testing cli-run host-observations | G-054 and G-058 are both held |
+| coverage | crates/wizc/src/runtime.rs crates/wizc/src/vm/coverage.rs crates/wizc/src/vm/mod.rs crates/wizc/src/vm/testing.rs crates/wizc/src/vm/exec.rs crates/wizc/src/vm/exec/ | G-054, G-058 | cli-testing cli-run host-observations | G-054 and G-058 are both held |
 
 The fuzzing lane retired on 2026-09-22 when G-025 held
 ([declaration](research/milestone-declarations-2026-09-22.md)); `fuzz/`, its runner and its
@@ -98,10 +98,13 @@ interface-test and documentation-generator steps release their shared holds; cov
 holds the run entry and shared builtin dispatch for observations.
 
 Spine's CLI ownership now names its existing files and module directories so a new
-runtime-observation module can have its own owner. Exact contracts grant that module
-and the runtime collector outside existing prefixes; the registry records the new
-paths when their implementations land. No placeholder module is required to reserve
-ownership. The checked query frontends remain with spine.
+runtime-observation module can have its own owner. Exact contracts grant the collector,
+run-report publisher, observation tests and fixtures; the registry records those new
+paths when their implementations land. Coverage owns the existing coverage-driver
+delegation hook. Spine owns the documentation and import tests that consume callable
+query facts. These exact grants repair the observed wrapper and retired-field failures;
+no broader runtime or query ownership changes. The checked query frontends remain with
+spine.
 
 ## Shared surfaces
 

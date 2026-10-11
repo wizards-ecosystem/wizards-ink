@@ -90,6 +90,117 @@ workspace; closing a document or replacing both retained versions with smaller s
 releases capacity
 ([ADR-0154](../decisions/0154-persistent-frontends-bound-state-before-publication.md)).
 
+## Callable facts in queries and editors
+
+Hover, symbols and hole fits carry a `callable` object when the selected item is
+callable, and `null` for other items. The compiler produces these facts from the
+checked target. The service and MCP return them as data; LSP renders them in hover and
+completion documentation. `wzi effects` retains its per-function fields with the same
+meanings.
+
+| Field | Meaning |
+| --- | --- |
+| `inferred` | Ground authority the implementation can reach |
+| `declared` | The known written authority ceiling, or `null` when none is available |
+| `reserved` | Declared authority beyond the inferred exercise |
+| `behavior` | Derived facts such as `state`, `suspend` and `terminate`, separate from authority |
+| `unknown` | The summary is incomplete; reported inference and behavior are known lower bounds |
+| `origins` | Nominal authority origins and their capture provenance |
+| `forwards` | Parameters whose authority the callable forwards |
+| `cleanup_forwards` | Type parameters whose structural cleanup the callable may run |
+
+An empty `inferred` list with `unknown: true` does not establish authority freedom.
+An empty `behavior` list does not establish non-suspension when facts are unknown.
+Forwarded authority and cleanup remain part of the callable's contract; a ground list
+alone does not describe a callback's effects. The [effects model](effects.md) defines
+the complete summary.
+
+At a resolved call, the facts belong to the selected overload. An ambiguous function
+name, stored callable or unknown interface implementation retains uncertainty instead
+of borrowing a convenient function body's summary. Builtins use their checked metadata.
+The existing completion and hole-fit candidate selection is unchanged; these facts do
+not turn it into a complete overload search.
+
+Symbols and hole fits also expose `required`, the authority used to admit that
+candidate. This is distinct from `callable.inferred`: an authority-free hole rejects
+a public function reserving `io` because admission uses its ceiling, even when its
+current body does no I/O. Newly exercising that headroom changes inference; widening
+the public ceiling changes the compatibility promise
+([ADR-0034](../decisions/0034-effect-versioning.md)). Current capability manifests
+remain a separate reporting surface; package-update auditing is later work.
+
+The `suspend` fact describes possible suspension, not a measured wait. A task may yield
+at a fuel checkpoint without parking, and a synchronous host callback may take time
+without a `suspend` fact. These queries do not promise a wall-clock latency bound.
+Compiler-budget, cancellation, allocation and invalidation failures remain typed query
+failures; no partial callable result is published after refusal.
+
+## Runtime observations
+
+`wzi run [file] --observations <directory>` writes `observations.json` and
+`summary.txt` alongside the run. Guest output stays on its ordinary streams. The
+directory must be an ordinary directory, and neither report may already exist.
+Choose a fresh directory for another run. The option creates the final directory
+when its parent exists; it does not replace an earlier report.
+
+The JSON report contains the admitted source text and module identities, backend,
+seed, call-depth profile, collection limits, events, aggregates and guest outcome.
+Each event identifies its task generation and source span when available. An absent
+source has an explicit reason. The human summary groups the same events by task,
+source location and event category; its source line numbers are one-based. A wake or
+queue event can name the frame that triggered another task's transition.
+`interval.origin` names the earlier park or queue site. Human interval aggregates
+use the end event's site.
+
+| Observation | What it establishes |
+| --- | --- |
+| Quantum yield | Fuel exhausted and execution returned to the scheduler |
+| Park and matching wake | A task waited for a join, scope or channel; task generation and wait instance identify the interval |
+| Queue and resume | A runnable task spent an interval in the ready queue |
+| Abandoned wait or queue entry | The interval ended without its ordinary wake or resume |
+| Cancellation or scope-failure checkpoint | Delivery was clear, deferred by cleanup, or delivered |
+| Host callback begin and end | A guest-facing I/O, filesystem, clock, process or entropy operation returned, returned an I/O error, or unwound with a panic |
+| Native continuation transition | Compiled Wizzy code yielded, spawned, fell back, returned or failed |
+
+Host events identify the operation without retaining its arguments or results.
+Driver setup, finish, scheduler choices and passive effect-trace queries do not
+create host-operation intervals; actual scheduling transitions have their own events.
+
+The VM and native execution paths expose these current-runtime categories. The CLI
+selects the VM or `--tree-walk`; native continuation observations use the library's
+existing native execution entry. The tree walker reports host callbacks and lists
+scheduling, waits, cancellation and native continuations as unsupported. Its ordinary
+refusal of concurrent programs remains.
+Foreign calls and Wasm component calls are unsupported categories on every current
+backend; they require the later foreign-boundary implementations.
+
+CLI reports use a monotonic observation clock independent of the guest clock and
+effect trace. Their durations include instrumentation overhead and describe this run.
+Library simulations can instead report logical event order, which is not elapsed
+time. A host callback interval does not establish guest parking. A native
+continuation event does not establish a foreign call or host blocking.
+
+The collector admits at most 1,048,576 source bytes, 1,024 sources, 65,536 events,
+1,024 task records and 4,096 aggregate rows. Each serialized output is limited
+to 16,777,216 bytes. Source accounting includes names, paths and text. These are
+fixed CLI limits; the library collector accepts explicit limits.
+
+Capacity or allocation refusal stops collection while guest execution continues.
+Reports retain the refusal, observed and omitted counts, and intervals unclosed in
+the retained event prefix. Those intervals do not describe remaining guest tasks
+after collection stops. Incomplete collection is not evidence that later events did
+not occur. Serialization or publication failure is reported separately from the guest
+outcome. Each file is published without replacement, so a failure after JSON
+publication may leave that JSON report beside an absent or concurrently created
+summary. A successful guest
+with a publication failure gives the command a nonzero exit status; the message
+preserves the guest exit status.
+
+The runtime and CLI tests compare enabled and disabled runs for effects, scheduling,
+streams, outcomes, cleanup and value costs, including refusal and abnormal exits.
+This tested boundary does not establish application correctness, complete execution
+coverage or a quantitative latency guarantee.
+
 ## Declared execution profile
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) specifies one
