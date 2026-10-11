@@ -19,9 +19,41 @@ wzi capabilities examples/site/authority.wzi
 wzi run examples/site/authority.wzi --allow io --allow fs.read
 ```
 
-The first command reports that running the program can use `fs.read` and `io`, that its
-public API uses nothing, and that its tests use `fs.read`. The second starts the program
-because both effects are granted; with only `--allow io` it refuses to start.
+Run these commands from the repository root. The first reports that running the program
+can use `fs.read` and `io`, that the loaded public functions have no fixed authority
+requirement, and that the tests use `fs.read`. Some public functions forward callback
+authority or generic cleanup obligations; their declaration entries show those separately.
+The second starts the program because both effects are granted. With no `wizzy.cache`
+file in the working directory, it prints:
+
+```text
+cache: cold
+```
+
+With only `--allow io`, the launch returns a failing exit status before guest output:
+
+```text
+error: this program uses fs.read, which you did not allow
+  = help: add --allow fs.read, or drop the flags to grant everything it declares
+```
+
+Add `--json` to `wzi capabilities` for the same report as structured data. Each of
+`program`, `package` and `tests` contains
+`inferred` requirements and source-located `declarations`. The `package` category includes
+all loaded public functions, including the compiler prelude; it is not an installed
+package manifest.
+
+A declaration reports its inferred authority separately from its written `uses` clause
+and unused headroom. Reserving `io` in a public clause does not make an authority-free
+entry require an `io` launch grant. Forwarded callbacks, cleanup obligations and behavior
+such as possible suspension are reported separately. When a declaration is marked
+`unknown`, its inferred authority and behavior are known lower bounds. An incomplete
+manifest gives a reason and a failing exit status.
+
+Source locations identify functions and test blocks. `<prelude>` is a virtual compiler
+source, not a file to open. The report describes what code may exercise; possible
+suspension does not bound synchronous host-callback duration, and fuel scheduling can
+still occur without parking.
 
 ## What exists
 
@@ -51,7 +83,7 @@ check decides what the root stands for. The record is
 - Capability-taking standard-library operations, so no primitive asks for the root.
 - Narrowing by path, host, or resource instance. A scoped grant such as
   `--allow fs.read:/data` is refused rather than honored.
-- Package manifests, dependency approval state, or authority diffs.
+- Installed-package manifests, dependency approval state, or authority diffs.
 - A portable capability ABI: portable bytecode v1 refuses a `main(caps: Caps)` entry
   rather than encoding it.
 - An operating-system sandbox.
