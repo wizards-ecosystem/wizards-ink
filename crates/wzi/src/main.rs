@@ -1118,67 +1118,153 @@ fn check(
 }
 
 fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {
-    let session = match open_session(file, Format::of(json)) {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let session = match open_session_with_request(&request, file) {
         Ok(session) => session,
-        Err(code) => return code,
+        Err(error) => return fail_request(Format::of(json), &request, error),
     };
-    // A wrong `uses` clause is not a reason to refuse: the manifest reads the
-    // *inferred* effects, and the inference is what the clause disagrees with.
-    // An unresolved call is a reason to warn, because its effects are unknown
-    // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
-    let manifest = match wizc::authority::manifest(&session) {
-        Ok(manifest) => manifest,
-        Err(error) => return fail(Format::of(json), error),
+    let (output, incomplete) = match prepare_capabilities(&request, &session, json) {
+        Ok(output) => output,
+        Err(error) => return fail_request(Format::of(json), &request, error),
     };
-    if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&manifest).expect("manifest serializes")
-        );
-        return if manifest.unsound.is_some() {
-            ExitCode::FAILURE
-        } else {
-            ExitCode::SUCCESS
-        };
+    if let Err(error) = request.try_publish() {
+        return fail(Format::of(json), error);
     }
-    let show = |title: &str, requirements: &[wizc::authority::Requirement]| {
-        println!("{title}");
-        if requirements.is_empty() {
-            println!("  nothing: no compiler-reported authority");
-            return;
-        }
-        for requirement in requirements {
-            let flag = if requirement.full_authority {
-                "  ⚠ full-authority equivalent"
-            } else {
-                ""
-            };
-            println!("  {}{flag}", requirement.effect);
-            for name in &requirement.reached_by {
-                println!("      via {name}");
-            }
-        }
-    };
-    if let Some(why) = &manifest.unsound {
-        println!(
-            "⚠ this manifest may be incomplete: {why}
-"
-        );
-    }
-    show("running it can:", &manifest.program);
-    println!();
-    show("calling its public API can:", &manifest.package);
-    if !manifest.tests.is_empty() {
-        println!();
-        show("running its tests can:", &manifest.tests);
-    }
-    // A manifest that might understate is not a manifest anyone should act on,
-    // so the exit status says so even though the answer was printed.
-    if manifest.unsound.is_some() {
+    output.print();
+    if incomplete {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
     }
+}
+
+fn prepare_capabilities(
+    request: &CompilerRequest,
+    session: &Session,
+    json: bool,
+) -> Result<(compiler::PreparedOutput, bool), CompilerError> {
+    let manifest = wizc::authority::manifest_with_request(session, request)?;
+    let incomplete = manifest.unsound.is_some();
+    let mut output = compiler::Output::new(request)?;
+    if json {
+        output.stdout().push_json_pretty(&manifest)?;
+        output.stdout().push_str("\n")?;
+    } else {
+        if let Some(reason) = &manifest.unsound {
+            output.stdout().push_format(format_args!(
+                "this manifest may be incomplete: {reason}\n\n"
+            ))?;
+        }
+        render_manifest_category(
+            request,
+            output.stdout(),
+            "running it can:",
+            &manifest.program,
+        )?;
+        output.stdout().push_str("\n")?;
+        render_manifest_category(
+            request,
+            output.stdout(),
+            "calling its public API can:",
+            &manifest.package,
+        )?;
+        if !manifest.tests.declarations.is_empty() || !manifest.tests.inferred.is_empty() {
+            output.stdout().push_str("\n")?;
+            render_manifest_category(
+                request,
+                output.stdout(),
+                "running its tests can:",
+                &manifest.tests,
+            )?;
+        }
+        output.stdout().push_str("\nInferred suspension describes parking; fuel scheduling can still occur, and this summary does not bound synchronous host-callback duration.\n")?;
+    }
+    manifest.retire_with_request(request)?;
+    Ok((output.finish()?, incomplete))
+}
+
+fn render_manifest_row(
+    request: &CompilerRequest,
+    output: &mut wizc::compiler_control::CompilerAnswer<'_>,
+    label: &str,
+    values: &[String],
+) -> Result<(), CompilerError> {
+    output.push_format(format_args!("      {label}: "))?;
+    if values.is_empty() {
+        output.push_str("none")?;
+    }
+    for (index, value) in values.iter().enumerate() {
+        request.work(1)?;
+        if index > 0 {
+            output.push_str(", ")?;
+        }
+        output.push_str(value)?;
+    }
+    output.push_str("\n")
+}
+
+fn render_manifest_category(
+    request: &CompilerRequest,
+    output: &mut wizc::compiler_control::CompilerAnswer<'_>,
+    title: &str,
+    category: &wizc::authority::ManifestCategory,
+) -> Result<(), CompilerError> {
+    output.push_format(format_args!("{title}\n  inferred requirements:\n"))?;
+    if category.inferred.is_empty() {
+        output.push_str("    nothing: no compiler-reported authority\n")?;
+    }
+    for row in &category.inferred {
+        request.work(1)?;
+        let flag = if row.full_authority {
+            " (full-authority equivalent)"
+        } else {
+            ""
+        };
+        output.push_format(format_args!("    {}{flag}\n", row.effect))?;
+        for name in &row.reached_by {
+            request.work(1)?;
+            output.push_format(format_args!("      via {name}\n"))?;
+        }
+    }
+    output.push_str("  declarations:\n")?;
+    if category.declarations.is_empty() {
+        output.push_str("    none\n")?;
+    }
+    for row in &category.declarations {
+        request.work(1)?;
+        let at = &row.declared_at;
+        output.push_format(format_args!(
+            "    {}.{} at {}:{}:{} [{}..{}]\n",
+            row.module,
+            row.name,
+            at.file,
+            at.start.line + 1,
+            at.start.column + 1,
+            at.span.start,
+            at.span.end
+        ))?;
+        let facts = &row.callable;
+        if facts.unknown {
+            output.push_str("      Callable facts incomplete; inferred authority and behavior are known lower bounds.\n")?;
+        }
+        render_manifest_row(request, output, "Inferred authority", &facts.inferred)?;
+        match &facts.declared {
+            Some(declared) => render_manifest_row(request, output, "Declared authority", declared)?,
+            None => output.push_str("      Declared authority: not declared\n")?,
+        }
+        render_manifest_row(request, output, "Reserved headroom", &facts.reserved)?;
+        render_manifest_row(request, output, "Behavior", &facts.behavior)?;
+        for origin in &facts.origins {
+            request.work(1)?;
+            output.push_format(format_args!(
+                "      Origin: {}.{} ({})\n",
+                origin.module, origin.effect, origin.provenance
+            ))?;
+        }
+        render_manifest_row(request, output, "Forwards", &facts.forwards)?;
+        render_manifest_row(request, output, "Cleanup forwards", &facts.cleanup_forwards)?;
+    }
+    Ok(())
 }
 
 struct RunSettings<'a> {
@@ -2528,5 +2614,137 @@ mod tests {
         assert_eq!(error, CompilerError::Cancelled);
         assert_eq!(cancelled.usage(), before);
         assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    fn manifest_fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../wizc/tests/fixtures/embedded/programs/authority")
+            .join(name)
+    }
+
+    fn published_capabilities(
+        request: &CompilerRequest,
+        path: &Path,
+        json: bool,
+    ) -> Result<(String, String, bool), CompilerError> {
+        let session = open_session_with_request(request, Some(path))?;
+        let (output, incomplete) = prepare_capabilities(request, &session, json)?;
+        request.try_publish()?;
+        let (stdout, stderr) = output.into_parts();
+        Ok((stdout, stderr, incomplete))
+    }
+
+    #[test]
+    fn capabilities_loading_aggregation_retirement_and_output_share_exact_limits() {
+        let path = manifest_fixture("g053_manifest_rich_facts.wzi");
+        for json in [false, true] {
+            let baseline = CompilerRequest::new(CompilerProfile::default());
+            let expected = published_capabilities(&baseline, &path, json).unwrap();
+            assert!(expected.1.is_empty());
+            assert!(!expected.2);
+            if json {
+                let value: serde_json::Value = serde_json::from_str(&expected.0).unwrap();
+                assert_eq!(value["program"]["inferred"], serde_json::json!([]));
+                assert_eq!(value["program"]["declarations"][0]["name"], "main");
+            } else {
+                for text in [
+                    "g053_manifest_rich_facts.answer at ",
+                    "Declared authority: io",
+                    "Reserved headroom: io",
+                    "Cleanup forwards: T",
+                    "<prelude>",
+                    "g053_manifest_rich_facts.output at ",
+                    "Inferred suspension describes parking; fuel scheduling can still occur, and this summary does not bound synchronous host-callback duration.",
+                ] {
+                    assert!(
+                        expected.0.contains(text),
+                        "missing {text:?}: {}",
+                        expected.0
+                    );
+                }
+            }
+            let usage = baseline.usage();
+            assert!(usage.operation_source_bytes > 0);
+            assert!(usage.modules > 0);
+            assert!(usage.work > 0 && usage.storage > 0 && usage.answer_bytes > 0);
+            let exact = CompilerRequest::new(limits_for(usage).validate().unwrap());
+            assert_eq!(
+                published_capabilities(&exact, &path, json).unwrap(),
+                expected
+            );
+            assert_eq!(exact.usage(), usage);
+            for limits in [
+                CompilerLimits {
+                    work: usage.work - 1,
+                    ..limits_for(usage)
+                },
+                CompilerLimits {
+                    storage: usage.storage - 1,
+                    ..limits_for(usage)
+                },
+                CompilerLimits {
+                    answer_bytes: usage.answer_bytes - 1,
+                    ..limits_for(usage)
+                },
+            ] {
+                let refused = CompilerRequest::new(limits.validate().unwrap());
+                let error = published_capabilities(&refused, &path, json)
+                    .expect_err("one-under request published");
+                assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+                let stopped = refused.usage();
+                assert_eq!(
+                    published_capabilities(&refused, &path, json).err(),
+                    Some(error.clone())
+                );
+                assert_eq!(refused.usage(), stopped);
+                assert_eq!(refused.try_publish(), Err(error));
+            }
+            let cancelled = CompilerRequest::new(CompilerProfile::default());
+            assert!(cancelled.cancel_handle().cancel());
+            assert_eq!(
+                published_capabilities(&cancelled, &path, json),
+                Err(CompilerError::Cancelled)
+            );
+            assert_eq!(cancelled.usage(), CompilerUsage::default());
+            let interrupted = CompilerRequest::new(CompilerProfile::default());
+            let session = open_session_with_request(&interrupted, Some(&path)).unwrap();
+            let (output, incomplete) = prepare_capabilities(&interrupted, &session, json).unwrap();
+            assert!(!incomplete);
+            let before = interrupted.usage();
+            assert!(interrupted.cancel_handle().cancel());
+            assert_eq!(interrupted.try_publish(), Err(CompilerError::Cancelled));
+            assert_eq!(interrupted.usage(), before);
+            drop(output);
+        }
+    }
+
+    #[test]
+    fn capabilities_preserve_incomplete_lower_bounds_and_ordinary_load_failure() {
+        let path = manifest_fixture("an_unresolved_call_says_the_manifest_may_understate-01.wzi");
+        for json in [false, true] {
+            let request = CompilerRequest::new(CompilerProfile::default());
+            let (stdout, stderr, incomplete) =
+                published_capabilities(&request, &path, json).unwrap();
+            assert!(incomplete);
+            assert!(stderr.is_empty());
+            assert!(stdout.contains("could not resolve"), "{stdout}");
+            if json {
+                let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+                assert_eq!(
+                    value["program"]["declarations"][0]["callable"]["unknown"],
+                    true
+                );
+            } else {
+                assert!(stdout.contains("lower bounds"));
+            }
+        }
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let path = missing_path();
+        assert!(matches!(
+            published_capabilities(&request, &path, true),
+            Err(CompilerError::Load(_))
+        ));
+        assert!(request.cancel_handle().cancel());
+        assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
     }
 }

@@ -687,3 +687,95 @@ fn callable_owned_projections_retire_nested_facts_at_exact_boundaries() {
     assert_eq!(run_context(&cancelled), Err(CompilerError::Cancelled));
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
 }
+
+#[test]
+fn manifest_aggregation_and_nested_retirement_have_exact_request_boundaries() {
+    let sources = [
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/authority/g053_manifest_rich_facts.wzi"
+        ),
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/authority/an_unresolved_call_says_the_manifest_may_understate-01.wzi"
+        ),
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/authority/a_hole_says_the_manifest_may_understate-01.wzi"
+        ),
+    ];
+    for source in sources {
+        let checked = session(source);
+        let expected = serde_json::to_value(crate::authority::manifest(&checked).unwrap()).unwrap();
+        let run = |request: &CompilerRequest| {
+            let manifest = crate::authority::manifest_with_request(&checked, request)?;
+            let value = serde_json::to_value(&manifest).unwrap();
+            manifest.retire_with_request(request)?;
+            Ok(value)
+        };
+        boundary(run, expected);
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(run(&cancelled), Err(CompilerError::Cancelled));
+        assert_eq!(cancelled.usage(), CompilerUsage::default());
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+
+        let interrupted = CompilerRequest::new(CompilerProfile::default());
+        let manifest = crate::authority::manifest_with_request(&checked, &interrupted).unwrap();
+        let before = interrupted.usage();
+        assert!(interrupted.cancel_handle().cancel());
+        assert_eq!(
+            manifest.retire_with_request(&interrupted),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(interrupted.usage(), before);
+        assert_eq!(interrupted.try_publish(), Err(CompilerError::Cancelled));
+    }
+}
+
+#[test]
+fn manifest_source_and_formal_parameter_invariants_refuse_publication() {
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/programs/authority/g053_manifest_rich_facts.wzi"
+    );
+    for mutation in 0..4 {
+        let mut checked = session(source);
+        match mutation {
+            0 => checked.modules[0].source = source.replace("42", "43"),
+            1 => checked.modules[0].path = "other.wzi".to_string(),
+            2 => checked.modules[0].name = "other".to_string(),
+            _ => checked
+                .modules
+                .iter_mut()
+                .find(|module| module.is_prelude())
+                .unwrap()
+                .source
+                .push('\n'),
+        }
+        let request = CompilerRequest::new(CompilerProfile::default());
+        assert_eq!(
+            crate::authority::manifest_with_request(&checked, &request).err(),
+            Some(CompilerError::Invalidated)
+        );
+        let stopped = request.usage();
+        assert_eq!(
+            crate::authority::manifest_with_request(&checked, &request).err(),
+            Some(CompilerError::Invalidated)
+        );
+        assert_eq!(request.usage(), stopped);
+        assert_eq!(request.try_publish(), Err(CompilerError::Invalidated));
+    }
+    let checked = session(source);
+    for name in ["twice", "consume"] {
+        let index = checked
+            .checked
+            .world
+            .fns
+            .iter()
+            .position(|info| info.name == name)
+            .unwrap();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let result = Projection::run(&checked, &request, |projection| {
+            projection.summary_facts(&checked.checked.effects.fns[index], None)
+        });
+        assert_eq!(result.err(), Some(CompilerError::Invalidated));
+        assert_eq!(request.try_publish(), Err(CompilerError::Invalidated));
+    }
+}

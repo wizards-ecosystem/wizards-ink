@@ -14,11 +14,11 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
-use crate::api::Session;
+use crate::api::{CallableFacts, Location, Session};
 use crate::check::Checked;
 use crate::check::effects::EffectSet;
-use crate::check::types::FnId;
 use crate::check::world::World;
+use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
 /// Effects that are not peers of `fs.read`: reaching one is equivalent to
 /// holding every authority there is, so a manifest says so rather than listing
@@ -37,10 +37,10 @@ pub struct Requirement {
 #[derive(Clone, Serialize)]
 pub struct Manifest {
     /// What running `fn main()` can do.
-    pub program: Vec<Requirement>,
+    pub program: ManifestCategory,
     /// What a caller of this package's public API can cause, which is the
     /// union of its `pub` functions' ground effects.
-    pub package: Vec<Requirement>,
+    pub package: ManifestCategory,
     /// What `wzi test` can do.
     ///
     /// A `test` block may do whatever the program declares (that is the
@@ -48,7 +48,7 @@ pub struct Manifest {
     /// code that runs on a machine, and an auditor reading a dependency needs
     /// to know: a test that reads a file and posts it is a test that reads a
     /// file and posts it.
-    pub tests: Vec<Requirement>,
+    pub tests: ManifestCategory,
     /// True when anything here is full-authority-equivalent.
     pub full_authority: bool,
     /// Why this manifest might understate, when it might.
@@ -61,15 +61,21 @@ pub struct Manifest {
     pub unsound: Option<String>,
 }
 
-/// Whether a diagnostic leaves the inference complete.
-///
-/// The clause codes say the *declaration* disagrees with the inference, and a
-/// rejected import is a mark with exact recovery: the binding is taken as if
-/// the alias were written
-/// ([ADR-0119](../../../docs/decisions/0119-a-rejected-import-is-a-mark.md)).
-/// In both cases the inference itself is complete, so the manifest is as
-/// sound as on a clean program.
-fn leaves_inference_complete(code: &str) -> bool {
+#[derive(Clone, Serialize)]
+pub struct ManifestCategory {
+    pub inferred: Vec<Requirement>,
+    pub declarations: Vec<ManifestDeclaration>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ManifestDeclaration {
+    pub module: String,
+    pub name: String,
+    pub declared_at: Location,
+    pub callable: CallableFacts,
+}
+
+pub(crate) fn leaves_inference_complete(code: &str) -> bool {
     matches!(
         code,
         "missing-effect"
@@ -80,151 +86,34 @@ fn leaves_inference_complete(code: &str) -> bool {
     )
 }
 
-/// What stops this program's manifest from being sound, if anything.
-pub fn unsoundness(
+pub fn unsoundness(session: &Session) -> Result<Option<String>, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let result = session.authority_unsoundness_with_request(&request)?;
+    request.try_publish()?;
+    Ok(result)
+}
+
+pub fn manifest(session: &Session) -> Result<Manifest, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let result = manifest_with_request(session, &request)?;
+    request.try_publish()?;
+    Ok(result)
+}
+
+pub fn manifest_with_request(
     session: &Session,
-) -> Result<Option<String>, crate::compiler_control::CompilerError> {
-    let diagnostics = session.diagnostics()?;
-    let blocking: Vec<&'static str> = diagnostics
-        .iter()
-        .filter(|entry| entry.diagnostic.severity == crate::diagnostics::Severity::Error)
-        .map(|entry| entry.diagnostic.code)
-        .filter(|code| !leaves_inference_complete(code))
-        .collect();
-    if let Some(first) = blocking.first() {
-        return Ok(Some(format!(
-            "this program does not check ({}{}), so a call the compiler could not resolve may reach an effect that is not listed here",
-            first,
-            if blocking.len() > 1 {
-                format!(" and {} more", blocking.len() - 1)
-            } else {
-                String::new()
-            }
-        )));
-    }
-    Ok(incomplete_summary(session))
+    request: &CompilerRequest,
+) -> Result<Manifest, CompilerError> {
+    session.authority_manifest_with_request(request)
 }
 
-/// A hole is a warning, not an error, yet it leaves every summary downstream of
-/// it unknown. The manifest reads those summaries, so it says so rather than
-/// reporting the lower bound as the answer
-/// ([ADR-0080](../../../docs/decisions/0080-uses-projects-nominal-captures.md)).
-fn incomplete_summary(session: &Session) -> Option<String> {
-    let world = &session.checked.world;
-    let summaries = &session.checked.effects;
-    let entry = world.module(session.checked.entry);
-    let main_incomplete = entry
-        .values
-        .get("main")
-        .and_then(|def| def.sole_fn())
-        .is_some_and(|id| summaries.fns[id.0 as usize].unknown);
-    let public_incomplete = world
-        .fns
-        .iter()
-        .enumerate()
-        .any(|(index, info)| info.is_pub && summaries.fns[index].unknown);
-    let tests_incomplete = summaries.tests.iter().any(|found| found.unknown);
-    (main_incomplete || public_incomplete || tests_incomplete).then(|| {
-        "the capture summary is incomplete (a hole or unresolved call), so code past it may reach an effect that is not listed here".to_string()
+pub(crate) fn is_full_authority(path: &str) -> bool {
+    FULL_AUTHORITY.iter().any(|top| {
+        path == *top
+            || path
+                .strip_prefix(top)
+                .is_some_and(|tail| tail.starts_with('.'))
     })
-}
-
-/// Computes a program's authority from its effects.
-///
-/// Only **ground** effects count. A `retry(f)` middleware forwards whatever its
-/// caller passes and absorbs nothing, so it contributes nothing, which is why
-/// the categories are sound rather than best-effort.
-pub fn manifest(session: &Session) -> Result<Manifest, crate::compiler_control::CompilerError> {
-    let unsound = unsoundness(session)?;
-    let world = &session.checked.world;
-    let entry = world.module(session.checked.entry);
-
-    let main = match entry.values.get("main") {
-        Some(def) => match def.sole_fn() {
-            Some(id) => ground(session, id),
-            None => EffectSet::new(),
-        },
-        _ => EffectSet::new(),
-    };
-
-    let mut package = EffectSet::new();
-    let mut reached: Vec<(String, EffectSet)> = Vec::new();
-    for (index, info) in world.fns.iter().enumerate() {
-        if !info.is_pub {
-            continue;
-        }
-        let effects = ground(session, FnId(index as u32));
-        if effects.is_empty() {
-            continue;
-        }
-        package.extend(&effects);
-        reached.push((
-            format!("{}.{}", world.module(info.module).name, info.name),
-            effects,
-        ));
-    }
-    let mut in_tests = EffectSet::new();
-    let mut by_test: Vec<(String, EffectSet)> = Vec::new();
-    for (index, info) in world.tests.iter().enumerate() {
-        let effects = session.checked.effects.tests[index].ground.clone();
-        if effects.is_empty() {
-            continue;
-        }
-        in_tests.extend(&effects);
-        by_test.push((format!("test \"{}\"", info.name), effects));
-    }
-
-    let program = requirements(world, &world.effects.canonical(&main), &reached);
-    let package = requirements(world, &world.effects.canonical(&package), &reached);
-    let tests = requirements(world, &world.effects.canonical(&in_tests), &by_test);
-    let full_authority = program
-        .iter()
-        .chain(&package)
-        .chain(&tests)
-        .any(|requirement| requirement.full_authority);
-    Ok(Manifest {
-        program,
-        package,
-        tests,
-        full_authority,
-        unsound,
-    })
-}
-
-fn ground(session: &Session, id: FnId) -> EffectSet {
-    session.checked.effects.fns[id.0 as usize].ground.clone()
-}
-
-fn requirements(
-    world: &World,
-    set: &EffectSet,
-    reached: &[(String, EffectSet)],
-) -> Vec<Requirement> {
-    let mut out: Vec<Requirement> = set
-        .iter()
-        .map(|id| {
-            let path = world.effects.path(id).to_string();
-            let mut reached_by: BTreeSet<String> = BTreeSet::new();
-            for (name, effects) in reached {
-                if effects.iter().any(|found| world.effects.covers(id, found)) {
-                    reached_by.insert(name.clone());
-                }
-            }
-            Requirement {
-                full_authority: is_full_authority(&path),
-                effect: path,
-                reached_by: reached_by.into_iter().collect(),
-            }
-        })
-        .collect();
-    out.sort_by(|a, b| a.effect.cmp(&b.effect));
-    out
-}
-
-fn is_full_authority(path: &str) -> bool {
-    FULL_AUTHORITY
-        .iter()
-        .any(|top| path == *top || path.starts_with(&format!("{top}.")))
 }
 
 /// What a launch was allowed to do. `None` means every effect the program

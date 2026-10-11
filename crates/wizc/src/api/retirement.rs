@@ -20,6 +20,46 @@ pub trait RetireWithRequest {
     fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError>;
 }
 
+impl RetireWithRequest for crate::authority::Manifest {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let meter = request.control();
+        let result = (|| {
+            retire_aggregate_owner(meter)?;
+            for category in [&self.program, &self.package, &self.tests] {
+                retire_aggregate_owner(meter)?;
+                retire_collection(
+                    meter,
+                    category.inferred.iter(),
+                    !category.inferred.is_empty(),
+                    |meter, row| {
+                        retire_aggregate_owner(meter)?;
+                        retire_text(meter, &row.effect)?;
+                        retire_text_collection(meter, &row.reached_by)
+                    },
+                )?;
+                retire_collection(
+                    meter,
+                    category.declarations.iter(),
+                    !category.declarations.is_empty(),
+                    |meter, row| {
+                        retire_aggregate_owner(meter)?;
+                        retire_text(meter, &row.module)?;
+                        retire_text(meter, &row.name)?;
+                        retire_location(meter, &row.declared_at)?;
+                        retire_callable(meter, &row.callable)
+                    },
+                )?;
+            }
+            if let Some(reason) = &self.unsound {
+                retire_text(meter, reason)?;
+            }
+            meter.poll()
+        })();
+        drop(self);
+        result
+    }
+}
+
 impl RetireWithRequest for String {
     fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
         let retirement = retire_text(request.control(), &self);
@@ -619,6 +659,81 @@ mod tests {
         assert!(cancelled.cancel_handle().cancel());
         assert_eq!(
             retire_representative_outputs(&cancelled),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(cancelled.usage(), CompilerUsage::default());
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    fn manifest_graph() -> crate::authority::Manifest {
+        let category = |name: &str, callable| crate::authority::ManifestCategory {
+            inferred: vec![crate::authority::Requirement {
+                effect: "io".to_string(),
+                full_authority: false,
+                reached_by: vec!["main.first".to_string(), "main.second".to_string()],
+            }],
+            declarations: vec![crate::authority::ManifestDeclaration {
+                module: "main".to_string(),
+                name: name.to_string(),
+                declared_at: location(),
+                callable,
+            }],
+        };
+        let test_facts = CallableFacts {
+            declared: None,
+            reserved: Vec::new(),
+            forwards: Vec::new(),
+            cleanup_forwards: Vec::new(),
+            ..callable()
+        };
+        crate::authority::Manifest {
+            program: category("main", callable()),
+            package: category("answer", callable()),
+            tests: category("output", test_facts),
+            full_authority: false,
+            unsound: Some("incomplete capture summary".to_string()),
+        }
+    }
+
+    #[test]
+    fn manifest_graphs_follow_an_independent_nested_owner_count() {
+        // Function categories cost 44 each, test category 30, root and reason 2.
+        const RETIREMENT_WORK: u64 = 120;
+        let exact = CompilerRequest::new(
+            CompilerLimits {
+                work: RETIREMENT_WORK,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        manifest_graph().retire_with_request(&exact).unwrap();
+        assert_eq!(
+            exact.usage(),
+            CompilerUsage {
+                work: RETIREMENT_WORK,
+                ..CompilerUsage::default()
+            }
+        );
+        exact.try_publish().unwrap();
+        let one_under = CompilerRequest::new(
+            CompilerLimits {
+                work: RETIREMENT_WORK - 1,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let error = manifest_graph()
+            .retire_with_request(&one_under)
+            .unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.usage().work, RETIREMENT_WORK - 1);
+        assert_eq!(one_under.try_publish(), Err(error));
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            manifest_graph().retire_with_request(&cancelled),
             Err(CompilerError::Cancelled)
         );
         assert_eq!(cancelled.usage(), CompilerUsage::default());
