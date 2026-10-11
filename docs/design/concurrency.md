@@ -33,11 +33,17 @@ consumer requires it, with no assertion syntax.
 Scheduling is **fuel-based, BEAM-style**: every green thread gets a budget of reduction
 units (≈4000 to start), decremented and checked at **call entries and loop back-edges**;
 exhaustion yields to the scheduler. Straight-line code between back-edges is finite, so
-latency is bounded without per-instruction cost, and *every* Wizzy loop is preemptible,
-with no Go-style async-signal machinery. Builtins declare a cost; FFI calls run "dirty"
-on native stacks (unpreemptible, counted against a dirty budget, BEAM's answer). The
-VM implements those checkpoints. The tree-walker is a sequential reference backend and
-does not expose the concurrency surface.
+guest work between checkpoints is bounded without per-instruction cost, and *every*
+Wizzy loop is preemptible, with no Go-style async-signal machinery. This does not bound
+the wall-clock duration of a synchronous host callback. Builtins declare a cost.
+The VM implements those checkpoints. The tree-walker is a sequential reference backend
+and does not expose the concurrency surface.
+
+Foreign calls are later work. Their accepted design runs calls "dirty" on native stacks:
+unpreemptible, counted against a dirty budget. G-077 delivers and qualifies that boundary
+under [ADR-0128](../decisions/0128-there-are-two-foreign-boundaries.md). Current host
+callbacks and compiled Wizzy execution do not establish foreign-call behavior
+([delivery stages](../decisions/0155-milestone-evidence-follows-delivery-stages.md)).
 
 ## Declared call depth is separate from fuel
 
@@ -127,8 +133,8 @@ The rules follow Trio's structured-concurrency model, stated exactly:
   exactly one owner and exactly one discharge of the resource obligation at every
   transition, under cancellation, close, panic and abandonment; eventual delivery is not
   the property.
-- FFI calls are not cancellation points; a task blocked in FFI sees cancellation on
-  return.
+- The accepted foreign-call design does not make FFI calls cancellation points; a task
+  blocked in FFI sees cancellation on return. This boundary remains G-077 work.
 
 ### Implemented runtime
 
@@ -147,6 +153,16 @@ host-result mapping, and unwind machine.
 - Driver effects, scheduler choices, and host faults share indexed traces. Simulation is
   seeded, PCT scheduling is available for exploration, and replay rejects the first
   byte-visible divergence.
+
+Runtime observations distinguish a quantum yield from an actual park, a runnable
+task's queue interval from its wait, and a cancellation checkpoint from delivery.
+Wait pairing uses both the task generation and the particular wait instance, so a
+stale wake cannot close a later wait. Cancellation and cleanup can abandon a wait or
+defer delivery; those transitions are reported explicitly. Synchronous host callback
+intervals and native continuation transitions remain separate categories. The
+[runtime observation reference](tooling.md#runtime-observations) describes the
+implemented report, collection refusals and backend limits. Observation durations
+do not strengthen the scheduler's guarantees.
 
 ## Schedule-independent scopes
 
