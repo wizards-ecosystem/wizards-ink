@@ -661,6 +661,15 @@ impl<'a> Driver<'a> {
 }
 
 impl crate::runtime::RuntimeDriver for Driver<'_> {
+    fn observe(&mut self, event: crate::runtime::observations::Observation) {
+        self.inner.observe(event);
+    }
+    fn observation_site(&mut self, site: Option<crate::runtime::observations::SourceSite>) {
+        self.inner.observation_site(site);
+    }
+    fn observation_task(&mut self, task: Option<crate::runtime::observations::Task>) {
+        self.inner.observation_task(task);
+    }
     fn begin_execution(
         &mut self,
         profile: crate::execution::ExecutionProfile,

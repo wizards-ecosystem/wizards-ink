@@ -141,8 +141,15 @@ impl dyn Host + '_ {
         module: ModuleId,
         span: Span,
     ) -> Outcome {
+        self.driver()
+            .observation_site(Some(crate::runtime::observations::SourceSite {
+                module: module.0,
+                span,
+                body: None,
+                pc: None,
+            }));
         let mut owned = BuiltinArgs::new(args, retain);
-        match self.builtin_inner(kind, &mut owned, module, span) {
+        let outcome = match self.builtin_inner(kind, &mut owned, module, span) {
             Ok((value, writeback)) => Ok(BuiltinSuccess {
                 value,
                 writeback,
@@ -152,7 +159,9 @@ impl dyn Host + '_ {
                 panic,
                 owned: owned.retained(retain),
             }),
-        }
+        };
+        self.driver().observation_site(None);
+        outcome
     }
 
     fn builtin_inner(

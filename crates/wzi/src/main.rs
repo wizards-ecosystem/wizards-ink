@@ -2,6 +2,7 @@ mod compiler;
 mod edit;
 mod lsp;
 mod mcp;
+mod observations;
 mod output;
 mod queries;
 mod scaffold;
@@ -309,6 +310,9 @@ enum Command {
         /// Seed every `std.random` draw
         #[arg(long)]
         seed: Option<u64>,
+        /// Write source-linked runtime observations and a human latency summary
+        #[arg(long)]
+        observations: Option<PathBuf>,
         #[command(flatten)]
         execution: ExecutionArgs,
         /// Shrink what the program may do: `--allow io --allow fs.read`.
@@ -483,14 +487,18 @@ fn main() -> ExitCode {
             tree_walk,
             args,
             execution,
+            observations,
         } => run(
             file.as_deref(),
             args,
-            tree_walk,
             &allow,
             deny_all,
-            seed,
-            execution,
+            RunSettings {
+                tree_walk,
+                seed,
+                execution,
+                observation_directory: observations.as_deref(),
+            },
         ),
         Command::Build { file, output } => build(file.as_deref(), &output),
         Command::Capabilities { file, json } => capabilities(file.as_deref(), json),
@@ -1173,15 +1181,26 @@ fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {
     }
 }
 
+struct RunSettings<'a> {
+    tree_walk: bool,
+    seed: Option<u64>,
+    execution: ExecutionArgs,
+    observation_directory: Option<&'a Path>,
+}
+
 fn run(
     file: Option<&Path>,
     args: Vec<String>,
-    tree_walk: bool,
     allow: &[String],
     deny_all: bool,
-    seed: Option<u64>,
-    execution: ExecutionArgs,
+    settings: RunSettings<'_>,
 ) -> ExitCode {
+    let RunSettings {
+        tree_walk,
+        seed,
+        execution,
+        observation_directory,
+    } = settings;
     let profile = match execution.profile() {
         Ok(profile) => profile,
         Err(error) => return fail(Format::Human, error),
@@ -1218,12 +1237,58 @@ fn run(
     let mut program_args = vec![what];
     program_args.extend(args);
     let units = units(&analyzed.modules);
+    let destination = match observation_directory
+        .map(observations::Destination::prepare)
+        .transpose()
+    {
+        Ok(destination) => destination,
+        Err(error) => {
+            eprintln!("error: observation destination: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut observation_error = None;
     let outcome = {
         let mut stdout = std::io::stdout();
         let mut stderr = std::io::stderr();
         let mut driver =
             wizc::runtime::ProductionDriver::new(program_args, seed, &mut stdout, &mut stderr);
-        if tree_walk {
+        if let Some(destination) = &destination {
+            use wizc::runtime::observations::{Backend, Collector, Limits, ObservedDriver, Timing};
+            let collector = Collector::new(
+                &units,
+                if tree_walk {
+                    Backend::TreeWalk
+                } else {
+                    Backend::Vm
+                },
+                seed,
+                profile,
+                Timing::Monotonic,
+                Limits::default(),
+            );
+            let mut observed = ObservedDriver::new(&mut driver, collector);
+            let outcome = if tree_walk {
+                interp::run_main_with_profile(
+                    &analyzed.checked,
+                    &units,
+                    &launch,
+                    &mut observed,
+                    profile,
+                )
+            } else {
+                wizc::vm::run_main_with_profile(
+                    &analyzed.checked,
+                    &units,
+                    &launch,
+                    &mut observed,
+                    profile,
+                )
+            };
+            observed.collector.finish(&outcome);
+            observation_error = destination.publish(&observed.collector).err();
+            outcome
+        } else if tree_walk {
             interp::run_main_with_profile(&analyzed.checked, &units, &launch, &mut driver, profile)
         } else {
             wizc::vm::run_main_with_profile(
@@ -1245,7 +1310,17 @@ fn run(
             eprintln!("  reproduce with --seed {seed}");
         }
     }
-    ExitCode::from(outcome.code)
+    if let Some(error) = &observation_error {
+        eprintln!(
+            "error: observation publication (guest exit {}): {error}",
+            outcome.code
+        );
+    }
+    ExitCode::from(if outcome.code == 0 && observation_error.is_some() {
+        1
+    } else {
+        outcome.code
+    })
 }
 
 fn build(file: Option<&Path>, output: &Path) -> ExitCode {
