@@ -20,6 +20,7 @@ an audit program that disagrees with them is evidence, not a proposal.
 | `AUTHORING.md` | How a problem file is written, verified idioms, verified gotchas |
 | `RESEARCH.md` | External test systems and patterns, with sources, and the solution rubric |
 | `REPORT.md` | Interim evidence report; grades remain unassigned until their evidence is complete |
+| `qualification.json` | Compact 76-algorithm comparison evidence, all 150 dispositions, source-bound provenance and remaining acceptance |
 | `FINDINGS.md` | Index of every finding, one line each |
 | `findings/WZA-NNN-slug.md` | One finding per file: repro, expected, actual, law cited, action |
 | `problems/lcNNNN_slug.wzi` | One LeetCode problem per file with inline `test` blocks |

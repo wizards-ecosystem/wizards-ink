@@ -334,3 +334,53 @@ comparative measurements are still being completed. The final
 report must bind current results and all finding dispositions to one candidate revision.
 No letter grade is assigned where that evidence is absent. No assertion or task
 constraint is weakened to turn a historical failure into a pass.
+
+
+## Current 76-solution comparison evidence
+
+The selected component contains 76 independently reviewed algorithms from the fixed
+150-task catalogue, with concrete Wizzy, Go, Rust and Python comparisons. The
+[qualification record](qualification.json) binds their domains, source judgments,
+complete outputs, allocation observations and diagnostics. It completes a comparison
+evidence component; it does not declare G-056, G-110, M1-S6 or M1 held.
+
+| Family | Selected algorithms |
+| --- | --- |
+| arrays | 8 |
+| text-algorithms | 17 |
+| matrix-numeric-algorithms | 17 |
+| numeric-sequences | 17 |
+| structured-algorithms | 17 |
+
+There are 84 present and 66 absent catalogue programs. The eight present exclusions
+are LC21, LC23, LC48, LC73, LC155, LC206, LC208 and LC271. The retained catalogue
+full-crucible verification field remains `not-run` for all 150; the 76 separately bound
+family comparison executions are qualified evidence. This preserves the earlier
+82-file run above without making it a current full-catalogue run.
+
+The primary comparison populations contain 139,136 original-domain cases and 5,454
+extensions. The separately retained LC347 maximum-cardinality case is one additional
+original-domain observation: 144,591 including that supplement, still 76 algorithms.
+Source complexity and ownership arguments are `argued`; complete finite outputs and
+allocation records are `tested` at their recorded identities. Neither is a universal
+input proof, a quiet timing ranking or complete native-body support.
+
+The record retains 304 concrete source judgments and 380 actual correctness-route
+diagnostics. Its 35 authoring records report 27 friction items; seven source/readability
+judgments and two law/probe classifications are separate. Unreported repair counts stay
+`null`. Eleven historical source-review hash mismatches, timeouts, the Windows startup
+failure and the LC104 Rust warning refusal remain in their original contexts.
+
+The corrected 42 Go drivers passed 42 builds, composed 252 output-boundary checks and 86
+full-population processes. Every complete output was checked: 233,506 frames and
+17,808,224 answer integers. Their 116,753 current allocation rows and 42 current source
+hash/size mappings are separate from historical wrapper judgments and scorecards.
+Closed-stderr diagnostics are intentionally uncaptured; the named failure attribution
+uses exact successful twins, source order, exit 2 and captured empty stdout.
+
+The [numeric native refresh](../../docs/research/numeric-native-refresh-2026-10-11.md)
+has 17 processes, 34 phase rows and 96 answer integers; combined clone counts changed
+from 478 to 280. Every launcher/main remains mixed native/VM fallback. No operation cause
+or full-population native cost follows from that bounded run. The
+[dated cross-family record](../../docs/research/cross-family76-qualification-2026-10-11.md)
+keeps the evidence boundaries and remaining API, reader-study and owner obligations.
