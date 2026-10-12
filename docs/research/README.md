@@ -34,6 +34,7 @@ same test keeps live records out of it.
 
 | Report | Lifecycle | Pillar stress-tested | Biggest findings |
 | --- | --- | --- | --- |
+| [M1 completion handoff, 2026-10-11](m1-completion-handoff-2026-10-11.md) | proposal | Resuming implementation after private progress publication | Records unfinished feature work, the foundation/interface dependency bottleneck, evidence entry points and the sequencing amendment still awaiting an owner decision; changes no gate or milestone status |
 | [Private progress snapshot, 2026-10-11](progress-release-2026-10-11.md) | implementation record | Consolidated source, branch history, dependency updates and retained qualification | Private source and evidence only; final identity and actual checks are attached to the release, while M1, baseline and public-preview obligations remain open |
 | [Frontier research and current M1 evidence, 2026-10-11](frontier-alignment-2026-10-11.md) | reconciliation | Capture facts, typed-hole queries, borrowing and bounded translation checks | Primary-source assumptions remain separate from Wizzy guarantees; current suspension visibility and source-bound Tier A wording are reconciled without a proof transfer, new gate or milestone declaration |
 | [Cross-family algorithm evidence, 2026-10-11](cross-family76-qualification-2026-10-11.md) | measurement | Algorithm programs and library ergonomics | 76 independently reviewed comparisons and all 150 dispositions; current Go delivery, historical friction/failures and remaining API/reader-study obligations |
