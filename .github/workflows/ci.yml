@@ -86,7 +86,7 @@ jobs:
       - run: python -m unittest discover -s scripts -p "test_check_change_contract.py"
       - name: Ordinary callers and sampled frame addresses
         run: python scripts/stack_profile.py
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: stack-profile-${{ matrix.os }}
@@ -282,7 +282,7 @@ jobs:
         with:
           python-version: "3.13.7"
       - run: python scripts/compiler_memory_gate.py
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: compiler-memory
@@ -323,7 +323,7 @@ jobs:
       - run: >-
           python scripts/fuzz_matrix.py
           --target ${{ matrix.target }}
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: fuzz-${{ matrix.target }}
