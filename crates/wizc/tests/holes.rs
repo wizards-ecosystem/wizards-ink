@@ -690,8 +690,12 @@ fn prefix_queries_leave_the_published_program_as_a_checker_that_never_asked() {
     let fresh = observable(&session(TYPED_HOLE_SITE));
     let mut asked = session(TYPED_HOLE_SITE);
     let retained = asked.retained();
-    for needle in ["else { ", "    let port: Int = ", "fn main() uses io {\n"] {
-        prefix(&asked, "main.wzi", end_of(TYPED_HOLE_SITE, needle)).unwrap();
+    for at in [
+        end_of(TYPED_HOLE_SITE, "else { "),
+        end_of(TYPED_HOLE_SITE, "    let port: Int = "),
+        end_of(TYPED_HOLE_SITE, "uses io {") + 1,
+    ] {
+        prefix(&asked, "main.wzi", at).unwrap();
     }
     assert_eq!(observable(&asked), fresh);
     assert_eq!(asked.retained().semantic, retained.semantic);
@@ -724,10 +728,10 @@ fn a_truncated_rehearsal_module_has_a_witness_that_checks_with_its_project() {
         .unwrap();
     let source = project.source(&file).unwrap().unwrap().to_string();
     for needle in [
-        "    var lines = [\"== {name}\"]\n",
-        "            for text in diag.render_all(problems) {\n",
+        "lines = [\"== {name}\"]",
+        "for text in diag.render_all(problems) {",
     ] {
-        let at = end_of(&source, needle);
+        let at = end_of(&source, needle) + 1;
         let answer = prefix(&project, &file, at).unwrap();
         assert_eq!(
             answer.verdict,
