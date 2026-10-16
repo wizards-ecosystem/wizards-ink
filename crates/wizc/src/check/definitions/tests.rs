@@ -1214,6 +1214,7 @@ fn semantic_outlines_compare_nominal_identity_instead_of_dense_ids() {
     let mut left = Outline::new(&budget).unwrap();
     left.ty(
         &budget,
+        &crate::check::world::World::new(),
         &Ty::List(Box::new(Ty::Struct(StructId(0), vec![Ty::Int]))),
         &[left_key],
         &[],
@@ -1223,6 +1224,7 @@ fn semantic_outlines_compare_nominal_identity_instead_of_dense_ids() {
     right
         .ty(
             &budget,
+            &crate::check::world::World::new(),
             &Ty::List(Box::new(Ty::Struct(StructId(1), vec![Ty::Int]))),
             &[other_key, right_key],
             &[],
@@ -1248,7 +1250,7 @@ fn semantic_outline_growth_stops_before_every_unadmitted_owner() {
     let exercise = |budget: &dyn Budget| {
         let mut outline = Outline::new(budget)?;
         let outcome = (|| {
-            outline.ty(budget, &ty, &keys, &[])?;
+            outline.ty(budget, &crate::check::world::World::new(), &ty, &keys, &[])?;
             outline.text(budget, "parameter default")?;
             outline.scalar(budget, 3)?;
             Ok(())

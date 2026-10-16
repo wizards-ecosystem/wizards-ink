@@ -1,0 +1,10 @@
+struct Saved {
+    run: fn() uses io
+}
+
+// A bare parameter forwards whatever it is passed, so it cannot be kept.
+fn keep(run: fn()) -> Saved {
+    Saved(run: run)
+}
+
+fn main() {}

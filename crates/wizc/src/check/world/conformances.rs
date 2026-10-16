@@ -60,6 +60,10 @@ impl TypeNames for RequirementNames<'_> {
         TypeNames::enum_name(self.world, id)
     }
 
+    fn effect_path(&self, id: crate::check::effects::EffectId) -> &str {
+        self.world.effects.path(id)
+    }
+
     fn param_name(&self, index: u32) -> Option<&str> {
         if index == self.interface.generics {
             return Some("Self");
@@ -361,7 +365,22 @@ impl World {
                     return Ok(Some(Mismatch::Default(index)));
                 }
                 let expected = wanted.ty.instantiate_for(meter, &substitution)?;
-                if !expected.agrees_for(&given.ty, meter)? {
+                // A bare function parameter forwards whatever it is passed, so
+                // it accepts any row the requirement's parameter has.
+                let agrees = match (&expected, &given.ty) {
+                    (
+                        Ty::Fn(wanted_params, wanted_ret, _),
+                        Ty::Fn(given_params, given_ret, Row::Forwarded),
+                    ) if wanted_params.len() == given_params.len() => {
+                        let mut agrees = wanted_ret.agrees_for(given_ret, meter)?;
+                        for (wanted, given) in wanted_params.iter().zip(given_params) {
+                            agrees = agrees && wanted.agrees_for(given, meter)?;
+                        }
+                        agrees
+                    }
+                    _ => expected.agrees_for(&given.ty, meter)?,
+                };
+                if !agrees {
                     return Ok(Some(Mismatch::Type(index, expected)));
                 }
                 prepare_ty_drop(&expected, meter)?;
@@ -1372,7 +1391,7 @@ impl World {
         let mut capacity = 0;
         for param in &written.params {
             meter.work(1)?;
-            let ty = self.lower_signature_type(
+            let ty = self.lower_parameter_type(
                 meter,
                 scope,
                 param.ty,
@@ -1445,7 +1464,7 @@ impl World {
         let mut effect_params = bootstrap::materialize::vector(meter)?;
         let mut effect_capacity = 0;
         for (index, param) in params.iter().enumerate() {
-            if !matches!(param.ty, Ty::Fn(..)) {
+            if !matches!(param.ty, Ty::Fn(_, _, Row::Forwarded)) {
                 continue;
             }
             let value = bootstrap::materialize::record(meter, || meter.index(index))?;

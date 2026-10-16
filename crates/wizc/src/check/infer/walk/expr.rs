@@ -290,7 +290,7 @@ impl<'a> Walk<'a> {
                 self.next(move |checker, walk| {
                     let ty = walk.take()?;
                     let result = match &mut checker.shallow(&ty)? {
-                        Ty::Fn(_, ret) => {
+                        Ty::Fn(_, ret, _) => {
                             checker.require(
                                 ret,
                                 Trait::Data,

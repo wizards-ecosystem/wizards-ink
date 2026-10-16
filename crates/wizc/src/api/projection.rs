@@ -6,7 +6,9 @@ use super::retirement::retire_location;
 use super::retirement::{retire_definition, retire_symbol};
 use super::*;
 use crate::check::effects::EffectSet;
-use crate::check::types::{TypeNames, WithParams, display_for_parent_in as materialize_display};
+use crate::check::types::{
+    Row, TypeNames, WithParams, display_for_parent_in as materialize_display,
+};
 use crate::check::world::RequirementNames;
 use crate::compiler_control::materialize::{
     AGGREGATE_RETIREMENT_WORK, Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, RetirementPermit,
@@ -1296,7 +1298,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         let result = self.boxed_ty(result)?;
         admit_ty_vector_owner(meter, &fields)?;
         meter.poll()?;
-        Ok(Ty::Fn(fields, result))
+        Ok(Ty::Fn(fields, result, Row::free()))
     }
 
     fn variant_value_ty(&self, id: EnumId, variant: u32) -> Result<Ty, CompilerError> {
@@ -1323,7 +1325,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         let result = self.boxed_ty(result)?;
         admit_ty_vector_owner(meter, &payload)?;
         meter.poll()?;
-        Ok(Ty::Fn(payload, result))
+        Ok(Ty::Fn(payload, result, Row::free()))
     }
 
     pub(super) fn qualifier_value_types(
@@ -1835,6 +1837,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         &self,
         params: impl IntoIterator<Item = &'a Ty>,
         ret: &Ty,
+        row: Row,
     ) -> Result<Ty, CompilerError> {
         let meter = self.meter();
         let mut copied = Vec::new();
@@ -1848,7 +1851,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         let ret = self.boxed_ty(ret)?;
         admit_ty_vector_owner(meter, &copied)?;
         meter.poll()?;
-        Ok(Ty::Fn(copied, ret))
+        Ok(Ty::Fn(copied, ret, row))
     }
 
     fn lookup_ty(&self, index: usize, symbol: &Symbol) -> Result<Option<Ty>, CompilerError> {
@@ -1880,6 +1883,7 @@ impl<'session, 'request> Projection<'session, 'request> {
                         found = Some(self.function_ty(
                             function.params.iter().map(|parameter| &parameter.ty),
                             &function.ret,
+                            Row::Uses(world.declared_row_in(meter, &function.declared_effects)?),
                         )?);
                         break;
                     }
@@ -1922,7 +1926,7 @@ impl<'session, 'request> Projection<'session, 'request> {
                 if payload.is_empty() {
                     Some(result)
                 } else {
-                    let function = self.function_ty(payload, &result)?;
+                    let function = self.function_ty(payload, &result, Row::free())?;
                     retire_ty(meter, &result)?;
                     Some(function)
                 }
@@ -2157,7 +2161,7 @@ impl<'session, 'request> Projection<'session, 'request> {
                         push_slot(meter, &mut pending, &mut pending_capacity, item)?;
                     }
                 }
-                Ty::Fn(params, ret) => {
+                Ty::Fn(params, ret, _) => {
                     push_slot(meter, &mut pending, &mut pending_capacity, ret.as_ref())?;
                     for parameter in params.iter().rev() {
                         push_slot(meter, &mut pending, &mut pending_capacity, parameter)?;
@@ -2497,17 +2501,12 @@ impl<'session, 'request> Projection<'session, 'request> {
             };
             let what = format_owned_text(meter, format_args!("field {}.{name}", info.name))?;
             let shown = self.show(&ty)?;
+            let callable = self.type_callable(&ty)?;
             retire_ty(meter, &ty)?;
             let ty = Some(shown);
             let span = self.field_location(id, field)?;
             return self
-                .hover_value(
-                    what,
-                    ty,
-                    Some(self.empty_callable(true, None)?),
-                    String::new(),
-                    span,
-                )
+                .hover_value(what, ty, callable, String::new(), span)
                 .map(Some);
         }
         let callee = self.callee_at(index, offset)?;
@@ -2803,15 +2802,57 @@ impl<'session, 'request> Projection<'session, 'request> {
             reserved: Vec::new(),
             forwards: Vec::new(),
             cleanup_forwards: Vec::new(),
+            row: None,
         })
     }
 
+    /// What a value of function type is known to do: its type's row bounds a
+    /// call, and the value it holds is not known, so neither is what it
+    /// captured.
     fn type_callable(&self, ty: &Ty) -> Result<Option<CallableFacts>, CompilerError> {
-        self.meter().work(1)?;
-        match ty {
-            Ty::Fn(..) => self.empty_callable(true, None).map(Some),
-            _ => Ok(None),
-        }
+        let meter = self.meter();
+        meter.work(1)?;
+        let Ty::Fn(_, _, row) = ty else {
+            return Ok(None);
+        };
+        let world = &self.session.checked.world;
+        let (declared, rule) = match row {
+            Row::Forwarded => (
+                None,
+                copy_owned_text(
+                    meter,
+                    "a bare parameter: a call does whatever the function it is passed does",
+                )?,
+            ),
+            Row::Var(_) => (
+                None,
+                copy_owned_text(
+                    meter,
+                    "inferred: a call does whatever the function values that reach it do",
+                )?,
+            ),
+            Row::Uses(row) if row.is_free() => (
+                Some(Vec::new()),
+                copy_owned_text(
+                    meter,
+                    "authority-free: a bare function type outside a parameter has the empty row",
+                )?,
+            ),
+            Row::Uses(row) => {
+                let declared = copy_sorted_texts(
+                    meter,
+                    row.effects().iter().map(|&id| world.effects.path(id)),
+                )?;
+                let rule = copy_owned_text(
+                    meter,
+                    "written: a call exercises at most the row's authority",
+                )?;
+                (Some(declared), rule)
+            }
+        };
+        let mut facts = self.empty_callable(true, declared)?;
+        facts.row = Some(rule);
+        Ok(Some(facts))
     }
 
     fn builtin_facts(
@@ -2981,6 +3022,7 @@ impl<'session, 'request> Projection<'session, 'request> {
             reserved,
             forwards,
             cleanup_forwards,
+            row: None,
         })
     }
 
@@ -3306,6 +3348,7 @@ impl<'session, 'request> Projection<'session, 'request> {
                 reserved,
                 forwards,
                 cleanup_forwards,
+                row: _,
             } = self.function_facts(FnId(
                 u32::try_from(index).map_err(|_| meter.overflow_error())?,
             ))?;
@@ -3653,7 +3696,8 @@ fn type_retirement_work(
             | Ty::Heap(_)
             | Ty::Task(_)
             | Ty::Chan(_) => 1,
-            Ty::Map(_, _) | Ty::Fn(_, _) => 2,
+            Ty::Map(_, _) => 2,
+            Ty::Fn(_, _, row) => 2 + row.retirement_work() as u64,
             Ty::Error
             | Ty::Never
             | Ty::Int
@@ -3700,7 +3744,7 @@ fn type_retirement_work(
                     (key.as_ref(), substitute),
                 )?;
             }
-            Ty::Fn(parameters, result) => {
+            Ty::Fn(parameters, result, _) => {
                 push_slot(
                     meter,
                     &mut pending,
@@ -3995,6 +4039,10 @@ fn copy_callable_facts(
             meter,
             facts.cleanup_forwards.iter().map(String::as_str),
         )?,
+        row: match &facts.row {
+            Some(row) => Some(copy_owned_text(meter, row)?),
+            None => None,
+        },
     })
 }
 

@@ -376,13 +376,17 @@ impl Checker<'_> {
             )?;
         }
         let generics = self.generic_names.copy_in(self.budget)?;
-        let (lowered, diagnostics) = self.world.lower_type(
+        let world = self.world;
+        let bounds = self.param_bounds.copy_in(self.budget)?;
+        // A bare function type written in a body leaves its row to inference.
+        let (lowered, diagnostics) = world.lower_type(
             self.budget,
             self.module_id,
             self.ast,
             &generics,
-            &self.param_bounds,
+            &bounds,
             ty,
+            &mut || self.fresh_row(),
         )?;
         self.extend_diagnostics(diagnostics)?;
         Ok(lowered)
@@ -573,6 +577,12 @@ impl Checker<'_> {
         self.probes.assert_finished();
         for pending in std::mem::take(&mut self.conversions) {
             self.settle_conversion(pending)?;
+        }
+        for check in std::mem::take(&mut self.row_checks) {
+            self.settle_row_check(check)?;
+        }
+        for flow in std::mem::take(&mut self.flows) {
+            self.publish_flow(flow)?;
         }
         for index in 0..self.holes_found.len() {
             self.budget.work(1)?;
@@ -779,6 +789,20 @@ impl Checker<'_> {
         self.budget.poll()?;
         Ok(self.tables.into_inner())
     }
+}
+
+pub(super) fn insert_flow(checker: &mut Checker<'_>, expr: ExprId, row: Row) -> CheckResult<()> {
+    insert_final(
+        checker.budget,
+        &checker.table_storage.fn_flows,
+        &mut checker.tables.finalized().fn_flows,
+        expr,
+        row,
+        |old| {
+            let work = retire::Retirement::retirement_work_in(old, checker.budget)?;
+            checker.budget.work(work)
+        },
+    )
 }
 
 fn retire_ty(budget: &dyn Budget, ty: &Ty) -> CheckResult<()> {

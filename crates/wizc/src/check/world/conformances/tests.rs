@@ -82,7 +82,14 @@ fn a_head_is_the_type_constructor() {
     );
     assert_eq!(Head::Int.owner(&world), None);
     assert!(Head::of(&Ty::Tuple(vec![Ty::Int])).is_none());
-    assert!(Head::of(&Ty::Fn(Vec::new(), Box::new(Ty::Int))).is_none());
+    assert!(
+        Head::of(&Ty::Fn(
+            Vec::new(),
+            Box::new(Ty::Int),
+            crate::check::types::Row::free()
+        ))
+        .is_none()
+    );
     assert!(Head::of(&Ty::Param(0)).is_none());
     let applied = Head::Map.applied_to_params(&Ordinary, 2).unwrap();
     assert_eq!(
@@ -607,7 +614,13 @@ fn an_implementation_keeps_its_requirement_names_and_lends_its_callbacks() {
         Vec::new(),
         Vec::new(),
     );
-    let next = || Ty::Fn(vec![Ty::Str], Box::new(Ty::Str));
+    let next = || {
+        Ty::Fn(
+            vec![Ty::Str],
+            Box::new(Ty::Str),
+            crate::check::types::Row::free(),
+        )
+    };
     let wanted = requirement(
         vec![
             param("layer", false, Ty::Param(0), true),

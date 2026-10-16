@@ -1,0 +1,31 @@
+import handlers as handlers
+import handlers.Table as Table
+
+fn logger(prefix: String) -> fn(String) -> String uses io {
+    fn(path) {
+        print("{prefix} {path}")
+        "logged {path}"
+    }
+}
+
+fn echo(path: String) -> String {
+    path
+}
+
+fn serve(table: Table<fn(String) -> String uses io>, path: String) -> String uses io {
+    match handlers.find(table, path) {
+        Some(handler) => handler(path)
+        None => "no route for {path}"
+    }
+}
+
+fn main() uses io {
+    let log = logger("visit")
+    let alias = log
+    var table: Table<fn(String) -> String uses io> = handlers.empty()
+    table = handlers.add(table, "/log", alias)
+    table = handlers.add(table, "/echo", echo)
+    print(serve(table, "/log"))
+    print(serve(table, "/echo"))
+    print(serve(table, "/missing"))
+}

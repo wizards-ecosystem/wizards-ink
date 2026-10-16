@@ -126,7 +126,9 @@ pub(super) fn overlaps_with<M: Producer>(meter: &M, a: &Ty, b: &Ty) -> Result<bo
                 meter.grow(&mut pending, &mut pending_capacity, x.len())?;
                 pending.extend(x.iter().zip(y).rev().map(|(x, y)| ((sa, x), (sb, y))));
             }
-            (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) if p1.len() == p2.len() => {
+            (Ty::Fn(p1, r1, row1), Ty::Fn(p2, r2, row2))
+                if p1.len() == p2.len() && row1 == row2 =>
+            {
                 let additional = meter.add(p1.len(), 1)?;
                 meter.grow(&mut pending, &mut pending_capacity, additional)?;
                 pending.push(((sa, r1), (sb, r2)));

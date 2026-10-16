@@ -12,10 +12,14 @@ pub type SlotKey = (Option<ExprId>, u32);
 
 const KEY_BYTES: usize = 8;
 
-/// What every bound function slot is known to do, owned by one walk.
+/// What every bound function slot is known to do, owned by one walk, and
+/// what every row variable of the walked body holds: the function values
+/// that flowed into it.
 pub struct SlotEffects {
     entries: HashMap<SlotKey, FnEffects>,
     capacity: u64,
+    rows: HashMap<u32, FnEffects>,
+    rows_capacity: u64,
 }
 
 impl SlotEffects {
@@ -30,6 +34,8 @@ impl SlotEffects {
         let slots = Self {
             entries: HashMap::new(),
             capacity: 0,
+            rows: HashMap::new(),
+            rows_capacity: 0,
         };
         meter.poll()?;
         Ok(slots)
@@ -45,6 +51,12 @@ impl SlotEffects {
             let owner = owner.map(|owner| rebind.expr(owner)).transpose()?;
             let effects = effects.rebound(rebind)?;
             result.absorb_in(rebind.budget, (owner, *slot), &effects)?;
+            crate::check::transaction::retire::finish(rebind.budget, effects, Ok(()))?;
+        }
+        for (row, effects) in &self.rows {
+            rebind.budget.work(1)?;
+            let effects = effects.rebound(rebind)?;
+            result.absorb_row_in(rebind.budget, *row, &effects)?;
             crate::check::transaction::retire::finish(rebind.budget, effects, Ok(()))?;
         }
         rebind.budget.poll()?;
@@ -68,6 +80,41 @@ impl SlotEffects {
         let found = self.entries.get(key);
         meter.poll()?;
         Ok(found)
+    }
+
+    /// What has flowed into the row variable `row` so far.
+    pub(crate) fn row_in(
+        &self,
+        budget: &dyn Budget,
+        row: u32,
+    ) -> Result<Option<&FnEffects>, CompilerError> {
+        budget.work(KEY_BYTES as u64 + 1)?;
+        let found = self.rows.get(&row);
+        budget.poll()?;
+        Ok(found)
+    }
+
+    /// Folds `found` into what the row variable `row` holds. Reports whether
+    /// it grew.
+    pub(crate) fn absorb_row_in(
+        &mut self,
+        budget: &dyn Budget,
+        row: u32,
+        found: &FnEffects,
+    ) -> Result<bool, CompilerError> {
+        let meter = Controlled(budget);
+        meter.work(KEY_BYTES + 1)?;
+        if let Some(existing) = self.rows.get_mut(&row) {
+            return existing.absorb_for(&meter, found, false);
+        }
+        meter.nodes(1)?;
+        meter.grow_map(&mut self.rows, &mut self.rows_capacity, 1)?;
+        let mut fresh = FnEffects::new_for(&meter)?;
+        let grew = fresh.absorb_for(&meter, found, false)?;
+        meter.prepay_retirement(4)?;
+        meter.poll()?;
+        self.rows.insert(row, fresh);
+        Ok(grew)
     }
 
     /// Folds `found` into the slot's summary, creating the slot empty first.
@@ -135,6 +182,11 @@ impl SlotEffects {
             let entry = entry_retirement_work(key);
             meter.work(entry)?;
             work = meter.add(work, entry)?;
+            work = meter.add(work, effects.retirement_work_for(meter)?)?;
+        }
+        for effects in self.rows.values() {
+            meter.work(4)?;
+            work = meter.add(work, 4)?;
             work = meter.add(work, effects.retirement_work_for(meter)?)?;
         }
         meter.poll()?;

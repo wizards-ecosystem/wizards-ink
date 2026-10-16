@@ -17,6 +17,7 @@ fn nominal_rebinding_uses_the_controlled_iterative_type_copier() {
             &budget,
             |id| Ok(StructId(id.0 + 7)),
             |id| Ok(EnumId(id.0 + 11)),
+            Ok,
         )
         .unwrap();
     assert_eq!(
@@ -56,6 +57,7 @@ fn nominal_rebinding_keeps_the_source_on_callback_error_cancellation_and_panic()
                     AdmissionStop::Panic => panic!("nominal rebinding callback"),
                 },
                 Ok,
+                Ok,
             )
         };
         match stop {
@@ -84,6 +86,10 @@ impl TypeNames for Names {
 
     fn param_name(&self, index: u32) -> Option<&str> {
         (index == 2).then_some("Elem")
+    }
+
+    fn effect_path(&self, _id: crate::check::effects::EffectId) -> &str {
+        "effect"
     }
 }
 
@@ -968,7 +974,14 @@ fn copy_admits_the_exact_owned_type_formula() {
         (Ty::List(Box::new(Ty::Int)), 7),
         (Ty::Tuple(vec![Ty::Int, Ty::Bool]), 9),
         (Ty::Map(Box::new(Ty::Int), Box::new(Ty::Int)), 10),
-        (Ty::Fn(Vec::new(), Box::new(Ty::unit())), 10),
+        (
+            Ty::Fn(
+                Vec::new(),
+                Box::new(Ty::unit()),
+                crate::check::types::Row::free(),
+            ),
+            10,
+        ),
     ] {
         let budget = AdmissionBudget::new(None);
         let copied = ty.copy_in(&budget).unwrap();
@@ -1029,7 +1042,17 @@ fn retirement_metadata_prepays_its_inspection_workspace_not_the_future_type() {
         (Ty::unit(), 4, 160, 2, 2),
         (Ty::List(Box::new(Ty::Int)), 7, 224, 3, 3),
         (Ty::Tuple(vec![Ty::Int, Ty::Bool]), 10, 288, 4, 4),
-        (Ty::Fn(Vec::new(), Box::new(Ty::unit())), 7, 224, 5, 3),
+        (
+            Ty::Fn(
+                Vec::new(),
+                Box::new(Ty::unit()),
+                crate::check::types::Row::free(),
+            ),
+            7,
+            224,
+            5,
+            3,
+        ),
     ] {
         boundary(
             inspection,
@@ -1456,7 +1479,11 @@ fn display_charges_text_growth_and_retains_unit_return_elision() {
         },
         |_| {},
     );
-    let function = Ty::Fn(Vec::new(), Box::new(Ty::unit()));
+    let function = Ty::Fn(
+        Vec::new(),
+        Box::new(Ty::unit()),
+        crate::check::types::Row::free(),
+    );
     boundary(
         14,
         228,
@@ -1486,7 +1513,15 @@ fn display_admits_returned_workspace_and_anonymous_text_owners() {
     for (ty, expected, owners) in [
         (Ty::Int, "Int", 3),
         (Ty::List(Box::new(Ty::Int)), "List<Int>", 5),
-        (Ty::Fn(Vec::new(), Box::new(Ty::unit())), "fn()", 4),
+        (
+            Ty::Fn(
+                Vec::new(),
+                Box::new(Ty::unit()),
+                crate::check::types::Row::free(),
+            ),
+            "fn()",
+            4,
+        ),
         (Ty::Param(0), "T", 4),
         (Ty::Param(2), "Elem", 3),
         (Ty::Param(7), "T7", 4),
@@ -1592,10 +1627,21 @@ fn controlled_and_ordinary_operations_preserve_every_type_shape() {
         (Ty::Task(Box::new(Ty::Str)), "Task<String>"),
         (Ty::Chan(Box::new(Ty::Int)), "Channel<Int>"),
         (
-            Ty::Fn(vec![Ty::Int, Ty::Bool], Box::new(Ty::Str)),
+            Ty::Fn(
+                vec![Ty::Int, Ty::Bool],
+                Box::new(Ty::Str),
+                crate::check::types::Row::free(),
+            ),
             "fn(Int, Bool) -> String",
         ),
-        (Ty::Fn(vec![Ty::Int], Box::new(Ty::unit())), "fn(Int)"),
+        (
+            Ty::Fn(
+                vec![Ty::Int],
+                Box::new(Ty::unit()),
+                crate::check::types::Row::free(),
+            ),
+            "fn(Int)",
+        ),
         (Ty::Struct(StructId(0), vec![Ty::Int]), "Record<Int>"),
         (Ty::Enum(EnumId(0), Vec::new()), "Choice"),
         (Ty::Param(0), "T"),

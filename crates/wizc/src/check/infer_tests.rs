@@ -127,10 +127,12 @@ fn nested_closure_bodies_use_the_expression_worklist_on_a_default_thread() {
         checker.push_body(literal, Ty::Int, false).unwrap();
         checker.scope_depth = 3;
         let ty = checker.infer_expr(previous.unwrap(), None).unwrap();
-        assert_eq!(
-            checker.resolve(&ty).unwrap(),
-            Ty::Fn(Vec::new(), Box::new(Ty::Int))
-        );
+        let resolved = checker.resolve(&ty).unwrap();
+        let Ty::Fn(params, ret, crate::check::types::Row::Var(_)) = &resolved else {
+            panic!("a closure type with an inferred row: {resolved:?}")
+        };
+        assert!(params.is_empty());
+        assert_eq!(**ret, Ty::Int);
         assert_eq!(checker.tables.closures.len(), 8_192);
         assert_eq!(checker.tables.bodies.len(), 8_192);
         assert_eq!(checker.bodies.len(), 1);

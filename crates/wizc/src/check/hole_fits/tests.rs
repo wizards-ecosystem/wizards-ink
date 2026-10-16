@@ -20,7 +20,11 @@ fn entry(name: &str, ty: Ty, effects: &[&str]) -> Entry {
 }
 
 fn call(arguments: usize, result: Ty) -> Ty {
-    Ty::Fn(vec![Ty::Int; arguments], Box::new(result))
+    Ty::Fn(
+        vec![Ty::Int; arguments],
+        Box::new(result),
+        crate::check::types::Row::free(),
+    )
 }
 
 fn rank(

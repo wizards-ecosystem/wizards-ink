@@ -2995,6 +2995,16 @@ fn same_semantics(
             || !same_set(meter, 4, &before.float_exprs, &after.float_exprs)?
             || !same_map(meter, 4, &before.linear_exprs, &after.linear_exprs, same_ty)?
             || !same_map(meter, 4, &before.linear_pats, &after.linear_pats, same_ty)?
+            || !same_map(
+                meter,
+                4,
+                &before.fn_flows,
+                &after.fn_flows,
+                |meter, before, after| {
+                    meter.work(before.work() as u64)?;
+                    Ok(before == after)
+                },
+            )?
             || !same_map(meter, 4, &before.expr_tys, &after.expr_tys, same_ty)?
             || !same_map(meter, 4, &before.pat_tys, &after.pat_tys, same_ty)?
             || !same_bodies(meter, &before.bodies, &after.bodies, errored)?
@@ -3353,7 +3363,11 @@ fn same_ty(meter: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, Compiler
                         return Ok(false);
                     }
                 }
-                (Ty::Fn(before, before_ret), Ty::Fn(after, after_ret)) => {
+                (Ty::Fn(before, before_ret, before_row), Ty::Fn(after, after_ret, after_row)) => {
+                    meter.work(before_row.work() as u64)?;
+                    if before_row != after_row {
+                        return Ok(false);
+                    }
                     push_slot(
                         meter,
                         &mut pending,

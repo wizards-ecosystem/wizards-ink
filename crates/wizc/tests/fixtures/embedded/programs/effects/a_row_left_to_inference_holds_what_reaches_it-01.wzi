@@ -1,0 +1,23 @@
+fn quiet() {}
+
+fn loud() uses io {
+    print("loud")
+}
+
+fn each(handlers: List<fn() uses io>) uses io {
+    for handler in handlers {
+        handler()
+    }
+}
+
+// A binding written without a row takes every function that reaches it.
+fn main() uses io {
+    var handler = quiet
+    handler = loud
+    handler()
+    let handlers = [quiet, loud]
+    for each in handlers {
+        each()
+    }
+    each(handlers)
+}

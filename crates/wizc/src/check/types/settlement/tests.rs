@@ -20,6 +20,7 @@ fn snapshot(unifier: &Unifier) -> Unifier {
     Unifier {
         bindings: unifier.bindings.clone(),
         trail: unifier.trail.clone(),
+        row_trail: unifier.row_trail.clone(),
         transactions: unifier.transactions,
         term_heads: unifier.term_heads.clone(),
     }
@@ -146,7 +147,14 @@ fn repeated() -> (Unifier, UnifierCheckpoint) {
         )),
     );
     let _ = unifier.fresh();
-    unifier.set(1, Some(Ty::Fn(vec![Ty::Str], Box::new(Ty::Bool))));
+    unifier.set(
+        1,
+        Some(Ty::Fn(
+            vec![Ty::Str],
+            Box::new(Ty::Bool),
+            crate::check::types::Row::free(),
+        )),
+    );
     (unifier, checkpoint)
 }
 
@@ -157,7 +165,14 @@ fn nested() -> (Unifier, UnifierCheckpoint, UnifierCheckpoint) {
     let outer = unifier.checkpoint();
     unifier.set(0, Some(Ty::Tuple(vec![Ty::Bool, Ty::Str])));
     let inner = unifier.checkpoint();
-    unifier.set(0, Some(Ty::Fn(Vec::new(), Box::new(Ty::unit()))));
+    unifier.set(
+        0,
+        Some(Ty::Fn(
+            Vec::new(),
+            Box::new(Ty::unit()),
+            crate::check::types::Row::free(),
+        )),
+    );
     let _ = unifier.fresh();
     unifier.set(1, Some(Ty::List(Box::new(Ty::Str))));
     (unifier, outer, inner)
@@ -188,12 +203,14 @@ fn scratch_only() -> (Unifier, UnifierCheckpoint) {
                 .map(super::super::unifier::Slot::Variable)
                 .collect(),
             trail: vec![(0, None), (0, None), (1, None)],
+            row_trail: Vec::new(),
             transactions: 1,
             term_heads: std::collections::HashMap::new(),
         },
         UnifierCheckpoint {
             bindings: 0,
             trail: 0,
+            row_trail: 0,
             depth: 1,
         },
     )
@@ -308,12 +325,14 @@ fn malformed_trail_retires_populated_scratch_without_changing_the_unifier() {
             .map(super::super::unifier::Slot::Variable)
             .collect(),
         trail: vec![(99, None), (0, None)],
+        row_trail: Vec::new(),
         transactions: 1,
         term_heads: std::collections::HashMap::new(),
     };
     let checkpoint = UnifierCheckpoint {
         bindings: 0,
         trail: 0,
+        row_trail: 0,
         depth: 1,
     };
     let before = snapshot(&unifier);
@@ -376,7 +395,14 @@ fn nested_commit_retains_trail_until_the_selected_parent_settlement() {
         let outer = unifier.checkpoint();
         unifier.set(0, Some(Ty::Tuple(vec![Ty::Bool, Ty::Str])));
         let inner = unifier.checkpoint();
-        unifier.set(0, Some(Ty::Fn(Vec::new(), Box::new(Ty::unit()))));
+        unifier.set(
+            0,
+            Some(Ty::Fn(
+                Vec::new(),
+                Box::new(Ty::unit()),
+                crate::check::types::Row::free(),
+            )),
+        );
         let _ = unifier.fresh();
         unifier.set(1, Some(Ty::List(Box::new(Ty::Str))));
         let before = snapshot(&unifier);

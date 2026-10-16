@@ -204,6 +204,11 @@ pub struct CallableFacts {
     pub reserved: Vec<String>,
     pub forwards: Vec<String>,
     pub cleanup_forwards: Vec<String>,
+    /// For a value of function type, what its type's row says a call may
+    /// exercise, which depends on where the type is written; absent for a
+    /// declared function, whose clause says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -276,7 +281,7 @@ fn referenced_types(ty: &Ty) -> Vec<crate::check::types::StructId> {
             Ty::Tuple(items) | Ty::Enum(_, items) => {
                 pending.extend(items.iter().rev());
             }
-            Ty::Fn(params, ret) => {
+            Ty::Fn(params, ret, _) => {
                 pending.push(ret);
                 pending.extend(params.iter().rev());
             }

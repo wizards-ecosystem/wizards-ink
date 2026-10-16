@@ -27,6 +27,12 @@ fixed!(
     Evidence
 );
 
+impl Retirement for crate::check::types::Row {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        add(budget, record(budget, [])?, self.retirement_work() as u64)
+    }
+}
+
 impl Retirement for TableStorage {
     fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
         budget.work(1)?;
@@ -158,6 +164,7 @@ impl Retirement for ModuleTables {
             writeback_drops,
             bindings,
             holes,
+            fn_flows,
             expr_tys,
             pat_tys,
         } = self;
@@ -187,6 +194,7 @@ impl Retirement for ModuleTables {
                 writeback_drops,
                 bindings,
                 holes,
+                fn_flows,
                 expr_tys,
                 pat_tys,
             ],
@@ -255,7 +263,7 @@ mod tests {
     fn table_retirement_counts_owned_payloads_without_scanning_text() {
         let control = CompilerControl::new(CompilerProfile::default());
         let mut tables = ModuleTables::default();
-        assert_eq!(tables.retirement_work_in(&control).unwrap(), 26);
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 27);
         tables.bindings.push(Binding {
             name: "ordinary name".into(),
             ty: Ty::Int,
@@ -265,11 +273,11 @@ mod tests {
             assignable: false,
             is_param: false,
         });
-        assert_eq!(tables.retirement_work_in(&control).unwrap(), 29);
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 30);
         tables.bindings[0].name = "a different ordinary name".into();
-        assert_eq!(tables.retirement_work_in(&control).unwrap(), 29);
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 30);
         tables.bindings[0].ty = Ty::List(Box::new(Ty::Bool));
-        assert_eq!(tables.retirement_work_in(&control).unwrap(), 31);
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 32);
         assert_eq!(tables.bindings[0].name, "a different ordinary name");
     }
 }

@@ -1267,23 +1267,23 @@ fn an_interface_requires_each_name_once() {
 }
 
 #[derive(Clone, Copy)]
-enum Stop {
+pub(super) enum Stop {
     Error,
     Cancel,
     Panic,
 }
 
 /// Counts admissions and polls, and stops at one of them when armed.
-struct StopBudget {
-    control: CompilerControl,
+pub(super) struct StopBudget {
+    pub(super) control: CompilerControl,
     target: Option<(bool, usize, Stop)>,
-    admissions: Cell<usize>,
-    polls: Cell<usize>,
-    usage_at_stop: Cell<Option<CompilerUsage>>,
+    pub(super) admissions: Cell<usize>,
+    pub(super) polls: Cell<usize>,
+    pub(super) usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl StopBudget {
-    fn new(target: Option<(bool, usize, Stop)>) -> Self {
+    pub(super) fn new(target: Option<(bool, usize, Stop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -1510,7 +1510,7 @@ fn run(code: Int) -> Result<Int, AppError> {
 ";
 
 /// Checking the body of the function named `name` in `module`, with `budget`.
-fn check_named_body(
+pub(super) fn check_named_body(
     budget: &dyn Budget,
     checked: &Checked,
     module: &project::ModuleData,

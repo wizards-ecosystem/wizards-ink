@@ -1942,11 +1942,23 @@ fn callable_queries_leave_stored_requirements_and_unresolved_bodies_unknown() {
         assert_eq!(facts["inferred"], json!([]));
         assert_eq!(
             facts["declared"],
-            if needle == "value.read()" {
-                json!(["io"])
-            } else {
-                json!(null)
+            match needle {
+                "value.read()" => json!(["io"]),
+                "factory.make()" => json!([]),
+                _ => json!(null),
             }
+        );
+        assert_eq!(
+            facts["row"],
+            match needle {
+                "factory.make()" => json!(
+                    "authority-free: a bare function type outside a parameter has the empty row"
+                ),
+                "stored()" =>
+                    json!("inferred: a call does whatever the function values that reach it do"),
+                _ => serde_json::Value::Null,
+            },
+            "{needle}"
         );
     }
     let builtin = callable_json(&checked, source, "read_line()");

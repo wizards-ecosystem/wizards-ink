@@ -51,15 +51,6 @@ pub(super) fn join_names(
     Ok(result.into_inner())
 }
 
-fn escape_description(budget: &dyn Budget, clause: &str) -> Result<String, CompilerError> {
-    budget.work(1)?;
-    if clause.is_empty() {
-        copy_owned_text(budget, "forwards a parameter's effects")
-    } else {
-        format_owned_text(budget, format_args!("uses {clause}"))
-    }
-}
-
 fn forbidden_names<'a>(
     budget: &dyn Budget,
     world: &'a World,
@@ -158,16 +149,136 @@ impl Walker<'_> {
             span,
             || {
                 let clause = self.world.effects.render_in(self.budget, &found.ground)?;
-                let what = escape_description(self.budget, &clause)?;
+                let message = if clause.is_empty() {
+                    format_text(
+                        self.budget,
+                        format_args!(
+                            "this function value forwards a parameter's effects, so it cannot be \
+                             stored or returned: a bare `fn` parameter is capture-polymorphic, so \
+                             write the authority it may have into the parameter's type, as \
+                             `fn() uses io`"
+                        ),
+                    )?
+                } else {
+                    format_text(
+                        self.budget,
+                        format_args!(
+                            "this function value uses {clause}, so it cannot be stored or \
+                             returned as an authority-free function: write `uses {clause}` into \
+                             the function type"
+                        ),
+                    )?
+                };
+                retire_text(self.budget, clause)?;
+                Ok(message)
+            },
+        )
+    }
+
+    pub(super) fn report_beyond_row(
+        &mut self,
+        expr: ExprId,
+        beyond: &crate::check::effects::EffectSet,
+        allowed: &crate::check::types::EffectRow,
+    ) -> Result<(), CompilerError> {
+        if !self.report {
+            return self.budget.poll();
+        }
+        self.budget.work(1)?;
+        let span = self.ast().expr(expr).span;
+        emit_with(
+            self.budget,
+            true,
+            &mut self.diagnostics,
+            "escaping-effectful-fn",
+            span,
+            || {
+                let extra = self.world.effects.render_in(self.budget, beyond)?;
+                let mut held = crate::check::effects::EffectSet::new_in(self.budget)?;
+                for &effect in allowed.effects() {
+                    self.budget.work(1)?;
+                    held.insert_in(self.budget, effect)?;
+                }
+                let message = if held.is_empty() {
+                    format_text(
+                        self.budget,
+                        format_args!(
+                            "this function value uses {extra}, but the function type it flows \
+                             into is authority-free: write `uses {extra}` into that type"
+                        ),
+                    )?
+                } else {
+                    let kept = self.world.effects.render_in(self.budget, &held)?;
+                    let message = format_text(
+                        self.budget,
+                        format_args!(
+                            "this function value uses {extra}, but the function type it flows \
+                             into allows only {kept}: widen that type's row to include {extra}"
+                        ),
+                    )?;
+                    retire_text(self.budget, kept)?;
+                    message
+                };
+                held.retire_in(self.budget)?;
+                retire_text(self.budget, extra)?;
+                Ok(message)
+            },
+        )
+    }
+
+    pub(super) fn report_unknown_row(
+        &mut self,
+        expr: ExprId,
+        allowed: &crate::check::types::EffectRow,
+    ) -> Result<(), CompilerError> {
+        if !self.report {
+            return self.budget.poll();
+        }
+        self.budget.work(1)?;
+        let span = self.ast().expr(expr).span;
+        let source = match &self.ast().expr(expr).kind {
+            crate::ast::ExprKind::Hole => "a `???` hole",
+            crate::ast::ExprKind::Missing => "source the parser could not read",
+            crate::ast::ExprKind::Closure { .. } => {
+                "a closure whose body reaches a `???` hole or a call nothing resolves"
+            }
+            crate::ast::ExprKind::Call { .. } | crate::ast::ExprKind::MethodCall { .. } => {
+                "a call nothing resolves"
+            }
+            _ => "a value whose authority nothing resolves",
+        };
+        emit_with(
+            self.budget,
+            true,
+            &mut self.diagnostics,
+            "unknown-authority",
+            span,
+            || {
+                let required = if allowed.is_free() {
+                    copy_owned_text(self.budget, "an authority-free function")?
+                } else {
+                    let mut held = crate::check::effects::EffectSet::new_in(self.budget)?;
+                    for &effect in allowed.effects() {
+                        self.budget.work(1)?;
+                        held.insert_in(self.budget, effect)?;
+                    }
+                    let kept = self.world.effects.render_in(self.budget, &held)?;
+                    held.retire_in(self.budget)?;
+                    let text = format_owned_text(
+                        self.budget,
+                        format_args!("a function that uses at most {kept}"),
+                    )?;
+                    retire_text(self.budget, kept)?;
+                    text
+                };
                 let message = format_text(
                     self.budget,
                     format_args!(
-                        "this function value {what}, so it cannot be stored or returned: a bare \
-                     `fn` type in data means authority-free, and effect rows in types arrive in v0.3"
+                        "this function value's authority is not known, because it comes from \
+                         {source}, so it cannot flow where {required} is required"
                     ),
                 )?;
-                retire_text(self.budget, what)?;
-                retire_text(self.budget, clause)?;
+                retire_text(self.budget, required)?;
                 Ok(message)
             },
         )

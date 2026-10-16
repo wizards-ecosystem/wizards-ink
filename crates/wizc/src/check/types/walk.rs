@@ -1,5 +1,5 @@
 use super::materialize::{Controlled, Ordinary, PrepaidText, PrepaidWorkspace, Producer, ordinary};
-use super::{Ty, TypeNames};
+use super::{EffectRow, Row, Ty, TypeNames};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
@@ -75,7 +75,7 @@ fn prepaid_leaf<M: Producer>(ty: &Ty, materializer: &M) -> Result<Option<Prepaid
         | Ty::Set(_)
         | Ty::Deque(_)
         | Ty::Heap(_)
-        | Ty::Fn(_, _)
+        | Ty::Fn(..)
         | Ty::Task(_)
         | Ty::Chan(_)
         | Ty::Struct(_, _)
@@ -89,7 +89,7 @@ fn prepaid_leaf<M: Producer>(ty: &Ty, materializer: &M) -> Result<Option<Prepaid
             | Ty::Set(_)
             | Ty::Deque(_)
             | Ty::Heap(_)
-            | Ty::Fn(_, _)
+            | Ty::Fn(..)
             | Ty::Task(_)
             | Ty::Chan(_)
             | Ty::Struct(_, _)
@@ -112,7 +112,7 @@ impl Ty {
             | Ty::Task(inner)
             | Ty::Chan(inner) => (&[], Some(inner), None),
             Ty::Map(key, value) => (&[], Some(key), Some(value)),
-            Ty::Fn(params, ret) => (params, Some(ret), None),
+            Ty::Fn(params, ret, _) => (params, Some(ret), None),
             Ty::Int
             | Ty::Float
             | Ty::Bool
@@ -176,7 +176,8 @@ pub(super) fn retirement_work_for<M: Producer>(
                 | Ty::Heap(_)
                 | Ty::Task(_)
                 | Ty::Chan(_) => 1,
-                Ty::Map(_, _) | Ty::Fn(_, _) => 2,
+                Ty::Map(_, _) => 2,
+                Ty::Fn(_, _, row) => 2 + row.retirement_work(),
                 _ => 0,
             };
             // Retirement visits each owned type and releases each Box/Vec container.
@@ -230,7 +231,12 @@ pub(super) fn rebuild_prepaid<'a, M: Producer>(
     materializer: &M,
     rewrite: impl FnMut(&'a Ty) -> Result<Rewrite<'a>, M::Error>,
 ) -> Result<PrepaidTy, M::Error> {
-    rebuild_nominals(ty, materializer, rewrite, Ok, Ok, Ok)
+    rebuild_nominals(ty, materializer, rewrite, Ok, Ok, copy_row, Ok)
+}
+
+/// The same row, which a rebuilt function type carries over.
+pub(super) fn copy_row<E>(row: &Row) -> Result<Row, E> {
+    Ok(row.clone())
 }
 
 pub(super) fn copy_rebinding(
@@ -238,8 +244,9 @@ pub(super) fn copy_rebinding(
     budget: &dyn Budget,
     structs: impl FnMut(super::StructId) -> Result<super::StructId, CompilerError>,
     enums: impl FnMut(super::EnumId) -> Result<super::EnumId, CompilerError>,
+    effects: impl FnMut(&Row) -> Result<Row, CompilerError>,
 ) -> Result<Ty, CompilerError> {
-    copy_rebinding_prepaid(ty, budget, structs, enums).map(PrepaidTy::transfer)
+    copy_rebinding_prepaid(ty, budget, structs, enums, effects).map(PrepaidTy::transfer)
 }
 
 pub(super) fn copy_rebinding_prepaid(
@@ -247,6 +254,7 @@ pub(super) fn copy_rebinding_prepaid(
     budget: &dyn Budget,
     structs: impl FnMut(super::StructId) -> Result<super::StructId, CompilerError>,
     enums: impl FnMut(super::EnumId) -> Result<super::EnumId, CompilerError>,
+    mut effects: impl FnMut(&Row) -> Result<Row, CompilerError>,
 ) -> Result<PrepaidTy, CompilerError> {
     let value = rebuild_nominals(
         ty,
@@ -254,6 +262,7 @@ pub(super) fn copy_rebinding_prepaid(
         |ty| Ok(Rewrite::Descend(ty)),
         structs,
         enums,
+        &mut effects,
         Ok,
     )?;
     budget.poll()?;
@@ -266,6 +275,7 @@ pub(super) fn rebuild_nominals<'a, M: Producer>(
     mut rewrite: impl FnMut(&'a Ty) -> Result<Rewrite<'a>, M::Error>,
     mut structs: impl FnMut(super::StructId) -> Result<super::StructId, M::Error>,
     mut enums: impl FnMut(super::EnumId) -> Result<super::EnumId, M::Error>,
+    mut rows: impl FnMut(&Row) -> Result<Row, M::Error>,
     mut finish: impl FnMut(PrepaidTy) -> Result<PrepaidTy, M::Error>,
 ) -> Result<PrepaidTy, M::Error> {
     materializer.work(1)?;
@@ -334,11 +344,18 @@ pub(super) fn rebuild_nominals<'a, M: Producer>(
                                     materializer.box_prepaid_ty(value)?,
                                 )
                             }
-                            Ty::Fn(_, _) => {
+                            Ty::Fn(_, _, row) => {
+                                let row = rows(row)?;
+                                materializer.work(row.work())?;
+                                if row.retirement_work() != 0 {
+                                    materializer.nodes(1)?;
+                                    materializer.prepay_retirement(row.retirement_work())?;
+                                }
                                 let ret = completed.pop(materializer)?.expect("function result");
                                 Ty::Fn(
                                     split_completed(materializer, &mut completed, start)?,
                                     materializer.box_prepaid_ty(ret)?,
+                                    row,
                                 )
                             }
                             Ty::Struct(id, _) => Ty::Struct(
@@ -468,7 +485,13 @@ fn compare<M: Producer>(
                 {
                     schedule_pairs(materializer, &mut pending, left, right)?;
                 }
-                (Ty::Fn(left, left_ret), Ty::Fn(right, right_ret)) if left.len() == right.len() => {
+                (Ty::Fn(left, left_ret, left_row), Ty::Fn(right, right_ret, right_row))
+                    if left.len() == right.len() =>
+                {
+                    materializer.work(left_row.work())?;
+                    if left_row != right_row {
+                        return Ok(false);
+                    }
                     pending.frame(materializer, || (left_ret.as_ref(), right_ret.as_ref()))?;
                     schedule_pairs(materializer, &mut pending, left, right)?;
                 }
@@ -509,6 +532,48 @@ fn schedule_pairs<'a, M: Producer>(
 pub(super) enum Print<'a> {
     Type(&'a Ty),
     Text(&'static str),
+    /// A function type's written row, rendered as its `uses` clause.
+    Row(String),
+}
+
+/// ` uses io`, or ` uses (fs, io)` for more than one: the row's canonical
+/// members sorted by path.
+fn row_text<M: Producer>(
+    names: &dyn TypeNames,
+    row: &EffectRow,
+    materializer: &M,
+) -> Result<String, M::Error> {
+    let effects = row.effects();
+    let mut paths = Vec::new();
+    let mut key_bytes = 0;
+    materializer.grow(&mut paths, &mut 0, effects.len())?;
+    for &effect in effects {
+        materializer.work(1)?;
+        let path = names.effect_path(effect);
+        key_bytes = materializer.add(key_bytes, path.len())?;
+        paths.push(path);
+    }
+    materializer.sort(paths.len(), key_bytes)?;
+    paths.sort_unstable();
+    materializer.prepay_retirement(1)?;
+    let mut text = String::new();
+    let mut capacity = 0;
+    materializer.append(&mut text, &mut capacity, " uses ")?;
+    if paths.len() > 1 {
+        materializer.append(&mut text, &mut capacity, "(")?;
+    }
+    for (index, path) in paths.iter().enumerate() {
+        materializer.work(1)?;
+        if index != 0 {
+            materializer.append(&mut text, &mut capacity, ", ")?;
+        }
+        materializer.append(&mut text, &mut capacity, path)?;
+    }
+    if paths.len() > 1 {
+        materializer.append(&mut text, &mut capacity, ")")?;
+    }
+    materializer.work(paths.len())?;
+    Ok(text)
 }
 
 fn separated<'a, M: Producer>(
@@ -550,6 +615,11 @@ pub(super) fn write_to<M: Producer>(
             let ty = match step {
                 Print::Text(text) => {
                     materializer.append(out.as_mut(), &mut text_capacity, text)?;
+                    continue;
+                }
+                Print::Row(text) => {
+                    materializer.append(out.as_mut(), &mut text_capacity, &text)?;
+                    materializer.work(1)?;
                     continue;
                 }
                 Print::Type(ty) => ty,
@@ -614,9 +684,15 @@ pub(super) fn write_to<M: Producer>(
                     pending.frame(materializer, || Print::Text(", "))?;
                     pending.frame(materializer, || Print::Type(key))?;
                 }
-                Ty::Fn(params, ret) => {
+                Ty::Fn(params, ret, row) => {
                     materializer.append(out.as_mut(), &mut text_capacity, "fn(")?;
                     materializer.work(1)?;
+                    if let Row::Uses(row) = row
+                        && !row.is_free()
+                    {
+                        let text = row_text(names, row, materializer)?;
+                        pending.frame(materializer, || Print::Row(text))?;
+                    }
                     if !ret.is_unit() {
                         pending.frame(materializer, || Print::Type(ret))?;
                         pending.frame(materializer, || Print::Text(" -> "))?;

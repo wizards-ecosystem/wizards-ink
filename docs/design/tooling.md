@@ -108,12 +108,17 @@ meanings.
 | `origins` | Nominal authority origins and their capture provenance |
 | `forwards` | Parameters whose authority the callable forwards |
 | `cleanup_forwards` | Type parameters whose structural cleanup the callable may run |
+| `row` | For a value of function type, the rule its type's row follows where the type is written: forwarded in a bare parameter, authority-free elsewhere when bare, written, or inferred in a body; absent for a declared function |
 
 An empty `inferred` list with `unknown: true` does not establish authority freedom.
 An empty `behavior` list does not establish non-suspension when facts are unknown.
 Forwarded authority and cleanup remain part of the callable's contract; a ground list
 alone does not describe a callback's effects. The [effects model](effects.md) defines
 the complete summary.
+
+A value of function type reports its row's authority as `declared`, what a call may
+exercise, and keeps `unknown: true`, because which function it holds, and so what that
+function captured, is not known where the type is all there is.
 
 At a resolved call, the facts belong to the selected overload. An ambiguous function
 name, stored callable or unknown interface implementation retains uncertainty instead

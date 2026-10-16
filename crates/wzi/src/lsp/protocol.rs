@@ -111,6 +111,9 @@ fn text_row(formatter: &mut fmt::Formatter<'_>, label: &str, values: &[String]) 
 impl fmt::Display for CallableText<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let facts = self.facts;
+        if let Some(row) = &facts.row {
+            write!(formatter, "Function type: {row}.\n\n")?;
+        }
         if facts.unknown {
             formatter.write_str("Callable facts incomplete; inferred authority and behavior are known lower bounds.\n\n")?;
         }

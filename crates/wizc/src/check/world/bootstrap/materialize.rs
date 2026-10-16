@@ -94,8 +94,14 @@ pub(in crate::check::world) fn function<M: BootstrapProducer>(
     meter: &M,
     params: Vec<Ty>,
     ret: Ty,
+    row: Row,
 ) -> Result<Ty, M::Error> {
-    record(meter, || Ok(Ty::Fn(params, meter.box_ty(ret)?)))
+    meter.work(row.work())?;
+    if row.retirement_work() != 0 {
+        meter.nodes(1)?;
+        meter.prepay_retirement(row.retirement_work())?;
+    }
+    record(meter, || Ok(Ty::Fn(params, meter.box_ty(ret)?, row)))
 }
 
 pub(in crate::check::world) fn tuple<M: Producer>(
@@ -148,7 +154,8 @@ pub(in crate::check::world) fn prepare_ty_drop<M: Materializer>(
         | Ty::Heap(_)
         | Ty::Task(_)
         | Ty::Chan(_) => 1,
-        Ty::Map(_, _) | Ty::Fn(_, _) => 2,
+        Ty::Map(_, _) => 2,
+        Ty::Fn(_, _, row) => 2 + row.retirement_work(),
         _ => 0,
     };
     meter.work(1 + containers)?;

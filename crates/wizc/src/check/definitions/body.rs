@@ -192,6 +192,7 @@ fn assemble(
             unwind_drops,
             pre_call_drops,
             writeback_drops,
+            fn_flows,
             expr_tys,
             pat_tys
         ),

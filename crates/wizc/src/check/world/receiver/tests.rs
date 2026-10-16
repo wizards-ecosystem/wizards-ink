@@ -232,7 +232,11 @@ fn run_receiver_case(
         ),
         ReceiverCase::MissingBound => world.receiver_viability(
             ModuleId(0),
-            &Ty::Fn(Vec::new(), Box::new(Ty::Int)),
+            &Ty::Fn(
+                Vec::new(),
+                Box::new(Ty::Int),
+                crate::check::types::Row::free(),
+            ),
             &Ty::Param(0),
             &[TraitSet::from([Trait::Hash])],
             &[],

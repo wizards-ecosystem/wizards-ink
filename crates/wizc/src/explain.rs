@@ -403,33 +403,57 @@ See docs/design/effects.md.",
     (
         "escaping-effectful-fn",
         "\
-An effectful function value is being stored, returned, or otherwise kept.
+A function value is stored, returned, or passed where its function type does not
+allow the authority it may exercise.
 
-A bare `fn` type in *parameter* position is effect-polymorphic: `map(xs, f)` has
-whatever effects `f` has, and neither signature says a word about it. But a bare
-`fn` type in *data* means authority-free, so a function value that escapes (into
-a struct, a list, a return) must not exercise authority. That does not mean
-referentially pure: state, suspension, termination, determinism, and uncertainty
-are separate behavior facets.
+A function type carries a row, `fn() uses io`: the most a call of a value of that
+type may exercise. A bare `fn` type in *parameter* position is capture-polymorphic:
+`map(xs, f)` has whatever effects `f` has, and neither signature says a word about
+it. A bare `fn` type anywhere else, in a struct field, a list element or a return
+type, has the empty row and means authority-free.
 
     fn later() -> fn() {
         fn() { print(\"hi\") }      // error: this closure uses io
     }
 
-Until effect rows in types arrive in v0.3, call it where it is made, or pass it
-to a parameter the callee only calls:
+Write the authority into the type, and the value fits. A smaller row flows where a
+larger one is expected, so an authority-free function fits too:
 
-    fn run_it(f: fn() -> Int) -> Int {
-        f()                       // fine: `f` is only called
+    fn later() -> fn() uses io {
+        fn() { print(\"hi\") }
     }
 
-A parameter is not an escape hatch by itself. `fn keep(f: fn() -> Int) -> fn()
--> Int { f }` returns what it was given, so what goes in escapes; and a `fn`
-nested inside a parameter's type (`List<fn() -> Int>`) is data position, so a
-collection of handlers is not expressible either. What matters is whether the
-callee can keep it, not where it sits in the signature.
+Calling a value of that type then exercises `io` where it is called. A bare
+parameter forwards what it is given and cannot be stored as it is; write the row
+on the parameter, `f: fn() uses io`, to keep it.
+
+A `fn` nested inside a parameter's type, as in `List<fn() -> Int>`, is a data
+position like any other: a collection of handlers that may print is
+`List<fn() -> Int uses io>`.
 
 See docs/design/effects.md and docs/spec/05-functions.md.",
+    ),
+    (
+        "unknown-authority",
+        "\
+A function value flows into a typed position, but what it may exercise is not
+known: it comes from a `???` hole, source the parser could not read, or a call
+nothing resolves. An unknown summary fits no row, so the value is refused rather
+than assumed authority-free. Fill in the hole or fix the call, and the check runs
+on what is there.
+
+See docs/spec/13-effects.md.",
+    ),
+    (
+        "row-exceeded",
+        "\
+A function value's type has a function type inside it, as a parameter or a
+result, whose row does not fit the expected type's. Rows are ordered by inclusion,
+covariantly in a result and contravariantly in a parameter: a function returning
+`fn() uses io` does not fit where a function returning `fn()` is expected, and a
+function accepting only `fn()` does not fit where callers pass `fn() uses io`.
+
+See docs/decisions/0037-surface-forks.md, section 4.",
     ),
     (
         "use-after-move",
