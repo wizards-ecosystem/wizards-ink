@@ -1,0 +1,21 @@
+enum AppError {
+    NotFound(path: String)
+    InvalidConfig(path: String, reason: String)
+    Retry(Int)
+    Cancelled
+}
+
+fn f(path: String, error: AppError) -> Int {
+    let _ = NotFound(path: "a")
+    let _ = NotFound(path)
+    let _ = InvalidConfig(reason: "r", path)
+    let _ = AppError.Retry(1)
+    let make: fn(String) -> AppError = NotFound
+    let _ = make(path)
+    match error {
+        NotFound(path) => path.len()
+        InvalidConfig(reason: why, ..) => why.len()
+        Retry(n) => n
+        Cancelled => 0
+    }
+}

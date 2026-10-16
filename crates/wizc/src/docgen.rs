@@ -106,12 +106,20 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
             } else {
                 info.variants
                     .iter()
-                    .map(|(variant, payload)| {
+                    .enumerate()
+                    .map(|(index, (variant, payload))| {
                         if payload.is_empty() {
                             format!("    {variant}")
                         } else {
-                            let shown: Vec<String> =
-                                payload.iter().map(|ty| display(ty, &names)).collect();
+                            let labels = info.variant_labels(index as u32);
+                            let shown: Vec<String> = payload
+                                .iter()
+                                .enumerate()
+                                .map(|(field, ty)| match labels.get(field) {
+                                    Some(label) => format!("{label}: {}", display(ty, &names)),
+                                    None => display(ty, &names),
+                                })
+                                .collect();
                             format!("    {variant}({})", shown.join(", "))
                         }
                     })

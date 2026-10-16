@@ -24,6 +24,8 @@ pub(super) enum Emit {
     Item,
     Field,
     Variant,
+    /// One payload entry of a variant: a type, or a labeled field.
+    Payload,
     Requirement,
 }
 
@@ -292,6 +294,11 @@ impl<'a> Builder<'a> {
                 let doc = self.variant_def(node, false)?;
                 self.complete(doc)?;
             }
+            Emit::Payload if self.tree.kind(node) == K::FieldDef => {
+                let doc = self.field_def(node, false)?;
+                self.complete(doc)?;
+            }
+            Emit::Payload => self.emit_type(node)?,
             Emit::Requirement => {
                 let doc = self.fn_item(node)?;
                 self.complete(doc)?;

@@ -281,17 +281,44 @@ impl Lowerer<'_, '_, '_> {
             };
             let mut payload = Vec::new();
             let mut payload_capacity = 0;
-            for ty in self.nodes(variant, is_type_kind)? {
+            let mut labels = Vec::new();
+            let mut labels_capacity = 0;
+            let mut positional = false;
+            for child in self.nodes(variant, |kind| is_type_kind(kind) || kind == N::FieldDef)? {
                 self.meter.work(1)?;
-                let ty = self.lower_type(ty)?;
+                let ty = if self.kind(child)? == N::FieldDef {
+                    let Some(label) = self.first_ident(child)? else {
+                        continue;
+                    };
+                    push(self.meter, &mut labels, &mut labels_capacity, label)?;
+                    self.lower_type_opt(self.type_child(child)?, self.span(child)?)?
+                } else {
+                    positional = true;
+                    self.lower_type(child)?
+                };
                 push(self.meter, &mut payload, &mut payload_capacity, ty)?;
+            }
+            if positional && !labels.is_empty() {
+                self.error(
+                    "mixed-payload-labels",
+                    self.span(variant)?,
+                    format_args!(
+                        "`{}` mixes positional and labeled payloads: label every value or none",
+                        name.text
+                    ),
+                )?;
+                labels.clear();
             }
             self.meter.nodes(1)?;
             push(
                 self.meter,
                 &mut variants,
                 &mut capacity,
-                Variant { name, payload },
+                Variant {
+                    name,
+                    payload,
+                    labels,
+                },
             )?;
         }
         let span = self.span(node)?;

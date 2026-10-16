@@ -275,6 +275,21 @@ fn interface_declarations_format_idempotently() {
     }
 }
 
+/// A labeled variant declaration and its construction take the constructor
+/// layout: flat when it fits, one field per line with a trailing comma when not.
+#[test]
+fn labeled_variants_take_the_constructor_layout() {
+    let canonical = include_str!(
+        "fixtures/embedded/programs/fmt/labeled_variants_take_the_constructor_layout-01.wzi"
+    );
+    let label = "labeled_variants_take_the_constructor_layout-01";
+    assert_eq!(assert_safe(label, canonical), canonical);
+    let written = include_str!(
+        "fixtures/embedded/layout-inputs/fmt/labeled_variants_take_the_constructor_layout-01.wzi"
+    );
+    assert_eq!(assert_safe(label, written), canonical);
+}
+
 #[test]
 fn adversarial_layouts() {
     let cases = [

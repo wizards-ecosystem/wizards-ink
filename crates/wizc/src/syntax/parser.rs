@@ -687,7 +687,15 @@ impl<'s> Parser<'s, '_, '_> {
                     if self.at(T::RParen)? || self.at_eof()? {
                         break;
                     }
-                    self.type_ref()?;
+                    if self.at(T::Ident)? && self.nth(1)? == T::Colon {
+                        let f = self.open()?;
+                        self.expect(T::Ident)?;
+                        self.expect(T::Colon)?;
+                        self.type_ref()?;
+                        self.close(f, FieldDef)?;
+                    } else {
+                        self.type_ref()?;
+                    }
                     self.skip_newlines()?;
                     if !self.eat(T::Comma)? {
                         break;

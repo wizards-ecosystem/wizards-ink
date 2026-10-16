@@ -108,8 +108,8 @@ impl Retirement for InoutSource {
 impl Retirement for PatRes {
     fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
         match self {
-            Self::Binding(_) | Self::Variant { .. } => record(budget, []),
-            Self::Struct { fields, .. } => record(budget, [fields]),
+            Self::Binding(_) => record(budget, []),
+            Self::Variant { fields, .. } | Self::Struct { fields, .. } => record(budget, [fields]),
         }
     }
 }

@@ -907,6 +907,37 @@ impl<'session, 'request> Projection<'session, 'request> {
         })
     }
 
+    /// `Enum.Variant`, with its labeled fields when the variant has labels.
+    fn variant_heading(&self, id: EnumId, variant: u32) -> Result<String, CompilerError> {
+        let meter = self.meter();
+        let world = &self.session.checked.world;
+        let info = world.enum_info(id);
+        meter.work(1)?;
+        let Some((name, payload)) = info.variants.get(variant as usize) else {
+            return Err(meter.stop_error(CompilerError::Invalidated));
+        };
+        let mut heading = format_owned_text(meter, format_args!("{}.{name}", info.name))?;
+        let labels = info.variant_labels(variant);
+        if labels.is_empty() {
+            return Ok(heading);
+        }
+        let mut capacity = 0;
+        append_owned_text(meter, &mut heading, &mut capacity, "(")?;
+        for (index, (label, ty)) in labels.iter().zip(payload).enumerate() {
+            meter.work(1)?;
+            if index != 0 {
+                append_owned_text(meter, &mut heading, &mut capacity, ", ")?;
+            }
+            append_owned_text(meter, &mut heading, &mut capacity, label)?;
+            append_owned_text(meter, &mut heading, &mut capacity, ": ")?;
+            let shown = display_owned_type(ty, world, meter)?;
+            append_temporary_text(meter, &mut heading, &mut capacity, shown)?;
+        }
+        append_owned_text(meter, &mut heading, &mut capacity, ")")?;
+        meter.poll()?;
+        Ok(heading)
+    }
+
     fn show_variant(
         &self,
         id: EnumId,
@@ -2554,11 +2585,7 @@ impl<'session, 'request> Projection<'session, 'request> {
             }
             Some(CallTarget::Variant(id, variant)) => {
                 let info = self.session.checked.world.enum_info(id);
-                meter.work(1)?;
-                let Some((name, _)) = info.variants.get(variant as usize) else {
-                    return Err(meter.stop_error(CompilerError::Invalidated));
-                };
-                let what = format_owned_text(meter, format_args!("{}.{name}", info.name))?;
+                let what = self.variant_heading(id, variant)?;
                 let ty = Some(self.show_variant(id, variant, false)?);
                 let docs = copy_owned_text(meter, &info.docs)?;
                 let span = self.openable(info.module, info.span)?;
@@ -2619,14 +2646,10 @@ impl<'session, 'request> Projection<'session, 'request> {
             {
                 meter.lookup(4)?;
                 let (what, docs, span) = match tables.pat_res.get(&pattern) {
-                    Some(PatRes::Variant { enm, variant }) => {
+                    Some(PatRes::Variant { enm, variant, .. }) => {
                         let info = self.session.checked.world.enum_info(*enm);
-                        meter.work(1)?;
-                        let Some((variant, _)) = info.variants.get(*variant as usize) else {
-                            return Err(meter.stop_error(CompilerError::Invalidated));
-                        };
                         (
-                            format_owned_text(meter, format_args!("{}.{variant}", info.name))?,
+                            self.variant_heading(*enm, *variant)?,
                             copy_owned_text(meter, &info.docs)?,
                             self.openable(info.module, info.name_span)?,
                         )
@@ -2718,11 +2741,11 @@ impl<'session, 'request> Projection<'session, 'request> {
             Some(NameRes::Variant(id, variant)) => {
                 let info = self.session.checked.world.enum_info(*id);
                 meter.work(1)?;
-                let Some((variant, payload)) = info.variants.get(*variant as usize) else {
+                let Some((_, payload)) = info.variants.get(*variant as usize) else {
                     return Err(meter.stop_error(CompilerError::Invalidated));
                 };
                 (
-                    format_owned_text(meter, format_args!("{}.{variant}", info.name))?,
+                    self.variant_heading(*id, *variant)?,
                     if payload.is_empty() {
                         None
                     } else {

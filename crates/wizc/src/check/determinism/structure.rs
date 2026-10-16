@@ -161,25 +161,25 @@ impl<'a> Checker<'a, '_> {
                                     )?;
                                 }
                             }
-                            Some(PatRes::Variant { variant, .. }) => {
+                            Some(PatRes::Variant {
+                                variant, fields, ..
+                            }) => {
                                 let variant = self.workspace.value_projected(
                                     self.budget,
                                     value,
                                     Projection::Variant(*variant),
                                 )?;
-                                for (index, arg) in args.args.iter().enumerate().rev() {
+                                for (field, part) in fields.iter().rev() {
                                     self.budget.work(1)?;
-                                    let field = u32::try_from(index)
-                                        .map_err(|_| self.budget.overflow_error())?;
                                     let projected = self.workspace.value_projected(
                                         self.budget,
                                         variant,
-                                        Projection::Field(field),
+                                        Projection::Field(*field),
                                     )?;
                                     pending.push(
                                         self.budget,
                                         PatternStep {
-                                            pat: arg.pat,
+                                            pat: *part,
                                             value: projected,
                                         },
                                     )?;

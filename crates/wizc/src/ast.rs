@@ -298,6 +298,8 @@ pub struct EnumDef {
 pub struct Variant {
     pub name: Name,
     pub payload: Vec<TypeId>,
+    /// One label per payload entry for a labeled variant; empty when positional.
+    pub labels: Vec<Name>,
 }
 
 #[derive(Clone, Debug)]

@@ -251,6 +251,7 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
         variants: vec![ast::Variant {
             name: name("bad_case", 10),
             payload: Vec::new(),
+            labels: Vec::new(),
         }],
         is_pub: false,
         span: Span::new(9, 11),

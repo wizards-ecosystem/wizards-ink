@@ -140,11 +140,7 @@ fn an_argument_that_reads_the_place_stays_linear() {
         ),
         n = 4
     ));
-    assert_eq!(
-        out,
-        "4 3
-"
-    );
+    assert_eq!(out, "4 3\n");
 }
 
 #[test]

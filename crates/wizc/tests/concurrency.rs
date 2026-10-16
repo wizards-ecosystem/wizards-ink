@@ -162,11 +162,7 @@ fn cancellation_during_argument_evaluation_writes_nothing_back() {
     let (out, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/cancellation_during_argument_evaluation_writes_nothing_back-01.wzi"
     ));
-    assert_eq!(
-        out,
-        "closed task [1]
-"
-    );
+    assert_eq!(out, "closed task [1]\n");
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 

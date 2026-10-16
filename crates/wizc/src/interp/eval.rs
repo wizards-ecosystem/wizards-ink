@@ -710,36 +710,33 @@ impl<'a> Interp<'a> {
                 _ => false,
             },
             ast::PatKind::Or(alts) => alts.iter().any(|p| self.match_pattern(frame, *p, value)),
-            ast::PatKind::Path { args, .. } => {
-                match self.tables(module).pat_res.get(&pat).cloned() {
-                    Some(PatRes::Binding(slot)) => {
-                        self.write_slot(frame, slot, value.clone());
-                        true
-                    }
-                    Some(PatRes::Variant { enm, variant }) => match value {
-                        Value::Enum {
-                            id,
-                            variant: v,
-                            payload,
-                        } if *id == enm && *v == variant => match args {
-                            Some(pat_args) => pat_args
-                                .args
-                                .iter()
-                                .zip(payload.iter())
-                                .all(|(a, v)| self.match_pattern(frame, a.pat, v)),
-                            None => true,
-                        },
-                        _ => false,
-                    },
-                    Some(PatRes::Struct { fields, .. }) => match value {
-                        Value::Struct { fields: values, .. } => fields
-                            .iter()
-                            .all(|(idx, p)| self.match_pattern(frame, *p, &values[*idx as usize])),
-                        _ => false,
-                    },
-                    None => true,
+            ast::PatKind::Path { .. } => match self.tables(module).pat_res.get(&pat).cloned() {
+                Some(PatRes::Binding(slot)) => {
+                    self.write_slot(frame, slot, value.clone());
+                    true
                 }
-            }
+                Some(PatRes::Variant {
+                    enm,
+                    variant,
+                    fields,
+                }) => match value {
+                    Value::Enum {
+                        id,
+                        variant: v,
+                        payload,
+                    } if *id == enm && *v == variant => fields
+                        .iter()
+                        .all(|(idx, p)| self.match_pattern(frame, *p, &payload[*idx as usize])),
+                    _ => false,
+                },
+                Some(PatRes::Struct { fields, .. }) => match value {
+                    Value::Struct { fields: values, .. } => fields
+                        .iter()
+                        .all(|(idx, p)| self.match_pattern(frame, *p, &values[*idx as usize])),
+                    _ => false,
+                },
+                None => true,
+            },
         }
     }
 

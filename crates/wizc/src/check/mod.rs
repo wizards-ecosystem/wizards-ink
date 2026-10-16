@@ -337,9 +337,12 @@ fn index_projection_target(base: &Ty, kind: Option<IndexKind>) -> Option<(&Ty, b
 #[derive(Clone, Debug, PartialEq)]
 pub enum PatRes {
     Binding(u32),
+    /// `fields` pairs each payload index with the pattern that matches it,
+    /// for positional and labeled variants alike.
     Variant {
         enm: EnumId,
         variant: u32,
+        fields: Vec<(u32, ast::PatId)>,
     },
     Struct {
         id: StructId,

@@ -607,6 +607,111 @@ fn struct_construction_needs_all_labels() {
     ));
 }
 
+/// Labeled enum payloads ([ADR-0136] item 4): a variant declares positional
+/// values or labeled fields, and a labeled one is constructed and matched by
+/// the struct rules, shorthand and terminal `..` included.
+#[test]
+fn a_labeled_variant_takes_the_struct_rules() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-02.wzi"
+        ),
+    ] {
+        assert_clean(source);
+    }
+    for (source, code) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-03.wzi"
+            ),
+            "labels-required",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-04.wzi"
+            ),
+            "missing-fields",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-05.wzi"
+            ),
+            "unknown-field",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-06.wzi"
+            ),
+            "duplicate-arg",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-07.wzi"
+            ),
+            "unexpected-label",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-08.wzi"
+            ),
+            "missing-fields",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-09.wzi"
+            ),
+            "unknown-field",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-10.wzi"
+            ),
+            "label-in-variant",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-11.wzi"
+            ),
+            "non-exhaustive",
+        ),
+    ] {
+        assert_code(source, code);
+    }
+    for (source, code) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-12.wzi"
+            ),
+            "mixed-payload-labels",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-13.wzi"
+            ),
+            "duplicate-field",
+        ),
+    ] {
+        let lowered = wizc::lower::lower(source).unwrap();
+        let mut codes: Vec<String> = lowered
+            .diagnostics
+            .iter()
+            .map(|d| d.code.to_string())
+            .collect();
+        let checked =
+            wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
+        codes.extend(
+            checked
+                .module_tables()
+                .iter()
+                .flat_map(|t| t.diagnostics.iter().map(|d| d.code.to_string())),
+        );
+        assert_eq!(codes, [code], "{source}");
+    }
+}
+
 #[test]
 fn ctor_is_a_function_value() {
     assert_clean(include_str!(

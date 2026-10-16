@@ -250,8 +250,7 @@ fn two_phase_arguments_read_the_place_natively() {
             "fixtures/embedded/programs/native_agreement/two_phase_arguments_read_the_place_natively-01.wzi"
         ),
         "fill",
-        "[6, 2, 2, 4]
-",
+        "[6, 2, 2, 4]\n",
     );
 }
 

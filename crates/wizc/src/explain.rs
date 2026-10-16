@@ -1671,7 +1671,7 @@ See docs/spec/05-functions.md.",
     (
         "unknown-field",
         "\
-This struct has no field by that name.
+This struct, or this labeled enum variant, has no field by that name.
 
 Field names are fixed at the declaration (there is no dynamic access and no
 way to add one later) so the set this could be is written down in one place.
@@ -1905,7 +1905,7 @@ See docs/spec/03-types.md.",
     (
         "duplicate-field",
         "\
-A struct declares one field name twice.
+A struct, or a labeled enum variant, declares one field name twice.
 
 Fields are matched by name (at construction, in patterns, and in `.` access)
 so two with one name would make every mention ambiguous.
@@ -1921,6 +1921,24 @@ The body could not say which it meant, and a labelled argument at the call
 could not either.
 
 See docs/spec/05-functions.md.",
+    ),
+    (
+        "mixed-payload-labels",
+        "\
+A variant labels some of its payload values and not others.
+
+A variant carries positional values or labeled fields, never both, so its
+construction and its patterns have one shape:
+
+    enum AppError {
+        NotFound(path: String)                      // labeled
+        Retry(Int)                                  // positional
+        InvalidConfig(path: String, reason: String) // labeled
+    }
+
+Label every value or none.
+
+See docs/spec/03-types.md.",
     ),
     (
         "duplicate-variant",

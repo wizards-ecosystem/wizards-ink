@@ -153,9 +153,30 @@ enum Shape {
 let s = Shape.Circle(2.0)
 ```
 
-Variants may carry positional payloads or none; labeled payloads are accepted for M1 under
-[ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) and stay
-refused until that lands. A variant declared in the current module,
+A variant carries positional payloads, labeled fields, or nothing
+([ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)). A labeled
+variant labels every value; mixing the two styles in one variant is
+`mixed-payload-labels`:
+
+```wzi
+enum AppError {
+    NotFound(path: String)
+    InvalidConfig(path: String, reason: String)
+    Cancelled
+}
+
+let e = AppError.InvalidConfig(reason: "no port", path: "app.toml")
+```
+
+A labeled variant is constructed by the struct rules: every field is supplied once, by its
+label or by the bare-name shorthand (`NotFound(path)` is `NotFound(path: path)`), in any
+order, evaluated in the order written. Its first-class constructor has the positional
+structural type `fn(String, String) -> AppError`, so a call through a stored constructor
+value is positional, like a struct constructor's. Derived traits compare and hash the
+payload in declaration order, and `Show` prints the labels:
+`InvalidConfig(path: "app.toml", reason: "no port")`.
+
+A variant declared in the current module,
 in the prelude, or in an enum imported by name may be bare in expressions and patterns
 ([ADR-0093](../decisions/0093-an-import-may-name-a-type.md)); a variant reached only
 through a module binding stays qualified.
@@ -168,7 +189,7 @@ as `Shape.Circle(2.0)` always works.
 Two in-scope enums that expose the same bare variant make every bare use
 `ambiguous-variant`, even under an expected type; qualification is the only selection.
 When one struct and one variant share a name, explicit field labels or shorthand select
-the struct, qualification selects the variant, `Name()` selects a zero-field struct, and
+the struct even when the variant is labeled, qualification selects the variant, `Name()` selects a zero-field struct, and
 a positional payload call selects the variant when the struct shape rejects it. A bare
 constructor value needs an already-known compatible type when both meanings remain.
 

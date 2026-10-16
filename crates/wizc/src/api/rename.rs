@@ -115,6 +115,8 @@ enum Identity {
     Enum(EnumId),
     Variant(EnumId, u32),
     Field(StructId, u32),
+    /// A labeled variant's payload field: enum, variant, field.
+    VariantField(EnumId, u32, u32),
     Generic(usize, Span),
     Binding(usize, Span),
     Effect(EffectId),
@@ -1279,6 +1281,20 @@ impl Session {
                                     Role::Token,
                                     true,
                                 )?;
+                                for (field, label) in declared.labels.iter().enumerate() {
+                                    meter.work(1)?;
+                                    let field =
+                                        u32::try_from(field).map_err(|_| meter.overflow_error())?;
+                                    push(
+                                        meter,
+                                        out,
+                                        Identity::VariantField(id, variant, field),
+                                        index,
+                                        label.span,
+                                        Role::Token,
+                                        true,
+                                    )?;
+                                }
                             }
                         }
                         self.collect_generic_declarations(meter, index, &def.generics, out)?;
@@ -1627,7 +1643,30 @@ impl Session {
                     push(meter, out, identity, index, name.span, Role::Token, false)?;
                 }
             }
-            PatRes::Variant { enm, variant } => {
+            PatRes::Variant {
+                enm,
+                variant,
+                fields,
+            } => {
+                let labels = self.checked.world.enum_info(*enm).variant_labels(*variant);
+                if let Some(args) = args
+                    && !labels.is_empty()
+                {
+                    self.collect_pattern_fields(
+                        meter,
+                        index,
+                        (args, fields),
+                        |field| {
+                            labels.get(field as usize).map(|label| {
+                                (
+                                    Identity::VariantField(*enm, *variant, field),
+                                    label.as_str(),
+                                )
+                            })
+                        },
+                        out,
+                    )?;
+                }
                 if segments.len() == 3
                     && let Some(identity) = self.import_identity(meter, index, &segments[0].text)?
                 {
@@ -1708,75 +1747,85 @@ impl Session {
                     };
                     push(meter, out, identity, index, name.span, Role::Token, false)?;
                 }
-                let Some(args) = args else {
-                    return meter.poll();
-                };
-                for (field, pattern) in fields {
-                    meter.work(1)?;
-                    let mut argument = None;
-                    for candidate in &args.args {
-                        meter.work(1)?;
-                        if candidate.pat == *pattern {
-                            argument = Some(candidate);
-                            break;
-                        }
-                    }
-                    let Some(argument) = argument else {
-                        continue;
-                    };
-                    meter.work(1)?;
-                    let Some((field_name, _)) = self
-                        .checked
-                        .world
-                        .struct_info(*structure)
-                        .fields
-                        .get(*field as usize)
-                    else {
-                        return Err(meter.stop_error(CompilerError::Invalidated));
-                    };
-                    if let Some(label) = &argument.label {
-                        push(
-                            meter,
-                            out,
-                            Identity::Field(*structure, *field),
-                            index,
-                            label.span,
-                            Role::Token,
-                            false,
-                        )?;
-                    } else if let ast::PatKind::Path {
-                        segments,
-                        args: None,
-                    } = &module.pat(*pattern).kind
-                        && let [explicit] = segments.as_slice()
-                    {
-                        let binding = self
-                            .binding_identity(meter, index, &explicit.text, explicit.span.start)?
-                            .unwrap_or(Identity::Binding(index, explicit.span));
-                        push(
-                            meter,
-                            out,
-                            binding,
-                            index,
-                            explicit.span,
-                            Role::ShorthandExplicit {
-                                field: copy_owned_text(meter, field_name)?,
-                            },
-                            false,
-                        )?;
-                        push(
-                            meter,
-                            out,
-                            Identity::Field(*structure, *field),
-                            index,
-                            explicit.span,
-                            Role::ShorthandField {
-                                explicit: copy_owned_text(meter, &explicit.text)?,
-                            },
-                            false,
-                        )?;
-                    }
+                if let Some(args) = args {
+                    let names = &self.checked.world.struct_info(*structure).fields;
+                    self.collect_pattern_fields(
+                        meter,
+                        index,
+                        (args, fields),
+                        |field| {
+                            names.get(field as usize).map(|(name, _)| {
+                                (Identity::Field(*structure, field), name.as_str())
+                            })
+                        },
+                        out,
+                    )?;
                 }
+            }
+        }
+        meter.poll()
+    }
+
+    /// `declared` names a destructured field's identity and declared name.
+    fn collect_pattern_fields<'n>(
+        &self,
+        meter: &dyn Budget,
+        index: usize,
+        (args, fields): (&ast::PatArgs, &[(u32, PatId)]),
+        declared: impl Fn(u32) -> Option<(Identity, &'n str)>,
+        out: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        let module = &self.modules[index].lowered.module;
+        for (field, pattern) in fields {
+            meter.work(1)?;
+            let mut argument = None;
+            for candidate in &args.args {
+                meter.work(1)?;
+                if candidate.pat == *pattern {
+                    argument = Some(candidate);
+                    break;
+                }
+            }
+            let Some(argument) = argument else {
+                continue;
+            };
+            meter.work(1)?;
+            let Some((identity, field_name)) = declared(*field) else {
+                return Err(meter.stop_error(CompilerError::Invalidated));
+            };
+            if let Some(label) = &argument.label {
+                push(meter, out, identity, index, label.span, Role::Token, false)?;
+            } else if let ast::PatKind::Path {
+                segments,
+                args: None,
+            } = &module.pat(*pattern).kind
+                && let [explicit] = segments.as_slice()
+            {
+                let binding = self
+                    .binding_identity(meter, index, &explicit.text, explicit.span.start)?
+                    .unwrap_or(Identity::Binding(index, explicit.span));
+                push(
+                    meter,
+                    out,
+                    binding,
+                    index,
+                    explicit.span,
+                    Role::ShorthandExplicit {
+                        field: copy_owned_text(meter, field_name)?,
+                    },
+                    false,
+                )?;
+                push(
+                    meter,
+                    out,
+                    identity,
+                    index,
+                    explicit.span,
+                    Role::ShorthandField {
+                        explicit: copy_owned_text(meter, &explicit.text)?,
+                    },
+                    false,
+                )?;
             }
         }
         meter.poll()
@@ -1954,13 +2003,36 @@ impl Session {
                         push(meter, out, identity, index, label.span, Role::Token, false)?;
                     }
                 }
-                CallTarget::StructCtor(structure) => {
+                CallTarget::StructCtor(_) | CallTarget::Variant(_, _) => {
                     let field = u32::try_from(parameter).map_err(|_| meter.overflow_error())?;
+                    let world = &self.checked.world;
+                    let (field_identity, field_name) = match target {
+                        CallTarget::StructCtor(structure) => {
+                            meter.work(1)?;
+                            let Some((name, _)) =
+                                world.struct_info(structure).fields.get(field as usize)
+                            else {
+                                return Err(meter.stop_error(CompilerError::Invalidated));
+                            };
+                            (Identity::Field(structure, field), name.as_str())
+                        }
+                        CallTarget::Variant(enm, variant) => {
+                            let Some(label) = world
+                                .enum_info(enm)
+                                .variant_labels(variant)
+                                .get(field as usize)
+                            else {
+                                continue;
+                            };
+                            (Identity::VariantField(enm, variant, field), label.as_str())
+                        }
+                        _ => unreachable!("matched a constructor"),
+                    };
                     if let Some(label) = &argument.label {
                         push(
                             meter,
                             out,
-                            Identity::Field(structure, field),
+                            field_identity,
                             index,
                             label.span,
                             Role::Token,
@@ -1978,16 +2050,6 @@ impl Session {
                             && let Some(identity) =
                                 self.name_identity(meter, index, resolution, span.start)?
                         {
-                            meter.work(1)?;
-                            let Some((field_name, _)) = self
-                                .checked
-                                .world
-                                .struct_info(structure)
-                                .fields
-                                .get(field as usize)
-                            else {
-                                return Err(meter.stop_error(CompilerError::Invalidated));
-                            };
                             push(
                                 meter,
                                 out,
@@ -2002,7 +2064,7 @@ impl Session {
                             push(
                                 meter,
                                 out,
-                                Identity::Field(structure, field),
+                                field_identity,
                                 index,
                                 span,
                                 Role::ShorthandField {
@@ -2013,10 +2075,7 @@ impl Session {
                         }
                     }
                 }
-                CallTarget::Builtin(_)
-                | CallTarget::Variant(_, _)
-                | CallTarget::Value
-                | CallTarget::Requirement { .. } => {}
+                CallTarget::Builtin(_) | CallTarget::Value | CallTarget::Requirement { .. } => {}
             }
         }
         meter.poll()
@@ -2194,6 +2253,11 @@ impl Session {
                 .fields
                 .get(field as usize)
                 .map(|(name, _)| (name.as_str(), NameClass::Snake)),
+            Identity::VariantField(id, variant, field) => world
+                .enum_info(id)
+                .variant_labels(variant)
+                .get(field as usize)
+                .map(|name| (name.as_str(), NameClass::Snake)),
             Identity::Generic(index, span) => Some((
                 span.text(&self.modules[index].source),
                 NameClass::UpperCamel,
@@ -3153,13 +3217,16 @@ fn same_patterns(
                 PatRes::Variant {
                     enm: before_enum,
                     variant: before_variant,
+                    fields: before_fields,
                 },
                 PatRes::Variant {
                     enm: after_enum,
                     variant: after_variant,
+                    fields: after_fields,
                 },
             ) => Ok(same_scalar(meter, before_enum, after_enum)?
-                && same_scalar(meter, before_variant, after_variant)?),
+                && same_scalar(meter, before_variant, after_variant)?
+                && same_iter(meter, before_fields.iter(), after_fields.iter())?),
             (
                 PatRes::Struct {
                     id: before_id,
@@ -3917,6 +3984,7 @@ fn identity_key(identity: Identity) -> (u8, u64, u32, u32) {
         Identity::Enum(id) => (5, u64::from(id.0), 0, 0),
         Identity::Variant(id, variant) => (6, u64::from(id.0), variant, 0),
         Identity::Field(id, field) => (7, u64::from(id.0), field, 0),
+        Identity::VariantField(id, variant, field) => (13, u64::from(id.0), variant, field),
         Identity::Generic(index, span) => (8, index as u64, span.start, span.end),
         Identity::Binding(index, span) => (9, index as u64, span.start, span.end),
         Identity::Effect(id) => (10, u64::from(id.0), 0, 0),

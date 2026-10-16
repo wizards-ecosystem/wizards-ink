@@ -1,0 +1,6 @@
+enum AppError {
+    NotFound(path: String)
+    InvalidConfig(path: String, reason: String)
+    Retry(Int)
+    Cancelled
+}

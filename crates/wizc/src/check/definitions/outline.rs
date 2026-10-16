@@ -432,6 +432,12 @@ impl Outline {
                 output.ty(budget, ty, &keys.structs, &keys.enums)?;
             }
         }
+        for labels in &info.labels {
+            output.count(budget, labels.len())?;
+            for label in labels {
+                output.text(budget, label)?;
+            }
+        }
         Ok(output)
     }
 

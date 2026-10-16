@@ -3,7 +3,8 @@ use crate::compiler_control::materialize::{append_format, append_text};
 
 struct StructCall {
     expr: ExprId,
-    id: StructId,
+    /// A struct constructor or a labeled variant.
+    target: CallTarget,
     name: String,
     span: Span,
     args: Vec<ast::Arg>,
@@ -32,6 +33,23 @@ impl<'a> Walk<'a> {
                 checker.error("variant-arity", span, format_args!("`{name}` carries no values and is already a value; write `{name}` without `()`"))?;
                 walk.result(materialize::enum_type(checker.budget, enm, generic_args)?)?; walk.ignored_arguments(args)?; return Ok(());
             }
+            let labels = info.variant_labels(index);
+            if !labels.is_empty() {
+                let mut fields = Vec::new();
+                let mut capacity = 0;
+                for (label, ty) in labels.iter().zip(payload) {
+                    checker.budget.nodes(1)?;
+                    let label = crate::compiler_control::materialize::copy_text(checker.budget, label)?;
+                    let required = fields.len().checked_add(1).ok_or_else(|| checker.budget.overflow_error())?;
+                    crate::compiler_control::materialize::reserve_vec(checker.budget, &mut fields, &mut capacity, required)?;
+                    fields.push((label, ty));
+                }
+                let sources = materialize::sequence(checker.budget, &fields, |_| Ok(None))?;
+                checker.budget.work(1)?;
+                checker.budget.nodes(1)?;
+                walk.struct_arguments(StructCall { expr, target: CallTarget::Variant(enm, index), name, span, args, fields, generic_args, sources, next: 0 })?;
+                return Ok(());
+            }
             if args.len() != payload.len() {
                 checker.error_with("arity", span, |budget| {
                     budget.work(2)?;
@@ -48,7 +66,7 @@ Ok(())
             for (index, arg) in args.into_iter().enumerate().rev() {
                 let expected = checker.copy_optional_ty(payload.get(index))?;
                 walk.next(move |checker, walk| {
-                    if arg.label.is_some() { checker.error("unexpected-label", checker.ast.expr(arg.value).span, "enum variants take positional values")?; }
+                    if arg.label.is_some() { checker.error("unexpected-label", checker.ast.expr(arg.value).span, "this variant takes positional values")?; }
                     walk.discard()?; walk.argument(arg.value, expected, false)?;
 
 Ok(())
@@ -143,7 +161,7 @@ Ok(())
             checker.budget.nodes(1)?;
             walk.struct_arguments(StructCall {
                 expr,
-                id,
+                target: CallTarget::StructCtor(id),
                 name,
                 span,
                 args,
@@ -207,15 +225,19 @@ Ok(())
                     state.expr,
                     CallRes {
                         inout_sources: checker.empty_inout_sources()?,
-                        target: CallTarget::StructCtor(state.id),
+                        target: state.target,
                         args: sources,
                     },
                 )?;
-                walk.result(materialize::struct_type(
-                    checker.budget,
-                    state.id,
-                    state.generic_args,
-                )?)?;
+                walk.result(match state.target {
+                    CallTarget::Variant(enm, _) => {
+                        materialize::enum_type(checker.budget, enm, state.generic_args)?
+                    }
+                    CallTarget::StructCtor(id) => {
+                        materialize::struct_type(checker.budget, id, state.generic_args)?
+                    }
+                    _ => unreachable!("a labeled construction builds a struct or a variant"),
+                })?;
                 return Ok(());
             };
             let index = state.next;

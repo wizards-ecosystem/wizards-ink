@@ -822,7 +822,8 @@ impl<'a> Builder<'a> {
             if open.is_none() {
                 return Ok(name);
             }
-            let list = self.comma_list(Delims::parens(open, close), &payload, walk::Emit::Type)?;
+            let list =
+                self.comma_list(Delims::parens(open, close), &payload, walk::Emit::Payload)?;
             self.arena
                 .concat(Buffer::from_iter(self.meter, [name, list])?)?
         })

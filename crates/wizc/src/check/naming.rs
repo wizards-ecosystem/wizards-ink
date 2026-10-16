@@ -58,6 +58,10 @@ pub(super) fn check_module(
                     for variant in &def.variants {
                         budget.work(1)?;
                         names.check(&variant.name, NameClass::UpperCamel, "enum variant")?;
+                        for label in &variant.labels {
+                            budget.work(1)?;
+                            names.check(label, NameClass::Snake, "field")?;
+                        }
                     }
                 }
                 ast::Item::Fn(def) => {

@@ -189,6 +189,7 @@ impl World {
                             generic_names: generic_names(meter, &def.generics)?,
                             bounds: resolve_bounds_with(meter, module, &def.generics)?,
                             variants: vector(meter)?,
+                            labels: vector(meter)?,
                             is_pub: def.is_pub,
                             is_opaque: def.is_opaque,
                             span: def.span,
