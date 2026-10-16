@@ -1,4 +1,4 @@
-import std.io as io
+import std.io
 
 fn exercise(a: Int, b: Int, text: String, flag: Bool) -> Int {
     let add = a + b

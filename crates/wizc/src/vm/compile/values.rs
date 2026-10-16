@@ -1,7 +1,50 @@
 use super::*;
 use crate::vm::code::Mode as OperandMode;
 
+/// An ordering chain being compiled: every comparison writes `dst`, and each
+/// one but the last jumps to the end when it fails.
+pub(super) struct Chain {
+    pub(super) operands: Vec<ExprId>,
+    pub(super) ops: Vec<BinOp>,
+    pub(super) exits: Vec<usize>,
+    pub(super) dst: Reg,
+    pub(super) mark: u32,
+    pub(super) span: Span,
+}
+
 impl<'a> Compiler<'a> {
+    /// Reads the operand at `index`, compares it with `left` when there is
+    /// one, and keeps its register for the comparison after it.
+    pub(super) fn chain(&mut self, mut chain: Chain, left: Option<Reg>, index: usize) {
+        let operand = chain.operands[index];
+        self.after_read(operand, move |this, right| {
+            if let Some(left) = left {
+                let (dst, span) = (chain.dst, chain.span);
+                let op = match chain.ops[index - 1] {
+                    BinOp::Eq => Op::Eq(dst, left, right),
+                    BinOp::Ne => Op::Ne(dst, left, right),
+                    BinOp::Lt => Op::Lt(dst, left, right),
+                    BinOp::Le => Op::Le(dst, left, right),
+                    BinOp::Gt => Op::Gt(dst, left, right),
+                    BinOp::Ge => Op::Ge(dst, left, right),
+                    other => unreachable!("a chain joins comparisons, not `{}`", other.spelling()),
+                };
+                this.emit(op, span);
+                if index + 1 == chain.operands.len() {
+                    let end = this.here();
+                    for exit in chain.exits {
+                        this.patch(exit, end);
+                    }
+                    this.release(chain.mark);
+                    return;
+                }
+                let exit = this.emit(Op::JumpIfFalse(dst, 0), span);
+                chain.exits.push(exit);
+            }
+            this.chain(chain, Some(right), index + 1);
+        });
+    }
+
     pub(super) fn binary(&mut self, op: BinOp, lhs: ExprId, rhs: ExprId, dst: Reg, span: Span) {
         match op {
             BinOp::And | BinOp::Or => {

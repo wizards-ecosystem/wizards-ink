@@ -167,7 +167,7 @@ fn checking_consumes_declared_limits_and_keeps_its_output_format() {
     );
     std::fs::write(
         project.0.join("main.wzi"),
-        "import helper as helper\nfn main() { let _ = helper.value() }\n",
+        "import helper\nfn main() { let _ = helper.value() }\n",
     )
     .unwrap();
     std::fs::write(

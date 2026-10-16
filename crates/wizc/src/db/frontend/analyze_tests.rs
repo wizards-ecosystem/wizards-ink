@@ -405,8 +405,7 @@ fn a_warm_module_analysis_costs_the_same_beyond_admission_for_any_source_length(
 
 #[test]
 fn import_occurrences_belong_to_the_shared_lowering_not_module_naming() {
-    let source =
-        "import std.io as console\nimport missing as missing\nimport missing as repeated\n";
+    let source = "import std.io as console\nimport missing\nimport missing as repeated\n";
     let db = Database::default();
     let owner = generous_request();
     let first = module(&owner, &db, "imports.wzi", "imports", source);

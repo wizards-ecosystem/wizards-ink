@@ -1,4 +1,4 @@
-import foo as foo
+import foo
 
 fn main() {
     let _ = foo.value()

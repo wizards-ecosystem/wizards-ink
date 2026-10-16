@@ -2,18 +2,18 @@
 // so the driver never has to catch a panic it could not catch anyway.
 
 import diagnostics as diag
-import ast as ast
+import ast
 import lexer as lex
 import parser as syntax
 import checker as sema
-import ast.BinOp as BinOp
-import ast.Expr as Expr
-import ast.FnDecl as FnDecl
-import ast.Program as Program
-import ast.Stmt as Stmt
-import ast.UnOp as UnOp
-import diagnostics.Diagnostic as Diagnostic
-import diagnostics.Pos as Pos
+import ast.BinOp
+import ast.Expr
+import ast.FnDecl
+import ast.Program
+import ast.Stmt
+import ast.UnOp
+import diagnostics.Diagnostic
+import diagnostics.Pos
 
 let call_limit = 200
 

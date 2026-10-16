@@ -2,8 +2,8 @@
 // line comments, and a line/column on every token.
 
 import diagnostics as diag
-import diagnostics.Diagnostic as Diagnostic
-import diagnostics.Pos as Pos
+import diagnostics.Diagnostic
+import diagnostics.Pos
 
 pub enum TokenKind {
     Num(Int)

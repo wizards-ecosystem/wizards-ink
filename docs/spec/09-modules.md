@@ -1,6 +1,7 @@
 # Wizzy v0.1 Spec, 9. Modules, Projects, and Testing
 
 Decisions: [ADR-0052](../decisions/0052-imports-name-their-binding.md),
+[ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md),
 [ADR-0075](../decisions/0075-naming-grammar-and-semantic-renames.md),
 [ADR-0081](../decisions/0081-opaque-types-seal-construction.md),
 [ADR-0093](../decisions/0093-an-import-may-name-a-type.md),
@@ -34,18 +35,28 @@ valid Unicode stem, and unreadable project directories or entries are host load 
 Every file under `src/` is a module named by its filename. Imports:
 
 ```wzi
-import std.fs as fs                 // standard library, always std-qualified
-import std.env as environment
+import std.fs                       // standard library, always std-qualified; binds fs
+import std.env as environment       // binds environment
 import geometry as shapes           // project-local module (src/geometry.wzi)
-import geometry.Shape as Shape      // a pub type inside that module
+import geometry.Shape               // a pub type inside that module; binds Shape
 ```
 
 - The **standard library is always `std.`-namespaced** (`std.fs`, `std.http`, …); bare
   names are project modules or (later) third-party packages. No ambiguity, no shadowing
   of std by dependencies.
-- Every import explicitly names its binding after `as`: the path chooses the module and
-  the binding is the qualifier used in this file. After `import std.env as environment`,
-  use `environment.args()`.
+- An import binds one name: the one after `as` when it is written, and otherwise the
+  last segment of its path
+  ([ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)). The
+  path chooses the module and the binding is the qualifier used in this file: after
+  `import std.fs`, use `fs.read_text(path)`; after `import std.env as environment`, use
+  `environment.args()`. `as` is for a different name. An `as` that repeats the last
+  segment, as in `import std.fs as fs`, is the warning `redundant-import-alias`, and
+  `wzi fix` removes it.
+- **Two imports binding one name, or an import binding a name the module declares, is an
+  error, never a silent shadow**, whether the bindings are written or implicit:
+  `import std.io` beside `import net.io` is `duplicate-import`, and `import geometry` in a
+  file that declares `fn geometry()` is `import-name-taken`. Give one of them its own
+  name with `as`.
 - **A path may end at a `pub` type instead of a module**
   ([ADR-0093](../decisions/0093-an-import-may-name-a-type.md)), and the binding is then a
   type name in this file. `Shape` is writable wherever a type is, `Shape(...)` constructs
@@ -53,7 +64,7 @@ import geometry.Shape as Shape      // a pub type inside that module
   are** ([chapter 6](06-pattern-matching.md)):
 
   ```wzi
-  import lexer.TokenKind as TokenKind
+  import lexer.TokenKind
 
   fn describe(kind: TokenKind) -> String {
       match kind {
@@ -68,27 +79,26 @@ import geometry.Shape as Shape      // a pub type inside that module
   stay unconstructible outside their module, and a new import can turn a bare use into an
   error but never into a different program. The module form still works, so
   `lexer.TokenKind.Plus` needs no type import.
-- A path may end at a `pub` interface the same way, `import shapes.Describe as Describe`,
-  and the binding then names the interface in this file's bounds and conformances
+- A path may end at a `pub` interface the same way, `import shapes.Describe`, and the
+  binding then names the interface in this file's bounds and conformances
   ([chapter 10](10-traits.md#interfaces)). An interface and a type share a module's names,
   so one binding cannot be both, and the binding is never a derived trait's name
   (`reserved-interface-name`), so `T: Ord` means the trait in every file.
 - **Case is grammar in the path too.** A `snake_case` last segment names a module and an
-  `UpperCamel` one names a type, and the binding takes that segment's class:
-  `import lexer.TokenKind as tok` is a naming error.
-- A bare import is `missing-import-alias`, with a machine-applicable insertion of the last
-  path segment. The insertion is a suggestion, not a rule: an import without `as` binds
-  nothing and the program is rejected, while every query still answers as if the
-  insertion had been made
-  ([ADR-0118](../decisions/0118-unreleased-migrations-close-with-their-spelling.md),
-  [ADR-0119](../decisions/0119-a-rejected-import-is-a-mark.md)).
-  [ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) makes the
-  alias optional at M1, so `import std.fs` will bind `fs`; until that lands the bare form
-  stays `missing-import-alias`. There are no glob or selective imports.
+  `UpperCamel` one names a type, and the binding takes that segment's class whether or
+  not `as` is written: `import lexer.TokenKind as tok` is a naming error.
+- An import whose path does not resolve, such as `import std.nope`, is `unknown-module`
+  or `unknown-type`. It binds nothing, but its name is a mark: uses of it report nothing
+  further, and every query answers around it
+  ([ADR-0119](../decisions/0119-a-rejected-import-is-a-mark.md)). There are no glob or
+  selective imports.
 - Project module path components and their real `.wzi` filename stems are canonical
   `snake_case`. Renaming a module changes the path, filename, and every resolved import
-  as one project transaction; an import binding rename changes only its `as` name and
-  qualified uses.
+  as one project transaction. An import without `as` binds the module's name, so the
+  rename renames that binding and its qualified uses too, and is refused with the
+  collision named when the new name is already bound in an importing file. An import
+  binding rename changes only its binding and qualified uses: a bare import gains the
+  `as` the new name needs, and an alias renamed to its last segment is removed.
 
 ## Visibility and module-level constants
 

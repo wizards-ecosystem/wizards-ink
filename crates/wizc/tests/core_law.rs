@@ -98,6 +98,7 @@ surface_map!(expr_key, ExprKind, EXPR_KEYS, {
     ExprKind::Range { .. } => "expr.range",
     ExprKind::Unary { .. } => "expr.unary",
     ExprKind::Binary { .. } => "expr.binary",
+    ExprKind::Chain { .. } => "expr.chain",
     ExprKind::If { .. } => "expr.if",
     ExprKind::Match { .. } => "expr.match",
     ExprKind::Block(..) => "expr.block",

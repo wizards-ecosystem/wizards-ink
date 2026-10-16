@@ -2,7 +2,7 @@
 // type makes that a contract the compiler checks: it is non-copyable, using it
 // by value moves it, and a scope may not end with one still live.
 
-import std.io as io
+import std.io
 
 resource Ledger {
     name: String

@@ -1,1 +1,1 @@
-import std.net as net
+import std.net

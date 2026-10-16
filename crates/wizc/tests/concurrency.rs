@@ -155,6 +155,18 @@ fn cancellation_reaches_a_thread_that_never_blocks() {
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
+/// A channel drain written as `while let` ends when the channel does, and a
+/// cancelled `while let` closes the resource its pass held before the failure
+/// re-raises ([ADR-0136]).
+#[test]
+fn a_while_let_drain_cleans_up_and_cancels_like_a_loop() {
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/a_while_let_drain_cleans_up_and_cancels_like_a_loop-01.wzi"
+    ));
+    assert_eq!(out, "received 1\nreceived 3\ntotal 4\nreleased turn 1\n");
+    assert!(panic.starts_with("panic: stop"), "{panic}");
+}
+
 #[test]
 fn a_failure_reaches_a_parent_that_is_only_computing() {
     let (_, panic) = run(include_str!(

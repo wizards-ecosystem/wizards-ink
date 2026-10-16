@@ -243,6 +243,12 @@ impl Walk<'_> {
                     pending.push(|| Step::Expr(*rhs, boundary))?;
                     pending.push(|| Step::Expr(*lhs, boundary))?;
                 }
+                ExprKind::Chain { operands, .. } => {
+                    for operand in operands.iter().rev() {
+                        self.budget.work(1)?;
+                        pending.push(|| Step::Expr(*operand, boundary))?;
+                    }
+                }
                 ExprKind::If {
                     cond,
                     then_branch,
@@ -254,7 +260,9 @@ impl Walk<'_> {
                     pending.push(|| Step::Expr(*then_branch, boundary))?;
                     pending.push(|| Step::Expr(*cond, boundary))?;
                 }
-                ExprKind::Match { scrutinee, arms } => {
+                ExprKind::Match {
+                    scrutinee, arms, ..
+                } => {
                     for arm in arms.iter().rev() {
                         self.budget.work(1)?;
                         pending.push(|| Step::Expr(arm.body, boundary))?;

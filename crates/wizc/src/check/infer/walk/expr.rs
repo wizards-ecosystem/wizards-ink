@@ -214,6 +214,7 @@ impl<'a> Walk<'a> {
                 self.infer(operand, None)?;
             }
             ExprKind::Binary { op, lhs, rhs } => self.binary(checker, op, lhs, rhs, span)?,
+            ExprKind::Chain { operands, ops } => self.chain(operands, ops, span)?,
             ExprKind::If {
                 cond,
                 then_branch,
@@ -274,9 +275,11 @@ impl<'a> Walk<'a> {
                 })?;
                 self.infer(cond, None)?;
             }
-            ExprKind::Match { scrutinee, arms } => {
-                self.match_expr(scrutinee, arms, expected, span)?
-            }
+            ExprKind::Match {
+                scrutinee,
+                arms,
+                source,
+            } => self.match_expr(scrutinee, arms, source, expected, span)?,
             ExprKind::Block(block) => self.block(checker, block, expected, span)?,
             ExprKind::Closure { .. } => self.closure(expr, expected, true)?,
             ExprKind::Spawn(thunk) => {
@@ -412,6 +415,39 @@ Ok(())
         }
 
         Ok(())
+    }
+
+    /// Every operand is expected to have the first one's type, and that type
+    /// needs the total order once, after the last operand is known.
+    fn chain(&mut self, operands: Vec<ExprId>, ops: Vec<BinOp>, span: Span) -> CheckResult<()> {
+        let first = operands[0];
+        self.next(move |checker, walk| {
+            let left = walk.take()?;
+            walk.chain_operand(checker, operands, ops[0], 1, left, span)
+        })?;
+        self.infer(first, None)
+    }
+
+    fn chain_operand(
+        &mut self,
+        checker: &mut Checker<'a>,
+        operands: Vec<ExprId>,
+        op: BinOp,
+        index: usize,
+        first: Ty,
+        span: Span,
+    ) -> CheckResult<()> {
+        let Some(&operand) = operands.get(index) else {
+            let ty = checker.binary_result(op, &first, span)?;
+            self.result(ty)?;
+            return Ok(());
+        };
+        let expected = checker.copy_ty(&first)?;
+        self.next(move |checker, walk| {
+            walk.take()?;
+            walk.chain_operand(checker, operands, op, index + 1, first, span)
+        })?;
+        self.infer(operand, Some(expected))
     }
 
     fn binary(

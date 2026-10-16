@@ -44,7 +44,7 @@ test "changing a value leaves the original alone" {
 ## Verified example: authority
 
 ```wzi
-import std.fs as fs
+import std.fs
 
 fn cache_state(path: String) -> String uses fs.read {
     if fs.exists(path) { "warm" } else { "cold" }
@@ -62,7 +62,7 @@ test "a missing cache is cold" {
 ## Verified example: resources
 
 ```wzi
-import std.io as io
+import std.io
 
 resource Ledger {
     name: String

@@ -3427,7 +3427,7 @@ mod tests {
         let first = root.join("first.wzi");
         let second = root.join("second.wzi");
         write(&shared, "pub fn value() -> Int { 1 }\n");
-        let entry = "import shared as shared\n\nfn main() -> Int { shared.value() }\n";
+        let entry = "import shared\n\nfn main() -> Int { shared.value() }\n";
         write(&first, entry);
         write(&second, entry);
 
@@ -3472,7 +3472,7 @@ mod tests {
                 "edit",
                 &json!({
                     "file": main.to_string_lossy(),
-                    "source": "import extra as extra\n\nfn main() { let _ = extra.value() }\n",
+                    "source": "import extra\n\nfn main() { let _ = extra.value() }\n",
                 }),
             )
             .expect("entry edit");
@@ -3503,7 +3503,7 @@ mod tests {
         let second = root.join("second.wzi");
         let saved = "pub fn value() -> Int { 1 }\n";
         write(&shared, saved);
-        let entry = "import shared as shared\n\nfn main() -> Int { shared.value() }\n";
+        let entry = "import shared\n\nfn main() -> Int { shared.value() }\n";
         write(&first, entry);
         write(&second, entry);
 
@@ -3536,7 +3536,7 @@ mod tests {
         write(&imported, "pub fn value() -> Int { 1 }\n");
         write(
             &main,
-            "import numbers as numbers\n\nfn main() { let _ = numbers.value() }\n",
+            "import numbers\n\nfn main() { let _ = numbers.value() }\n",
         );
 
         let mut service = Service::new();
@@ -3601,8 +3601,8 @@ mod tests {
         std::fs::create_dir_all(&src).expect("source directory");
         let main = src.join("main.wzi");
         let helper = src.join("helper.wzi");
-        let before = "import helper as helper\n\nfn main() { let _ = helper.value() }\n";
-        let after = "import helper as helper\n\nfn main() { let _ = helper.value() + 1 }\n";
+        let before = "import helper\n\nfn main() { let _ = helper.value() }\n";
+        let after = "import helper\n\nfn main() { let _ = helper.value() + 1 }\n";
         write(&main, before);
         write(&helper, "pub fn value() -> Int { 1 }\n");
 
@@ -3866,7 +3866,7 @@ mod tests {
                 "edit",
                 &json!({
                     "file": entry.to_string_lossy(),
-                    "source": "import extra as extra\n\nfn main() { let _ = extra.value() }\n",
+                    "source": "import extra\n\nfn main() { let _ = extra.value() }\n",
                 }),
             )
             .expect_err("ambiguous import must refuse the graph reload");

@@ -173,30 +173,6 @@ impl Lowerer<'_, '_, '_> {
             }
         }
         let span = self.span(node)?;
-        if binding_node.is_none()
-            && let Some(last) = path.last()
-            && last.span.end == span.end
-        {
-            let mut diagnostic = self.meter.diagnostic(
-                "missing-import-alias",
-                span,
-                format_args!("every import names its binding: write `as {}`", last.text),
-            )?;
-            let replacement = self.meter.format_text(format_args!(" as {}", last.text))?;
-            self.meter.fixit(
-                &mut diagnostic,
-                &mut 0,
-                format_args!("bind this module as `{}`", last.text),
-                [(Span::new(last.span.end, last.span.end), replacement)],
-                Applicability::MachineApplicable,
-            )?;
-            push(
-                self.meter,
-                &mut self.diagnostics,
-                &mut self.capacity.diagnostics,
-                diagnostic,
-            )?;
-        }
         self.meter.nodes(1)?;
         self.item(Item::Import(Import {
             path,

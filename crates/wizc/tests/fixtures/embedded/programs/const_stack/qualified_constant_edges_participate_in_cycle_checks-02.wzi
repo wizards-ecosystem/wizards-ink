@@ -1,3 +1,3 @@
-import left as left
+import left
 
 pub let right_value = left.left_value

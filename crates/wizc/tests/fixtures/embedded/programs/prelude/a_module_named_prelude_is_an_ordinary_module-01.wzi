@@ -1,4 +1,4 @@
-import prelude as prelude
+import prelude
 
 fn main() uses io {
     let xs = [1, 2, 3]

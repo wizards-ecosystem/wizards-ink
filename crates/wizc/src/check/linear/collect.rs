@@ -288,6 +288,12 @@ fn schedule_children(
             pending.push(budget, || *index)?;
             pending.push(budget, || *base)?;
         }
+        ExprKind::Chain { operands, .. } => {
+            for operand in operands.iter().rev() {
+                budget.work(1)?;
+                pending.push(budget, || *operand)?;
+            }
+        }
         ExprKind::If {
             cond,
             then_branch,
@@ -299,7 +305,9 @@ fn schedule_children(
             pending.push(budget, || *then_branch)?;
             pending.push(budget, || *cond)?;
         }
-        ExprKind::Match { scrutinee, arms } => {
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
             for arm in arms.iter().rev() {
                 budget.work(1)?;
                 pending.push(budget, || arm.body)?;

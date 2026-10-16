@@ -5,7 +5,7 @@ import lexer as lex
 import parser as syntax
 import checker as sema
 import evaluator as vm
-import diagnostics.Diagnostic as Diagnostic
+import diagnostics.Diagnostic
 
 pub fn compile_and_run(source: String) -> Result<String, List<Diagnostic>> {
     let tokens = try lex.tokenize(source)

@@ -1641,7 +1641,9 @@ fn collect_reach(
                 workspace.reach_push(budget, module, *then_branch)?;
                 workspace.reach_push(budget, module, *cond)?;
             }
-            ExprKind::Match { scrutinee, arms } => {
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
                 for arm in arms.iter().rev() {
                     budget.work(1)?;
                     workspace.reach_push(budget, module, arm.body)?;
@@ -1651,7 +1653,11 @@ fn collect_reach(
                 }
                 workspace.reach_push(budget, module, *scrutinee)?;
             }
-            ExprKind::List(items) | ExprKind::Tuple(items) => {
+            ExprKind::List(items)
+            | ExprKind::Tuple(items)
+            | ExprKind::Chain {
+                operands: items, ..
+            } => {
                 for item in items.iter().rev() {
                     budget.work(1)?;
                     workspace.reach_push(budget, module, *item)?;

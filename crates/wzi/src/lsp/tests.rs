@@ -724,9 +724,9 @@ fn cancelling_a_ready_change_or_close_keeps_documents_and_publications() {
 
 #[test]
 fn did_change_and_save_retire_staged_maps_when_reload_fails() {
-    const MAIN: &str = "import shared as shared\nfn main() -> Int { shared.value() }\n";
+    const MAIN: &str = "import shared\nfn main() -> Int { shared.value() }\n";
     const ORIGINAL: &str = "pub fn value() -> Int { 1 }\n";
-    const MISSING: &str = "import absent as absent\npub fn value() -> Int { absent.value() }\n";
+    const MISSING: &str = "import absent\npub fn value() -> Int { absent.value() }\n";
 
     let root = std::env::temp_dir().join(format!(
         "wzi-lsp-reload-load-{}-{}",
@@ -2083,7 +2083,7 @@ fn a_shared_module_diagnostic_is_published_once() {
     let numbers = root.join("numbers.wzi");
     let first = root.join("first.wzi");
     let second = root.join("second.wzi");
-    let entry = "import numbers as numbers\n\nfn main() {\n    let _ = numbers.value()\n}\n";
+    let entry = "import numbers\n\nfn main() {\n    let _ = numbers.value()\n}\n";
     std::fs::write(&numbers, "pub fn value() -> Int { \"wrong\" }\n")
         .expect("broken shared module");
     std::fs::write(&first, entry).expect("first entry");
@@ -3384,7 +3384,7 @@ fn closing_an_import_buffer_republishes_the_restored_program() {
     std::fs::create_dir_all(&root).expect("scratch directory");
     let main = root.join("main.wzi");
     let imported = root.join("numbers.wzi");
-    let main_source = "import numbers as numbers\n\nfn require_int(n: Int) -> Int { n }\n\nfn main() {\n    let _ = require_int(numbers.value())\n}\n";
+    let main_source = "import numbers\n\nfn require_int(n: Int) -> Int { n }\n\nfn main() {\n    let _ = require_int(numbers.value())\n}\n";
     std::fs::write(&main, main_source).expect("main source");
     std::fs::write(&imported, "pub fn value() -> Int { 1 }\n").expect("saved import");
     let main_uri = to_uri(&main.to_string_lossy());
@@ -3463,7 +3463,7 @@ fn removing_an_import_clears_the_dropped_modules_diagnostics() {
     std::fs::create_dir_all(&root).expect("scratch directory");
     let main = root.join("main.wzi");
     let imported = root.join("numbers.wzi");
-    let source = "import numbers as numbers\n\nfn main() {}\n";
+    let source = "import numbers\n\nfn main() {}\n";
     std::fs::write(&main, source).expect("entry source");
     std::fs::write(&imported, "pub fn value() { print(\"x\") }\n").expect("import source");
     let imported_uri = to_uri(&imported.to_string_lossy());

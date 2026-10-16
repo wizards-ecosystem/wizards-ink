@@ -145,12 +145,30 @@ impl<'a> Walk<'a> {
                     work.push(|| Frame::Consume(*rhs))?;
                     work.push(|| Frame::Consume(*lhs))?;
                     if matches!(op, ast::BinOp::And | ast::BinOp::Or | ast::BinOp::OrElse) {
-                        work.push(|| Frame::Maybe(*rhs))?;
+                        work.push(|| Frame::Maybe(*rhs, Use::Value))?;
                     } else {
                         work.push(|| Frame::Expr(*rhs, Use::Value))?;
                     }
                     work.push(|| Frame::Expr(*lhs, Use::Value))?;
                 }
+            }
+            ExprKind::Chain { operands, .. } => {
+                work.push(|| Frame::Flow(Flow::Normal))?;
+                for operand in operands.iter().rev() {
+                    self.budget.work(1)?;
+                    work.push(|| Frame::Discard(*operand, span))?;
+                }
+                for (index, operand) in operands.iter().enumerate().skip(1).rev() {
+                    self.budget.work(1)?;
+                    work.push(|| Frame::EndComparisonLoan)?;
+                    if index == 1 {
+                        work.push(|| Frame::Expr(*operand, Use::Borrow))?;
+                    } else {
+                        work.push(|| Frame::Maybe(*operand, Use::Borrow))?;
+                    }
+                    work.push(|| Frame::ComparisonLoan(operands[index - 1]))?;
+                }
+                work.push(|| Frame::Expr(operands[0], Use::Borrow))?;
             }
             ExprKind::If {
                 cond,
@@ -163,7 +181,9 @@ impl<'a> Walk<'a> {
                 })?;
                 work.push(|| Frame::Expr(*cond, Use::Value))?;
             }
-            ExprKind::Match { scrutinee, arms } => {
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
                 work.push(|| Frame::Match(arms))?;
                 work.push(|| Frame::Consume(*scrutinee))?;
                 work.push(|| Frame::Expr(*scrutinee, Use::Value))?;

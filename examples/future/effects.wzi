@@ -5,7 +5,7 @@
 // data position means authority-free, so `on_click: fn() uses net` is refused with a
 // note naming the version that will accept it.
 
-import std.net as net
+import std.net
 
 struct Button {
     label: String

@@ -1,4 +1,4 @@
-import std.env as env
+import std.env
 
 resource Remaining {
     name: String
