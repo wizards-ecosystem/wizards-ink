@@ -42,7 +42,8 @@ finished change.
 ## Fix-its
 
 A fix-it carries an applicability. `wzi fix` applies only the machine-applicable ones,
-above all inserting, removing, and canonicalizing `uses` clauses, as one project
+above all inserting, removing, and canonicalizing `uses` clauses, and removing an `as`
+that repeats the last segment of its import (`redundant-import-alias`), as one project
 transaction that is checked before any file is written; a fix that might be wrong is
 shown and left to you. Semantic rename and the edits an editor negotiates through
 `wzi lsp` use the same transaction.

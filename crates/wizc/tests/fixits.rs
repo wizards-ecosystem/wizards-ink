@@ -102,7 +102,7 @@ const BROKEN: &[&str] = &[
     include_str!("fixtures/embedded/syntax-errors/fixits/readable-06.wzi"),
     include_str!("fixtures/embedded/syntax-errors/fixits/readable-07.wzi"),
     include_str!("fixtures/embedded/syntax-errors/fixits/readable-08.wzi"),
-    include_str!("fixtures/embedded/templates/imports/a_bare_import_names_its_binding-01.wzi"),
+    include_str!("fixtures/embedded/templates/imports/a_redundant_alias_is_removed-01.wzi"),
 ];
 
 #[test]

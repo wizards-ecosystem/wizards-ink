@@ -1,0 +1,45 @@
+// A job runner. Jobs wait in a queue that `while let` drains, a job runs when
+// its priority sits inside the accepted band, which is one ordering chain, and
+// `if let` reads the optional parts: a job's deadline, and the highest
+// priority to accept when the command line names one.
+
+import std.env
+
+struct Job {
+    name: String
+    priority: Int
+    deadline: Int?
+}
+
+fn highest_accepted(args: List<String>) -> Int {
+    if let Some(text) = args.get(1) {
+        if let Ok(limit) = text.parse_int() {
+            return limit
+        }
+    }
+    5
+}
+
+fn describe(job: Job) -> String {
+    if let Some(day) = job.deadline { "{job.name}, due on day {day}" } else { job.name }
+}
+
+fn main() uses env, io {
+    let highest = highest_accepted(env.args())
+    var queue = Deque<Job>()
+    queue.push_back(Job(name: "index", priority: 2, deadline: None))
+    queue.push_back(Job(name: "rebuild", priority: 9, deadline: Some(3)))
+    queue.push_back(Job(name: "backup", priority: 5, deadline: Some(1)))
+    queue.push_back(Job(name: "draft", priority: 0, deadline: None))
+
+    var ran = 0
+    while let Some(job) = queue.pop_front() {
+        if 1 <= job.priority <= highest {
+            print("run {describe(job)}")
+            ran += 1
+        } else {
+            print("skip {describe(job)}")
+        }
+    }
+    print("{ran} of 4 jobs ran")
+}

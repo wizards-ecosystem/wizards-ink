@@ -410,8 +410,9 @@ and collected in a `List`, but neither is `Data` or supports any derived operati
 trait, so neither can be interpolated, compared, ordered, used as a map key, sent through
 a channel, or returned from a spawned task.
 
-Both constructors require `T: Data`. This constrains what an identity may own, not where
-the handle may live: `List<Task<Int>>` and `List<Channel<Int>>` are ordinary values.
+Both constructors require `T: Transfer` ([chapter 10](10-traits.md)). This constrains
+what an identity may own, not where the handle may live: `List<Task<Int>>` and
+`List<Channel<Int>>` are ordinary values.
 
 `Task<T>` and `Channel<T>` are identity-bearing handles. A task handle observes one
 scheduler-owned completion result; a channel is the language's only shared communication

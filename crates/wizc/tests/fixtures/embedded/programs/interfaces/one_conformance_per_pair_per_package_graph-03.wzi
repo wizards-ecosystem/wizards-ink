@@ -1,5 +1,5 @@
-import shapes.Box as Box
-import shapes.Into as Into
+import shapes.Box
+import shapes.Into
 
 // `shapes` conforms `Box<T>` to `Into<T>`, which is this pair where `T` is
 // `Int`.

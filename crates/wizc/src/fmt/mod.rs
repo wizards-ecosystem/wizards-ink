@@ -605,7 +605,7 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// `import std.fs as fs`, `pub effect fs.read`: keywords spaced, dots flush.
+    /// `import std.fs`, `pub effect fs.read`: keywords spaced, dots flush.
     /// Spacing follows the previous *significant* token, never the raw one:
     /// whitespace in the input must not survive into the output.
     fn dotted_path(&mut self, node: NodeId) -> FResult<DocId> {

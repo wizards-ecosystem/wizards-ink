@@ -6,7 +6,7 @@
 //! memory that the compiler cannot back is worse than no claim
 //! ([docs/design/memory.md]).
 
-use crate::vm::code::{Mode as OperandMode, Operand, Place, Root};
+use crate::vm::code::{CaptureSrc, Mode as OperandMode, Operand, OwnershipClass, Place, Root};
 
 use serde::Serialize;
 
@@ -31,11 +31,14 @@ pub fn stop_runtime_counters() {
     crate::interp::heap::stop_counters();
 }
 
-/// One place the engine decided not to copy.
+/// One place the engine decided not to copy, or a value it hands to another
+/// task.
 #[derive(Clone, Serialize)]
 pub struct Decision {
     /// `threaded`: a `&` argument, moved out of its place and put back.
     /// `written`: an assignment through a path, which threads the same way.
+    /// `sent`: a channel send's payload. `captured`: a value a spawned task
+    /// takes with it.
     pub kind: &'static str,
     /// The place as it is written in the source.
     pub place: String,
@@ -43,6 +46,10 @@ pub struct Decision {
     pub hops: usize,
     /// For a threaded argument, what it was handed to.
     pub callee: Option<String>,
+    /// For a crossing ([ADR-0132]): `move` when its type forbids a copy,
+    /// `move-if-unshared` for a last use that moves unless something else
+    /// shares its storage, `copy` when the sender keeps using it.
+    pub crossing: Option<&'static str>,
     pub at: Location,
 }
 
@@ -104,7 +111,7 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
             continue;
         };
         let mut decisions = Vec::new();
-        let mut add = |kind, path: u32, span, callee| -> Result<(), ExplainError> {
+        let mut add = |kind, path: u32, span, callee, crossing| -> Result<(), ExplainError> {
             decisions.push(Decision {
                 kind,
                 place: session.text_of(index, span)?,
@@ -113,12 +120,53 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                     .filter(|proj| !matches!(proj, Proj::Slice(..)))
                     .count(),
                 callee,
+                crossing,
                 at: session.location_of(index, span)?,
             });
             Ok(())
         };
-        for (op, span) in body.code.iter().zip(&body.spans) {
+        for (pc, (op, span)) in body.code.iter().zip(&body.spans).enumerate() {
             match op {
+                Op::Call(_, Callee::Builtin(id), start, 2, _)
+                    if world.builtin(*id).kind == crate::check::world::Builtin::ChanSend =>
+                {
+                    if let Some((seat, mode)) = seat(body, pc, start + 1) {
+                        add(
+                            "sent",
+                            0,
+                            body.spans[seat],
+                            None,
+                            Some(crossing(body.result_ownership[seat], mode)),
+                        )?;
+                    }
+                }
+                Op::Spawn(_, closure) => {
+                    let Some((_, Op::Closure(_, target, captures))) =
+                        assignment(body, pc, *closure)
+                    else {
+                        continue;
+                    };
+                    let thunk = &program.bodies[target.0 as usize];
+                    let names = capture_names(session, index, thunk);
+                    for (capture, (source, declaration)) in program.captures[captures as usize]
+                        .iter()
+                        .zip(&thunk.captures)
+                        .enumerate()
+                    {
+                        let mode = match source {
+                            CaptureSrc::Snapshot(operand) => operand.mode,
+                            CaptureSrc::Shared(_) | CaptureSrc::Boxed(_) => OperandMode::Copy,
+                        };
+                        let place = names.get(capture).copied().flatten().unwrap_or(*span);
+                        add(
+                            "captured",
+                            0,
+                            place,
+                            None,
+                            Some(crossing(declaration.ownership, mode)),
+                        )?;
+                    }
+                }
                 Op::Call(_, callee, _, _, writebacks) => {
                     let callee = match callee {
                         Callee::Fn(id) => Some(world.fn_info(*id).name.clone()),
@@ -137,6 +185,7 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                             writeback.source.place.path,
                             writeback.span,
                             callee.clone(),
+                            None,
                         )?;
                     }
                 }
@@ -151,7 +200,7 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                         mode: OperandMode::Copy | OperandMode::Move,
                     },
                 )
-                | Op::TupleWrite(_, path, _, _, _) => add("written", *path, *span, None)?,
+                | Op::TupleWrite(_, path, _, _, _) => add("written", *path, *span, None, None)?,
                 _ => {}
             }
         }
@@ -166,6 +215,95 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
     }
     out.sort_by(|a, b| (&a.at.file, a.at.span.start).cmp(&(&b.at.file, b.at.span.start)));
     Ok(out)
+}
+
+/// The read of a named place that fed `reg` before `pc`, through register
+/// moves, and the operand it read.
+fn seat(body: &crate::vm::code::Body, pc: usize, reg: u32) -> Option<(usize, OperandMode)> {
+    let (mut pc, mut reg) = (pc, reg);
+    loop {
+        match assignment(body, pc, reg)? {
+            (at, Op::Load(_, operand)) => return Some((at, operand.mode)),
+            (
+                at,
+                Op::Assign(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(source),
+                                path: 0,
+                            },
+                        ..
+                    },
+                ),
+            ) => (pc, reg) = (at, source),
+            // A value made for the send has nothing else holding it.
+            (at, _) => return Some((at, OperandMode::Move)),
+        }
+    }
+}
+
+/// Where each capture of a spawned body is first named in it, so a report
+/// can call the value by the name the program gave it.
+fn capture_names(
+    session: &Session,
+    index: usize,
+    thunk: &crate::vm::code::Body,
+) -> Vec<Option<crate::span::Span>> {
+    let mut names = vec![None; thunk.captures.len()];
+    let Some((module, site)) = thunk.site else {
+        return names;
+    };
+    let ast = session.modules[index].ast();
+    let tables = session.checked.tables(module);
+    let closure = ast.closure_expr(site);
+    let within = |inner: crate::span::Span, outer: crate::span::Span| {
+        outer.start <= inner.start && inner.end <= outer.end
+    };
+    let outer = ast.expr(closure).span;
+    let nested: Vec<crate::span::Span> = ast
+        .exprs
+        .iter()
+        .enumerate()
+        .filter(|(id, expr)| {
+            *id != closure.0 as usize
+                && matches!(expr.kind, crate::ast::ExprKind::Closure { .. })
+                && within(expr.span, outer)
+        })
+        .map(|(_, expr)| expr.span)
+        .collect();
+    for (id, expr) in ast.exprs.iter().enumerate() {
+        let Some(crate::check::NameRes::Capture(capture)) =
+            tables.name_res.get(&crate::ast::ExprId(id as u32))
+        else {
+            continue;
+        };
+        if !within(expr.span, outer) || nested.iter().any(|span| within(expr.span, *span)) {
+            continue;
+        }
+        if let Some(slot) = names.get_mut(*capture as usize)
+            && slot.is_none_or(|seen: crate::span::Span| expr.span.start < seen.start)
+        {
+            *slot = Some(expr.span);
+        }
+    }
+    names
+}
+
+fn assignment(body: &crate::vm::code::Body, pc: usize, reg: u32) -> Option<(usize, Op)> {
+    (0..pc)
+        .rev()
+        .map(|at| (at, body.code[at]))
+        .find(|(_, op)| op.assigned_reg() == Some(reg))
+}
+
+fn crossing(class: OwnershipClass, mode: OperandMode) -> &'static str {
+    match (class, mode) {
+        (OwnershipClass::Linear, _) => "move",
+        (OwnershipClass::Counted, OperandMode::Move) => "move-if-unshared",
+        _ => "copy",
+    }
 }
 
 /// The human rendering of [`explain`], which the `--json` twin is the data for.
@@ -188,9 +326,16 @@ pub fn render(report: &[FnMemory]) -> String {
             .max()
             .unwrap_or(0);
         for decision in &entry.decisions {
+            let crossed = match decision.crossing {
+                Some("move") => "moves: its type forbids a copy",
+                Some("move-if-unshared") => "moves unless something else shares it",
+                _ => "is copied, so both sides hold it",
+            };
             let what = match (decision.kind, &decision.callee) {
                 ("threaded", Some(callee)) => format!("moved out and put back around `{callee}`"),
                 ("threaded", None) => "moved out and put back".to_string(),
+                ("sent", _) => format!("sent to another task, {crossed}"),
+                ("captured", _) => format!("taken by a spawned task, {crossed}"),
                 _ => "written through".to_string(),
             };
             let hops = match decision.hops {
@@ -204,10 +349,13 @@ pub fn render(report: &[FnMemory]) -> String {
         text.push('\n');
     }
     text.push_str(
-        "Every line above is a value the engine does not copy: it moves out of its\n\
-         place, the callee or the write mutates it in place because nothing else\n\
-         holds it, and it goes back. A path costs one clone per hop that something\n\
-         else really does share.\n\n\
+        "Every threaded or written line above is a value the engine does not copy:\n\
+         it moves out of its place, the callee or the write mutates it in place\n\
+         because nothing else holds it, and it goes back. A path costs one clone\n\
+         per hop that something else really does share. A sent or taken value\n\
+         crosses to another task by value: a copy shares its storage until either\n\
+         side writes, and runtime observations count each crossing as a move or\n\
+         a copy.\n\n\
          WIR-M borrows read-only arguments, transfers last uses, and releases dead\n\
          registers on their exact CFG edge. Raw non-atomic headers answer uniqueness;\n\
          dead exact-type cells may be reused only by the same active frame; large\n\

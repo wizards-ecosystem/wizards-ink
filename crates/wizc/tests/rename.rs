@@ -259,8 +259,8 @@ fn overload_rename_changes_only_calls_resolved_to_that_member() {
     let main = changed_source(&session, &change, &main_path);
     assert_eq!(models.matches("fn describe_user").count(), 1, "{models}");
     assert_eq!(models.matches("fn describe(").count(), 1, "{models}");
-    assert!(main.contains("models.describe_user(user)"), "{main}");
-    assert!(main.contains("models.describe(choice)"), "{main}");
+    assert!(main.contains("records.describe_user(user)"), "{main}");
+    assert!(main.contains("records.describe(choice)"), "{main}");
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn types_variants_generics_and_constants_keep_their_own_identities() {
     let main = changed_source(&session, &change, &main_path);
     assert!(models.contains("struct Account<T>"), "{models}");
     assert!(models.contains("Account(id, name)"), "{models}");
-    assert!(main.contains("models.Account<Int>"), "{main}");
+    assert!(main.contains("records.Account<Int>"), "{main}");
 
     let session = Session::open_project(&root).expect("project opens");
     let at = offset(&session, &models_path, "Value(T)");
@@ -289,7 +289,7 @@ fn types_variants_generics_and_constants_keep_their_own_identities() {
     let main = changed_source(&session, &change, &main_path);
     assert!(models.contains("Present(T)"), "{models}");
     assert!(models.contains("Choice.Present(value)"), "{models}");
-    assert!(main.contains("models.Choice.Present(3)"), "{main}");
+    assert!(main.contains("records.Choice.Present(3)"), "{main}");
 
     let session = Session::open_project(&root).expect("project opens");
     let at = offset(&session, &models_path, "fn make<T>") + "fn make<".len() as u32;
@@ -307,7 +307,7 @@ fn types_variants_generics_and_constants_keep_their_own_identities() {
         .rename(&models_path.display().to_string(), at, "fallback_id")
         .expect("constant rename");
     let main = changed_source(&session, &change, &main_path);
-    assert!(main.contains("models.fallback_id"), "{main}");
+    assert!(main.contains("records.fallback_id"), "{main}");
 }
 
 #[test]
@@ -326,7 +326,7 @@ fn enum_rename_updates_local_and_imported_variant_qualifiers() {
     assert!(models.contains("choice: Selection<Int>"), "{models}");
     assert!(models.contains("Selection.Value(value)"), "{models}");
     assert!(models.contains("Selection.Empty"), "{models}");
-    assert!(main.contains("models.Selection.Value(3)"), "{main}");
+    assert!(main.contains("records.Selection.Value(3)"), "{main}");
     assert!(!models.contains("Choice"), "{models}");
     assert!(!main.contains("Choice"), "{main}");
 }
@@ -400,7 +400,7 @@ fn import_binding_and_module_renames_are_distinct_transactions() {
     let models_path = root.join("src/models.wzi");
     let main_path = root.join("src/main.wzi");
     let session = Session::open_project(&root).expect("project opens");
-    let binding = offset(&session, &main_path, "as models") + 3;
+    let binding = offset(&session, &main_path, "as records") + 3;
     let change = session
         .rename(&main_path.display().to_string(), binding, "domain")
         .expect("import binding rename");
@@ -413,10 +413,97 @@ fn import_binding_and_module_renames_are_distinct_transactions() {
         .rename(&models_path.display().to_string(), 0, "entities")
         .expect("module rename");
     let main = changed_source(&session, &module_change, &main_path);
-    assert!(main.contains("import entities as models"), "{main}");
-    assert!(main.contains("models.make"), "{main}");
+    assert!(main.contains("import entities as records"), "{main}");
+    assert!(main.contains("records.make"), "{main}");
     assert_eq!(module_change.renames.len(), 1);
     assert!(module_change.renames[0].new_file.ends_with("entities.wzi"));
+}
+
+fn has_line(source: &str, line: &str) -> bool {
+    source.lines().any(|candidate| candidate == line)
+}
+
+fn implicit_project(main: &str) -> PathBuf {
+    scratch(
+        "implicit",
+        &[
+            (
+                "geometry.wzi",
+                include_str!("fixtures/embedded/projects/rename/implicit_import/geometry.wzi"),
+            ),
+            ("main.wzi", main),
+        ],
+    )
+}
+
+/// An implicit binding renames like a written one: renaming it writes the
+/// `as` it now needs, renaming a written alias back to the segment it repeats
+/// removes the clause, and a module or type rename carries every implicit
+/// binding of it along with its uses ([ADR-0136]).
+#[test]
+fn implicit_import_bindings_rename_like_written_ones() {
+    let root = implicit_project(include_str!(
+        "fixtures/embedded/projects/rename/implicit_import/main.wzi"
+    ));
+    let geometry_path = root.join("src/geometry.wzi");
+    let main_path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+
+    let at = offset(&session, &main_path, "geometry.area");
+    let change = session
+        .rename(&main_path.display().to_string(), at, "geo")
+        .expect("implicit binding rename");
+    let main = changed_source(&session, &change, &main_path);
+    assert!(has_line(&main, "import geometry as geo"), "{main}");
+    assert!(has_line(&main, "import geometry.Shape"), "{main}");
+    assert!(main.contains("geo.area(2, 3)"), "{main}");
+    assert!(change.renames.is_empty());
+
+    let at = offset(&session, &main_path, "as environment") + 3;
+    let change = session
+        .rename(&main_path.display().to_string(), at, "env")
+        .expect("an alias renamed to its segment");
+    let main = changed_source(&session, &change, &main_path);
+    assert!(has_line(&main, "import std.env"), "{main}");
+    assert!(main.contains("let _ = env.args()"), "{main}");
+
+    let change = session
+        .rename(&geometry_path.display().to_string(), 0, "shapes")
+        .expect("module rename");
+    let main = changed_source(&session, &change, &main_path);
+    assert!(has_line(&main, "import shapes"), "{main}");
+    assert!(has_line(&main, "import shapes.Shape"), "{main}");
+    assert!(main.contains("shapes.area(2, 3)"), "{main}");
+    assert_eq!(change.renames.len(), 1);
+    assert!(change.renames[0].new_file.ends_with("shapes.wzi"));
+
+    let at = offset(&session, &geometry_path, "Shape");
+    let change = session
+        .rename(&geometry_path.display().to_string(), at, "Figure")
+        .expect("type rename");
+    let main = changed_source(&session, &change, &main_path);
+    assert!(has_line(&main, "import geometry.Figure"), "{main}");
+    assert!(main.contains("fn side(shape: Figure)"), "{main}");
+    assert!(main.contains("Figure.Square(3)"), "{main}");
+}
+
+/// A module rename that would make an implicit binding collide is refused,
+/// and the refusal names the collision.
+#[test]
+fn a_module_rename_refuses_to_collide_an_implicit_binding() {
+    let root = implicit_project(include_str!(
+        "fixtures/embedded/projects/rename/implicit_import/collision.wzi"
+    ));
+    let geometry_path = root.join("src/geometry.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let RenameError::Rejected(RenameFailure { code, message }) = session
+        .rename(&geometry_path.display().to_string(), 0, "shapes")
+        .expect_err("the implicit binding would collide")
+    else {
+        panic!("expected semantic rename rejection");
+    };
+    assert_eq!(code, "rename-collision");
+    assert!(message.contains("import-name-taken"), "{message}");
 }
 
 #[cfg(unix)]

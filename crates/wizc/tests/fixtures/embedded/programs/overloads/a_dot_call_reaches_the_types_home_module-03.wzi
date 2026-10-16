@@ -1,4 +1,4 @@
-import shapes as shapes
+import shapes
 
 pub fn twice(c: shapes.Crate) -> Int {
     c.side * 2

@@ -138,10 +138,12 @@ impl ResourceShapes {
                     | Ty::Bool
                     | Ty::Str
                     | Ty::Var(_)
-                    | Ty::Task(_)
                     | Ty::Chan(_)
                     | Ty::Fn(..) => {
                         walk.value(meter, Formula::new(false, meter)?)?;
+                    }
+                    Ty::Task(inner) => {
+                        walk.step(meter, || Step::Visit(inner))?;
                     }
                     Ty::Param(index) => {
                         walk.value(meter, Formula::param(*index, meter)?)?;

@@ -1,4 +1,4 @@
-import store as store
+import store
 
 fn save(s: store.Store, times: Int) -> Int {
     times

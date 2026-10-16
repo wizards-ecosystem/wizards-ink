@@ -1,8 +1,9 @@
 # Wizzy v0.1 Spec, 4. Expressions and Control Flow
 
 Decisions: [ADR-0117](../decisions/0117-one-spelling-per-loop-intent.md),
-[ADR-0061](../decisions/0061-loops-and-matching-stand.md), and
-[ADR-0106](../decisions/0106-mutating-iteration-is-an-exclusive-element-projection.md).
+[ADR-0061](../decisions/0061-loops-and-matching-stand.md),
+[ADR-0106](../decisions/0106-mutating-iteration-is-an-exclusive-element-projection.md), and
+[ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md).
 
 Wizzy is expression-oriented: `if`, `match`, and blocks are expressions. Loops are
 statements.
@@ -52,7 +53,8 @@ let label = if x >= 0 { "pos" } else { "neg" }
 ```
 
 Braces are always required; the condition takes no parentheses; the condition must be
-`Bool`.
+`Bool`, or `let PAT = EXPR` to branch on a pattern
+([chapter 6](06-pattern-matching.md#if-let-and-while-let)).
 
 ## `match`
 
@@ -98,8 +100,11 @@ loop {
 
 `for` must have a pattern, `in`, an iterable expression, and a block. `while` must have
 one `Bool` condition and a block; it checks the condition before the first pass and again
-after every continuing pass. `loop` must be followed immediately by its block. There is
-no truthiness, `while let`, or `do while`. An internal `break` covers a post-test exit.
+after every continuing pass. `while let PAT = EXPR` is the same pre-test loop with a
+refutable pattern in place of the `Bool`: it repeats while the pattern matches
+([chapter 6](06-pattern-matching.md#if-let-and-while-let)). `loop` must be followed
+immediately by its block. There is no truthiness or `do while`. An internal `break` covers
+a post-test exit.
 
 Condition-form and bare `for` are outside the grammar. They are not aliases,
 compatibility forms, or special migration cases in the parser.
@@ -306,12 +311,23 @@ then targets are assigned left-to-right.
                           (counts[w] ?? 0) + 1)
 ```
 
-Comparison operators do not chain (`a < b < c` is a compile error). One-direction ordering
-chains (`a < b <= c`, with `b` evaluated once) are accepted for M1 under
-[ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) and stay
-refused until that lands.
+Ordering comparisons chain in one direction
+([ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)):
+`a < b <= c` means `a < b && b <= c` with `b` evaluated once, and `a > b >= c` is the
+descending form. Operands are evaluated left to right, each at most once, and the chain
+stops at the first comparison that is false, so `c` is not evaluated when `a < b` fails.
+Every operand has one type, the first operand's, and that type must be ordered. A chain
+mixing `<`/`<=` with `>`/`>=`, or including `==` or `!=`, is the compile error
+`comparison-chain`; write those comparisons joined by `&&`. A parenthesized comparison is
+an operand, not a link, so `(a < b) < c` compares a `Bool`.
 
-The accepted M1 bit operators are also unimplemented. Their specified order is addition,
+```wzi
+fn inside<T: Ord>(low: T, x: T, high: T) -> Bool {
+    low <= x <= high
+}
+```
+
+The accepted M1 bit operators are unimplemented. Their specified order is addition,
 shifts, `&`, `^`, `|`, comparisons, from tighter to looser; other precedence relationships
 above stay unchanged. Prefix `~` is unary, and nested generic closers keep their type
 context ([ADR-0157](../decisions/0157-numeric-domains-preserve-their-values.md)).

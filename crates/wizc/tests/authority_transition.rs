@@ -348,7 +348,7 @@ fn header_changes_and_call_sites_are_unassessed() {
     for after in [
         BEFORE.replace("answer()", "answer(n: Int)"),
         BEFORE.replace("pub fn", "fn"),
-        BEFORE.replace("std.io as io", "std.io as output"),
+        BEFORE.replace("import std.io", "import std.io as output"),
     ] {
         let mut current = session(BEFORE);
         let request = CompilerRequest::new(CompilerProfile::default());

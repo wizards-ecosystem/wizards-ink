@@ -1,4 +1,4 @@
-import std.fs as fs
+import std.fs
 
 fn wrongly_publish() uses fs, io {
     print("request begin alpha")

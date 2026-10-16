@@ -1,4 +1,4 @@
-import std.fs as fs
+import std.fs
 
 test "each occurrence is independent" {
     match fs.write_text("a", "one") {

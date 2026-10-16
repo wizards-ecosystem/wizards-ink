@@ -1,4 +1,4 @@
-import std.io as io
+import std.io
 fn leaf() uses io { let _ = io.read_line() }
 fn caller() uses io { leaf() }
 fn barrier() uses io { caller()

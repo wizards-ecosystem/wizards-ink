@@ -1,7 +1,7 @@
-import std.env as env
-import std.fs as fs
-import std.io as io
-import std.time as time
+import std.env
+import std.fs
+import std.io
+import std.time
 
 test "inferred directories preserve nested file boundaries" {
     assert (fs.exists("/work"))

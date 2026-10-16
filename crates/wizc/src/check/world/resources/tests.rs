@@ -200,10 +200,10 @@ fn assert_result<T>(result: Result<T, CompilerError>, stop: AdmissionStop) {
 #[test]
 fn empty_fixpoint_has_exact_work_and_storage_refusal_boundaries() {
     for (work, storage, succeeds) in [
-        (22, 368, true),
-        (23, 369, true),
-        (21, 368, false),
-        (22, 367, false),
+        (22, 376, true),
+        (23, 377, true),
+        (21, 376, false),
+        (22, 375, false),
     ] {
         let mut world = empty_world();
         let budget = limited(work, storage);
@@ -214,7 +214,7 @@ fn empty_fixpoint_has_exact_work_and_storage_refusal_boundaries() {
                 budget.usage(),
                 CompilerUsage {
                     work: 22,
-                    storage: 368,
+                    storage: 376,
                     ..CompilerUsage::default()
                 }
             );
@@ -237,7 +237,7 @@ fn every_empty_fixpoint_owner_is_admitted_before_abnormal_exit() {
         budget.control.usage(),
         CompilerUsage {
             work: 22,
-            storage: 368,
+            storage: 376,
             ..CompilerUsage::default()
         }
     );
@@ -591,8 +591,10 @@ fn recursive_shapes_reach_the_same_fixed_point_and_keep_fixed_resources() {
             .unwrap()
     );
     assert_eq!(world.cleanup_params_in(&budget, &ty).unwrap(), [0]);
+    let task = Ty::Task(Box::new(ty));
+    assert!(world.holds_resource_in(&budget, &task).unwrap());
+    assert_eq!(world.cleanup_params_in(&budget, &task).unwrap(), [0]);
     for ty in [
-        Ty::Task(Box::new(ty)),
         Ty::Chan(Box::new(Ty::Param(0))),
         Ty::Fn(vec![Ty::Param(0)], Box::new(Ty::Param(0))),
     ] {

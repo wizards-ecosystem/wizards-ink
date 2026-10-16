@@ -4,8 +4,8 @@
 // The use site only: ADR-0064 struck the protocol a tag function receives and recorded
 // no replacement, so the library side is not drawn here.
 
-import std.sql as sql
-import std.html as html
+import std.sql
+import std.html
 
 fn find_user(db: sql.Db, id: Int, org: String) -> Result<User, sql.Error>
     uses sql.query

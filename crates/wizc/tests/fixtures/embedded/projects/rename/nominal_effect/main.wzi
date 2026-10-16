@@ -1,5 +1,5 @@
-import alpha as alpha
-import beta as beta
+import alpha
+import beta
 
 fn a() uses alpha.cache.read {}
 

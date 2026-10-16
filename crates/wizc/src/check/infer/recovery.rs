@@ -258,7 +258,9 @@ impl Recovery<'_> {
                         push(budget, &mut pending, &mut capacity, Step::Expr(child))?;
                     }
                 }
-                ExprKind::Match { scrutinee, arms } => {
+                ExprKind::Match {
+                    scrutinee, arms, ..
+                } => {
                     for arm in arms.iter().rev() {
                         budget.work(1)?;
                         push(budget, &mut pending, &mut capacity, Step::ExitScope)?;

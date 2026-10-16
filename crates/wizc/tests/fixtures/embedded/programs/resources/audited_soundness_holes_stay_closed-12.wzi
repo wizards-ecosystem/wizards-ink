@@ -1,6 +1,16 @@
-fn main() uses io {
+resource Hook {
+    run: fn() -> Int
+}
+
+fn close(h: Hook) {
+    match h {
+        Hook(run: _) => {}
+    }
+}
+
+fn main() {
     scope {
-        let a = Ledger(name: "a")
-        let t = spawn close(a)
+        let h = Hook(run: fn() -> Int { 1 })
+        let t = spawn close(h)
     }
 }

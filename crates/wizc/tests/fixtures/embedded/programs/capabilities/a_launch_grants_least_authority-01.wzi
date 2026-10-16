@@ -1,4 +1,4 @@
-import std.fs as fs
+import std.fs
 
 fn main(caps: Caps) -> Result<(), fs.Error> uses fs.read, io {
     let text = try fs.read_text("notes.txt")

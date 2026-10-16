@@ -1,4 +1,4 @@
-import fs2 as fs2
+import fs2
 
 fn main() uses io {
     fs2.close(fs2.open("a.txt"))

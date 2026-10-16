@@ -252,6 +252,7 @@ pub(super) fn parse_with<M: Materializer>(
         "Ord" => Some(Trait::Ord),
         "Hash" => Some(Trait::Hash),
         "Data" => Some(Trait::Data),
+        "Transfer" => Some(Trait::Transfer),
         "Copy" => Some(Trait::Copy),
         _ => None,
     })

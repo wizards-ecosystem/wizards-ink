@@ -1,6 +1,6 @@
 // Reading a file with std.fs: effectful, fallible, honest about both.
 
-import std.fs as fs
+import std.fs
 
 /// Loads a list of names, skipping blank lines.
 fn load_names(path: String) -> Result<List<String>, fs.Error> uses fs.read {

@@ -15,7 +15,8 @@ callback passed to them may suspend like any other code. So are the collection h
 `insert_if_absent` (a map entry that starts a group), and `inner` (the value inside a
 `Desc`, which makes `Heap<Desc<T>>` a max-heap).
 
-The host modules are imported with `import std.<module> as <name>`. Each declares the
+The host modules are imported with `import std.<module>`, which binds `<module>`, or
+`import std.<module> as <name>` to bind another name. Each declares the
 effect its operations carry, which is what appears in a `uses` clause and in the
 `wzi capabilities` report:
 

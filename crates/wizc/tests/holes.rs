@@ -496,9 +496,15 @@ fn callable_admission_keeps_headroom_when_body_inference_changes() {
             );
         }
         let context = edited.context_for("main.wzi", allowed).unwrap().unwrap();
+        assert_eq!(Some(context.revision), edited.revision("main.wzi").unwrap());
+        let without_revision = |context| {
+            let mut json = serde_json::to_value(context).unwrap();
+            json.as_object_mut().unwrap().remove("revision");
+            json
+        };
         assert_eq!(
-            serde_json::to_value(context).unwrap(),
-            serde_json::to_value(fresh.context_for("main.wzi", allowed).unwrap().unwrap()).unwrap()
+            without_revision(context),
+            without_revision(fresh.context_for("main.wzi", allowed).unwrap().unwrap())
         );
         assert_eq!(
             serde_json::to_value(pure_hole).unwrap(),
@@ -509,4 +515,239 @@ fn callable_admission_keeps_headroom_when_body_inference_changes() {
             serde_json::to_value(fresh.fits("main.wzi", allowed).unwrap().unwrap()).unwrap()
         );
     }
+}
+
+const TYPED_HOLE_SITE: &str = include_str!("../../../examples/site/diagnostics/typed_hole.wzi");
+
+fn prefix(
+    session: &Session,
+    file: &str,
+    offset: usize,
+) -> Result<wizc::api::PrefixTypability, wizc::compiler_control::CompilerError> {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let revision = session.revision(file).unwrap().unwrap();
+    let answer = session
+        .prefix_typability_with_request(&request, file, offset as u32, revision)?
+        .expect("an answer for an open file");
+    request.try_publish()?;
+    Ok(answer)
+}
+
+fn end_of(source: &str, needle: &str) -> usize {
+    source.find(needle).expect("needle") + needle.len()
+}
+
+fn observable(session: &Session) -> serde_json::Value {
+    let at = TYPED_HOLE_SITE.find("default_port(").unwrap() as u32;
+    serde_json::json!({
+        "diagnostics": session.diagnostics().unwrap(),
+        "effects": session.effects().unwrap(),
+        "holes": session.holes().unwrap(),
+        "hover": session.hover("main.wzi", at).unwrap(),
+        "revision": session.revision("main.wzi").unwrap(),
+    })
+}
+
+#[test]
+fn prefix_witnesses_check_cleanly_on_the_typed_hole_site_program() {
+    let session = session(TYPED_HOLE_SITE);
+    for needle in ["else { ", "    if secure { 443 } else { 80 }\n"] {
+        let at = end_of(TYPED_HOLE_SITE, needle);
+        let answer = prefix(&session, "main.wzi", at).unwrap();
+        assert_eq!(
+            answer.verdict,
+            wizc::api::PrefixVerdict::Possible,
+            "{needle:?}"
+        );
+        let witness = answer
+            .witness
+            .expect("a possible answer carries its witness");
+        let completed = format!("{}{witness}", &TYPED_HOLE_SITE[..at]);
+        let checked = self::session(&completed);
+        assert!(checked.diagnostics().unwrap().is_empty(), "{completed}");
+        assert!(checked.holes().unwrap().is_empty(), "{completed}");
+        assert_eq!(answer.scope.file, "main.wzi");
+        assert_eq!(answer.scope.offset as usize, at);
+        assert_eq!(answer.scope.revision, 0);
+        assert_eq!(answer.scope.sources.len(), 1);
+        assert_eq!(
+            answer.profile.limits,
+            wizc::compiler_control::CompilerLimits::V1
+        );
+    }
+}
+
+#[test]
+fn prefix_answers_unknown_with_the_limit_it_met() {
+    let session = session(TYPED_HOLE_SITE);
+    for (needle, reason) in [
+        (
+            "fn default_port(",
+            "the position is not inside a function or test body",
+        ),
+        (
+            "let port: Int = ???",
+            "the prefix contains a typed hole, which no witness may contain",
+        ),
+        (
+            "    let port: Int = ",
+            "the structural completion does not check cleanly",
+        ),
+    ] {
+        let answer = prefix(&session, "main.wzi", end_of(TYPED_HOLE_SITE, needle)).unwrap();
+        assert_eq!(
+            answer.verdict,
+            wizc::api::PrefixVerdict::Unknown,
+            "{needle:?}"
+        );
+        assert_eq!(answer.reason, Some(reason), "{needle:?}");
+        assert!(answer.witness.is_none() && answer.argument.is_none());
+    }
+}
+
+#[test]
+fn a_prefix_with_a_lexically_rejected_statement_is_impossible() {
+    let source = TYPED_HOLE_SITE.replacen("{ 443 }", "{ 443; }", 1);
+    let session = session(&source);
+    let after = end_of(&source, "else { 80 }\n");
+    let answer = prefix(&session, "main.wzi", after).unwrap();
+    assert_eq!(answer.verdict, wizc::api::PrefixVerdict::Impossible);
+    let argument = answer
+        .argument
+        .expect("an impossible answer carries its argument");
+    assert_eq!(argument.diagnostic.diagnostic.code, "no-semicolons");
+    assert_eq!(argument.diagnostic.file, "main.wzi");
+    assert!(argument.diagnostic.diagnostic.span.end as usize <= after);
+    let earlier = prefix(&session, "main.wzi", end_of(&source, "443;")).unwrap();
+    assert_ne!(
+        earlier.verdict,
+        wizc::api::PrefixVerdict::Impossible,
+        "a diagnostic at the end of the prefix proves nothing"
+    );
+}
+
+#[test]
+fn prefix_refusals_keep_their_typed_outcome_and_publish_nothing() {
+    use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
+    let at = end_of(TYPED_HOLE_SITE, "else { ") as u32;
+    let fresh = observable(&session(TYPED_HOLE_SITE));
+    let stale = session(TYPED_HOLE_SITE);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(
+        stale
+            .prefix_typability_with_request(&request, "main.wzi", at, 1)
+            .err()
+            .map(|error| error.code()),
+        Some("compiler-invalidated")
+    );
+    assert_eq!(observable(&stale), fresh);
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    cancelled.cancel_handle().cancel();
+    assert_eq!(
+        stale
+            .prefix_typability_with_request(&cancelled, "main.wzi", at, 0)
+            .err()
+            .map(|error| error.code()),
+        Some("compiler-cancelled")
+    );
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    let probe = session(TYPED_HOLE_SITE);
+    let answer = probe
+        .prefix_typability_with_request(&measured, "main.wzi", at, 0)
+        .unwrap()
+        .unwrap();
+    let work = measured.usage().work;
+    drop(answer);
+    for limit in [work / 8, work / 4, work / 2, work * 3 / 4, work - 1] {
+        let refused = session(TYPED_HOLE_SITE);
+        let retained = refused.retained();
+        let short = CompilerRequest::new(
+            CompilerLimits {
+                work: limit,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let outcome = refused.prefix_typability_with_request(&short, "main.wzi", at, 0);
+        assert!(
+            matches!(outcome, Err(CompilerError::BudgetExceeded { .. })),
+            "limit {limit}"
+        );
+        assert!(short.try_publish().is_err());
+        assert_eq!(
+            refused.retained().semantic,
+            retained.semantic,
+            "limit {limit}"
+        );
+        assert_eq!(observable(&refused), fresh, "limit {limit}");
+        let after = prefix(&refused, "main.wzi", at as usize).unwrap();
+        assert_eq!(after.verdict, wizc::api::PrefixVerdict::Possible);
+    }
+}
+
+#[test]
+fn prefix_queries_leave_the_published_program_as_a_checker_that_never_asked() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let fresh = observable(&session(TYPED_HOLE_SITE));
+    let mut asked = session(TYPED_HOLE_SITE);
+    let retained = asked.retained();
+    for needle in ["else { ", "    let port: Int = ", "fn main() uses io {\n"] {
+        prefix(&asked, "main.wzi", end_of(TYPED_HOLE_SITE, needle)).unwrap();
+    }
+    assert_eq!(observable(&asked), fresh);
+    assert_eq!(asked.retained().semantic, retained.semantic);
+    let edited = TYPED_HOLE_SITE.replacen("443", "8443", 1);
+    asked.edit("main.wzi", edited.clone()).unwrap();
+    let answer = prefix(&asked, "main.wzi", end_of(&edited, "else { ")).unwrap();
+    assert_eq!(answer.scope.revision, 1);
+    assert_eq!(answer.verdict, wizc::api::PrefixVerdict::Possible);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(
+        asked
+            .prefix_typability_with_request(&request, "main.wzi", 0, 0)
+            .err()
+            .map(|error| error.code()),
+        Some("compiler-invalidated"),
+        "a request prepared against revision 0 is refused once the session moves past it"
+    );
+}
+
+#[test]
+fn a_truncated_rehearsal_module_has_a_witness_that_checks_with_its_project() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generated/selfhost");
+    let project = Session::open_project(&root).unwrap();
+    assert!(project.diagnostics().unwrap().is_empty());
+    let file = project
+        .files()
+        .unwrap()
+        .into_iter()
+        .find(|file| file.ends_with("pipeline.wzi"))
+        .unwrap();
+    let source = project.source(&file).unwrap().unwrap().to_string();
+    for needle in [
+        "    var lines = [\"== {name}\"]\n",
+        "            for text in diag.render_all(problems) {\n",
+    ] {
+        let at = end_of(&source, needle);
+        let answer = prefix(&project, &file, at).unwrap();
+        assert_eq!(
+            answer.verdict,
+            wizc::api::PrefixVerdict::Possible,
+            "{needle:?}"
+        );
+        let completed = format!("{}{}", &source[..at], answer.witness.unwrap());
+        let checked =
+            Session::open_project_with_sources(&root, &[(file.clone(), completed)]).unwrap();
+        assert!(checked.diagnostics().unwrap().is_empty());
+        assert!(checked.holes().unwrap().is_empty());
+        assert_eq!(answer.scope.sources.len(), project.files().unwrap().len());
+    }
+    let answer = prefix(&project, &file, end_of(&source, "let tokens = ")).unwrap();
+    assert_eq!(answer.verdict, wizc::api::PrefixVerdict::Unknown);
+    assert_eq!(
+        answer.reason,
+        Some("another source has diagnostics once the prefix is truncated")
+    );
 }

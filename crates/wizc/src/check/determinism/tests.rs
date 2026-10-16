@@ -2000,18 +2000,18 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
     }
     let (cursor_module, cursor_span) = cursor.expect("the prelude map cursor");
     let (usage, scalar_roots) = full_pass_phase_usage(&mut fixture);
-    assert_eq!(scalar_roots, 63);
+    assert_eq!(scalar_roots, 65);
     let expected = FullPassPhaseUsage {
         outputs_construction: determinism_usage(15, 224, 0),
         workspace_construction: determinism_usage(70, 2_240, 0),
         channel_shapes: determinism_usage(966, 14_784, 0),
         deterministic_reach: determinism_usage(1_514, 19_040, 0),
-        checker_scan: determinism_usage(104_569, 1_220_324, 1),
-        workspace_retirement: determinism_usage(18_035, 4_096, 0),
+        checker_scan: determinism_usage(104_933, 1_224_052, 1),
+        workspace_retirement: determinism_usage(18_059, 4_544, 0),
         output_publication: determinism_usage(19, 32, 0),
     };
     assert_eq!(usage, expected);
-    assert_eq!(expected.total(), determinism_usage(125_188, 1_260_740, 1));
+    assert_eq!(expected.total(), determinism_usage(125_576, 1_264_916, 1));
     assert_eq!(
         fixture.diagnostics()[0].code,
         "deterministic-channel-aliased"
@@ -2026,20 +2026,20 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
         1
     );
     let (prior, scalar_roots) = full_pass_phase_usage(&mut without_cursor);
-    assert_eq!(scalar_roots, 62);
+    assert_eq!(scalar_roots, 64);
     let expected_prior = FullPassPhaseUsage {
-        checker_scan: determinism_usage(104_432, 1_218_652, 1),
-        workspace_retirement: determinism_usage(18_021, 3_872, 0),
+        checker_scan: determinism_usage(104_796, 1_222_380, 1),
+        workspace_retirement: determinism_usage(18_045, 4_320, 0),
         ..expected
     };
     assert_eq!(prior, expected_prior);
-    assert_eq!(prior.total(), determinism_usage(125_037, 1_258_844, 1));
+    assert_eq!(prior.total(), determinism_usage(125_425, 1_263_020, 1));
 }
 
 #[test]
 fn full_pass_has_fixed_exact_and_one_under_resource_boundaries() {
-    const WORK: u64 = 125_188;
-    const STORAGE: u64 = 1_260_740;
+    const WORK: u64 = 125_576;
+    const STORAGE: u64 = 1_264_916;
     const DIAGNOSTICS: u64 = 1;
 
     let measured = CompilerControl::new(CompilerProfile::default());

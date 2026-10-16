@@ -1192,7 +1192,7 @@ mod tests {
         let module = analyze_source(
             "main",
             "main.wzi",
-            "import alpha as alpha\nimport beta as beta\n".to_string(),
+            "import alpha\nimport beta\n".to_string(),
         )
         .unwrap();
         let measured = CompilerRequest::new(CompilerProfile::default());
