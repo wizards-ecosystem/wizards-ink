@@ -155,6 +155,28 @@ fn cancellation_reaches_a_thread_that_never_blocks() {
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
+/// Cancellation inside an argument arrives before exclusive access begins,
+/// so the task closes its ledger exactly as it was.
+#[test]
+fn cancellation_during_argument_evaluation_writes_nothing_back() {
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/cancellation_during_argument_evaluation_writes_nothing_back-01.wzi"
+    ));
+    assert_eq!(out, "closed task [1]\n");
+    assert!(panic.starts_with("panic: stop"), "{panic}");
+}
+
+/// Cancellation inside an update's replacement closes the base the update had
+/// already taken, exactly once.
+#[test]
+fn cancellation_during_an_update_closes_its_base() {
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/cancellation_during_an_update_closes_its_base-01.wzi"
+    ));
+    assert_eq!(out, "closed task\n");
+    assert!(panic.starts_with("panic: stop"), "{panic}");
+}
+
 /// A channel drain written as `while let` ends when the channel does, and a
 /// cancelled `while let` closes the resource its pass held before the failure
 /// re-raises ([ADR-0136]).

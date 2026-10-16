@@ -50,6 +50,36 @@ fn the_rehearsal_is_canonical() {
     }
 }
 
+/// The rehearsal's constant folder rewrites each function body with a struct
+/// update, `FnDecl(..decl, body: ...)` ([ADR-0156]): its tests run on both
+/// backends here, outside the nightly run of the whole suite.
+#[test]
+fn the_folding_transformation_runs_on_both_backends() {
+    let (modules, entry) = project::load_project(&root()).expect("the rehearsal loads");
+    let checked = project::check_modules(&modules, entry).unwrap();
+    assert!(!checked.has_errors());
+    let units = units(&modules);
+    let walked = interp::run_tests(&checked, &units, interp::eval::TEST_SEED, Some("fold"))
+        .expect("program is executable");
+    let compiled = vm::run_tests(&checked, &units, interp::eval::TEST_SEED, Some("fold"))
+        .expect("program is executable");
+    for outcome in [&walked, &compiled] {
+        let names: Vec<&str> = outcome.tests.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "folding rewrites the body and keeps the rest of the declaration",
+                "a folded program computes what the original does"
+            ]
+        );
+        assert!(
+            outcome.tests.iter().all(|t| t.failure.is_none()),
+            "{:#?}",
+            outcome.tests
+        );
+    }
+}
+
 /// Runs with the nightly gates: two backends over a 2,000-line program.
 #[test]
 #[ignore]

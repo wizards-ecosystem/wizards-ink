@@ -1,10 +1,8 @@
-fn two(a: inout List<Int>, b: inout List<Int>) {
-    a.push(1)
-    b.push(2)
+fn tally(xs: List<Int>, n: Int) -> Int {
+    xs.len() + n
 }
 
-fn f() {
-    var xs = [1, 2, 3]
-    var ys = [[9], [8]]
-    two(&xs, &ys[xs.len() - 3])
+fn f() -> Int {
+    let xs = [1, 2, 3]
+    xs.tally(xs.len())
 }

@@ -99,6 +99,8 @@ pub struct Taken {
     pub calls: usize,
     pub deepest: usize,
     pub writebacks: usize,
+    /// Value arguments that read a place the same call passes `inout`.
+    pub place_reads: usize,
     pub passes: usize,
     pub empty_loops: usize,
     pub breaks: usize,
@@ -405,10 +407,20 @@ impl Machine<'_> {
         self.work.push(Work::Eval(left));
     }
 
-    /// `[R-CALL]`: the value arguments are values; take each `inout` place
-    /// left to right, leaving a hole, and run the callee in a frame of its own.
+    /// `[R-CALL]`: the value arguments are values, evaluated before any
+    /// access begins; take each `inout` place left to right, leaving a hole,
+    /// and run the callee in a frame of its own.
     fn enter(&mut self, callee: usize, arguments: &[Arg]) {
         let function = &self.program.functions[callee];
+        for argument in arguments {
+            if let Arg::Value(value) = argument
+                && arguments
+                    .iter()
+                    .any(|other| matches!(other, Arg::Place(place) if reads(value, place)))
+            {
+                self.taken.place_reads += 1;
+            }
+        }
         let given = arguments
             .iter()
             .filter(|argument| matches!(argument, Arg::Value(_)))
@@ -438,6 +450,21 @@ impl Machine<'_> {
         self.work.push(Work::Exit(writeback));
         self.work.push(Work::Eval(function.result.clone()));
         self.statements(&function.body);
+    }
+}
+
+fn reads(expr: &Expr, name: &str) -> bool {
+    match expr {
+        Expr::Int(_) => false,
+        Expr::Local(local) => local == name,
+        Expr::Add(left, right)
+        | Expr::Sub(left, right)
+        | Expr::Less(left, right)
+        | Expr::Equal(left, right) => reads(left, name) || reads(right, name),
+        Expr::Call(_, arguments) => arguments.iter().any(|argument| match argument {
+            Arg::Value(value) => reads(value, name),
+            Arg::Place(place) => place == name,
+        }),
     }
 }
 
@@ -613,8 +640,8 @@ impl Writer {
     }
 
     /// Sometimes `let r = fj(...)` and `s += r`, for a generated function
-    /// `fj` declared before this one: its value arguments read the counter
-    /// through `f0`, and its `inout` parameter, if any, takes `&s`.
+    /// `fj` declared before this one: its value arguments read the counter or
+    /// `s` through `f0`, and its `inout` parameter, if any, takes `&s`.
     fn call(&mut self, k: usize, s: &str, counter: &str, before: &[Function]) -> Vec<Stmt> {
         if before.len() < 2 || self.draw.below(3) == 0 {
             return Vec::new();
@@ -626,6 +653,8 @@ impl Writer {
             .map(|param| {
                 if param.inout {
                     Arg::Place(s.to_string())
+                } else if self.draw.below(3) == 0 {
+                    Arg::Value(self.note(local(s)))
                 } else {
                     Arg::Value(self.note(local(counter)))
                 }
@@ -776,6 +805,7 @@ fn the_machine_matches_a_hand_calculated_program() {
                 calls: 8,
                 deepest: 2,
                 writebacks: 1,
+                place_reads: 0,
                 passes: 5,
                 empty_loops: 0,
                 breaks: 0,

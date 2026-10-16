@@ -204,6 +204,7 @@ fn ambiguous_method_projection_preserves_fixit_order_and_diagnostic_quota() {
                                     label: None,
                                     value: arg,
                                     is_ref: false,
+                                    is_base: false,
                                 }]),
                                 span: Span::new(0, 8),
                             },

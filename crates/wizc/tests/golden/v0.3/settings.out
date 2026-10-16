@@ -1,0 +1,6 @@
+service on 8080: 0 problem(s)
+ on 70000: 2 problem(s)
+  name is missing
+  port is out of range: 70000
+service on 9090: 0 problem(s)
+backoff [1, 2, 4]

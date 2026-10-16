@@ -1340,6 +1340,111 @@ fn inout_paths_agree() {
     assert_eq!(out, "2 [1, 4, 4, 2, 5] 6\n");
 }
 
+/// Two-phase calls: arguments are evaluated before exclusive access begins.
+/// A panic inside an argument leaves the place untaken, so the caller closes
+/// it unchanged; a place an argument invalidated fails when access begins.
+#[test]
+fn two_phase_calls_agree() {
+    let out = agree(
+        "two-phase calls",
+        include_str!("fixtures/embedded/programs/vm/two_phase_calls_agree-01.wzi"),
+    );
+    assert_eq!(out, "[9, 2, 3, 3, 1, 50, 60, 7]\n");
+    for (label, source, printed, failure) in [
+        (
+            "a panicking argument",
+            include_str!("fixtures/embedded/programs/vm/two_phase_calls_agree-02.wzi"),
+            "closed audit [1, 1]\n",
+            "panic: stop",
+        ),
+        (
+            "an argument that invalidates a place",
+            include_str!("fixtures/embedded/programs/vm/two_phase_calls_agree-03.wzi"),
+            "before\n",
+            "panic: index 1 is out of bounds (length 1)",
+        ),
+    ] {
+        let (walked, compiled) = both(
+            vec![("main".to_string(), source.to_string())],
+            vec!["main".to_string()],
+        );
+        assert_eq!(walked, compiled, "{label}");
+        assert_eq!(walked.0, printed, "{label}");
+        assert!(walked.1.starts_with(failure), "{label}: {}", walked.1);
+    }
+}
+
+/// Labeled payloads: construction in any label order evaluates as written,
+/// patterns bind by label, a stored constructor is positional, and `Show`
+/// prints the labels. A resource payload moves through a labeled pattern.
+#[test]
+fn labeled_variants_agree() {
+    let out = agree(
+        "labeled variants",
+        include_str!("fixtures/embedded/programs/vm/labeled_variants_agree-01.wzi"),
+    );
+    assert_eq!(
+        out,
+        "evaluated bad\nevaluated b.toml\nNotFound(path: \"a.txt\") missing a.txt\n\
+         InvalidConfig(path: \"b.toml\", reason: \"bad\") invalid: bad\nRetry(3) retry 3\n\
+         Cancelled cancelled\n[NotFound(path: \"x\"), NotFound(path: \"y\")]\ntrue\nSome(1)\n"
+    );
+    let out = agree(
+        "labeled resource payloads",
+        include_str!("fixtures/embedded/programs/vm/labeled_variants_agree-02.wzi"),
+    );
+    assert_eq!(
+        out,
+        "ada releases\nclosed audit\nnothing held\nclosed kept\nbob keeps it\n"
+    );
+    let out = agree(
+        "labeled variants through interfaces and derived traits",
+        include_str!("fixtures/embedded/programs/vm/labeled_variants_agree-03.wzi"),
+    );
+    assert_eq!(
+        out,
+        "[Circle(radius: 5), Rect(width: 1, height: 9), Rect(width: 3, height: 2)]\n\
+         circle 5\nrect 1x9\nrect 3x2\nSome(1) true true\n"
+    );
+    let out = agree(
+        "labeled variants in conditional patterns",
+        include_str!("fixtures/embedded/programs/vm/labeled_variants_agree-04.wzi"),
+    );
+    assert_eq!(
+        out,
+        "invalid: bad\nother NotFound(path: \"b\")\nmissing y\nmissing x\n"
+    );
+}
+
+/// Struct updates: the base is evaluated first and once, replacements left to
+/// right; the base keeps its value, and a panic in a replacement closes the
+/// base the update had already taken.
+#[test]
+fn struct_updates_agree() {
+    let out = agree(
+        "struct updates",
+        include_str!("fixtures/embedded/programs/vm/struct_updates_agree-01.wzi"),
+    );
+    assert_eq!(
+        out,
+        "Point(x: 1, y: 2, label: \"p\") Point(x: 10, y: 2, label: \"p\")\n\
+         evaluated base\nevaluated x\nPoint(x: 7, y: 5, label: \"p\")\n\
+         Pair(first: 1, second: 3)\n\
+         Point(x: 10, y: 2, label: \"moved\") Point(x: 10, y: 2, label: \"p\")\n\
+         Point(x: 1, y: 2, label: \"copy\") Point(x: 99, y: 2, label: \"p\")\n"
+    );
+    let (walked, compiled) = both(
+        vec![(
+            "main".to_string(),
+            include_str!("fixtures/embedded/programs/vm/struct_updates_agree-02.wzi").to_string(),
+        )],
+        vec!["main".to_string()],
+    );
+    assert_eq!(walked, compiled);
+    assert_eq!(walked.0, "renamed\nclosed b [1]\n");
+    assert!(walked.1.starts_with("panic: stop"), "{}", walked.1);
+}
+
 #[test]
 fn mutating_iteration_agrees() {
     let out = agree(

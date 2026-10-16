@@ -52,6 +52,7 @@ fn enumeration(name: &str, variants: Vec<Vec<Ty>>) -> EnumInfo {
             .enumerate()
             .map(|(index, fields)| (format!("Variant{index}"), fields))
             .collect(),
+        labels: Vec::new(),
         is_pub: false,
         is_opaque: false,
         span: Span::new(0, 0),

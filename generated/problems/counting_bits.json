@@ -26,14 +26,14 @@
     "machinery": [
       "bit_and as a named function",
       "List<Int> table",
-      "A temporary binding to satisfy exclusivity"
+      "A self-referential append, evaluated before the push takes the list"
     ]
   },
   "bound": "meets",
   "reading": {
     "python": {
       "grade": "worse",
-      "note": "The recurrence is `counts[n & (n - 1)] + 1` in Python and `counts[n.bit_and(n - 1)] + 1` in Wizzy, and it cannot even be pushed directly because the list is being read while it is passed inout."
+      "note": "The recurrence is `counts[n & (n - 1)] + 1` in Python and `counts[n.bit_and(n - 1)] + 1` in Wizzy; both push it straight onto the table they read."
     },
     "rust": {
       "grade": "worse",
@@ -50,19 +50,6 @@
           {
             "source": "fn shift(n: Int) -> Int { n >> 2 }",
             "codes": ["no-bitwise-operators"]
-          }
-        ]
-      }
-    },
-    {
-      "kind": "syntax",
-      "summary": "A self-referential append is rejected by the exclusivity rule.",
-      "evidence": "`counts.push(counts[n.bit_and(n - 1)] + 1)` is `error[exclusivity]`, so the value is lifted into a temporary binding first.",
-      "checks": {
-        "rejects": [
-          {
-            "source": "fn f() {\n    var xs = [1, 2, 3]\n    xs.push(xs.len())\n}",
-            "codes": ["exclusivity"]
           }
         ]
       }

@@ -1670,6 +1670,70 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Exclusive access begins after every argument, so a place an argument
+    /// moved is no longer there to take.
+    fn check_access(&mut self, call: ExprId) -> Result<()> {
+        self.budget.lookup(4)?;
+        let Some(resolution) = self.tables.call_res.get(&call) else {
+            return Ok(());
+        };
+        for source in &resolution.args {
+            self.budget.work(1)?;
+            let Some(mut place) = self.writeback_argument(call, *source)? else {
+                continue;
+            };
+            let span = self.expr_span(place)?;
+            loop {
+                if let Some((root, path)) = self.place(place)? {
+                    let result = match root {
+                        PlaceRoot::Local(slot) => self.read_path(slot, path.as_slice(), span),
+                        PlaceRoot::Capture => Ok(()),
+                    };
+                    path.finish(self.budget)?;
+                    result?;
+                    break;
+                }
+                match self.expr_kind(place)? {
+                    ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => place = *base,
+                    _ => break,
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// An update moves its base whole, so replacing a linear field would drop
+    /// the base's live value of it.
+    fn check_update(&mut self, call: ExprId) -> Result<()> {
+        self.budget.lookup(4)?;
+        if !self
+            .tables
+            .call_res
+            .get(&call)
+            .is_some_and(|resolution| matches!(resolution.target, CallTarget::StructUpdate(_)))
+        {
+            return Ok(());
+        }
+        let (ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. }) =
+            self.expr_kind(call)?
+        else {
+            return Ok(());
+        };
+        for arg in args.iter().skip(1) {
+            self.budget.work(1)?;
+            if self.linear_ty(arg.value)?.is_some() {
+                let span = self.expr_span(arg.value)?;
+                self.report_fixit(
+                    "resource-overwritten",
+                    span,
+                    "this update would replace a linear field of its base, which is still live",
+                    "construct the value with every field, or update only fields that are not linear",
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn owned_writeback_place(&self, expr: ExprId) -> Result<Option<(u32, Path)>> {
         let Some((root, path)) = self.place(expr)? else {
             return Ok(None);
@@ -1835,7 +1899,9 @@ impl<'a> Walk<'a> {
                     .is_some_and(|parameter| parameter.inout)
             }
             CallTarget::Value => true,
-            CallTarget::StructCtor(_) | CallTarget::Variant(..) => false,
+            CallTarget::StructCtor(_) | CallTarget::StructUpdate(_) | CallTarget::Variant(..) => {
+                false
+            }
         };
         Ok(borrows)
     }

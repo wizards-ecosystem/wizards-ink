@@ -252,6 +252,7 @@ fn deep_nominal_constructors_and_payload_patterns_use_continuations() {
                         label: Some(name("value")),
                         value: root,
                         is_ref: false,
+                        is_base: false,
                     }],
                 },
             );
@@ -265,6 +266,7 @@ fn deep_nominal_constructors_and_payload_patterns_use_continuations() {
                         label: None,
                         value: root,
                         is_ref: false,
+                        is_base: false,
                     }],
                     optional: false,
                     access_span: None,
@@ -434,6 +436,7 @@ fn deep_function_value_and_method_calls_use_one_driver_on_a_default_thread() {
                             label: None,
                             value: root,
                             is_ref: false,
+                            is_base: false,
                         }],
                     }
                 },

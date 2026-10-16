@@ -1,0 +1,37 @@
+struct Point {
+    x: Int
+    y: Int
+}
+
+struct Pair<T> {
+    first: T
+    second: T
+}
+
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) {
+    match ledger {
+        Ledger(name: _) => {}
+    }
+}
+
+struct Holder {
+    owner: String
+    ledger: Ledger
+}
+
+enum Shape {
+    Point(x: Int, y: Int)
+    Empty
+}
+
+fn shift(p: Point) -> Point {
+    p
+}
+
+fn f(p: Point, pair: Pair<Int>, holder: Holder) {
+    let _ = Point(..pair, x: 1)
+}

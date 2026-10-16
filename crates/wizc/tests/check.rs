@@ -483,10 +483,6 @@ fn exclusivity_enforced() {
         &format!("{sw}fn f() {{\n    var xs = [1, 2]\n    swap2(&xs[0], &xs[1])\n}}\n"),
         "exclusivity",
     );
-    assert_code(
-        include_str!("fixtures/embedded/programs/check/exclusivity_enforced-03.wzi"),
-        "exclusivity",
-    );
 }
 
 #[test]
@@ -519,9 +515,9 @@ fn a_closure_is_an_access_to_what_it_captures() {
     ));
 }
 
-/// core.md §4: the walk that finds what a call reads must be total over the
-/// term syntax: a form it does not visit is a form that can read storage
-/// while the call holds it.
+/// core.md §4: the walk that finds what a closure argument reads must be total
+/// over the term syntax: a form it does not visit is a form that can read
+/// storage while the call holds it.
 ///
 /// A path stopped at the place it named and never looked at the subscripts it
 /// walked through, so `ys[xs.len() - 3].a` read `xs` in silence while the
@@ -537,7 +533,7 @@ fn a_subscript_inside_a_path_is_an_access_too() {
                 "{take}fn g() {{
     var xs = [1, 2, 3]
     let ys = [S(a: 7)]
-    take(&xs, {read})
+    take(&xs, fn() {{ {read} }})
 }}
 "
             ),
@@ -550,7 +546,7 @@ fn a_subscript_inside_a_path_is_an_access_too() {
     var xs = [1, 2, 3]
     let ys = [S(a: 7)]
     let i = 0
-    take(&xs, ys[i].a)
+    take(&xs, fn() {{ ys[i].a }})
 }}
 "
     ));
@@ -569,41 +565,50 @@ fn exclusivity_is_about_storage_not_about_names() {
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-02.wzi"
     ));
-    // Another argument's path is a read, and it used to slip through because
-    // only non-`&` arguments were checked.
-    assert_code(
-        include_str!(
-            "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-03.wzi"
-        ),
-        "exclusivity",
-    );
     // A receiver taken by value is not storage the call holds, so reading it
     // again is not a violation: it used to be one for any dot-call.
     assert_clean(include_str!(
-        "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-04.wzi"
+        "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-03.wzi"
     ));
-    // An `inout` receiver still is.
+}
+
+/// Two-phase calls ([ADR-0136] item 1): the callee and every ordinary argument
+/// are evaluated, left to right, before exclusive access to any `inout` place
+/// begins, so an argument may read or even update the storage the call is
+/// about to take.
+#[test]
+fn arguments_evaluate_before_exclusive_access_begins() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-03.wzi"
+        ),
+    ] {
+        assert_clean(source);
+    }
+    // What stays refused: two overlapping places, and a place an argument
+    // already moved, whether it is passed or the receiver.
     assert_code(
         include_str!(
-            "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-05.wzi"
+            "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-04.wzi"
         ),
         "exclusivity",
     );
-    // Reading the whole thing overlaps every path into it.
-    assert_code(
+    for source in [
         include_str!(
-            "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-06.wzi"
+            "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-05.wzi"
         ),
-        "exclusivity",
-    );
-    // Exempting one argument's own path must not exempt a disjoint argument
-    // under the same aggregate root.
-    assert_code(
         include_str!(
-            "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-07.wzi"
+            "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-06.wzi"
         ),
-        "exclusivity",
-    );
+    ] {
+        assert_eq!(check_codes(source), ["use-after-move"]);
+    }
 }
 
 // ---- structs and enums ----
@@ -628,6 +633,206 @@ fn struct_construction_needs_all_labels() {
     assert_clean(&format!(
         "{s}fn f() {{\n    let _ = User(id: 1, name: \"a\")\n}}\n"
     ));
+}
+
+/// Labeled enum payloads ([ADR-0136] item 4): a variant declares positional
+/// values or labeled fields, and a labeled one is constructed and matched by
+/// the struct rules, shorthand and terminal `..` included.
+#[test]
+fn a_labeled_variant_takes_the_struct_rules() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-02.wzi"
+        ),
+    ] {
+        assert_clean(source);
+    }
+    for (source, code) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-03.wzi"
+            ),
+            "labels-required",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-04.wzi"
+            ),
+            "missing-fields",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-05.wzi"
+            ),
+            "unknown-field",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-06.wzi"
+            ),
+            "duplicate-arg",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-07.wzi"
+            ),
+            "unexpected-label",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-08.wzi"
+            ),
+            "missing-fields",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-09.wzi"
+            ),
+            "unknown-field",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-10.wzi"
+            ),
+            "label-in-variant",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-11.wzi"
+            ),
+            "non-exhaustive",
+        ),
+    ] {
+        assert_code(source, code);
+    }
+    for (source, code) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-12.wzi"
+            ),
+            "mixed-payload-labels",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-13.wzi"
+            ),
+            "duplicate-field",
+        ),
+    ] {
+        let lowered = wizc::lower::lower(source).unwrap();
+        let mut codes: Vec<String> = lowered
+            .diagnostics
+            .iter()
+            .map(|d| d.code.to_string())
+            .collect();
+        let checked =
+            wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
+        codes.extend(
+            checked
+                .module_tables()
+                .iter()
+                .flat_map(|t| t.diagnostics.iter().map(|d| d.code.to_string())),
+        );
+        assert_eq!(codes, [code], "{source}");
+    }
+}
+
+/// Struct updates ([ADR-0156]): `Type(..base, field: value)` takes the base
+/// first, keeps its generic arguments, and labels each replacement by the
+/// construction rules. The base moves whole, so a linear field it still holds
+/// cannot be replaced, and the base is gone afterwards.
+#[test]
+fn a_struct_update_starts_with_its_base() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-02.wzi"
+        ),
+    ] {
+        assert_clean(source);
+    }
+    for (source, code) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-03.wzi"
+            ),
+            "unknown-field",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-04.wzi"
+            ),
+            "duplicate-arg",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-05.wzi"
+            ),
+            "labels-required",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-06.wzi"
+            ),
+            "type-mismatch",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-07.wzi"
+            ),
+            "type-mismatch",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-08.wzi"
+            ),
+            "update-target",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-09.wzi"
+            ),
+            "update-target",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-10.wzi"
+            ),
+            "update-target",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-11.wzi"
+            ),
+            "resource-overwritten",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-12.wzi"
+            ),
+            "use-after-move",
+        ),
+    ] {
+        assert_eq!(check_codes(source), [code], "{source}");
+    }
+    let lowered = wizc::lower::lower(include_str!(
+        "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-13.wzi"
+    ))
+    .unwrap();
+    let codes: Vec<_> = lowered.diagnostics.iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["update-base"]);
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
+    assert!(
+        checked
+            .module_tables()
+            .iter()
+            .all(|t| t.diagnostics.is_empty())
+    );
 }
 
 #[test]
@@ -1195,6 +1400,7 @@ fn opaque_types_are_transparent_only_to_their_defining_module() {
     for source in [
         include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-04.wzi"),
         include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-05.wzi"),
+        include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-07.wzi"),
     ] {
         let found = check(source);
         assert!(

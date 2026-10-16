@@ -194,6 +194,7 @@ fn supported_expression_edges_preserve_order_and_duplicates() {
         label: None,
         value,
         is_ref: false,
+        is_base: false,
     };
     let call = expression(
         &mut module,

@@ -1,0 +1,39 @@
+interface Describe {
+    fn describe(value: Self) -> String
+}
+
+enum Shape {
+    Circle(radius: Int)
+    Rect(width: Int, height: Int)
+}
+
+conform Shape to Describe {
+    fn describe(shape: Shape) -> String {
+        match shape {
+            Circle(radius) => "circle {radius}"
+            Rect(width, height) => "rect {width}x{height}"
+        }
+    }
+}
+
+fn announce<T: Describe>(value: T) -> String {
+    value.describe()
+}
+
+fn carry<T: Data>(value: T) -> T {
+    value
+}
+
+fn main() uses io {
+    var shapes = [Rect(height: 2, width: 3), Circle(radius: 5), Rect(width: 1, height: 9)]
+    shapes.sort()
+    print("{shapes}")
+    for shape in shapes {
+        print(announce(shape))
+    }
+    let kept = carry(Circle(radius: 1))
+    let seen = [kept: 1, Rect(width: 1, height: 1): 2]
+    print(
+        "{seen[Circle(radius: 1)]} {kept == Circle(radius: 1)} {kept < Rect(width: 0, height: 0)}",
+    )
+}

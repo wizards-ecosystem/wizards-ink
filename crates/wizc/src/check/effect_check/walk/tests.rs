@@ -296,6 +296,7 @@ fn nested_closures_and_blocks_keep_effects_on_an_ordinary_stack() {
                     label: None,
                     value: text,
                     is_ref: false,
+                    is_base: false,
                 }],
             },
         );
@@ -1014,11 +1015,13 @@ fn receiver_given_and_default_arguments_keep_original_execution_order() {
             label: None,
             value: ExprId(1),
             is_ref: false,
+            is_base: false,
         },
         ast::Arg {
             label: None,
             value: ExprId(2),
             is_ref: false,
+            is_base: false,
         },
     ];
     let mut walker = Walker::new(

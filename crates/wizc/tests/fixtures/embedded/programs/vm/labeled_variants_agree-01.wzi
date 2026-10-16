@@ -1,0 +1,39 @@
+enum AppError {
+    NotFound(path: String)
+    InvalidConfig(path: String, reason: String)
+    Retry(Int)
+    Cancelled
+}
+
+fn noisy(label: String) -> String uses io {
+    print("evaluated {label}")
+    label
+}
+
+fn describe(error: AppError) -> String {
+    match error {
+        NotFound(path) => "missing {path}"
+        InvalidConfig(reason: why, ..) => "invalid: {why}"
+        Retry(n) => "retry {n}"
+        Cancelled => "cancelled"
+    }
+}
+
+fn main() uses io {
+    let path = "a.txt"
+    let errors = [
+        NotFound(path),
+        AppError.InvalidConfig(reason: noisy("bad"), path: noisy("b.toml")),
+        Retry(3),
+        Cancelled,
+    ]
+    for error in errors {
+        print("{error} {describe(error)}")
+    }
+    let make = NotFound
+    let made = ["x", "y"].map(make)
+    print("{made}")
+    print("{make("z") == NotFound(path: "z")}")
+    let counts = [NotFound(path: "a"): 1]
+    print("{counts[NotFound(path: "a")]}")
+}

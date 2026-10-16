@@ -380,6 +380,7 @@ fn enumeration(name: &str, index: u32, variants: Vec<(String, Vec<Ty>)>) -> Enum
         generic_names: vec![],
         bounds: vec![],
         variants,
+        labels: Vec::new(),
         is_pub: false,
         is_opaque: false,
         span: Span::new(index, index + 1),

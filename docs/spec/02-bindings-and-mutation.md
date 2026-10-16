@@ -96,13 +96,19 @@ concept, and paths cannot escape the call.
 
 ## Exclusivity
 
-While a variable (or a path into it) is passed `inout`, no other access to overlapping
-storage may occur in the same call:
+A call evaluates its callee and every ordinary argument left to right first, and only then
+takes exclusive access to each place it passes `inout`
+([ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)). An
+argument may therefore read, or even update, the storage the call is about to take:
+`xs.push(xs.len())` is fine. While the call holds a place, no other access to overlapping
+storage may occur:
 
-- the same variable may not be passed `inout` twice, nor `inout` and by-value together;
+- the same variable may not be passed `inout` twice;
 - two `inout` paths may share a base only if they are **statically disjoint fields**
   (`&p.x, &p.y` is fine); two indexed paths into the same collection
-  (`&xs[i], &xs[j]`) are rejected; use `xs.swap(i, j)`.
+  (`&xs[i], &xs[j]`) are rejected; use `xs.swap(i, j)`;
+- a closure written in the arguments may run during the call, so it may not touch a place
+  the call passes `inout`.
 
 Violations are compile errors. Because Wizzy has no reference types and closures capture
 by value ([chapter 5](05-functions.md)), exclusivity is enforced **entirely at compile

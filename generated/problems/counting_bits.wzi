@@ -3,8 +3,7 @@ fn count_bits(limit: Int) -> List<Int> {
 
     for n in 1..=limit {
         // n with its lowest set bit cleared is a value already counted.
-        let fewer = counts[n.bit_and(n - 1)]
-        counts.push(fewer + 1)
+        counts.push(counts[n.bit_and(n - 1)] + 1)
     }
 
     counts.slice(0..limit + 1)

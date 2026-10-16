@@ -134,6 +134,11 @@ impl Arena<'_> {
                     if !self.name(&variant.name)? || !self.types(&variant.payload)? {
                         return Ok(false);
                     }
+                    for label in &variant.labels {
+                        if !self.name(label)? {
+                            return Ok(false);
+                        }
+                    }
                 }
                 true
             }

@@ -108,12 +108,6 @@ No reference is implicitly nullable. Absence is `T?` (the canonical spelling of
 
 ## Structs
 
-M1 also specifies `Type(..base, field: replacement)` under
-[ADR-0156](../decisions/0156-struct-updates-start-with-the-base.md). The base is evaluated
-once before replacements, which evaluate left to right. Ordinary opacity, ownership and
-cleanup apply. This update form remains unimplemented; construction below describes the
-current surface.
-
 ```wzi
 struct User {
     id: Int
@@ -135,6 +129,25 @@ Declarations keep braces; braces in
 expressions mean exactly one thing, blocks, so `if p { }` is never ambiguous. Field
 access is `.`. Structs are values ([chapter 2](02-bindings-and-mutation.md)).
 
+A struct update `Type(..base, field: replacement)` builds a copy of `base` with some fields
+replaced ([ADR-0156](../decisions/0156-struct-updates-start-with-the-base.md)):
+
+```wzi
+let renamed = User(..u, name: "Grace")
+```
+
+The base is the first argument and is written once (`update-base`); it is evaluated first,
+then the replacements left to right. The base has the constructed type, generic arguments
+included, and each replacement uses the construction label rules: an explicit label or the
+bare-name shorthand, no unknown or repeated field. `..base` in any call that is not a
+struct construction is `update-target`, and a struct and a variant sharing a name resolve
+to the struct. Opacity seals an update outside the defining module exactly as it seals
+construction. The base is used by value: it moves whole when it is linear, so a partially
+moved base is `use-after-move`, and replacing a linear field the base still holds is
+`resource-overwritten` ([chapter 12](12-resources.md)). The result never aliases the base;
+when nothing else holds the base's storage, the update writes into it in place, which
+`wzi explain-memory` reports and nothing else can observe.
+
 An `opaque` modifier on a struct, enum, or resource seals its construction and
 representation outside the defining module while leaving a `pub opaque` type usable in
 public signatures. The defining module retains the transparent operations. See
@@ -153,9 +166,30 @@ enum Shape {
 let s = Shape.Circle(2.0)
 ```
 
-Variants may carry positional payloads or none; labeled payloads are accepted for M1 under
-[ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) and stay
-refused until that lands. A variant declared in the current module,
+A variant carries positional payloads, labeled fields, or nothing
+([ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)). A labeled
+variant labels every value; mixing the two styles in one variant is
+`mixed-payload-labels`:
+
+```wzi
+enum AppError {
+    NotFound(path: String)
+    InvalidConfig(path: String, reason: String)
+    Cancelled
+}
+
+let e = AppError.InvalidConfig(reason: "no port", path: "app.toml")
+```
+
+A labeled variant is constructed by the struct rules: every field is supplied once, by its
+label or by the bare-name shorthand (`NotFound(path)` is `NotFound(path: path)`), in any
+order, evaluated in the order written. Its first-class constructor has the positional
+structural type `fn(String, String) -> AppError`, so a call through a stored constructor
+value is positional, like a struct constructor's. Derived traits compare and hash the
+payload in declaration order, and `Show` prints the labels:
+`InvalidConfig(path: "app.toml", reason: "no port")`.
+
+A variant declared in the current module,
 in the prelude, or in an enum imported by name may be bare in expressions and patterns
 ([ADR-0093](../decisions/0093-an-import-may-name-a-type.md)); a variant reached only
 through a module binding stays qualified.
@@ -168,7 +202,7 @@ as `Shape.Circle(2.0)` always works.
 Two in-scope enums that expose the same bare variant make every bare use
 `ambiguous-variant`, even under an expected type; qualification is the only selection.
 When one struct and one variant share a name, explicit field labels or shorthand select
-the struct, qualification selects the variant, `Name()` selects a zero-field struct, and
+the struct even when the variant is labeled, qualification selects the variant, `Name()` selects a zero-field struct, and
 a positional payload call selects the variant when the struct shape rejects it. A bare
 constructor value needs an already-known compatible type when both meanings remain.
 

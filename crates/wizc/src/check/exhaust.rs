@@ -533,11 +533,24 @@ impl<'a> Workspace<'a> {
                         Ty::Enum(id, _) => *id,
                         _ => EnumId(0),
                     };
-                    let name = &cx.world.enum_info(enm).variants[index as usize].0;
+                    let info = cx.world.enum_info(enm);
+                    let name = &info.variants[index as usize].0;
+                    let labels = info.variant_labels(index);
                     materialize::append_text(budget, output, &mut capacity, name)?;
                     if field_count != 0 {
+                        if !labels.is_empty()
+                            && self.fields_are_wild(budget, fields, field_count)?
+                        {
+                            return materialize::append_text(budget, output, &mut capacity, "(..)");
+                        }
                         materialize::append_text(budget, output, &mut capacity, "(")?;
-                        self.append_fields(budget, output, &mut capacity, fields, field_count)?;
+                        self.append_fields(
+                            budget,
+                            output,
+                            &mut capacity,
+                            (fields, field_count),
+                            labels,
+                        )?;
                         materialize::append_text(budget, output, &mut capacity, ")")?;
                     }
                     Ok(())
@@ -552,7 +565,7 @@ impl<'a> Workspace<'a> {
                         }
                     }
                     materialize::append_text(budget, output, &mut capacity, "(")?;
-                    self.append_fields(budget, output, &mut capacity, fields, field_count)?;
+                    self.append_fields(budget, output, &mut capacity, (fields, field_count), &[])?;
                     materialize::append_text(budget, output, &mut capacity, ")")
                 }
             },
@@ -564,8 +577,8 @@ impl<'a> Workspace<'a> {
         budget: &dyn Budget,
         output: &mut String,
         capacity: &mut u64,
-        mut fields: WitnessId,
-        field_count: usize,
+        (mut fields, field_count): (WitnessId, usize),
+        labels: &[String],
     ) -> Result<(), CompilerError> {
         for index in 0..field_count {
             budget.work(1)?;
@@ -574,6 +587,10 @@ impl<'a> Workspace<'a> {
                 .expect("a witness field for every constructor field");
             if index != 0 {
                 materialize::append_text(budget, output, capacity, ", ")?;
+            }
+            if let Some(label) = labels.get(index) {
+                materialize::append_text(budget, output, capacity, label)?;
+                materialize::append_text(budget, output, capacity, ": ")?;
             }
             materialize::append_text(budget, output, capacity, &self.texts.values[field.text])?;
             fields = field.tail;
@@ -1665,6 +1682,7 @@ mod tests {
             PatRes::Variant {
                 enm: world.option,
                 variant: 1,
+                fields: Vec::new(),
             },
         );
         let option = Ty::Enum(world.option, vec![Ty::Bool]);

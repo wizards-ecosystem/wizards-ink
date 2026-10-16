@@ -1764,13 +1764,18 @@ pub fn render_debug(value: &Value, world: &World) -> String {
                         work.push(Piece::Owned(format!("{}(", info.name)));
                     }
                     KeyView::Enum(id, variant, payload) => {
-                        let name = &world.enum_info(EnumId(id)).variants[variant as usize].0;
+                        let info = world.enum_info(EnumId(id));
+                        let name = &info.variants[variant as usize].0;
+                        let labels = info.variant_labels(variant);
                         if payload.is_empty() {
                             out.push_str(name);
                         } else {
                             work.push(Piece::Text(")"));
                             push_commas(&mut work, payload.len(), |work, index| {
-                                work.push(Piece::Key(key.child(payload[index])))
+                                work.push(Piece::Key(key.child(payload[index])));
+                                if let Some(label) = labels.get(index) {
+                                    work.push(Piece::Owned(format!("{label}: ")));
+                                }
                             });
                             work.push(Piece::Owned(format!("{name}(")));
                         }
@@ -1876,13 +1881,18 @@ pub fn render_debug(value: &Value, world: &World) -> String {
                 variant,
                 payload,
             } => {
-                let name = &world.enum_info(*id).variants[*variant as usize].0;
+                let info = world.enum_info(*id);
+                let name = &info.variants[*variant as usize].0;
+                let labels = info.variant_labels(*variant);
                 if payload.is_empty() {
                     out.push_str(name);
                 } else {
                     work.push(Piece::Text(")"));
                     push_commas(&mut work, payload.len(), |work, index| {
-                        work.push(Piece::Value(&payload[index]))
+                        work.push(Piece::Value(&payload[index]));
+                        if let Some(label) = labels.get(index) {
+                            work.push(Piece::Owned(format!("{label}: ")));
+                        }
                     });
                     work.push(Piece::Owned(format!("{name}(")));
                 }

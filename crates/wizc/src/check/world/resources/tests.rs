@@ -553,6 +553,7 @@ fn recursive_shapes_reach_the_same_fixed_point_and_keep_fixed_resources() {
                 vec![Ty::Struct(StructId(0), vec![Ty::Param(0)])],
             ),
         ],
+        labels: Vec::new(),
         is_pub: false,
         is_opaque: false,
         span: Span::new(0, 0),
