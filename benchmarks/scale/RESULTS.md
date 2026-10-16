@@ -57,6 +57,39 @@ Every before/after input snapshot matched, source inputs stayed unchanged and th
 working tree stayed clean. Earlier contended and preparation-refused attempts remain
 separate non-qualifying records.
 
+## 2026-10-16: prefix-typability pairing after the incremental-candidate follow-up
+
+This development run is not quiet-host qualified either, and it qualifies nothing. It
+follows a check of what each candidate re-analyzes. Against the published revision on
+the session database, each of the two candidates executes inference once (the edited
+body) and reuses every other definition, exactly as the `expectedType` probe does.
+Preparing the second candidate from the first would therefore save no body analysis.
+The skeleton candidate did re-run effect analysis for every body, because its tail hole
+after an expression statement reports `unused-result` and effect results are reused only
+on programs without errors. A statement-driven skeleton at `6fd674af` removed that,
+leaving one effect execution per candidate, but it did not change latency. It also added
+a third check on its fallback path, so it was withdrawn at `92df1e52`. Fit ranking now
+runs only for holes no literal fills.
+
+| Workload | Actual lines | `6fd674af` ratio | `92df1e52` `expectedType` p50 (ms) | `92df1e52` `prefixTypability` p50 (ms) | `92df1e52` ratio | Verdict |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| regular | 10,093 | 2.07 | 179.6 | 364.8 | 2.03 | `possible` |
+| regular | 100,885 | 1.97 | 1,432.4 | 2,763.1 | 1.93 | `possible` |
+| selfhost | 2,376 | 3.14 | 32.3 | 64.9 | 2.01 | `unknown` |
+
+The ratio stays near two because each candidate pays the same fixed whole-program cost
+as the single `expectedType` probe: assembly and validation of every reused result.
+That cost is spent even when reuse is complete. Holding the bound with margin needs a
+witness decided in one candidate check, or per-candidate preparation that costs in
+proportion to the edit rather than to the program.
+
+The retained external records are
+`build/m1-20261015/reports/query-scale/dev-2026-10-16c.json` (SHA-256
+`8ea5c732fcfcb03c28aa1b240d1be5f07ad90e2f0b093ab0ed0454b32d6fe091`, `6fd674af`) and
+`build/m1-20261015/reports/query-scale/dev-2026-10-16d.json` (SHA-256
+`ab46a27cd8a8e25748672afad9527cc46a351ccebf669c3bbb156b7a5f123b9c`, `92df1e52`, release
+binary SHA-256 `b51a725bd22fc5c500561642cdd74cc60b980b17146190d1afa9ac1684f46ebd`).
+
 ## 2026-10-16: prefix-typability pairing, development run
 
 This development run is not quiet-host qualified: other compiler builds and test
