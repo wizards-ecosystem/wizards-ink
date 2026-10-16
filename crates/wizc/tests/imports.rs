@@ -207,6 +207,14 @@ fn a_bare_import_binds_its_last_segment_and_a_rejected_one_is_a_mark() {
         include_str!("fixtures/embedded/programs/imports/a_rejected_import_is_a_mark-01.wzi"),
     );
     assert_eq!(codes(&[rejected]), ["unknown-module"]);
+    // One mark answers the type namespace too: a field, parameter or return
+    // type naming a rejected type import, or a type reached through a rejected
+    // module import, reports nothing beyond the import's own error.
+    let both = module(
+        "main",
+        include_str!("fixtures/embedded/programs/imports/a_rejected_import_is_a_mark-02.wzi"),
+    );
+    assert_eq!(codes(&[both]), ["unknown-type", "unknown-module"]);
     let aliases = module(
         "main",
         include_str!("fixtures/embedded/templates/imports/a_redundant_alias_is_removed-01.wzi"),

@@ -104,7 +104,7 @@ fn written_implicit_and_marked_imports_have_independent_exact_bills() {
     for (path, binding, bound, marked, work, storage) in [
         (&["x"][..], Some("a"), "a", false, 37, 324),
         (&["x"][..], None, "x", false, 37, 324),
-        (&["z"][..], None, "z", true, 157, 500),
+        (&["z"][..], None, "z", true, 154, 436),
     ] {
         let diagnostics_limit = u64::from(marked);
         for (work_limit, storage_limit, success) in [
@@ -125,7 +125,7 @@ fn written_implicit_and_marked_imports_have_independent_exact_bills() {
                 assert_eq!(budget.usage().storage, storage);
                 if marked {
                     assert!(world.module(main).imports.is_empty());
-                    assert_eq!(world.module(main).marked_imports[bound], None);
+                    assert!(world.module(main).marked_imports.contains(bound));
                     assert_eq!(diagnostics.len(), 1);
                 } else {
                     assert_eq!(world.module(main).imports[bound], users["x"]);
@@ -286,7 +286,7 @@ fn an_implicit_binding_is_ordinary_and_only_a_failed_target_is_marked() {
                 &TableStorage::default(),
             )
             .unwrap();
-        assert_eq!(resolved.module(main).marked_imports[bound], None);
+        assert!(resolved.module(main).marked_imports.contains(bound));
         assert!(resolved.module(main).imports.is_empty());
         assert_eq!(diagnostics.len(), 1, "{path:?}");
     }
@@ -521,6 +521,76 @@ fn implicit_import_admits_every_owner_before_abnormal_exit() {
     assert_eq!(world.module(main).imports["x"], users["x"]);
     assert!(diagnostics.is_empty());
     assert_fresh_import_admission_stops(&ast, &ADMISSIONS);
+}
+
+/// A failed target's mark is admitted whole or not at all: an abnormal stop
+/// at any admission leaves no mark and no charged key bytes.
+#[test]
+fn a_marked_import_admits_its_mark_before_abnormal_exit() {
+    let ast = module([import(&["z"], None, 0)]);
+    let (mut resolved, main, users) = world();
+    let budget = AdmissionBudget::new(None);
+    let mut diagnostics = Vec::new();
+    resolved
+        .resolve_imports_in(
+            &budget,
+            main,
+            &ast,
+            &users,
+            &mut diagnostics,
+            &TableStorage::default(),
+        )
+        .unwrap();
+    let admissions = budget.admitted.borrow().clone();
+    assert!(resolved.module(main).marked_imports.contains("z"));
+    assert_eq!(
+        resolved.modules[main.0 as usize]
+            .storage
+            .marked_imports
+            .key_bytes,
+        1
+    );
+    assert_eq!(diagnostics.len(), 1);
+    for target in 1..=admissions.len() {
+        for stop in [
+            AdmissionStop::Error,
+            AdmissionStop::Cancel,
+            AdmissionStop::Panic,
+        ] {
+            let (mut world, main, users) = world();
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            let mut diagnostics = Vec::new();
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                world.resolve_imports_in(
+                    &budget,
+                    main,
+                    &ast,
+                    &users,
+                    &mut diagnostics,
+                    &TableStorage::default(),
+                )
+            }));
+            match (stop, result) {
+                (AdmissionStop::Error, Ok(result)) => {
+                    assert_eq!(result, Err(CompilerError::Invalidated));
+                }
+                (AdmissionStop::Cancel, Ok(result)) => {
+                    assert_eq!(result, Err(CompilerError::Cancelled));
+                }
+                (AdmissionStop::Panic, Err(_)) => {}
+                (stop, _) => panic!("admission {target} stopped wrongly for {}", stop as u8),
+            }
+            budget.assert_stopped_without_cleanup_charge(&admissions[..target]);
+            assert!(world.module(main).marked_imports.is_empty());
+            assert_eq!(
+                world.modules[main.0 as usize]
+                    .storage
+                    .marked_imports
+                    .key_bytes,
+                0
+            );
+        }
+    }
 }
 
 #[test]

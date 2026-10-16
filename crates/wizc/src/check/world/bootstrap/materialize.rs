@@ -45,6 +45,14 @@ pub(in crate::check::world) fn dictionary<M: Producer, K, V>(
     Ok(HashMap::new())
 }
 
+pub(in crate::check::world) fn set<M: Producer, T>(
+    meter: &M,
+) -> Result<std::collections::HashSet<T>, M::Error> {
+    meter.nodes(1)?;
+    meter.prepay_retirement(1)?;
+    Ok(std::collections::HashSet::new())
+}
+
 pub(in crate::check::world) fn text<M: Producer>(
     meter: &M,
     text: &str,

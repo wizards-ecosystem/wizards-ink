@@ -55,8 +55,8 @@ impl Checker<'_> {
             return Ok(Resolved::Module(id));
         }
         self.budget.lookup(name.len() as u64)?;
-        if let Some(&marked) = module.marked_imports.get(name) {
-            return Ok(Resolved::MarkedImport(marked));
+        if module.marked_imports.contains(name) {
+            return Ok(Resolved::MarkedImport);
         }
         let variants = world.bare_variants(self.module_id, name);
         if !variants.is_empty() {

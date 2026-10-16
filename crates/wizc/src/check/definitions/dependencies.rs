@@ -768,17 +768,11 @@ impl StableLookup {
             None => output.scalar(budget, 0)?,
         }
         budget.lookup(name.len() as u64)?;
-        match info.marked_imports.get(name) {
-            Some(target) => {
-                output.scalar(budget, 1)?;
-                match target {
-                    Some(id) => output.definition(budget, &keys.modules[id.0 as usize])?,
-                    None => output.scalar(budget, 0)?,
-                }
-                return Ok(());
-            }
-            None => output.scalar(budget, 0)?,
+        if info.marked_imports.contains(name) {
+            output.scalar(budget, 1)?;
+            return Ok(());
         }
+        output.scalar(budget, 0)?;
         budget.lookup(name.len() as u64)?;
         match info.variants.get(name) {
             Some(variants) => {
@@ -947,6 +941,8 @@ impl StableLookup {
                             }
                             None => output.scalar(budget, 0)?,
                         }
+                        budget.lookup(segment.len() as u64)?;
+                        output.scalar(budget, u64::from(info.marked_imports.contains(segment)))?;
                     } else {
                         match info.imports.get(segment) {
                             Some(next) => {
@@ -955,6 +951,11 @@ impl StableLookup {
                             }
                             None => {
                                 output.scalar(budget, 0)?;
+                                budget.lookup(segment.len() as u64)?;
+                                output.scalar(
+                                    budget,
+                                    u64::from(info.marked_imports.contains(segment)),
+                                )?;
                                 break;
                             }
                         }

@@ -490,9 +490,9 @@ enum Resolved {
     EnumType(EnumId),
     StructType(StructId),
     Module(ModuleId),
-    /// A name a rejected import would have bound. The module is present when
-    /// only the `as` clause was missing ([ADR-0119]).
-    MarkedImport(Option<ModuleId>),
+    /// A name an import whose path did not resolve would have bound
+    /// ([ADR-0119]).
+    MarkedImport,
     AmbiguousBuiltin,
     Unknown,
 }

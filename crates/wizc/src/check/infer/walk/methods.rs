@@ -61,7 +61,7 @@ impl<'a> Walk<'a> {
                 && !optional
             {
                 match checker.resolve_field_base_name(&base_name, &name.text)? {
-                    Resolved::Module(module) | Resolved::MarkedImport(Some(module)) => {
+                    Resolved::Module(module) => {
                         let module_name = crate::compiler_control::materialize::copy_text(
                             checker.budget,
                             &checker.world.module(module).name,
