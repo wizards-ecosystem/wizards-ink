@@ -272,9 +272,8 @@ impl Session {
         offset: u32,
     ) -> Result<Option<&'static str>, CompilerError> {
         let meter = request.control();
-        let Some((item, body)) = projection::Projection::run(self, request, |projection| {
-            projection.body_spans_at(index, offset)
-        })?
+        let Some((item, body)) =
+            projection::context::body_spans_at(meter, self.view(), index, offset)?
         else {
             return Ok(Some(OUTSIDE_FRAGMENT));
         };
@@ -918,19 +917,25 @@ fn plan_fills(
     let mut unused = Vec::new();
     let mut unused_capacity = 0;
     let planned = (|| {
-        for (slot, start) in slots(shape).zip(holes) {
-            meter.work(1)?;
-            let Some((hole, ty)) = view.written_hole_with_request(request, file, start + 1)? else {
-                return Ok(Err(NO_SKELETON));
-            };
-            projection::retire_ty(meter, &ty)?;
-            let fill = fill_for(meter, slot, &hole.expected, &hole.fits);
-            hole.retire_with_request(request)?;
-            let Some(fill) = fill? else {
-                return Ok(Err(NO_FILL));
-            };
-            meter.admit_retirement(1)?;
-            push_prepaid(meter, &mut fills, &mut fill_capacity, Some(fill))?;
+        let filled = projection::Projection::run_view(view, request, |projection| {
+            for (slot, start) in slots(shape).zip(holes) {
+                meter.work(1)?;
+                let Some((hole, ty)) = projection.written_hole(file, start + 1)? else {
+                    return Ok(Err(NO_SKELETON));
+                };
+                projection::retire_ty(meter, &ty)?;
+                let fill = fill_for(meter, slot, &hole.expected, &hole.fits);
+                hole.retire_with_request(request)?;
+                let Some(fill) = fill? else {
+                    return Ok(Err(NO_FILL));
+                };
+                meter.admit_retirement(1)?;
+                push_prepaid(meter, &mut fills, &mut fill_capacity, Some(fill))?;
+            }
+            Ok(Ok(()))
+        })?;
+        if let Err(reason) = filled {
+            return Ok(Err(reason));
         }
         let mut clean = true;
         let mut elsewhere = false;

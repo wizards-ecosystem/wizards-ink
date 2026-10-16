@@ -15,7 +15,7 @@ use crate::compiler_control::materialize::{
     retire_collection, retire_text, text_eq, u64_len,
 };
 
-mod context;
+pub(super) mod context;
 #[cfg(test)]
 mod tests;
 
@@ -2030,7 +2030,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         })
     }
 
-    fn written_hole(
+    pub(super) fn written_hole(
         &mut self,
         file: &str,
         offset: u32,
