@@ -182,33 +182,36 @@ impl Checker<'_> {
         candidates: &[BorrowedCandidate<'a, bool>],
         name: &str,
     ) -> CheckResult<Option<&'a str>> {
-        let mut best: Option<(usize, &'a str)> = None;
+        let mut best: Option<(usize, u8, &'a str)> = None;
         let mut index = 0;
         while index < candidates.len() {
             let candidate = candidates[index].name;
-            let mut keep = false;
+            let mut nearest: Option<u8> = None;
             let mut next = index;
             while next < candidates.len() && text_eq(self.budget, candidate, candidates[next].name)?
             {
                 self.budget.work(1)?;
-                keep |= candidates[next].payload;
+                if candidates[next].payload && nearest.is_none() {
+                    nearest = Some(candidates[next].rank);
+                }
                 next += 1;
             }
             self.budget.work(1)?;
-            if !keep {
+            let Some(rank) = nearest else {
                 index = next;
                 continue;
-            }
+            };
             let Some(distance) = near_in(self.budget, candidate, name)? else {
                 index = next;
                 continue;
             };
-            if best.is_none_or(|(old, _)| distance < old) {
-                best = Some((distance, candidate));
+            // At equal distance the nearer scope's name is the likelier intent.
+            if best.is_none_or(|(old, old_rank, _)| (distance, rank) < (old, old_rank)) {
+                best = Some((distance, rank, candidate));
             }
             index = next;
         }
-        Ok(best.map(|(_, name)| name))
+        Ok(best.map(|(_, _, name)| name))
     }
 
     fn best_ufcs_suggestion<'a>(

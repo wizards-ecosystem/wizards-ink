@@ -133,7 +133,7 @@ fn a_manifest_keeps_real_declarations_and_their_separate_capture_facts() {
 }
 
 #[test]
-fn all_six_public_prelude_functions_keep_internal_locations_without_editor_jumps() {
+fn every_public_prelude_function_keeps_its_internal_location_without_editor_jumps() {
     let checked = session(RICH);
     let found = manifest(&checked).unwrap();
     let source = include_str!("../src/prelude.wzi");
@@ -149,7 +149,6 @@ fn all_six_public_prelude_functions_keep_internal_locations_without_editor_jumps
         .iter()
         .filter(|row| row.declared_at.file == "<prelude>")
         .collect();
-    assert_eq!(rows.len(), 6);
     let expected: Vec<_> = source
         .match_indices("pub fn ")
         .map(|(start, _)| {
@@ -161,6 +160,7 @@ fn all_six_public_prelude_functions_keep_internal_locations_without_editor_jumps
             (start, start + len)
         })
         .collect();
+    assert_eq!(rows.len(), expected.len());
     for (row, (start, end)) in rows.iter().zip(expected) {
         assert_eq!(row.module, prelude.name);
         assert_eq!(row.name, &source[start..end]);

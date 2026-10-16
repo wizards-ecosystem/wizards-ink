@@ -732,20 +732,25 @@ fn a_database_driver_is_swapped_by_conformance() {
     );
 }
 
-/// An iterator is an interface like any other: a generic total and collect
-/// advance two kinds of iterator through their bound, and an iterator whose
-/// `next` cannot advance its caller's state is refused.
+/// The prelude's iterator is an interface like any other: a generic total and
+/// collect advance two kinds of iterator through their bound, a program that
+/// declares its own `Iterator` uses that one, and an iterator whose `next`
+/// cannot advance its caller's state is refused.
 #[test]
 fn an_iterator_is_a_conformance_not_a_privilege() {
-    assert_eq!(
-        run_everywhere(
-            include_str!(
-                "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-01.wzi"
-            ),
-            &[]
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-01.wzi"
         ),
-        "10 0\niterators are conformances 0\n"
-    );
+        include_str!(
+            "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-03.wzi"
+        ),
+    ] {
+        assert_eq!(
+            run_everywhere(source, &[]),
+            "10 0\niterators are conformances 0\n"
+        );
+    }
     refused_once(
         include_str!(
             "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-02.wzi"

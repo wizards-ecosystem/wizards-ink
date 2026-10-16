@@ -69,6 +69,31 @@ fn callable_ambiguity_offers_choices_but_no_automatic_edits() {
     assert!(certain_edits(source).is_empty());
 }
 
+/// Discarding is a decision about the value, so the edit is offered and never
+/// applied by `wzi fix`.
+#[test]
+fn an_unused_result_offers_its_explicit_discard() {
+    let source = include_str!("fixtures/embedded/programs/check/unused_results_are_errors-01.wzi");
+    let found = diagnostics(source);
+    let unused = found
+        .iter()
+        .find(|diagnostic| diagnostic.code == "unused-result")
+        .expect("an unused result");
+    let [fix] = unused.fixits.as_slice() else {
+        panic!("one discard fix: {unused:?}")
+    };
+    assert_eq!(fix.applicability, Applicability::MaybeIncorrect);
+    assert!(certain_edits(source).is_empty());
+    let patched = wizc::diagnostics::apply(source, &fix.edits)
+        .expect("edit application succeeds")
+        .expect("applies");
+    assert_eq!(
+        patched,
+        include_str!("fixtures/embedded/programs/check/unused_results_are_errors-02.wzi")
+    );
+    assert!(diagnostics(&patched).is_empty(), "{patched}");
+}
+
 /// Programs that draw at least one certain fix, one mistake at a time.
 const BROKEN: &[&str] = &[
     include_str!("fixtures/embedded/syntax-errors/fixits/readable-01.wzi"),

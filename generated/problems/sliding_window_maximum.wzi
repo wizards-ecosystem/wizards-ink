@@ -9,20 +9,8 @@ fn max_sliding_window(numbers: List<Int>, width: Int) -> List<Int> {
     var candidates = Deque<Int>()
 
     for i in 0..numbers.len() {
-        while let Some(oldest) = candidates.front() {
-            if oldest > i - width {
-                break
-            }
-            let _ = candidates.pop_front()
-        }
-
-        while let Some(weakest) = candidates.back() {
-            if numbers[weakest] > numbers[i] {
-                break
-            }
-            let _ = candidates.pop_back()
-        }
-
+        candidates.pop_front_while(fn(oldest) { oldest <= i - width })
+        candidates.pop_back_while(fn(weakest) { numbers[weakest] <= numbers[i] })
         candidates.push_back(i)
 
         if i >= width - 1 {

@@ -21,34 +21,19 @@
     "space": "O(k)",
     "machinery": [
       "Deque<Int> of indices",
-      "`while let` to peek an end that may be empty",
-      "`let _ = ...` to discard each pop"
+      "pop_front_while and pop_back_while with a predicate closure"
     ]
   },
   "bound": "meets",
   "reading": {
     "python": {
-      "grade": "worse",
-      "note": "Python's two drains are one line each: `while dq and dq[0] <= i - k: dq.popleft()`. Wizzy has no peek that is not an Option and no statement that may discard a result, so each drain is a four-line `while let` with a break."
+      "grade": "comparable",
+      "note": "Each drain is one line, `candidates.pop_front_while(fn(oldest) { oldest <= i - width })`, against Python's `while dq and dq[0] <= i - k: dq.popleft()`; the emptiness test and the discarded pop are inside the operation."
     },
     "rust": {
       "grade": "comparable",
-      "note": "Rust writes `while let Some(&f) = dq.front() { if ... { break } dq.pop_front(); }`, and the solution writes the same loop; the pop here takes `let _ =` because an unused result is an error, not a warning."
+      "note": "Rust writes `while let Some(&f) = dq.front() { if ... { break } dq.pop_front(); }` or a `while dq.front().is_some_and(...)` loop; the Wizzy drain says the same in one call and needs no `let _ =`."
     }
   },
-  "bucket_three": [
-    {
-      "kind": "syntax",
-      "summary": "A 'pop while the end satisfies a predicate' loop takes four lines, because peeking returns an Option and discarding the pop's result is a compile error.",
-      "evidence": "Each drain is written `while let Some(oldest) = candidates.front() { if oldest > i - width { break } then let _ = candidates.pop_front() }`. There is no combined conditional pop, `front()` is an Option even when the length was just tested, and `candidates.pop_front()` alone is `error[unused-result]`.",
-      "checks": {
-        "absent": [
-          {
-            "scope": "prelude",
-            "name": "pop_back_while"
-          }
-        ]
-      }
-    }
-  ]
+  "bucket_three": []
 }

@@ -1,0 +1,16 @@
+fn main() uses io {
+    var window = Deque<Int>()
+    for i in 0..5 {
+        window.push_back(i)
+    }
+    print("{window}")
+    window.pop_back_while(
+        fn(x) {
+            if x == 2 {
+                panic("stopped at {x}")
+            }
+            true
+        },
+    )
+    print("unreached {window}")
+}
