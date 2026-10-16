@@ -4,7 +4,7 @@ use super::*;
 pub(super) struct Chain {
     lhs: MarkClosed,
     min_bp: u8,
-    lhs_is_cmp: bool,
+    lhs_cmp: Option<TokenKind>,
     depth: u32,
     refused: Option<MarkOpened>,
 }
@@ -17,7 +17,7 @@ pub(super) enum Frame {
         chain: Chain,
         mark: Option<MarkOpened>,
         kind: NodeKind,
-        comparison: bool,
+        comparison: Option<TokenKind>,
     },
 }
 
@@ -32,7 +32,7 @@ impl Parser<'_, '_, '_> {
             Frame::AfterAtom(min_bp) => work.push(Step::Expression(Frame::Chain(Chain {
                 lhs: work.closed()?,
                 min_bp,
-                lhs_is_cmp: false,
+                lhs_cmp: None,
                 depth: self.depth,
                 refused: None,
             })))?,
@@ -45,7 +45,7 @@ impl Parser<'_, '_, '_> {
                 if let Some(mark) = mark {
                     chain.lhs = self.close(mark, kind)?;
                 }
-                chain.lhs_is_cmp = comparison;
+                chain.lhs_cmp = comparison;
                 work.push(Step::Expression(Frame::Chain(chain)))?;
             }
             Frame::Chain(chain) => self.expression_chain(chain, work)?,
@@ -94,7 +94,7 @@ impl Parser<'_, '_, '_> {
                     chain,
                     mark,
                     kind: FieldExpr,
-                    comparison: false,
+                    comparison: None,
                 }))?;
             }
             T::LParen if POSTFIX_BP >= chain.min_bp => {
@@ -105,7 +105,7 @@ impl Parser<'_, '_, '_> {
                         chain,
                         mark,
                         kind: CallExpr,
-                        comparison: false,
+                        comparison: None,
                     }),
                 ])?;
             }
@@ -118,7 +118,7 @@ impl Parser<'_, '_, '_> {
                         chain,
                         mark,
                         kind: CallExpr,
-                        comparison: false,
+                        comparison: None,
                     }),
                 ])?;
             }
@@ -136,7 +136,7 @@ impl Parser<'_, '_, '_> {
                         chain,
                         mark,
                         kind: IndexExpr,
-                        comparison: false,
+                        comparison: None,
                     }),
                 ])?;
             }
@@ -150,7 +150,7 @@ impl Parser<'_, '_, '_> {
                     chain,
                     mark,
                     kind: ErrorTree,
-                    comparison: false,
+                    comparison: None,
                 }))?;
                 if !self.at_eof()? && !is_closer(self.nth(0)?) {
                     work.push(Step::Parse(Rule::Expression(0)))?;
@@ -177,7 +177,7 @@ impl Parser<'_, '_, '_> {
                             chain,
                             mark,
                             kind: ErrorTree,
-                            comparison: false,
+                            comparison: None,
                         }),
                     ])?;
                     return Ok(());
@@ -190,12 +190,17 @@ impl Parser<'_, '_, '_> {
                     self.finish_chain(chain, work)?;
                     return Ok(());
                 }
-                if is_cmp(token) && chain.lhs_is_cmp {
+                if is_cmp(token)
+                    && let Some(previous) = chain.lhs_cmp
+                    && !(ordering_direction(previous).is_some()
+                        && ordering_direction(previous) == ordering_direction(token))
+                {
                     self.err_here(
                         "comparison-chain",
                         format_args!(
                             "{}",
-                            "comparison operators do not chain: write `a < b && b < c`"
+                            "comparisons chain in one direction only, `a < b <= c` or \
+                             `a > b >= c`: join any other pair with `&&`"
                         ),
                     )?;
                 }
@@ -223,7 +228,7 @@ impl Parser<'_, '_, '_> {
                         chain,
                         mark,
                         kind,
-                        comparison: is_cmp(token),
+                        comparison: is_cmp(token).then_some(token),
                     }),
                 ])?;
             }

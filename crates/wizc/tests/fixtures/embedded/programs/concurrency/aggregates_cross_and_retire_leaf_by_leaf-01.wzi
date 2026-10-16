@@ -1,0 +1,25 @@
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("retired {name}")
+    }
+}
+
+fn main() uses io {
+    let ch: Channel<List<Ledger>> = channel(1)
+    ch.send([Ledger(name: "a"), Ledger(name: "b")])
+    scope {
+        let _ = spawn Some(Ledger(name: "c"))
+    }
+    let pair = (Ledger(name: "d"), 1)
+    scope {
+        let _ = spawn {
+            let (l, n) = pair
+            print("task took {n}")
+            close(l)
+        }
+    }
+}

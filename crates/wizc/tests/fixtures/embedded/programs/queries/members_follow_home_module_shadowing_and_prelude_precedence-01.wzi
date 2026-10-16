@@ -1,4 +1,4 @@
-import model as model
+import model
 
 fn describe(_item: model.Item) -> Bool {
     true

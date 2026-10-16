@@ -1,4 +1,4 @@
-import std.io as io
+import std.io
 
 pub fn answer() -> Int uses fs.read, io {
     1

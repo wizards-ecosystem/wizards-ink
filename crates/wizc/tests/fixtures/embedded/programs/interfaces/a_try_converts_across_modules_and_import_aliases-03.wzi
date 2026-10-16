@@ -1,5 +1,5 @@
-import errors as errors
-import errors.AppError as AppError
+import errors
+import errors.AppError
 
 // `errors` already declares this conversion.
 conform ParseError to ConvertsTo<AppError> {

@@ -64,6 +64,13 @@ Guarantees:
   under the first cause without skipping remaining cleanup.
 - `inout` borrowing of a resource is allowed (`fn read_line(f: inout FileHandle)`); use
   without consuming, exclusivity enforced like any `inout`.
+- **Crossing tasks by move**: a resource whose fields are `Data` or themselves
+  transferable has `Transfer` and may be sent on a channel, captured by `spawn`, or
+  returned from a task; the move leaves exactly one owner at every instant, and a value
+  left in a dropped channel or an unjoined result is closed when its owner retires
+  ([ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md),
+  [spec/11](../spec/11-concurrency.md#crossing-between-tasks)). A resource holding a
+  function or a task or channel handle stays on its task.
 
 The keyword is deliberately *rare*: ordinary data (structs, lists, strings) never needs
 ownership reasoning. If a type doesn't represent something the outside world holds
@@ -73,7 +80,7 @@ Every nominal resource type needs exactly one `fn close(r: T)` in its own module
 the linear leaf operation. Aggregates derive cleanup from their components and need no
 hand-written close. `Copy` names the generic ability to duplicate a value; resources and
 their containing aggregates do not have it, while `Data` remains the stronger identity-
-payload property and implies `Copy`.
+payload property and implies `Copy` and `Transfer`.
 
 The compiler tracks live linear leaves through aggregates, branches, partial moves,
 reassembly, and partially evaluated expressions. Every linear expression result has a

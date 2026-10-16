@@ -1,4 +1,4 @@
-import absent as absent
+import absent
 
 fn make() -> Int {
     1

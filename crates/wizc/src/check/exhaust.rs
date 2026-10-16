@@ -180,6 +180,7 @@ pub struct MatchInput<'a> {
     pub scrutinee: &'a Ty,
     pub arms: &'a [ast::MatchArm],
     pub span: Span,
+    pub source: ast::MatchSource,
 }
 
 struct Cx<'a> {
@@ -749,6 +750,7 @@ fn check_match_in<'a>(
         scrutinee,
         arms,
         span,
+        source,
     } = input;
 
     for arm in arms {
@@ -759,14 +761,15 @@ fn check_match_in<'a>(
         }
     }
 
-    for arm in arms {
+    for (index, arm) in arms.iter().enumerate() {
         budget.work(1)?;
         budget.poll()?;
         let pat = cx.normalize(workspace, arm.pat, budget)?;
         let arm_span = cx.ast.pat(arm.pat).span;
         let roots = workspace.coverage_segment(budget)?;
         let useful = cx.useful(workspace, roots, pat, TypeRef::Input(scrutinee), budget)?;
-        if useful.is_none() {
+        let written = matches!(source, ast::MatchSource::Match) || index == 0;
+        if useful.is_none() && written {
             let diagnostic = retire::diagnostic(
                 budget,
                 Severity::Error,
@@ -776,6 +779,32 @@ fn check_match_in<'a>(
                     "this arm can never match: everything it covers is already handled above"
                 ),
             )?;
+            diagnostics.push(budget, diagnostic)?;
+        } else if useful.is_none() {
+            let pattern = cx.ast.pat(arms[0].pat).span;
+            let diagnostic = if matches!(source, ast::MatchSource::WhileLet) {
+                retire::diagnostic(
+                    budget,
+                    Severity::Error,
+                    "irrefutable-let-pattern",
+                    pattern,
+                    format_args!(
+                        "this pattern matches every value, so `while let` never stops on it: \
+                         bind it with a plain `let` inside `loop`"
+                    ),
+                )?
+            } else {
+                retire::diagnostic(
+                    budget,
+                    Severity::Error,
+                    "irrefutable-let-pattern",
+                    pattern,
+                    format_args!(
+                        "this pattern matches every value, so `if let` tests nothing: \
+                         bind it with a plain `let`"
+                    ),
+                )?
+            };
             diagnostics.push(budget, diagnostic)?;
         }
         workspace.reset_query(budget)?;
@@ -1531,6 +1560,7 @@ mod tests {
                 scrutinee: &Ty::Bool,
                 arms: &[],
                 span: Span::new(3, 7),
+                source: ast::MatchSource::Match,
             },
             budget,
         )
@@ -1566,6 +1596,7 @@ mod tests {
                 scrutinee: ty,
                 arms,
                 span: Span::new(20, 40),
+                source: ast::MatchSource::Match,
             },
             budget,
         )?
@@ -1658,6 +1689,7 @@ mod tests {
                 scrutinee: &ty,
                 arms: &arms,
                 span: Span::new(20, 40),
+                source: ast::MatchSource::Match,
             },
             budget,
         )

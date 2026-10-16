@@ -4,7 +4,7 @@ fn analyze_source(name: &str, path: &str, source: String) -> ModuleData {
     crate::project::analyze_source(name, path, source).unwrap()
 }
 
-const MAIN: &str = "import values as values\nfn main() { let _: Int = values.answer() }\n";
+const MAIN: &str = "import values\nfn main() { let _: Int = values.answer() }\n";
 const VALUES: &str = "pub fn answer() -> Int { 41 }\n";
 const CHANGED: &str = "pub fn answer() -> Str { \"changed\" }\n";
 

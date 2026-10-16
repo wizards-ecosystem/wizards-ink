@@ -1,4 +1,4 @@
-import std.fs as fs
+import std.fs
 
 test "four finite host occurrences" {
     var completed = 0

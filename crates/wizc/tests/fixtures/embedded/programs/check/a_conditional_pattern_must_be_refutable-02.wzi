@@ -1,0 +1,13 @@
+fn g(o: Int?) -> Int {
+    if let Some(v) = o {
+        v
+    }
+    let w = if let Some(v) = o { v } else { "no" }
+    let _ = w
+    if let Some(v) = o {
+        let _ = v
+    }
+    v
+}
+
+fn main() {}

@@ -1,5 +1,5 @@
-import errors as errors
-import errors.AppError as AppError
+import errors
+import errors.AppError
 import std.fs as mine
 
 // An import alias names the standard type; it does not make it this program's.

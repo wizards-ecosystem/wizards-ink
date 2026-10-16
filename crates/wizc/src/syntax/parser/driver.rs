@@ -9,6 +9,8 @@ pub(super) enum Rule {
     String,
     Statement,
     NestedIf,
+    /// The test of an `if` or a `while`: a `Bool` or `let PAT = EXPR`.
+    Condition,
 }
 
 pub(super) enum Step {
@@ -130,6 +132,21 @@ impl Parser<'_, '_, '_> {
             Rule::Block => work.push(Step::Statement(statements::Frame::Block))?,
             Rule::Statement => work.push(Step::Statement(statements::Frame::Start))?,
             Rule::NestedIf => work.push(Step::Control(controls::Frame::If))?,
+            Rule::Condition => {
+                if self.at(T::Let)? {
+                    let mark = self.open()?;
+                    self.advance()?;
+                    work.schedule([
+                        Step::Parse(Rule::Pattern),
+                        Step::Expect(T::Eq),
+                        Step::SkipNewlines,
+                        Step::Parse(Rule::Expression(0)),
+                        Step::Close(mark, LetCondition),
+                    ])?;
+                } else {
+                    work.push(Step::Parse(Rule::Expression(0)))?;
+                }
+            }
             Rule::String => work.push(Step::Literal(literals::Frame::String))?,
             Rule::Pattern => work.schedule([
                 Step::Pattern(patterns::Frame::Atom),

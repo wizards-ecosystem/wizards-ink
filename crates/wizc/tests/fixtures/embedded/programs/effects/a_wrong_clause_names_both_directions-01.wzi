@@ -1,4 +1,4 @@
-import std.fs as fs
+import std.fs
 
 fn f() uses fs.write {
     print("x")

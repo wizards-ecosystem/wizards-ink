@@ -235,15 +235,7 @@ impl<'a> Walk<'a> {
             checker.set_loop_depth(depth)?;
             walk.next(move |checker, walk| {
                 let ty = walk.take()?;
-                if let ExprKind::Block(block) = &checker.ast.expr(body).kind
-                    && let Some(tail) = block.tail
-                    && !checker.ast.cut_short(tail)
-                {
-                    let resolved = checker.shallow(&ty)?;
-                    if !obligations::may_discard(&resolved) {
-                        checker.push_discarded_obligation(ty, checker.ast.expr(tail).span)?;
-                    }
-                }
+                checker.discard_loop_body(body, ty)?;
                 checker.set_loop_depth(checker.body().loop_depth - 1)?;
                 walk.result(materialize::unit_type(walk.budget)?)?;
 
@@ -261,6 +253,7 @@ impl<'a> Walk<'a> {
         &mut self,
         scrutinee: ExprId,
         arms: Vec<ast::MatchArm>,
+        source: ast::MatchSource,
         expected: Option<Ty>,
         span: Span,
     ) -> CheckResult<()> {
@@ -283,6 +276,7 @@ impl<'a> Walk<'a> {
                             scrutinee: &resolved,
                             arms: &finished_arms,
                             span,
+                            source,
                         },
                         checker.budget,
                     )?;
@@ -293,10 +287,11 @@ impl<'a> Walk<'a> {
             })?;
             walk.match_arms(
                 arms.into_iter(),
+                source,
                 scrut_ty,
                 expected,
                 materialize::never_type(checker.budget)?,
-                true,
+                None,
             )?;
 
             Ok(())
@@ -306,13 +301,16 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    /// `first` is the first arm's body once it has been checked. An `if let`
+    /// arm takes the `if` messages, and a `while let` body is a loop body.
     fn match_arms(
         &mut self,
         mut arms: std::vec::IntoIter<ast::MatchArm>,
+        source: ast::MatchSource,
         scrutinee: Ty,
         expected: Option<Ty>,
         result: Ty,
-        first: bool,
+        first: Option<ExprId>,
     ) -> CheckResult<()> {
         let Some(arm) = arms.next() else {
             self.result(result)?;
@@ -324,19 +322,42 @@ impl<'a> Walk<'a> {
             let body_expected = checker.copy_optional_ty(expected.as_ref())?;
             walk.next(move |checker, walk| {
                 let body_ty = walk.take()?;
-                let result = if first {
-                    body_ty
-                } else {
-                    checker.unify_at(
-                        &body_ty,
-                        &result,
-                        checker.ast.expr(arm.body).span,
-                        "this arm",
-                    )?;
-                    checker.join(&result, &body_ty)?
+                let result = match first {
+                    None if source == ast::MatchSource::WhileLet => {
+                        checker.discard_loop_body(arm.body, body_ty)?;
+                        materialize::unit_type(checker.budget)?
+                    }
+                    None => body_ty,
+                    Some(then_branch) if source == ast::MatchSource::IfLet { has_else: false } => {
+                        checker.unify_at(
+                            &result,
+                            &body_ty,
+                            checker.ast.expr(then_branch).span,
+                            "an `if` without `else` produces no value, so its body",
+                        )?;
+                        materialize::unit_type(checker.budget)?
+                    }
+                    Some(_) => {
+                        match source {
+                            ast::MatchSource::IfLet { .. } => checker.unify_at(
+                                &body_ty,
+                                &result,
+                                checker.ast.expr(arm.body).span,
+                                "the `else` branch",
+                            )?,
+                            _ => checker.unify_at(
+                                &body_ty,
+                                &result,
+                                checker.ast.expr(arm.body).span,
+                                "this arm",
+                            )?,
+                        }
+                        checker.join(&result, &body_ty)?
+                    }
                 };
                 checker.pop_scope()?;
-                walk.match_arms(arms, scrutinee, expected, result, false)?;
+                let first = first.or(Some(arm.body));
+                walk.match_arms(arms, source, scrutinee, expected, result, first)?;
 
                 Ok(())
             })?;
@@ -459,6 +480,23 @@ impl<'a> Walk<'a> {
             Ok(())
         })?;
 
+        Ok(())
+    }
+}
+
+impl Checker<'_> {
+    /// A loop body's tail value is discarded every pass, so it must be a
+    /// value that may be dropped silently.
+    fn discard_loop_body(&mut self, body: ExprId, ty: Ty) -> CheckResult<()> {
+        if let ExprKind::Block(block) = &self.ast.expr(body).kind
+            && let Some(tail) = block.tail
+            && !self.ast.cut_short(tail)
+        {
+            let resolved = self.shallow(&ty)?;
+            if !obligations::may_discard(&resolved) {
+                self.push_discarded_obligation(ty, self.ast.expr(tail).span)?;
+            }
+        }
         Ok(())
     }
 }

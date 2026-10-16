@@ -1,7 +1,7 @@
 // The typed syntax tree the parser builds and every later stage walks.
 
 import diagnostics as diag
-import diagnostics.Pos as Pos
+import diagnostics.Pos
 
 pub enum BinOp {
     Add

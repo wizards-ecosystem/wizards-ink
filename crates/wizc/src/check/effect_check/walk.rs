@@ -271,6 +271,12 @@ impl<'a> Walker<'a> {
                 pending.push(|| Step::Expr(*rhs, Position::Value))?;
                 pending.push(|| Step::Expr(*lhs, Position::Value))?;
             }
+            ExprKind::Chain { operands, .. } => {
+                for operand in operands.iter().rev() {
+                    self.budget.work(1)?;
+                    pending.push(|| Step::Expr(*operand, Position::Value))?;
+                }
+            }
             ExprKind::If {
                 cond,
                 then_branch,
@@ -283,7 +289,9 @@ impl<'a> Walker<'a> {
                 pending.push(|| Step::Expr(*then_branch, position))?;
                 pending.push(|| Step::Expr(*cond, Position::Value))?;
             }
-            ExprKind::Match { scrutinee, arms } => {
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
                 let position = self.branch_position(expr, position)?;
                 for arm in arms.iter().rev() {
                     self.budget.work(1)?;

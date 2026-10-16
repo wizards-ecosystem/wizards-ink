@@ -487,6 +487,7 @@ impl Checker<'_> {
                 slot_tys,
                 param_bounds: self.param_bounds.copy_in(self.budget)?,
                 cells: body.cells,
+                entry_captures: Vec::new(),
             },
         )?;
         if closure {

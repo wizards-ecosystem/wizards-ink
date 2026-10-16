@@ -1,5 +1,5 @@
-import handlers as handlers
-import handlers.Table as Table
+import handlers
+import handlers.Table
 
 // A bare result type is authority-free, so the closure that prints cannot be returned.
 fn logger(prefix: String) -> fn(String) -> String {

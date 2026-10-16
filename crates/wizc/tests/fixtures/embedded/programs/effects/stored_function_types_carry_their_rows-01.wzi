@@ -1,5 +1,5 @@
-import handlers as handlers
-import handlers.Table as Table
+import handlers
+import handlers.Table
 
 fn logger(prefix: String) -> fn(String) -> String uses io {
     fn(path) {

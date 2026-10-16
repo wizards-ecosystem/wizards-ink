@@ -104,11 +104,11 @@ impl Parser<'_, '_, '_> {
                                 "while-needs-condition",
                                 format_args!(
                                     "{}",
-                                    "`while` needs a `Bool` condition before its block"
+                                    "`while` needs a `Bool` condition or `let PAT = EXPR` before its block"
                                 ),
                             )?;
                         } else {
-                            work.push(Step::Parse(Rule::Expression(0)))?;
+                            work.push(Step::Parse(Rule::Condition))?;
                         }
                     }
                     T::Loop => {

@@ -1,8 +1,8 @@
-import shapes as shapes
-import shapes.Box as Box
-import shapes.Describe as Describe
-import shapes.Into as Into
-import shapes.Point as Point
+import shapes
+import shapes.Box
+import shapes.Describe
+import shapes.Into
+import shapes.Point
 
 struct Label {
     text: String

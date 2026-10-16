@@ -337,6 +337,37 @@ impl RetireWithRequest for HoleContext {
     }
 }
 
+impl RetireWithRequest for super::PrefixTypability {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let meter = request.control();
+        let result = (|| {
+            retire_aggregate_owner(meter)?;
+            if let Some(witness) = &self.witness {
+                retire_text(meter, witness)?;
+            }
+            if let Some(argument) = &self.argument {
+                retire_file_diagnostic(meter, &argument.diagnostic)?;
+            }
+            retire_aggregate_owner(meter)?;
+            retire_text(meter, &self.scope.entry)?;
+            retire_text(meter, &self.scope.file)?;
+            retire_collection(
+                meter,
+                self.scope.sources.iter(),
+                !self.scope.sources.is_empty(),
+                |meter, source| {
+                    retire_aggregate_owner(meter)?;
+                    retire_text(meter, &source.file)
+                },
+            )?;
+            retire_aggregate_owner(meter)?;
+            meter.poll()
+        })();
+        drop(self);
+        result
+    }
+}
+
 impl RetireWithRequest for WorkspaceChange {
     fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
         let retirement = retire_workspace_change(request.control(), &self);
@@ -551,6 +582,37 @@ fn retire_hole_context(meter: &dyn Budget, context: &HoleContext) -> Result<(), 
         !context.related.is_empty(),
         |meter, definition| retire_definition(meter, definition),
     )?;
+    retire_aggregate_owner(meter)?;
+    retire_collection(
+        meter,
+        context.authority.origins.iter(),
+        !context.authority.origins.is_empty(),
+        retire_capture_origin,
+    )?;
+    retire_aggregate_owner(meter)?;
+    retire_collection(
+        meter,
+        context.cleanup.obligations.iter(),
+        !context.cleanup.obligations.is_empty(),
+        |meter, obligation| {
+            retire_aggregate_owner(meter)?;
+            retire_text(meter, &obligation.name)?;
+            retire_text(meter, &obligation.ty)
+        },
+    )?;
+    retire_aggregate_owner(meter)?;
+    retire_collection(
+        meter,
+        context.ownership.bindings.iter(),
+        !context.ownership.bindings.is_empty(),
+        |meter, binding| {
+            retire_aggregate_owner(meter)?;
+            retire_text(meter, &binding.name)?;
+            retire_text(meter, &binding.ty)?;
+            retire_location(meter, &binding.declared_at)
+        },
+    )?;
+    retire_aggregate_owner(meter)?;
     meter.poll()
 }
 
@@ -626,6 +688,39 @@ mod tests {
             },
             enclosing: Some(definition()),
             related: vec![definition()],
+            revision: 3,
+            authority: crate::api::AuthorityInScope {
+                state: crate::api::FactState::Known,
+                reason: None,
+                origins: vec![CaptureOrigin {
+                    module: "std".to_string(),
+                    effect: "io".to_string(),
+                    provenance: "ambient".to_string(),
+                }],
+            },
+            cleanup: crate::api::CleanupInScope {
+                state: crate::api::FactState::Known,
+                reason: None,
+                obligations: vec![crate::api::CleanupObligation {
+                    name: "ledger".to_string(),
+                    ty: "Ledger".to_string(),
+                    cleanup: crate::api::CleanupKind::Close,
+                }],
+            },
+            ownership: crate::api::OwnershipInScope {
+                state: crate::api::FactState::Known,
+                reason: None,
+                bindings: vec![crate::api::OwnedBinding {
+                    name: "ledger".to_string(),
+                    ty: "Ledger".to_string(),
+                    ownership: crate::api::BindingOwnership::Live,
+                    declared_at: location(),
+                }],
+            },
+            suspension: crate::api::SuspensionAt {
+                state: crate::api::SuspensionState::Admissible,
+                reason: "no enclosing context requires non-suspension",
+            },
         }
     }
 
@@ -732,7 +827,8 @@ mod tests {
 
     #[test]
     fn public_query_graphs_follow_the_exact_nested_owner_formula() {
-        const RETIREMENT_WORK: u64 = 169;
+        // Position facts add 4 owners and one origin, obligation and binding: 22.
+        const RETIREMENT_WORK: u64 = 191;
         let exact = CompilerRequest::new(
             CompilerLimits {
                 work: RETIREMENT_WORK,

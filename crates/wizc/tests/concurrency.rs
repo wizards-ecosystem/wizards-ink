@@ -155,6 +155,18 @@ fn cancellation_reaches_a_thread_that_never_blocks() {
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
+/// A channel drain written as `while let` ends when the channel does, and a
+/// cancelled `while let` closes the resource its pass held before the failure
+/// re-raises ([ADR-0136]).
+#[test]
+fn a_while_let_drain_cleans_up_and_cancels_like_a_loop() {
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/a_while_let_drain_cleans_up_and_cancels_like_a_loop-01.wzi"
+    ));
+    assert_eq!(out, "received 1\nreceived 3\ntotal 4\nreleased turn 1\n");
+    assert!(panic.starts_with("panic: stop"), "{panic}");
+}
+
 #[test]
 fn a_failure_reaches_a_parent_that_is_only_computing() {
     let (_, panic) = run(include_str!(
@@ -189,12 +201,21 @@ fn a_scope_failure_supersedes_a_delivered_channel_wake() {
     assert!(panic.starts_with("panic: boom"), "{panic}");
 }
 
+/// `send`, `receive` and `join` close a payload they are left holding, so like
+/// every operation whose cleanup depends on its type argument they are called,
+/// not passed as values.
 #[test]
-fn a_blocking_builtin_called_as_a_value_retries_cleanly() {
-    let out = output(include_str!(
-        "fixtures/embedded/programs/concurrency/a_blocking_builtin_called_as_a_value_retries_cleanly-01.wzi"
+fn payload_operations_are_called_not_passed() {
+    let found = diagnostics(include_str!(
+        "fixtures/embedded/programs/concurrency/payload_operations_are_called_not_passed-01.wzi"
     ));
-    assert_eq!(out, "got 41\n");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with(
+            "effect-polymorphic-value: `send` forwards parameter-dependent cleanup effects"
+        ),
+        "{found:?}"
+    );
 }
 
 #[test]
@@ -609,4 +630,637 @@ fn depth_profile(max_call_depth: u32) -> wizc::execution::ExecutionProfile {
     wizc::execution::ExecutionOptions { max_call_depth }
         .validate()
         .expect("a supported profile")
+}
+
+/// The ownership-transition model of a task handoff ([ADR-0132]). It imports
+/// nothing from the runtime: it states the protocol as a four-state machine,
+/// checks its invariants over every bounded interleaving, and predicts what
+/// the runtime fixtures below must print.
+mod handoff_model {
+    use std::collections::HashSet;
+
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub enum State {
+        SenderOwned,
+        InFlight,
+        ReceiverOwned,
+        Retired,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub enum Owner {
+        Sender,
+        Store,
+        Receiver,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub enum Handoff {
+        /// A channel of capacity zero: the store is the waiting receiver's
+        /// delivery, which only that receiver can take.
+        Rendezvous,
+        /// A channel with room: the store is its buffer.
+        Buffered,
+        /// A value a spawned task captures: the store is the pending task.
+        SpawnArgument,
+        /// A spawned task's result: the store is its handle.
+        TaskResult,
+    }
+
+    pub const HANDOFFS: [Handoff; 4] = [
+        Handoff::Rendezvous,
+        Handoff::Buffered,
+        Handoff::SpawnArgument,
+        Handoff::TaskResult,
+    ];
+
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub enum Party {
+        Sender,
+        Receiver,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub enum Event {
+        /// The store accepts the value: a send completes, a spawn registers
+        /// its task, a task returns.
+        Commit,
+        /// The receiving side takes it: a receive returns, the task starts,
+        /// a join returns.
+        Take,
+        /// Its owner closes it on purpose.
+        Close,
+        Cancel(Party),
+        Panic(Party),
+        /// The channel closes.
+        ChannelClose,
+        /// The store refuses the value: a send on a closed channel, a spawn
+        /// refused admission.
+        Reject,
+        /// The store's last reference goes: a channel or task handle dropped.
+        Abandon,
+    }
+
+    pub const EVENTS: [Event; 10] = [
+        Event::Commit,
+        Event::Take,
+        Event::Close,
+        Event::Cancel(Party::Sender),
+        Event::Cancel(Party::Receiver),
+        Event::Panic(Party::Sender),
+        Event::Panic(Party::Receiver),
+        Event::ChannelClose,
+        Event::Reject,
+        Event::Abandon,
+    ];
+
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub struct Machine {
+        pub handoff: Handoff,
+        pub state: State,
+        pub closed: bool,
+        /// Which side is gone: a failed or finished party owns nothing more.
+        pub sender_live: bool,
+        pub receiver_live: bool,
+        pub discharges: u32,
+        pub closer: Option<Owner>,
+    }
+
+    impl Machine {
+        pub fn new(handoff: Handoff) -> Self {
+            Self {
+                handoff,
+                state: State::SenderOwned,
+                closed: false,
+                sender_live: true,
+                receiver_live: true,
+                discharges: 0,
+                closer: None,
+            }
+        }
+
+        pub fn owner(&self) -> Option<Owner> {
+            match self.state {
+                State::SenderOwned => Some(Owner::Sender),
+                State::InFlight => Some(Owner::Store),
+                State::ReceiverOwned => Some(Owner::Receiver),
+                State::Retired => None,
+            }
+        }
+
+        fn retire(&mut self, by: Owner) {
+            self.state = State::Retired;
+            self.discharges += 1;
+            self.closer = Some(by);
+        }
+
+        /// Whether the protocol lets `event` happen now.
+        pub fn admits(&self, event: Event) -> bool {
+            let channel = matches!(self.handoff, Handoff::Rendezvous | Handoff::Buffered);
+            match event {
+                Event::Commit => {
+                    self.state == State::SenderOwned
+                        && self.sender_live
+                        && !(channel && self.closed)
+                        // A rendezvous completes only into a waiting receiver.
+                        && (self.handoff != Handoff::Rendezvous || self.receiver_live)
+                }
+                Event::Take => self.state == State::InFlight && self.receiver_live,
+                Event::Close => self.state == State::ReceiverOwned && self.receiver_live,
+                Event::Cancel(Party::Sender) | Event::Panic(Party::Sender) => self.sender_live,
+                Event::Cancel(Party::Receiver) | Event::Panic(Party::Receiver) => {
+                    self.receiver_live
+                }
+                Event::ChannelClose => channel && !self.closed,
+                Event::Reject => {
+                    self.state == State::SenderOwned
+                        && self.sender_live
+                        && match self.handoff {
+                            Handoff::Rendezvous | Handoff::Buffered => self.closed,
+                            Handoff::SpawnArgument => true,
+                            Handoff::TaskResult => false,
+                        }
+                }
+                Event::Abandon => {
+                    self.state == State::InFlight
+                        && match self.handoff {
+                            // The delivery belongs to its receiver, which is
+                            // the one thing that can end it.
+                            Handoff::Rendezvous => false,
+                            Handoff::Buffered | Handoff::TaskResult => true,
+                            Handoff::SpawnArgument => false,
+                        }
+                }
+            }
+        }
+
+        pub fn step(&mut self, event: Event) {
+            assert!(self.admits(event), "{self:?} does not admit {event:?}");
+            match (self.state, event) {
+                (State::SenderOwned, Event::Commit) => self.state = State::InFlight,
+                (State::SenderOwned, Event::Reject) => self.retire(Owner::Sender),
+                (
+                    State::SenderOwned,
+                    Event::Cancel(Party::Sender) | Event::Panic(Party::Sender),
+                ) => {
+                    self.sender_live = false;
+                    self.retire(Owner::Sender);
+                }
+                (State::InFlight, Event::Take) => self.state = State::ReceiverOwned,
+                (State::InFlight, Event::Abandon) => self.retire(Owner::Store),
+                // A delivery the receiver never took, and a task that never
+                // started, are closed by the receiving side as it unwinds.
+                (
+                    State::InFlight,
+                    Event::Cancel(Party::Receiver) | Event::Panic(Party::Receiver),
+                ) if matches!(self.handoff, Handoff::Rendezvous | Handoff::SpawnArgument) => {
+                    self.receiver_live = false;
+                    self.retire(Owner::Store);
+                }
+                (State::ReceiverOwned, Event::Close) => self.retire(Owner::Receiver),
+                (
+                    State::ReceiverOwned,
+                    Event::Cancel(Party::Receiver) | Event::Panic(Party::Receiver),
+                ) => {
+                    self.receiver_live = false;
+                    self.retire(Owner::Receiver);
+                }
+                (_, Event::ChannelClose) => self.closed = true,
+                (_, Event::Cancel(Party::Sender) | Event::Panic(Party::Sender)) => {
+                    self.sender_live = false;
+                }
+                (_, Event::Cancel(Party::Receiver) | Event::Panic(Party::Receiver)) => {
+                    self.receiver_live = false;
+                }
+                (state, event) => unreachable!("{state:?} admitted {event:?}"),
+            }
+            self.check();
+        }
+
+        /// Exactly one owner until the value retires, and one discharge after.
+        pub fn check(&self) {
+            match self.state {
+                State::Retired => {
+                    assert_eq!(self.discharges, 1, "{self:?}");
+                    assert!(self.owner().is_none());
+                }
+                _ => {
+                    assert_eq!(self.discharges, 0, "{self:?}");
+                    assert!(self.owner().is_some());
+                }
+            }
+        }
+
+        /// The termination protocol: every party and store that still exists
+        /// retires, and whatever it owns is closed by it.
+        pub fn quiesce(&mut self) {
+            match self.state {
+                State::SenderOwned => self.retire(Owner::Sender),
+                State::InFlight => self.retire(Owner::Store),
+                State::ReceiverOwned => self.retire(Owner::Receiver),
+                State::Retired => {}
+            }
+            self.sender_live = false;
+            self.receiver_live = false;
+            self.check();
+        }
+
+        /// What a guest program can see of the run: the store is invisible.
+        pub fn observable(handoff: Handoff, events: &[Event]) -> Vec<State> {
+            let mut machine = Self::new(handoff);
+            let mut seen = vec![machine.state];
+            for &event in events {
+                machine.step(event);
+                if machine.state != *seen.last().expect("a state") {
+                    seen.push(machine.state);
+                }
+            }
+            machine.quiesce();
+            if machine.state != *seen.last().expect("a state") {
+                seen.push(machine.state);
+            }
+            seen.retain(|state| *state != State::InFlight);
+            seen.dedup();
+            seen
+        }
+    }
+
+    /// Every admitted interleaving up to `depth` events, followed by
+    /// quiescence. Returns the distinct reachable machines.
+    pub fn explore(handoff: Handoff, depth: usize) -> HashSet<Machine> {
+        let mut reached = HashSet::new();
+        let mut frontier = vec![Machine::new(handoff)];
+        for _ in 0..=depth {
+            let mut next = Vec::new();
+            for machine in frontier {
+                machine.check();
+                let mut done = machine;
+                done.quiesce();
+                assert_eq!(done.discharges, 1);
+                if !reached.insert(machine) {
+                    continue;
+                }
+                for event in EVENTS {
+                    if machine.admits(event) {
+                        let mut stepped = machine;
+                        stepped.step(event);
+                        next.push(stepped);
+                    }
+                }
+            }
+            frontier = next;
+        }
+        reached
+    }
+}
+
+#[test]
+fn the_handoff_model_keeps_one_owner_and_one_discharge_over_every_interleaving() {
+    use handoff_model::{HANDOFFS, State, explore};
+    for handoff in HANDOFFS {
+        let reached = explore(handoff, 6);
+        for state in [
+            State::SenderOwned,
+            State::InFlight,
+            State::ReceiverOwned,
+            State::Retired,
+        ] {
+            assert!(
+                reached.iter().any(|machine| machine.state == state),
+                "{handoff:?} never reaches {state:?}"
+            );
+        }
+        assert!(
+            reached
+                .iter()
+                .filter(|machine| machine.state == State::Retired)
+                .all(|machine| machine.discharges == 1 && machine.closer.is_some()),
+            "{handoff:?}"
+        );
+    }
+}
+
+/// Each fixture runs one interleaving of a handoff on the VM. What it prints,
+/// a sender's and a receiver's ownership and the one close, is what the model
+/// predicts a program can see of that interleaving.
+#[test]
+fn handoffs_follow_the_ownership_model() {
+    use Event::*;
+    use Handoff::*;
+    use handoff_model::{Event, Handoff, Machine, Party, State};
+    const FIXTURES: [(&str, Handoff, &[Event], &str); 16] = [
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-01.wzi"
+            ),
+            Rendezvous,
+            &[Commit, Take, Close],
+            "",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-02.wzi"
+            ),
+            Rendezvous,
+            &[Commit, Cancel(Party::Receiver)],
+            "panic: boom",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-03.wzi"
+            ),
+            Rendezvous,
+            &[Cancel(Party::Sender)],
+            "panic: boom",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-04.wzi"
+            ),
+            Rendezvous,
+            &[ChannelClose, Reject],
+            "panic: sent on a closed channel",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-05.wzi"
+            ),
+            Buffered,
+            &[Commit, Take, Close],
+            "",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-06.wzi"
+            ),
+            Buffered,
+            &[Commit, Abandon],
+            "",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-07.wzi"
+            ),
+            Buffered,
+            &[ChannelClose, Reject],
+            "panic: sent on a closed channel",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-08.wzi"
+            ),
+            Buffered,
+            &[Commit, Take, Panic(Party::Receiver)],
+            "panic: boom",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-09.wzi"
+            ),
+            Buffered,
+            &[Commit, ChannelClose, Take, Close],
+            "",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-10.wzi"
+            ),
+            SpawnArgument,
+            &[Commit, Take, Close],
+            "",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-11.wzi"
+            ),
+            SpawnArgument,
+            &[Commit, Cancel(Party::Receiver)],
+            "panic: boom",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-12.wzi"
+            ),
+            SpawnArgument,
+            &[Commit, Take, Panic(Party::Receiver)],
+            "panic: boom",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-13.wzi"
+            ),
+            TaskResult,
+            &[Commit, Take, Close],
+            "",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-14.wzi"
+            ),
+            TaskResult,
+            &[Commit, Abandon],
+            "",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-15.wzi"
+            ),
+            TaskResult,
+            &[Commit, Abandon],
+            "",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-16.wzi"
+            ),
+            TaskResult,
+            &[Panic(Party::Sender)],
+            "panic: boom",
+        ),
+    ];
+    for (index, (source, handoff, events, panic)) in FIXTURES.into_iter().enumerate() {
+        let (out, failure) = run(source);
+        let observed: Vec<State> = out
+            .lines()
+            .filter_map(|line| match line {
+                "sender owns a" => Some(State::SenderOwned),
+                "receiver owns a" => Some(State::ReceiverOwned),
+                "retired a" => Some(State::Retired),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            observed,
+            Machine::observable(handoff, events),
+            "fixture {:02}: {out}",
+            index + 1
+        );
+        if panic.is_empty() {
+            assert!(failure.is_empty(), "fixture {:02}: {failure}", index + 1);
+        } else {
+            assert!(
+                failure.starts_with(panic),
+                "fixture {:02}: {failure}",
+                index + 1
+            );
+        }
+    }
+}
+
+/// The native tier gives every handoff fixture the VM's answer.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn handoffs_agree_natively() {
+    let fixtures = [
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-03.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-04.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-05.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-06.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-07.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-08.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-09.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-10.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-11.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-12.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-13.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-14.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-15.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-16.wzi"
+        ),
+    ];
+    let mut native_regions = 0;
+    for source in fixtures {
+        let source = source.to_string();
+        let (vm, native, regions) = std::thread::spawn(move || {
+            let modules = project::with_prelude(vec![
+                project::analyze_source("main", "main.wzi", source).unwrap(),
+            ])
+            .unwrap();
+            let checked = project::check_modules(&modules, 0).unwrap();
+            assert!(!checked.has_errors());
+            let units = units(&modules);
+            let program = vm::compile(&checked, &units).expect("program compiles");
+            let native = wizc::native::NativeProgram::compile(&program).expect("program lowers");
+            let regions = program
+                .bodies()
+                .iter()
+                .enumerate()
+                .filter(|(index, body)| {
+                    (0..body.code.len())
+                        .any(|pc| native.supports_region(vm::code::BodyId(*index as u32), pc))
+                })
+                .count();
+            let main = checked.main_fn().expect("program main");
+            let observe = |native: Option<&wizc::native::NativeProgram>| {
+                let mut stdout = Vec::new();
+                let mut stderr = Vec::new();
+                let failure = {
+                    let mut driver = wizc::runtime::ProductionDriver::new(
+                        Vec::new(),
+                        wizc::interp::eval::TEST_SEED,
+                        &mut stdout,
+                        &mut stderr,
+                    );
+                    let profile = wizc::execution::ExecutionProfile::default();
+                    let mut machine = match native {
+                        Some(native) => vm::Vm::new_native_with_profile(
+                            &program,
+                            &checked,
+                            &mut driver,
+                            native,
+                            profile,
+                        ),
+                        None => vm::Vm::new_with_profile(&program, &checked, &mut driver, profile),
+                    }
+                    .expect("program matches its check");
+                    machine
+                        .call_named_fn(main)
+                        .err()
+                        .map(|panic| wizc::interp::render_panic(&panic, &units))
+                };
+                Observed {
+                    stdout: String::from_utf8(stdout).expect("utf-8 output"),
+                    failure,
+                }
+            };
+            (observe(None), observe(Some(&native)), regions)
+        })
+        .join()
+        .expect("the fixture runs");
+        assert_eq!(native, vm);
+        native_regions += regions;
+    }
+    assert!(native_regions > 0, "no handoff fixture has a native region");
+}
+
+/// Aggregates of resources cross like their parts, and a buffer or an
+/// unjoined result that retires closes each leaf once, back to front.
+#[test]
+fn aggregates_cross_and_retire_leaf_by_leaf() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/concurrency/aggregates_cross_and_retire_leaf_by_leaf-01.wzi"
+        )),
+        "retired b\nretired a\nretired c\ntask took 1\nretired d\n"
+    );
+}
+
+/// The `large-send` lint names a send of a bound collection the sender reads
+/// again; a value made for the send, a scalar and a resource are not named.
+#[test]
+fn a_send_that_may_copy_an_unbounded_value_is_named() {
+    assert_eq!(
+        diagnostics(include_str!(
+            "fixtures/embedded/programs/concurrency/a_send_that_may_copy_an_unbounded_value_is_named-01.wzi"
+        )),
+        [
+            "large-send: this send may copy its `List<Int>`: the type has no size bound, and a send copies a value its sender can still use"
+        ]
+    );
+}
+
+/// A channel whose last handle goes in a drop large enough to be deferred
+/// still closes its buffered message: the program's last frame drains its
+/// deferred drops, a budget at a time, before it returns.
+#[test]
+fn a_buffered_message_left_in_a_deferred_drop_is_still_closed() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/concurrency/a_buffered_message_left_in_a_deferred_drop_is_still_closed-01.wzi"
+        )),
+        "end of main 5000\nretired deep\n"
+    );
 }

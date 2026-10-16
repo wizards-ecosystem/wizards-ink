@@ -177,12 +177,15 @@ reverse insertion order. Moved paths are skipped. Only a declared `resource` sup
 leaf `close`; an aggregate does not need a compiler-known close function.
 
 A closure still cannot capture a resource until the language has a linear callable type.
-`Task`, `Channel`, and future identity-owned stores require `Data`, so their payloads
-cannot contain a resource. Map keys and set elements require `Hash` and `Copy`, which
-likewise excludes resources.
+A spawned task can: `spawn f(r)` moves `r` into the task when its type is `Transfer`
+([chapter 11](11-concurrency.md#crossing-between-tasks)). `Task` and `Channel` require
+`Transfer`, so a resource made of transferable parts moves through them, and a resource
+holding a function or a task or channel handle stays on its task. Map keys and set
+elements require `Hash` and `Copy`, which likewise excludes resources.
 
-A resource has none of the six derived traits ([chapter 10](10-traits.md)): it cannot be
-copied, interpolated, compared, ordered, hashed, or installed behind an identity.
+A resource has none of the derived traits but `Transfer` ([chapter 10](10-traits.md)): it
+cannot be copied, interpolated, compared, ordered, hashed, or owned by an identity as
+`Data`, and it crosses to another task only by move.
 
 ## Loops
 

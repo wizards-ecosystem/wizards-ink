@@ -1,4 +1,4 @@
-import keys as keys
+import keys
 
 struct Uses {
     map: Map<keys.Later, Int>

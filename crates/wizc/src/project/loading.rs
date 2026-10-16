@@ -1010,7 +1010,7 @@ mod tests {
                 let sources = vec![
                     (
                         entry.display().to_string(),
-                        "import dep as dep\nfn main() {}\n".to_string(),
+                        "import dep\nfn main() {}\n".to_string(),
                     ),
                     (
                         root.join("dep.wzi").display().to_string(),

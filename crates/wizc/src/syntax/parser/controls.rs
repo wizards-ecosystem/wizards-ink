@@ -58,7 +58,7 @@ impl Parser<'_, '_, '_> {
                 let mark = self.open()?;
                 self.expect(T::If)?;
                 work.schedule([
-                    Step::Parse(Rule::Expression(0)),
+                    Step::Parse(Rule::Condition),
                     Step::Parse(Rule::Block),
                     Step::Control(Frame::IfElse { mark, refusals }),
                 ])?;
@@ -126,7 +126,7 @@ impl Parser<'_, '_, '_> {
             Frame::RefuseNext => {
                 self.expect(T::If)?;
                 work.schedule([
-                    Step::Parse(Rule::Expression(0)),
+                    Step::Parse(Rule::Condition),
                     Step::Parse(Rule::Block),
                     Step::Control(Frame::RefuseAfter),
                 ])?;

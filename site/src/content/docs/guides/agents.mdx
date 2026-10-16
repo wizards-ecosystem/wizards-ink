@@ -22,8 +22,12 @@ to the directory given by `--root` (the current directory by default): a path ou
 root is refused rather than read. Both advertise their query names and schemas, so a
 client inspects those instead of assuming request shapes. The queries include
 diagnostics, the type and expected type at a position, symbols, members, definition,
-holes, ranked fits, effects, formatting, explanation, and SARIF. A malformed request is
-answered as a protocol error; it does not terminate the server.
+holes, ranked fits, the context of a position, effects, the capability manifest,
+formatting, explanation, and SARIF. `prefixTypability` answers whether the text before a position can still be
+completed into a program that checks: `possible` with a suffix that does, `impossible`
+with the diagnostic no suffix can remove, or `unknown` with the reason. A suffix that
+checks establishes only that the program type-checks, not that it does what was meant.
+A malformed request is answered as a protocol error; it does not terminate the server.
 
 ## Configure a client
 

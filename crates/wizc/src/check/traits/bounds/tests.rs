@@ -61,6 +61,7 @@ fn trait_name_lookup_has_exact_key_admission_and_cancellation() {
         ("Ord", Some(Trait::Ord), 4),
         ("Hash", Some(Trait::Hash), 5),
         ("Data", Some(Trait::Data), 5),
+        ("Transfer", Some(Trait::Transfer), 9),
         ("Copy", Some(Trait::Copy), 5),
         ("ord", None, 4),
         ("", None, 1),
@@ -92,14 +93,26 @@ fn closure_admits_each_unique_member_and_preserves_implications() {
         (&[Trait::Show], &[Trait::Show], 11, 128),
         (&[Trait::Ord], &[Trait::Eq, Trait::Ord], 19, 192),
         (&[Trait::Hash], &[Trait::Eq, Trait::Hash], 19, 192),
-        (&[Trait::Data], &[Trait::Data, Trait::Copy], 19, 192),
+        (
+            &[Trait::Data],
+            &[Trait::Data, Trait::Transfer, Trait::Copy],
+            27,
+            256,
+        ),
         (&[Trait::Copy], &[Trait::Copy], 11, 128),
         (&[Trait::Ord, Trait::Ord], &[Trait::Eq, Trait::Ord], 21, 192),
         (
             &[Trait::Ord, Trait::Hash, Trait::Data],
-            &[Trait::Eq, Trait::Ord, Trait::Hash, Trait::Data, Trait::Copy],
-            45,
-            384,
+            &[
+                Trait::Eq,
+                Trait::Ord,
+                Trait::Hash,
+                Trait::Data,
+                Trait::Transfer,
+                Trait::Copy,
+            ],
+            53,
+            448,
         ),
     ];
     for &(input, expected, work, storage) in cases {

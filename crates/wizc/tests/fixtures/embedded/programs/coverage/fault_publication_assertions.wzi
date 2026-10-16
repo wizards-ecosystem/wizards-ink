@@ -1,4 +1,4 @@
-import std.fs as fs
+import std.fs
 
 fn publish(enforce_prerequisite: Bool) -> (Bool, Bool) uses fs {
     let prerequisite = match fs.read_text("input") {

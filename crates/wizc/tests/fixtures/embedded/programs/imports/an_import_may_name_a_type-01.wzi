@@ -1,6 +1,6 @@
-import lexer as lexer
-import lexer.TokenKind as TokenKind
-import lexer.Token as Token
+import lexer
+import lexer.TokenKind
+import lexer.Token
 
 fn describe(t: Token) -> String {
     match t.kind {

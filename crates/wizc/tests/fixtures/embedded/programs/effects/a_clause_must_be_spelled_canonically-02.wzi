@@ -1,4 +1,4 @@
-import std.fs as fs
+import std.fs
 
 fn f() -> Bool uses fs {
     let _ = fs.write_text("a", "b")

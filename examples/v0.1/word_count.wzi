@@ -2,8 +2,8 @@
 //
 //   wzi run word_count.wzi -- input.txt
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn count_words(text: String) -> Map<String, Int> {
     var counts = Map<String, Int>()

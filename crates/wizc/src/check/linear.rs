@@ -20,6 +20,7 @@ mod collect;
 mod driver;
 mod expressions;
 mod loops;
+mod sends;
 mod statements;
 mod storage;
 
@@ -214,9 +215,66 @@ pub(in crate::check) fn check_reusing(
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::check) enum Definition {
+pub(crate) enum Definition {
     Function(FnId),
     Test(usize),
+}
+
+/// Ownership of one linear binding, as the walk holds it at an observed position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObservedOwnership {
+    Live,
+    PartiallyMoved,
+    Moved,
+    MaybeMoved,
+    Borrowed,
+}
+
+pub(crate) struct ObservedBinding {
+    pub(crate) name: Span,
+    pub(crate) ty: Ty,
+    pub(crate) ownership: ObservedOwnership,
+}
+
+impl Retirement for ObservedBinding {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        add(budget, 1, self.ty.retirement_work_in(budget)?)
+    }
+}
+
+/// The linear bindings of a definition's walk when it first reaches `offset`,
+/// or `None` when the walk never reaches it.
+pub(crate) fn observe<'m>(
+    budget: &dyn Budget,
+    checked: &crate::check::Checked,
+    modules: impl Iterator<Item = (&'m str, &'m ast::Module)>,
+    definition: Definition,
+    offset: u32,
+) -> Result<Option<Vec<ObservedBinding>>> {
+    let mut references = crate::check::ModuleReferences::new(budget)?;
+    let observed = (|| {
+        for (name, module) in modules {
+            references.push(budget, name, module)?;
+        }
+        let (output, observed) = analyze_observing(
+            budget,
+            &checked.world,
+            references.as_slice(),
+            &checked.module_tables,
+            definition,
+            Some(offset),
+        )?;
+        retire::finish(budget, output, Ok(()))?;
+        Ok(observed)
+    })();
+    references.finish(budget, observed)
+}
+
+pub(crate) fn retire_observation(
+    budget: &dyn Budget,
+    observed: Vec<ObservedBinding>,
+) -> Result<()> {
+    retire::finish(budget, observed, Ok(()))
 }
 
 pub(in crate::check) fn analyze_definition(
@@ -226,6 +284,18 @@ pub(in crate::check) fn analyze_definition(
     tables: &[ModuleTables],
     definition: Definition,
 ) -> Result<AnalysisResult> {
+    let (output, _) = analyze_observing(budget, world, modules, tables, definition, None)?;
+    Ok(output)
+}
+
+fn analyze_observing(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &[ModuleTables],
+    definition: Definition,
+    observe: Option<u32>,
+) -> Result<(AnalysisResult, Option<Vec<ObservedBinding>>)> {
     let context = AnalysisContext {
         world,
         modules,
@@ -233,6 +303,7 @@ pub(in crate::check) fn analyze_definition(
     };
     budget.nodes(1)?;
     let mut output = ModuleOutput::new(budget)?;
+    let mut observed = None;
     if let Definition::Function(id) = definition {
         budget.lookup(4)?;
         let info = world
@@ -243,24 +314,34 @@ pub(in crate::check) fn analyze_definition(
         let ast = module_ast(budget, modules, info.module)?;
         collect::allocate_temps(
             budget,
+            world,
             ast,
             &tables[index],
             info.module,
             std::iter::once(info.body).chain(info.params.iter().filter_map(|param| param.default)),
             &mut output,
         )?;
-        analyze_body(
+        observed = analyze_body(
             budget,
             &context,
             &mut output,
             info.module,
             Some(id),
             info.body,
+            observe,
         )?;
         for param in &info.params {
             budget.work(1)?;
             if let Some(default) = param.default {
-                analyze_body(budget, &context, &mut output, info.module, None, default)?;
+                analyze_body(
+                    budget,
+                    &context,
+                    &mut output,
+                    info.module,
+                    None,
+                    default,
+                    None,
+                )?;
             }
         }
     } else if let Definition::Test(index) = definition {
@@ -273,16 +354,25 @@ pub(in crate::check) fn analyze_definition(
         let ast = module_ast(budget, modules, info.module)?;
         collect::allocate_temps(
             budget,
+            world,
             ast,
             &tables[index],
             info.module,
             std::iter::once(info.body),
             &mut output,
         )?;
-        analyze_body(budget, &context, &mut output, info.module, None, info.body)?;
+        observed = analyze_body(
+            budget,
+            &context,
+            &mut output,
+            info.module,
+            None,
+            info.body,
+            observe,
+        )?;
     }
     budget.poll()?;
-    Ok(output)
+    Ok((output, observed))
 }
 
 struct AnalysisContext<'a> {
@@ -298,10 +388,22 @@ fn analyze_body(
     module: ModuleId,
     function: Option<FnId>,
     body: ExprId,
-) -> Result<()> {
+    observe: Option<u32>,
+) -> Result<Option<Vec<ObservedBinding>>> {
     let index = table_index(budget, module, context.tables.len())?;
     let ast = module_ast(budget, context.modules, module)?;
-    let mut walk = Walk::new(budget, context.world, ast, &context.tables[index], output)?;
+    let mut walk = Walk::new(
+        budget,
+        context.world,
+        module,
+        ast,
+        &context.tables[index],
+        output,
+    )?;
+    walk.body = walk.expr_span(body)?;
+    if let Some(offset) = observe {
+        walk.observe = Some((offset, walk.body));
+    }
     if let Some(function) = function {
         walk.enter_fn(function)?;
     } else {
@@ -413,6 +515,18 @@ fn prepare_body_capacity(
         let mut logical = crate::compiler_control::logical_capacity_growth(0, current)
             .ok_or_else(|| budget.overflow_error())?;
         reserve_vec(budget, &mut body.slot_tys, &mut logical, required)?;
+        if !patch.captures.is_empty() {
+            let required = body
+                .entry_captures
+                .len()
+                .checked_add(patch.captures.len())
+                .ok_or_else(|| budget.overflow_error())?;
+            let current =
+                u64::try_from(body.entry_captures.len()).map_err(|_| budget.overflow_error())?;
+            let mut logical = crate::compiler_control::logical_capacity_growth(0, current)
+                .ok_or_else(|| budget.overflow_error())?;
+            reserve_vec(budget, &mut body.entry_captures, &mut logical, required)?;
+        }
         budget.lookup(4)?;
         let slots = u64::try_from(patch.slots.len()).map_err(|_| budget.overflow_error())?;
         terminal_work = add(
@@ -570,6 +684,7 @@ fn publish(
                 .expect("prepared linear body");
             body.slots += patch.slots.len() as u32;
             body.slot_tys.append(&mut patch.slots);
+            body.entry_captures.append(&mut patch.captures);
         }
     }
     Ok(())
@@ -578,6 +693,7 @@ fn publish(
 struct Walk<'a> {
     budget: &'a dyn Budget,
     world: &'a World,
+    module: ModuleId,
     ast: &'a ast::Module,
     tables: &'a ModuleTables,
     temps: &'a TempPlan,
@@ -600,12 +716,20 @@ struct Walk<'a> {
     comparison_loan_capacity: u64,
     in_guard: bool,
     in_spawn: bool,
+    observe: Option<(u32, Span)>,
+    observed: Option<Vec<ObservedBinding>>,
+    /// The spawned closure whose body is being walked, and its slot count
+    /// before linear patches.
+    spawned: Option<(ExprId, u32)>,
+    /// The body being walked, which bounds where a binding can be used again.
+    body: Span,
 }
 
 impl<'a> Walk<'a> {
     fn new(
         budget: &'a dyn Budget,
         world: &'a World,
+        module: ModuleId,
         ast: &'a ast::Module,
         tables: &'a ModuleTables,
         output: &'a mut ModuleOutput,
@@ -621,6 +745,7 @@ impl<'a> Walk<'a> {
         Ok(Self {
             budget,
             world,
+            module,
             ast,
             tables,
             temps,
@@ -643,10 +768,62 @@ impl<'a> Walk<'a> {
             comparison_loan_capacity: 0,
             in_guard: false,
             in_spawn: false,
+            observe: None,
+            observed: None,
+            spawned: None,
+            body: Span::new(0, 0),
         })
     }
 
-    fn finish(self) -> Result<()> {
+    /// The slot a spawned body moved one of its linear captures into.
+    fn entry_slot(&self, capture: u32) -> Result<Option<(u32, &'a Ty)>> {
+        match self.spawned {
+            Some((body, base)) => self.temps.entry_capture(self.budget, body, base, capture),
+            None => Ok(None),
+        }
+    }
+
+    fn report_task_bound(&mut self, closure: ExprId, span: Span, ty: &Ty) -> Result<()> {
+        self.budget.lookup(4)?;
+        let bounds = &self
+            .tables
+            .bodies
+            .get(&closure)
+            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?
+            .param_bounds;
+        let Some(blamed) = crate::check::traits::blame_from_in(
+            self.budget,
+            self.world,
+            self.module,
+            ty,
+            crate::check::traits::Trait::Transfer,
+            bounds,
+        )?
+        else {
+            return Ok(());
+        };
+        let diagnostic = crate::check::types::with_display_in(
+            &blamed,
+            self.world,
+            self.budget,
+            |shown| {
+                retire::prepare_diagnostic(self.budget, Severity::Error, "resource-captured", span)?
+                    .create(format_args!(
+                        "a spawned task cannot take this linear value: `{shown}` cannot cross between tasks"
+                    ))
+            },
+        );
+        match diagnostic {
+            Ok(diagnostic) => {
+                retire::finish(self.budget, blamed, Ok(()))?;
+                self.diagnostics.push(self.budget, diagnostic)
+            }
+            Err(error) => retire::finish(self.budget, blamed, Err(error)),
+        }
+    }
+
+    fn finish(mut self) -> Result<Option<Vec<ObservedBinding>>> {
+        let observed = self.observed.take();
         assert!(self.block_starts.is_empty(), "settled linear blocks");
         assert!(self.block_slots.is_empty(), "settled linear block slots");
         assert!(self.loop_floors.is_empty(), "settled linear loops");
@@ -657,7 +834,81 @@ impl<'a> Walk<'a> {
         retire::finish(self.budget, self.block_starts, Ok(()))?;
         retire::finish(self.budget, self.block_slots, Ok(()))?;
         retire::finish(self.budget, self.loop_floors, Ok(()))?;
-        retire::finish(self.budget, self.break_states, Ok(()))
+        retire::finish(self.budget, self.break_states, Ok(()))?;
+        Ok(observed)
+    }
+
+    /// Records the state the first time evaluation reaches the observed offset.
+    fn observe_from(&mut self, at: u32) -> Result<()> {
+        match self.observe {
+            Some((offset, _)) if self.observed.is_none() && at >= offset => self.observe_state(),
+            _ => Ok(()),
+        }
+    }
+
+    /// Records the state on leaving the innermost block around the observed offset.
+    fn observe_within(&mut self, block: Span) -> Result<()> {
+        match self.observe {
+            Some((offset, _))
+                if self.observed.is_none() && block.start < offset && offset < block.end =>
+            {
+                self.observe_state()
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn observe_state(&mut self) -> Result<()> {
+        let mut observed = owned_vec(self.budget)?;
+        let mut capacity = 0;
+        for index in 0..self.state.len() {
+            self.budget.work(1)?;
+            let Some(status) = self.state.status_at(index) else {
+                continue;
+            };
+            let slot = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+            if self.is_temp_slot(slot)? {
+                continue;
+            }
+            let ownership = match &status.ownership {
+                Ownership::Live { moved } if moved.is_empty() => ObservedOwnership::Live,
+                Ownership::Live { .. } => ObservedOwnership::PartiallyMoved,
+                Ownership::Moved { .. } => ObservedOwnership::Moved,
+                Ownership::Maybe { .. } => ObservedOwnership::MaybeMoved,
+                Ownership::Borrowed => ObservedOwnership::Borrowed,
+            };
+            let name = status.name;
+            let ty = status.ty.copy_in(self.budget)?;
+            let required = observed
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| self.budget.overflow_error())?;
+            reserve_vec(self.budget, &mut observed, &mut capacity, required)?;
+            self.budget.nodes(1)?;
+            observed.push(admit(self.budget, 1, || ObservedBinding {
+                name,
+                ty,
+                ownership,
+            })?);
+        }
+        self.budget.poll()?;
+        self.observed = Some(observed);
+        Ok(())
+    }
+
+    /// Temporaries share the body's slot space with its bindings.
+    fn is_temp_slot(&self, slot: u32) -> Result<bool> {
+        let Some((_, body)) = self.observe else {
+            return Ok(false);
+        };
+        for (expr, temp) in self.tables.linear_temps.iter().chain(&self.temps.values) {
+            self.budget.work(1)?;
+            let span = self.expr_span(*expr)?;
+            if *temp == slot && body.start <= span.start && span.end <= body.end {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn expr_span(&self, expr: ExprId) -> Result<Span> {
@@ -842,6 +1093,8 @@ impl<'a> Walk<'a> {
         self.loop_floor_capacity = outer.loop_floor_capacity;
         self.break_state_capacity = outer.break_state_capacity;
         self.closing = outer.closing;
+        self.spawned = outer.spawned;
+        self.body = outer.body;
         Ok(())
     }
 
@@ -1068,6 +1321,7 @@ impl<'a> Walk<'a> {
     }
 
     fn leave_block(&mut self, flow: Flow, at: Span, outgoing: Option<ExprId>) -> Result<()> {
+        self.observe_within(at)?;
         if flow == Flow::Normal {
             let mut excluded = owned_vec(self.budget)?;
             let mut capacity = 0;
@@ -1296,7 +1550,10 @@ impl<'a> Walk<'a> {
                     self.budget.lookup(4)?;
                     let root = match self.tables.name_res.get(&expr) {
                         Some(NameRes::Local(slot)) => PlaceRoot::Local(*slot),
-                        Some(NameRes::Capture(_)) => PlaceRoot::Capture,
+                        Some(NameRes::Capture(index)) => match self.entry_slot(*index)? {
+                            Some((slot, _)) => PlaceRoot::Local(slot),
+                            None => PlaceRoot::Capture,
+                        },
                         _ => {
                             path.finish(self.budget)?;
                             return Ok(None);

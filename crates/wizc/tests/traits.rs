@@ -1402,3 +1402,57 @@ fn one_conformance_per_pair_per_package_graph() {
         );
     }
 }
+
+// ---- crossing between tasks (ADR-0132) ----
+
+fn messages(source: &str) -> Vec<String> {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    project::check_modules(&modules, 0).unwrap().module_tables()[0]
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == wizc::diagnostics::Severity::Error)
+        .map(|d| format!("{}: {}", d.code, d.message))
+        .collect()
+}
+
+/// `Data` copies, and a resource made of `Data` and other transferable parts
+/// moves; a function, a task or channel handle, or a type parameter without a
+/// `Transfer` bound keeps a value on its task, and the refusal names the part.
+#[test]
+fn transfer_is_derived_structurally() {
+    clean(include_str!(
+        "fixtures/embedded/programs/traits/transfer_is_derived_structurally-01.wzi"
+    ));
+    assert_eq!(
+        messages(include_str!(
+            "fixtures/embedded/programs/traits/transfer_is_derived_structurally-02.wzi"
+        )),
+        [
+            "missing-bound: `Hook` must cross between tasks here: `Channel` needs it, but it does not",
+            "missing-bound: `Hook` must cross between tasks here: `channel` needs it, but `fn() -> Int` is a function",
+        ]
+    );
+    assert_eq!(
+        messages(include_str!(
+            "fixtures/embedded/programs/traits/transfer_is_derived_structurally-03.wzi"
+        )),
+        [
+            "missing-bound: `Pipe` must cross between tasks here: a spawned task hands its result to whoever joins it, but `Channel<Int>` does not"
+        ]
+    );
+    assert_eq!(
+        messages(include_str!(
+            "fixtures/embedded/programs/traits/transfer_is_derived_structurally-04.wzi"
+        )),
+        ["missing-bound: `T` must cross between tasks here: `Channel` needs it, but it does not"]
+    );
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/traits/transfer_is_derived_structurally-05.wzi"
+        )),
+        ["use-after-move"]
+    );
+}

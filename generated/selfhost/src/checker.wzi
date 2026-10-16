@@ -2,19 +2,19 @@
 // `Unknown` is the error type, so one mistake never cascades into a second report.
 
 import diagnostics as diag
-import ast as ast
+import ast
 import lexer as lex
 import parser as syntax
-import ast.BinOp as BinOp
-import ast.Expr as Expr
-import ast.FnDecl as FnDecl
-import ast.Param as Param
-import ast.Program as Program
-import ast.Stmt as Stmt
-import ast.TypeRef as TypeRef
-import ast.UnOp as UnOp
-import diagnostics.Diagnostic as Diagnostic
-import diagnostics.Pos as Pos
+import ast.BinOp
+import ast.Expr
+import ast.FnDecl
+import ast.Param
+import ast.Program
+import ast.Stmt
+import ast.TypeRef
+import ast.UnOp
+import diagnostics.Diagnostic
+import diagnostics.Pos
 
 enum Ty {
     IntTy

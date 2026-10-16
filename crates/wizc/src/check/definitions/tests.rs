@@ -1914,7 +1914,7 @@ fn determinism_diagnostic_modules_rebind_after_module_reordering() {
         let main = project::analyze_source(
             "main",
             "main.wzi",
-            "import helpers as helpers\nfn main() {}\n".to_owned(),
+            "import helpers\nfn main() {}\n".to_owned(),
         )
         .unwrap();
         let helper = project::analyze_source("helpers", "helpers.wzi", helper.clone()).unwrap();

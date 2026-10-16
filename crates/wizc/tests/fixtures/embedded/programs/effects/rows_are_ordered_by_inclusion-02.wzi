@@ -1,4 +1,4 @@
-import std.fs as fs
+import std.fs
 
 struct Hooks {
     reads: fn(String) -> String uses fs.read

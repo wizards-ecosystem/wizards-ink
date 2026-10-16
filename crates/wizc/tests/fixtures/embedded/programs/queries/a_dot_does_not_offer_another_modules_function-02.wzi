@@ -1,4 +1,4 @@
-import other as other
+import other
 
 fn tag(n: Int) -> Int {
     n

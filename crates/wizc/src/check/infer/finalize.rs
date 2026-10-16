@@ -928,6 +928,7 @@ pub(super) fn const_allowed(kind: &ExprKind) -> bool {
             | ExprKind::Name(_)
             | ExprKind::Unary { .. }
             | ExprKind::Binary { .. }
+            | ExprKind::Chain { .. }
             | ExprKind::Range { .. }
             | ExprKind::Tuple(_)
             | ExprKind::List(_)

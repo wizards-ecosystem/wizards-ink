@@ -9,7 +9,7 @@ change until this file is regenerated and reviewed.
 | --- | --- | --- | --- | --- | --- | --- |
 | `prelude` | `Bool` | `type Bool` | type | none | none | allowed |
 | `prelude` | `Caps` | `pub opaque type Caps` | type | none | none | allowed |
-| `prelude` | `Channel` | `type Channel<T: Data>` | type | none | none | allowed |
+| `prelude` | `Channel` | `type Channel<T: Transfer>` | type | none | none | allowed |
 | `prelude` | `ConvertsTo` | `interface ConvertsTo<Target> { fn convert(Self) -> Target }` | interface | none | none | allowed |
 | `prelude` | `Deque` | `fn Deque<T>() -> Deque<T>` | primitive | none | none | allowed |
 | `prelude` | `Deque` | `type Deque<T>` | type | none | none | allowed |
@@ -36,7 +36,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `Set` | `type Set<T: Hash + Copy>` | type | none | none | allowed |
 | `prelude` | `Some` | `fn Some<T>(T) -> Option<T>` | variant | none | none | allowed |
 | `prelude` | `String` | `type String` | type | none | none | allowed |
-| `prelude` | `Task` | `type Task<T: Data>` | type | none | none | allowed |
+| `prelude` | `Task` | `type Task<T: Transfer>` | type | none | none | allowed |
 | `prelude` | `abs` | `fn abs(Float) -> Float` | primitive | none | none | allowed |
 | `prelude` | `abs` | `fn abs(Int) -> Int` | primitive | none | none | allowed |
 | `prelude` | `add` | `fn add<T: Hash + Copy>(inout Set<T>, T) -> ()` | primitive | none | none | allowed |
@@ -47,7 +47,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `bit_xor` | `fn bit_xor(Int, Int) -> Int` | primitive | none | none | allowed |
 | `prelude` | `byte_count` | `fn byte_count(String) -> Int` | primitive | none | none | allowed |
 | `prelude` | `byte_slice` | `fn byte_slice(String, Range) -> String` | primitive | none | none | allowed |
-| `prelude` | `channel` | `fn channel<T: Data>(Int) -> Channel<T>` | primitive | none | state | allowed |
+| `prelude` | `channel` | `fn channel<T: Transfer>(Int) -> Channel<T>` | primitive | none | state | allowed |
 | `prelude` | `character` | `fn character(Int) -> Option<String>` | primitive | none | none | allowed |
 | `prelude` | `chars` | `fn chars(String) -> List<String>` | primitive | none | none | allowed |
 | `prelude` | `checked_abs` | `fn checked_abs(Int) -> Option<Int>` | primitive | none | none | allowed |
@@ -93,7 +93,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `is_ok` | `fn is_ok<T, U>(Result<T, U>) -> Bool` | primitive | none | forwards cleanup T + U | checked with the concrete cleanup |
 | `prelude` | `is_some` | `fn is_some<T>(Option<T>) -> Bool` | primitive | none | forwards cleanup T | checked with the concrete cleanup |
 | `prelude` | `join` | `fn join(List<String>, String) -> String` | primitive | none | none | allowed |
-| `prelude` | `join` | `fn join<T>(Task<T>) -> T` | primitive | none | suspend | allowed |
+| `prelude` | `join` | `fn join<T>(Task<T>) -> T` | primitive | none | suspend, forwards cleanup on panic T | allowed |
 | `prelude` | `keys` | `fn keys<T: Hash + Copy, U>(Map<T, U>) -> List<T>` | primitive | none | forwards cleanup U | checked with the concrete cleanup |
 | `prelude` | `len` | `fn len(String) -> Int` | primitive | none | none | allowed |
 | `prelude` | `len` | `fn len<T: Hash + Copy, U>(Map<T, U>) -> Int` | primitive | none | forwards cleanup U | checked with the concrete cleanup |
@@ -123,12 +123,12 @@ change until this file is regenerated and reviewed.
 | `prelude` | `push` | `fn push<T>(inout List<T>, T) -> ()` | primitive | none | none | allowed |
 | `prelude` | `push_back` | `fn push_back<T>(inout Deque<T>, T) -> ()` | primitive | none | none | allowed |
 | `prelude` | `push_front` | `fn push_front<T>(inout Deque<T>, T) -> ()` | primitive | none | none | allowed |
-| `prelude` | `receive` | `fn receive<T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend | one receiver owner per channel |
+| `prelude` | `receive` | `fn receive<T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend, forwards cleanup on panic T | one receiver owner per channel |
 | `prelude` | `remove` | `fn remove<T: Hash + Copy, U>(inout Map<T, U>, T) -> Option<U>` | primitive | none | none | allowed |
 | `prelude` | `remove` | `fn remove<T: Hash + Copy>(inout Set<T>, T) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `repeat` | `fn repeat(String, Int) -> String` | primitive | none | none | allowed |
 | `prelude` | `replace` | `fn replace(String, String, String) -> String` | primitive | none | none | allowed |
-| `prelude` | `send` | `fn send<T>(Channel<T>, T) -> ()` | primitive | none | state, suspend | one sender/close owner per channel |
+| `prelude` | `send` | `fn send<T>(Channel<T>, T) -> ()` | primitive | none | state, suspend, forwards cleanup T | one sender/close owner per channel, checked with the concrete cleanup |
 | `prelude` | `shl` | `fn shl(Int, Int) -> Int` | primitive | none | none | allowed |
 | `prelude` | `shr` | `fn shr(Int, Int) -> Int` | primitive | none | none | allowed |
 | `prelude` | `slice` | `fn slice(String, Range) -> String` | primitive | none | none | allowed |

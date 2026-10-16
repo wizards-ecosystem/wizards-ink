@@ -872,3 +872,77 @@ fn tearing_down_a_vm_with_a_resident_task_retires_its_deep_value_through_bounded
     assert!(counters.deferred_turns > 0, "{counters:?}");
     assert!(counters.deferred_drained > 0, "{counters:?}");
 }
+
+/// A send that is the last use of storage nothing else holds moves it; the
+/// same send of a value the sender reads again copies it. Both programs print
+/// the same thing, and only their cost reports differ: the runtime counters,
+/// `explain-memory`, and the `large-send` lint that names the copying send.
+#[test]
+fn unique_and_aliased_sends_differ_only_in_cost() {
+    let run = |source: &str| {
+        let modules =
+            vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
+        let session = Session::from_modules(modules, 0).unwrap();
+        let lints: Vec<&str> = session
+            .diagnostics()
+            .unwrap()
+            .iter()
+            .map(|entry| entry.diagnostic.code)
+            .collect();
+        let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+        let mut output = Vec::new();
+        wizc::memory::reset_runtime_counters();
+        wizc::vm::run_main(
+            &session.checked,
+            &units,
+            vec!["main.wzi".to_string()],
+            wizc::interp::eval::TEST_SEED,
+            &mut output,
+        )
+        .expect("the twin runs");
+        let counters = wizc::memory::runtime_counters();
+        wizc::memory::stop_runtime_counters();
+        let report = wizc::memory::explain(&session).expect("the twin compiles");
+        let sent: Vec<_> = report
+            .iter()
+            .flat_map(|entry| &entry.decisions)
+            .filter(|decision| decision.kind == "sent")
+            .map(|decision| (decision.place.clone(), decision.crossing))
+            .collect();
+        (String::from_utf8(output).unwrap(), counters, sent, lints)
+    };
+    let (unique, moved, unique_sent, unique_lints) = run(include_str!(
+        "fixtures/embedded/programs/memory/unique_and_aliased_sends_differ_only_in_cost-01.wzi"
+    ));
+    let (aliased, copied, aliased_sent, aliased_lints) = run(include_str!(
+        "fixtures/embedded/programs/memory/unique_and_aliased_sends_differ_only_in_cost-02.wzi"
+    ));
+    assert_eq!(unique, "499500\n");
+    assert_eq!(aliased, unique);
+    assert_eq!(
+        (
+            moved.crossing_moves,
+            moved.crossing_copies,
+            moved.crossing_promotes
+        ),
+        (1, 0, 0),
+        "{moved:?}"
+    );
+    assert_eq!(
+        (
+            copied.crossing_moves,
+            copied.crossing_copies,
+            copied.crossing_promotes
+        ),
+        (0, 1, 0),
+        "{copied:?}"
+    );
+    assert_eq!(unique_sent, [("xs".to_string(), Some("move-if-unshared"))]);
+    assert_eq!(aliased_sent, [("xs".to_string(), Some("copy"))]);
+    assert!(unique_lints.is_empty(), "{unique_lints:?}");
+    assert_eq!(aliased_lints, ["large-send"]);
+    for counters in [moved, copied] {
+        assert_eq!(counters.live, 0, "{counters:?}");
+        assert_eq!(counters.allocations, counters.logical_frees, "{counters:?}");
+    }
+}

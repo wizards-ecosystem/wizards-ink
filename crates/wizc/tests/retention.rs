@@ -96,7 +96,7 @@ fn library(index: usize, functions: usize) -> String {
 fn entry(modules: usize) -> String {
     let mut source = String::new();
     for module in 0..modules {
-        let _ = writeln!(source, "import lib{module} as lib{module}");
+        let _ = writeln!(source, "import lib{module}");
     }
     let _ = writeln!(source);
     let _ = writeln!(source, "fn main() uses io {{");

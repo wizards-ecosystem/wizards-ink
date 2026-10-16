@@ -359,6 +359,9 @@ pub struct BodyInfo {
     pub param_bounds: Vec<traits::TraitSet>,
     /// Slots shared with non-escaping closures live in reference cells.
     pub cells: HashSet<u32>,
+    /// A spawned body's linear captures and the slots they move into when its
+    /// task starts.
+    pub entry_captures: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

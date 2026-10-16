@@ -1,5 +1,5 @@
-import errors as errors
-import errors.AppError as AppError
+import errors
+import errors.AppError
 import std.fs as files
 
 // `files.Error` is the standard library's, and `AppError` is this program's,

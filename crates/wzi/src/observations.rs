@@ -171,7 +171,7 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_slice(&std::fs::read(partial.join("observations.json")).unwrap())
                 .unwrap();
-        assert_eq!(json["schemaVersion"], 1);
+        assert_eq!(json["schemaVersion"], 2);
         assert_eq!(
             std::fs::read(partial.join("summary.txt")).unwrap(),
             b"other writer"

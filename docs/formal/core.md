@@ -874,8 +874,10 @@ artifact in this repository.
   inout call or mutating-loop take; `[S-READS]`, `[S-OVERLAP]`, `[S-CALL]`, and
   `[S-FOR-INOUT]` exclude every overlapping access in that window.
 - **T5 Data-race freedom.** In this shipped Core (without `Shared`), two tasks never own
-  access to the same mutable guest place: spawn copies `Copy` captures and identity-owned
-  payloads require `Data`. This proposition is `specified`, not `argued` or `mechanized`.
+  access to the same mutable guest place: spawn copies `Copy` captures and moves `Transfer`
+  linear ones, and identity-owned payloads require `Transfer`, so a moved value has one
+  owner on each side of the step. This proposition is `specified`, not `argued` or
+  `mechanized`.
 - **T6 Production preemption.** Under the production FIFO strategy, a continuously
   runnable task is selected after at most one fuel slice per runnable predecessor.
   Simulation strategies need not be fair; they are exploration strategies, not a

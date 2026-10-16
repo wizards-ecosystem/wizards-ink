@@ -51,6 +51,8 @@ struct BodyTask {
     module: ModuleId,
     key: ExprId,
     body: ExprId,
+    /// The enclosing body of a spawned closure, whose linear captures move in.
+    spawned_from: Option<ExprId>,
 }
 
 impl FixedRetirement for BodyTask {
@@ -64,6 +66,7 @@ impl Retirement for BodyTask {
 }
 
 struct BodyContext<'a, 'b> {
+    world: &'a World,
     ast: &'a ast::Module,
     tables: &'a ModuleTables,
     output: &'b mut ModuleOutput,
@@ -73,6 +76,7 @@ struct BodyContext<'a, 'b> {
 
 pub(super) fn allocate_temps(
     budget: &dyn Budget,
+    world: &World,
     ast: &ast::Module,
     tables: &ModuleTables,
     module: ModuleId,
@@ -86,18 +90,26 @@ pub(super) fn allocate_temps(
             module,
             key: body,
             body,
+            spawned_from: None,
         })?;
     }
 
-    while let Some(BodyTask { module, key, body }) = bodies.pop(budget)? {
+    while let Some(BodyTask {
+        module,
+        key,
+        body,
+        spawned_from,
+    }) = bodies.pop(budget)?
+    {
         let mut context = BodyContext {
+            world,
             ast,
             tables,
             output,
             bodies: &mut bodies,
             module,
         };
-        allocate_body_temps(budget, &mut context, key, body)?;
+        allocate_body_temps(budget, &mut context, key, body, spawned_from)?;
     }
     bodies.finish(budget)
 }
@@ -107,6 +119,7 @@ fn allocate_body_temps(
     context: &mut BodyContext<'_, '_>,
     info_key: ExprId,
     body: ExprId,
+    spawned_from: Option<ExprId>,
 ) -> Result<()> {
     budget.lookup(4)?;
     let info = context
@@ -116,6 +129,9 @@ fn allocate_body_temps(
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
     let patch = context.output.temps.start_body(budget, info_key)?;
     let mut next_slot = info.slots;
+    if let Some(parent) = spawned_from {
+        allocate_entry_captures(budget, context, info_key, parent, patch, &mut next_slot)?;
+    }
     let mut expressions = Pending::new(budget)?;
     expressions.push(budget, || body)?;
     while let Some(expr) = expressions.pop(budget)? {
@@ -136,28 +152,68 @@ fn allocate_body_temps(
                     .insert(budget, patch, expr, slot, ty.copy_in(budget)?)?;
             }
         }
-        schedule_children(
-            budget,
-            context.ast,
-            context.tables,
-            expr,
-            &mut expressions,
-            context.bodies,
-            context.module,
-        )?;
+        schedule_children(budget, context, expr, &mut expressions, info_key)?;
     }
     expressions.finish(budget)
 }
 
+/// Gives each linear capture of a spawned closure a slot of its body, so the
+/// task owns what moved into it from its first instruction.
+fn allocate_entry_captures(
+    budget: &dyn Budget,
+    context: &mut BodyContext<'_, '_>,
+    key: ExprId,
+    parent: ExprId,
+    patch: usize,
+    next_slot: &mut u32,
+) -> Result<()> {
+    budget.lookup(4)?;
+    let (Some(closure), Some(info), Some(outer)) = (
+        context.tables.closures.get(&key),
+        context.tables.bodies.get(&key),
+        context.tables.bodies.get(&parent),
+    ) else {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    };
+    for (index, source) in closure.captures.iter().enumerate() {
+        budget.work(1)?;
+        let ty = match *source {
+            crate::check::CaptureSource::Local(slot) => outer.slot_tys.get(slot as usize),
+            crate::check::CaptureSource::Capture(outer_index) => context
+                .output
+                .temps
+                .entry_capture_ty(budget, parent, outer.slots, outer_index)?,
+        };
+        let Some(ty) = ty else {
+            continue;
+        };
+        if !context
+            .world
+            .is_linear_in(budget, context.module, ty, &info.param_bounds)?
+        {
+            continue;
+        }
+        let capture = u32::try_from(index).map_err(|_| budget.overflow_error())?;
+        let slot = *next_slot;
+        *next_slot = next_slot
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        let ty = ty.copy_in(budget)?;
+        context.output.temps.bodies[patch].push(budget, ty)?;
+        context.output.temps.bodies[patch].push_capture(budget, capture, slot)?;
+    }
+    Ok(())
+}
+
 fn schedule_children(
     budget: &dyn Budget,
-    ast: &ast::Module,
-    tables: &ModuleTables,
+    context: &mut BodyContext<'_, '_>,
     expr: ExprId,
     pending: &mut Pending<ExprId>,
-    bodies: &mut Pending<BodyTask>,
-    module: ModuleId,
+    parent: ExprId,
 ) -> Result<()> {
+    let (ast, tables, module) = (context.ast, context.tables, context.module);
+    let bodies = &mut *context.bodies;
     budget.work(1)?;
     match &ast.expr(expr).kind {
         ExprKind::Missing
@@ -174,6 +230,19 @@ fn schedule_children(
                     module,
                     key: expr,
                     body: *body,
+                    spawned_from: None,
+                })?;
+            }
+        }
+        ExprKind::Spawn(thunk) if matches!(ast.expr(*thunk).kind, ExprKind::Closure { .. }) => {
+            if let ExprKind::Closure { body, .. } = &ast.expr(*thunk).kind
+                && published_closure_body(budget, tables, *thunk)?
+            {
+                bodies.push(budget, || BodyTask {
+                    module,
+                    key: *thunk,
+                    body: *body,
+                    spawned_from: Some(parent),
                 })?;
             }
         }
@@ -219,6 +288,12 @@ fn schedule_children(
             pending.push(budget, || *index)?;
             pending.push(budget, || *base)?;
         }
+        ExprKind::Chain { operands, .. } => {
+            for operand in operands.iter().rev() {
+                budget.work(1)?;
+                pending.push(budget, || *operand)?;
+            }
+        }
         ExprKind::If {
             cond,
             then_branch,
@@ -230,7 +305,9 @@ fn schedule_children(
             pending.push(budget, || *then_branch)?;
             pending.push(budget, || *cond)?;
         }
-        ExprKind::Match { scrutinee, arms } => {
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
             for arm in arms.iter().rev() {
                 budget.work(1)?;
                 pending.push(budget, || arm.body)?;

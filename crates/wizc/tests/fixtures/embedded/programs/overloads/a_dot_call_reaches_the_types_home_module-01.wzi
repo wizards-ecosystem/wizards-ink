@@ -1,5 +1,5 @@
-import shapes as shapes
-import helpers as helpers
+import shapes
+import helpers
 
 fn area(c: shapes.Crate) -> Int {
     999

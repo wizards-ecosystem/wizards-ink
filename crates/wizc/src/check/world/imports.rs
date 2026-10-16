@@ -123,24 +123,20 @@ impl World {
                 continue;
             };
             meter.work(1)?;
-            let written = import.bound_name();
-            let marked = written.is_none();
-            let binding = if marked {
-                meter.work(1)?;
-                import.recovered_name()
-            } else {
-                written
+            let Some(binding) = import.bound_name() else {
+                continue;
             };
-            let Some(binding) = binding else { continue };
             meter.work(1)?;
             let alias = binding.text.as_str();
-            if !marked && !declared.insert(meter, alias)? {
+            if !declared.insert(meter, alias)? {
                 meter.diagnostic(
                     diagnostics,
                     bank,
-                    "duplicate-name",
+                    "duplicate-import",
                     binding.span,
-                    format_args!("import binding `{alias}` is already declared in this module"),
+                    format_args!(
+                        "another import already binds `{alias}`: give one of them its own name with `as`"
+                    ),
                 )?;
                 continue;
             }
@@ -159,35 +155,22 @@ impl World {
                 }
             };
             if collision {
-                if !marked {
-                    meter.diagnostic(
-                        diagnostics,
-                        bank,
-                        "duplicate-name",
-                        binding.span,
-                        format_args!("`{alias}` is already defined in this module"),
-                    )?;
-                }
+                meter.diagnostic(
+                    diagnostics,
+                    bank,
+                    "import-name-taken",
+                    binding.span,
+                    format_args!(
+                        "this module declares `{alias}`, so the import cannot bind it: give the import its own name with `as`"
+                    ),
+                )?;
                 continue;
             }
             let target = self.import_target_with(meter, import, user_modules, diagnostics, bank)?;
             meter.work(1)?;
             let info = &mut self.modules[module_id.0 as usize];
-            match (marked, target) {
-                (true, Some(ImportTarget::Module(id))) => {
-                    info.storage.marked_imports.insert(
-                        meter,
-                        &mut info.marked_imports,
-                        alias,
-                        || {
-                            meter.work(2)?;
-                            meter.nodes(2)?;
-                            meter.prepay_retirement(2)?;
-                            Ok(Some(id))
-                        },
-                    )?;
-                }
-                (true, _) => {
+            match target {
+                None => {
                     info.storage.marked_imports.insert(
                         meter,
                         &mut info.marked_imports,
@@ -200,7 +183,7 @@ impl World {
                         },
                     )?;
                 }
-                (false, Some(ImportTarget::Module(id))) => {
+                Some(ImportTarget::Module(id)) => {
                     meter.work(meter.add(1, alias.len())?)?;
                     assert!(
                         !info.imports.contains_key(alias),
@@ -215,7 +198,7 @@ impl World {
                             Ok(id)
                         })?;
                 }
-                (false, Some(ImportTarget::Type(def))) => {
+                Some(ImportTarget::Type(def)) => {
                     info.storage
                         .types
                         .insert(meter, &mut info.types, alias, || {
@@ -225,9 +208,7 @@ impl World {
                             Ok(def)
                         })?;
                 }
-                (false, Some(ImportTarget::Interface(_)))
-                    if meter.parse_trait(alias)?.is_some() =>
-                {
+                Some(ImportTarget::Interface(_)) if meter.parse_trait(alias)?.is_some() => {
                     meter.diagnostic(
                         diagnostics,
                         bank,
@@ -238,7 +219,7 @@ impl World {
                         ),
                     )?;
                 }
-                (false, Some(ImportTarget::Interface(id))) => {
+                Some(ImportTarget::Interface(id)) => {
                     info.storage
                         .interfaces
                         .insert(meter, &mut info.interfaces, alias, || {
@@ -248,7 +229,6 @@ impl World {
                             Ok(id)
                         })?;
                 }
-                (false, None) => {}
             }
         }
         declared.prepare_drop(meter)?;

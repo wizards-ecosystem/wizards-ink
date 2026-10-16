@@ -541,8 +541,8 @@ interface Hidden {
     fn hide(value: Self) -> Int
 }
 ";
-    let main = "import shapes.Point as Point
-import shapes.Describe as Describe
+    let main = "import shapes.Point
+import shapes.Describe
 
 struct Label {}
 
@@ -558,7 +558,7 @@ fn main() uses io {
 ";
     let found = errors(&[("main", main), ("shapes", shapes)]);
     assert!(found.is_empty(), "{found:?}");
-    let private = "import shapes.Hidden as Hidden
+    let private = "import shapes.Hidden
 
 fn main() {}
 ";
@@ -756,7 +756,7 @@ pub fn bump(n: inout Int) {
     n += 1
 }
 ";
-    let main = "import tools as tools
+    let main = "import tools
 
 fn main() {
     let shown = tools.show
@@ -1090,7 +1090,7 @@ pub fn show<D: Describe>(value: D) -> String {
     value.describe()
 }
 ";
-    let second = "import a.Describe as Describe
+    let second = "import a.Describe
 
 conform Int<T> to Describe {
     pub fn describe(n: Int) -> String {
@@ -1098,8 +1098,8 @@ conform Int<T> to Describe {
     }
 }
 ";
-    let main = "import a as a
-import b as b
+    let main = "import a
+import b
 
 fn main() uses io {
     print(a.show(5))
@@ -1139,8 +1139,8 @@ pub fn describe_it<T: Describe>(value: T) -> String {
 /// `Token` shows no structure outside its module, in its own module too.
 #[test]
 fn whether_a_type_conforms_is_one_answer_in_every_module() {
-    let secret = "import lib as lib
-import lib.Box as Box
+    let secret = "import lib
+import lib.Box
 
 pub opaque struct Token {
     raw: Int
@@ -1154,9 +1154,9 @@ pub fn inside() -> String {
     lib.describe_it(Box(value: Token(raw: 7)))
 }
 ";
-    let main = "import lib as lib
-import lib.Box as Box
-import secret as secret
+    let main = "import lib
+import lib.Box
+import secret
 
 fn main() uses io {
     print(lib.describe_it(Box(value: secret.token(7))))
@@ -1168,8 +1168,8 @@ fn main() uses io {
         let expected: &[&str] = if module == 1 { &[] } else { &["missing-bound"] };
         assert_eq!(found, expected, "module {module}: {:?}", table.diagnostics);
     }
-    let shown = "import lib as lib
-import lib.Box as Box
+    let shown = "import lib
+import lib.Box
 
 pub struct Token {
     raw: Int
@@ -1206,9 +1206,9 @@ conform Point to Describe {
     }
 }
 ";
-    let main = "import shapes as shapes
-import shapes.Describe as Describe
-import shapes.Point as Point
+    let main = "import shapes
+import shapes.Describe
+import shapes.Point
 
 fn describe() -> String {
     \"report\"
