@@ -184,7 +184,11 @@ fn generic_nominal_cycles_keep_argument_discovery_and_sorted_unique_cleanup_ids(
         [FnId(7)]
     );
     for ty in [
-        Ty::Fn(vec![resource()], Box::new(second())),
+        Ty::Fn(
+            vec![resource()],
+            Box::new(second()),
+            crate::check::types::Row::free(),
+        ),
         Ty::Chan(Box::new(second())),
     ] {
         assert!(world.cleanup_fns_in(&budget, &ty).unwrap().is_empty());

@@ -491,7 +491,7 @@ fn deferred_requirements_agree_inside_and_outside_a_probe() {
         (Requirement::Interpolation(None), Ty::Int, vec![], None),
         (
             Requirement::Interpolation(None),
-            Ty::Fn(vec![], Box::new(Ty::Int)),
+            Ty::Fn(vec![], Box::new(Ty::Int), crate::check::types::Row::free()),
             vec![],
             Some("not-displayable"),
         ),

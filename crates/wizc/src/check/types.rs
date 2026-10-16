@@ -59,7 +59,8 @@ pub enum Ty {
     Deque(Box<Ty>),
     /// A min-heap; a max-heap is `Heap<Desc<T>>` ([ADR-0094]).
     Heap(Box<Ty>),
-    Fn(Vec<Ty>, Box<Ty>),
+    /// Parameters, result, and the authority a call may exercise.
+    Fn(Vec<Ty>, Box<Ty>, Row),
     /// A running or finished green thread, joined for its value.
     Task(Box<Ty>),
     /// A channel of values between green threads.
@@ -68,6 +69,71 @@ pub enum Ty {
     Enum(EnumId, Vec<Ty>),
     Param(u32),
     Var(u32),
+}
+
+/// What a call of a function type may exercise
+/// ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) section 4): a row of
+/// nominal effects. Rows are ordered by inclusion, and that is the only
+/// subtyping; two types equal only when their rows are equal.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Row {
+    /// Bare at the top of a declared parameter's type: whatever the argument does.
+    Forwarded,
+    /// At most these effects. Bare anywhere else is the empty row.
+    Uses(EffectRow),
+    /// Not yet known: unified like a type variable, and solved from the
+    /// function values that reach it.
+    Var(u32),
+}
+
+/// A canonical set of nominal effects, in identity order. Empty is authority-free.
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
+pub struct EffectRow(Option<std::sync::Arc<[crate::check::effects::EffectId]>>);
+
+impl EffectRow {
+    pub fn free() -> Self {
+        Self(None)
+    }
+
+    /// The row of `effects`, which are canonical and in identity order.
+    pub fn of(effects: &[crate::check::effects::EffectId]) -> Self {
+        if effects.is_empty() {
+            return Self(None);
+        }
+        Self(Some(effects.into()))
+    }
+
+    pub fn effects(&self) -> &[crate::check::effects::EffectId] {
+        self.0.as_deref().unwrap_or(&[])
+    }
+
+    pub fn is_free(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// Whether the row owns an allocation, which its type retires with it.
+    pub(in crate::check) fn is_owned(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+impl Row {
+    pub fn free() -> Self {
+        Self::Uses(EffectRow::free())
+    }
+
+    /// The units a type retires for this row beyond its function node.
+    pub(crate) fn retirement_work(&self) -> usize {
+        usize::from(matches!(self, Self::Uses(row) if row.is_owned()))
+    }
+
+    /// The work to compare or hash this row.
+    pub(crate) fn work(&self) -> usize {
+        match self {
+            Self::Uses(row) => row.effects().len(),
+            Self::Forwarded | Self::Var(_) => 0,
+        }
+    }
 }
 
 impl Ty {
@@ -97,8 +163,11 @@ impl Ty {
         budget: &dyn Budget,
         structs: impl FnMut(StructId) -> Result<StructId, CompilerError>,
         enums: impl FnMut(EnumId) -> Result<EnumId, CompilerError>,
+        effects: impl FnMut(
+            crate::check::effects::EffectId,
+        ) -> Result<crate::check::effects::EffectId, CompilerError>,
     ) -> Result<Ty, CompilerError> {
-        walk::copy_rebinding(self, budget, structs, enums)
+        walk::copy_rebinding(self, budget, structs, enums, rebind_row(budget, effects))
     }
 
     pub(in crate::check) fn copy_rebinding_prepaid_in(
@@ -106,8 +175,11 @@ impl Ty {
         budget: &dyn Budget,
         structs: impl FnMut(StructId) -> Result<StructId, CompilerError>,
         enums: impl FnMut(EnumId) -> Result<EnumId, CompilerError>,
+        effects: impl FnMut(
+            crate::check::effects::EffectId,
+        ) -> Result<crate::check::effects::EffectId, CompilerError>,
     ) -> Result<PrepaidTy, CompilerError> {
-        walk::copy_rebinding_prepaid(self, budget, structs, enums)
+        walk::copy_rebinding_prepaid(self, budget, structs, enums, rebind_row(budget, effects))
     }
 
     pub(in crate::check) fn copy_prepaid_in(
@@ -154,17 +226,32 @@ impl Ty {
         walk::instantiate(self, args, &Controlled(budget))
     }
 
+    /// Rewrites each type variable, for a type moving to another unifier,
+    /// where its row variables mean nothing: they meet any row there.
     pub(in crate::check) fn rewrite_vars_in(
         &self,
         budget: &dyn Budget,
         mut rewrite: impl FnMut(u32) -> Result<PrepaidTy, CompilerError>,
     ) -> Result<Ty, CompilerError> {
-        let value = walk::rebuild_with(self, &Controlled(budget), |ty| match ty {
-            Ty::Var(index) => rewrite(*index).map(walk::Rewrite::prepaid),
-            _ => Ok(walk::Rewrite::Descend(ty)),
-        })?;
+        let value = walk::rebuild_nominals(
+            self,
+            &Controlled(budget),
+            |ty| match ty {
+                Ty::Var(index) => rewrite(*index).map(walk::Rewrite::prepaid),
+                _ => Ok(walk::Rewrite::Descend(ty)),
+            },
+            Ok,
+            Ok,
+            |row| {
+                Ok(match row {
+                    Row::Var(_) => Row::Forwarded,
+                    row => row.clone(),
+                })
+            },
+            Ok,
+        )?;
         budget.poll()?;
-        Ok(value)
+        Ok(value.transfer())
     }
 
     pub(crate) fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
@@ -176,6 +263,38 @@ impl Ty {
         meter: &M,
     ) -> Result<usize, M::Error> {
         walk::retirement_work_for(self, meter)
+    }
+}
+
+/// Renames the effects of a row, keeping it in identity order.
+pub(in crate::check) fn rebind_row(
+    budget: &dyn Budget,
+    mut effects: impl FnMut(
+        crate::check::effects::EffectId,
+    ) -> Result<crate::check::effects::EffectId, CompilerError>,
+) -> impl FnMut(&Row) -> Result<Row, CompilerError> {
+    move |row| {
+        let Row::Uses(row) = row else {
+            return Ok(row.clone());
+        };
+        if row.is_free() {
+            return Ok(Row::free());
+        }
+        budget.nodes(1)?;
+        let mut renamed = Vec::new();
+        crate::compiler_control::materialize::reserve_vec(
+            budget,
+            &mut renamed,
+            &mut 0,
+            row.effects().len(),
+        )?;
+        for &effect in row.effects() {
+            budget.work(1)?;
+            renamed.push(effects(effect)?);
+        }
+        budget.sort(renamed.len() as u64, 4)?;
+        renamed.sort_unstable();
+        Ok(Row::Uses(EffectRow::of(&renamed)))
     }
 }
 
@@ -194,6 +313,8 @@ pub const MAX_TYPE_NODES: usize = 512;
 pub struct Unifier {
     bindings: Vec<unifier::Slot>,
     trail: Vec<(u32, Option<Ty>)>,
+    /// Earlier row bindings, as `trail` keeps earlier type bindings.
+    row_trail: Vec<(u32, Option<Row>)>,
     transactions: u32,
     term_heads: std::collections::HashMap<u64, u32>,
 }
@@ -201,6 +322,7 @@ pub struct Unifier {
 pub(super) struct UnifierCheckpoint {
     bindings: usize,
     trail: usize,
+    row_trail: usize,
     depth: u32,
 }
 
@@ -237,6 +359,7 @@ impl Unifier {
         UnifierCheckpoint {
             bindings: self.bindings.len(),
             trail: self.trail.len(),
+            row_trail: self.row_trail.len(),
             depth: self
                 .transactions
                 .checked_add(1)
@@ -250,6 +373,7 @@ impl Unifier {
     ) -> Result<UnifierCheckpoint, CompilerError> {
         let bindings = self.bindings.len();
         let trail = self.trail.len();
+        let row_trail = self.row_trail.len();
         let depth = self
             .transactions
             .checked_add(1)
@@ -259,6 +383,7 @@ impl Unifier {
         let checkpoint = RetirementPermit::new(budget, 1)?.create(|| UnifierCheckpoint {
             bindings,
             trail,
+            row_trail,
             depth,
         });
         budget.poll()?;
@@ -275,6 +400,11 @@ impl Unifier {
             self.trail.len(),
             prepared.trail,
             "changed prepared unifier trail"
+        );
+        assert_eq!(
+            self.row_trail.len(),
+            prepared.row_trail,
+            "changed prepared unifier row trail"
         );
         assert_eq!(
             self.transactions.checked_add(1),
@@ -309,6 +439,13 @@ impl Unifier {
             let (var, binding) = self.trail.pop().expect("a binding after the checkpoint");
             self.bindings[var as usize] = unifier::Slot::Variable(binding);
         }
+        while self.row_trail.len() > checkpoint.row_trail {
+            let (var, binding) = self
+                .row_trail
+                .pop()
+                .expect("a row binding after the checkpoint");
+            self.bindings[var as usize] = unifier::Slot::Row(binding);
+        }
         while self.bindings.len() > checkpoint.bindings {
             if let unifier::Slot::Term {
                 fingerprint,
@@ -331,6 +468,7 @@ impl Unifier {
         }
         self.transactions -= 1;
         debug_assert!(self.transactions > 0 || self.trail.is_empty());
+        debug_assert!(self.transactions > 0 || self.row_trail.is_empty());
     }
 
     pub(super) fn commit(&mut self, checkpoint: UnifierCheckpoint) {
@@ -340,15 +478,51 @@ impl Unifier {
         );
         debug_assert!(self.bindings.len() >= checkpoint.bindings);
         debug_assert!(self.trail.len() >= checkpoint.trail);
+        debug_assert!(self.row_trail.len() >= checkpoint.row_trail);
         debug_assert!(self.transactions > 0);
         self.transactions -= 1;
         if self.transactions == 0 {
             self.trail.clear();
+            self.row_trail.clear();
         }
     }
 
     pub(super) fn has_open_transaction(&self) -> bool {
-        self.transactions != 0 || !self.trail.is_empty()
+        self.transactions != 0 || !self.trail.is_empty() || !self.row_trail.is_empty()
+    }
+
+    pub(crate) fn fresh_row_in(
+        &mut self,
+        budget: &dyn Budget,
+        storage: &UnifierStorage,
+    ) -> Result<Row, CompilerError> {
+        self.fresh_row_with(&Controlled(budget), storage)
+    }
+
+    /// Fully resolves for use in another unifier: unresolved type variables
+    /// become `Error`, and unresolved rows meet any row, as `Forwarded` does.
+    pub(crate) fn resolve_detached_in(
+        &self,
+        ty: &Ty,
+        budget: &dyn Budget,
+    ) -> Result<Ty, CompilerError> {
+        self.resolve_detached_with(ty, &Controlled(budget))
+    }
+
+    pub(crate) fn unify_rows_in(
+        &mut self,
+        left: &Row,
+        right: &Row,
+        budget: &dyn Budget,
+        storage: &UnifierStorage,
+    ) -> Result<bool, CompilerError> {
+        self.unify_rows_with(left, right, &Controlled(budget), storage)
+    }
+
+    /// The row a row variable is bound to, followed to its end; an unbound
+    /// variable answers for itself.
+    pub(crate) fn row_in(&self, row: &Row, budget: &dyn Budget) -> Result<Row, CompilerError> {
+        self.row_with(row, &Controlled(budget))
     }
 
     pub fn fresh(&mut self) -> Ty {
@@ -558,6 +732,8 @@ pub trait TypeNames {
     fn param_name(&self, _index: u32) -> Option<&str> {
         None
     }
+    /// The dotted path of an effect a function type's row names.
+    fn effect_path(&self, id: crate::check::effects::EffectId) -> &str;
 }
 
 /// A world plus the type-parameter names of one definition.
@@ -578,6 +754,10 @@ impl TypeNames for WithParams<'_> {
     fn param_name(&self, index: u32) -> Option<&str> {
         self.params.get(index as usize).map(String::as_str)
     }
+
+    fn effect_path(&self, id: crate::check::effects::EffectId) -> &str {
+        self.names.effect_path(id)
+    }
 }
 
 #[cfg(test)]
@@ -593,6 +773,10 @@ mod tests {
 
         fn enum_name(&self, _id: EnumId) -> &str {
             "Choice"
+        }
+
+        fn effect_path(&self, _id: crate::check::effects::EffectId) -> &str {
+            "effect"
         }
     }
 
@@ -619,13 +803,18 @@ mod tests {
             Ty::Set(Box::new(Ty::Param(1))),
             Ty::Deque(Box::new(Ty::Param(0))),
             Ty::Heap(Box::new(Ty::Param(1))),
-            Ty::Fn(vec![Ty::Param(0), Ty::Param(1)], Box::new(Ty::unit())),
+            Ty::Fn(
+                vec![Ty::Param(0), Ty::Param(1)],
+                Box::new(Ty::unit()),
+                crate::check::types::Row::free(),
+            ),
             Ty::Fn(
                 vec![],
                 Box::new(Ty::Task(Box::new(Ty::Chan(Box::new(Ty::Enum(
                     EnumId(0),
                     vec![Ty::Struct(StructId(0), vec![Ty::Param(0)])],
                 )))))),
+                crate::check::types::Row::free(),
             ),
         ]);
         assert_eq!(ty, ty.clone());
@@ -663,11 +852,55 @@ mod tests {
         let left = Ty::Fn(
             vec![first.clone(), Ty::Int, later.clone()],
             Box::new(Ty::Bool),
+            crate::check::types::Row::free(),
         );
-        let right = Ty::Fn(vec![Ty::Str, Ty::Bool, Ty::Float], Box::new(Ty::Str));
+        let right = Ty::Fn(
+            vec![Ty::Str, Ty::Bool, Ty::Float],
+            Box::new(Ty::Str),
+            crate::check::types::Row::free(),
+        );
         assert_eq!(u.unify(&left, &right), Err((left.clone(), right.clone())));
         assert_eq!(u.known(&first), Ty::Str);
         assert!(!u.is_resolved(&later));
+    }
+
+    #[test]
+    fn a_row_variable_takes_a_row_and_a_rollback_returns_it() {
+        use crate::check::effects::EffectId;
+        let mut u = Unifier::default();
+        let io = Row::Uses(EffectRow::of(&[EffectId(3)]));
+        let net = Row::Uses(EffectRow::of(&[EffectId(4)]));
+        let fresh = u
+            .fresh_row_with(&Ordinary, &UnifierStorage::empty())
+            .unwrap();
+        let function = |row: Row| Ty::Fn(vec![Ty::Int], Box::new(Ty::Int), row);
+        let checkpoint = u.checkpoint();
+        u.unify(&function(fresh.clone()), &function(io.clone()))
+            .unwrap();
+        assert_eq!(u.row_with(&fresh, &Ordinary).unwrap(), io);
+        assert_eq!(u.resolve(&function(fresh.clone())), function(io.clone()));
+        assert!(
+            u.unify(&function(fresh.clone()), &function(net.clone()))
+                .is_err()
+        );
+        assert!(
+            u.unify(&function(Row::Forwarded), &function(net.clone()))
+                .is_ok()
+        );
+        u.rollback(checkpoint);
+        assert_eq!(u.row_with(&fresh, &Ordinary).unwrap(), fresh);
+        assert!(!u.has_open_transaction());
+        assert_eq!(
+            display(&function(io.clone()), &Names),
+            "fn(Int) -> Int uses effect"
+        );
+        let both = Row::Uses(EffectRow::of(&[EffectId(3), EffectId(4)]));
+        assert_eq!(
+            display(&function(both), &Names),
+            "fn(Int) -> Int uses (effect, effect)"
+        );
+        assert_eq!(display(&function(Row::free()), &Names), "fn(Int) -> Int");
+        assert_ne!(function(io), function(Row::free()));
     }
 
     #[test]

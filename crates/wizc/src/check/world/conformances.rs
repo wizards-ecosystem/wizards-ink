@@ -60,6 +60,10 @@ impl TypeNames for RequirementNames<'_> {
         TypeNames::enum_name(self.world, id)
     }
 
+    fn effect_path(&self, id: crate::check::effects::EffectId) -> &str {
+        self.world.effects.path(id)
+    }
+
     fn param_name(&self, index: u32) -> Option<&str> {
         if index == self.interface.generics {
             return Some("Self");
@@ -361,7 +365,22 @@ impl World {
                     return Ok(Some(Mismatch::Default(index)));
                 }
                 let expected = wanted.ty.instantiate_for(meter, &substitution)?;
-                if !expected.agrees_for(&given.ty, meter)? {
+                // A bare function parameter forwards whatever it is passed, so
+                // it accepts any row the requirement's parameter has.
+                let agrees = match (&expected, &given.ty) {
+                    (
+                        Ty::Fn(wanted_params, wanted_ret, _),
+                        Ty::Fn(given_params, given_ret, Row::Forwarded),
+                    ) if wanted_params.len() == given_params.len() => {
+                        let mut agrees = wanted_ret.agrees_for(given_ret, meter)?;
+                        for (wanted, given) in wanted_params.iter().zip(given_params) {
+                            agrees = agrees && wanted.agrees_for(given, meter)?;
+                        }
+                        agrees
+                    }
+                    _ => expected.agrees_for(&given.ty, meter)?,
+                };
+                if !agrees {
                     return Ok(Some(Mismatch::Type(index, expected)));
                 }
                 prepare_ty_drop(&expected, meter)?;
@@ -546,6 +565,111 @@ impl World {
         meter.work(1)?;
         drop(actual);
         Ok(found)
+    }
+
+    /// The prelude's error-conversion interface, which `try` converts through.
+    pub(crate) fn converts_to(&self) -> Option<InterfaceId> {
+        let prelude = self.prelude_module?;
+        self.module(prelude).interfaces.get("ConvertsTo").copied()
+    }
+
+    /// A conformance other than `chosen` that also applies to `ty` and
+    /// `interface<args>`. Overlap is refused where conformances are declared;
+    /// a use that reaches two names both rather than picking one.
+    pub(crate) fn competing_conformance_in(
+        &self,
+        budget: &dyn Budget,
+        chosen: ConformanceId,
+        ty: &Ty,
+        interface: InterfaceId,
+        args: &[Ty],
+        scope: BoundScope<'_>,
+    ) -> Result<Option<ConformanceId>, CompilerError> {
+        let meter = Controlled(budget);
+        let Some(head) = Head::of(ty) else {
+            return Ok(None);
+        };
+        let actual = arguments_of(&meter, ty)?;
+        let found = (|| -> Result<Option<ConformanceId>, CompilerError> {
+            'candidates: for (index, info) in self.conformances.iter().enumerate() {
+                meter.work(1)?;
+                if index == chosen.0 as usize
+                    || info.head != Some(head)
+                    || info.interface != Some(interface)
+                {
+                    continue;
+                }
+                let wanted = instantiate_tys(&meter, &info.args, &actual)?;
+                let same = equal_tys(&meter, &wanted, args)?;
+                prepare_ty_vector_drop(&wanted, &meter)?;
+                drop(wanted);
+                if !same {
+                    continue;
+                }
+                for (arg, traits) in actual.iter().zip(&info.bounds) {
+                    for &trait_ in traits {
+                        meter.work(1)?;
+                        if !meter.holds_trait(self, info.module, arg, trait_, scope.traits)? {
+                            continue 'candidates;
+                        }
+                    }
+                }
+                return Ok(Some(ConformanceId(meter.index(index)?)));
+            }
+            Ok(None)
+        })()?;
+        meter.work(1)?;
+        drop(actual);
+        Ok(found)
+    }
+
+    /// The arguments `ty`'s head is applied to: the type arguments a call of a
+    /// conformance's function takes for it.
+    pub(crate) fn head_arguments_in(
+        &self,
+        budget: &dyn Budget,
+        ty: &Ty,
+    ) -> Result<Vec<Ty>, CompilerError> {
+        let meter = Controlled(budget);
+        let actual = arguments_of(&meter, ty)?;
+        let copied = (|| -> Result<Vec<Ty>, CompilerError> {
+            let mut copied = Vec::new();
+            meter.grow(&mut copied, &mut 0, actual.len())?;
+            for arg in &actual {
+                copied.push((*arg).copy_for(&meter)?);
+            }
+            Ok(copied)
+        })()?;
+        meter.work(1)?;
+        drop(actual);
+        Ok(copied)
+    }
+
+    /// `Type` to `Interface<args>` in module `m`, as the conformance writes it.
+    pub(crate) fn conformance_text_in(
+        &self,
+        budget: &dyn Budget,
+        id: ConformanceId,
+    ) -> Result<String, CompilerError> {
+        let meter = Controlled(budget);
+        let info = self.conformance_info(id);
+        let (Some(head), Some(interface)) = (info.head, info.interface) else {
+            return crate::compiler_control::materialize::copy_text(
+                budget,
+                "an unreadable conformance",
+            );
+        };
+        let (conforming, instance) = self.pair_text(&meter, info, head, interface)?;
+        let text = crate::compiler_control::materialize::format_text(
+            budget,
+            format_args!(
+                "`{conforming}` to `{instance}` in module `{}`",
+                self.module(info.module).name
+            ),
+        )?;
+        meter.work(2)?;
+        drop((conforming, instance));
+        Ok(text)
     }
 
     /// The conformance that comes before `id` for the same type and interface
@@ -1267,7 +1391,7 @@ impl World {
         let mut capacity = 0;
         for param in &written.params {
             meter.work(1)?;
-            let ty = self.lower_signature_type(
+            let ty = self.lower_parameter_type(
                 meter,
                 scope,
                 param.ty,
@@ -1340,7 +1464,7 @@ impl World {
         let mut effect_params = bootstrap::materialize::vector(meter)?;
         let mut effect_capacity = 0;
         for (index, param) in params.iter().enumerate() {
-            if !matches!(param.ty, Ty::Fn(..)) {
+            if !matches!(param.ty, Ty::Fn(_, _, Row::Forwarded)) {
                 continue;
             }
             let value = bootstrap::materialize::record(meter, || meter.index(index))?;
@@ -1675,8 +1799,9 @@ impl World {
                 let owns_type = head
                     .owner(self)
                     .is_some_and(|module| self.declared_by_program(module));
-                let owns_interface =
-                    self.declared_by_program(self.interface_info(interface).module);
+                let owns_interface = self
+                    .declared_by_program(self.interface_info(interface).module)
+                    || (!owns_type && self.owns_an_argument(meter, &info.args)?);
                 let first = self.first_overlap(meter, id)?;
                 if !owns_type || !owns_interface || first.is_some() {
                     let (conforming, instance) = self.pair_text(meter, info, head, interface)?;
@@ -1686,7 +1811,7 @@ impl World {
                             "foreign-conformance",
                             info.span,
                             format_args!(
-                                "neither `{conforming}` nor `{instance}` is declared by this program, so this conformance belongs with one of them: wrap the type in a struct this program declares and conform that"
+                                "neither `{conforming}` nor `{instance}` is declared by this program, and neither is a type written directly as one of its arguments, so this conformance belongs with one of them: wrap the type in a struct this program declares and conform that"
                             ),
                         )?;
                     }
@@ -1728,6 +1853,25 @@ impl World {
             }
             meter.poll()
         })
+    }
+
+    /// Whether the program declares a nominal type written directly as one of
+    /// the interface's arguments: such a type owns the conformance as the
+    /// interface would. A type parameter, or a standard container holding a
+    /// program's type, owns nothing.
+    fn owns_an_argument<M: Producer>(&self, meter: &M, args: &[Ty]) -> Result<bool, M::Error> {
+        for arg in args {
+            meter.work(1)?;
+            let owner = match arg {
+                Ty::Struct(id, _) => self.struct_info(*id).module,
+                Ty::Enum(id, _) => self.enum_info(*id).module,
+                _ => continue,
+            };
+            if self.declared_by_program(owner) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The conforming type and the interface instance, as the conformance

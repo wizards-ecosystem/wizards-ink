@@ -1,0 +1,33 @@
+enum Fault {
+    Bad
+}
+
+enum AppError {
+    Wrapped
+}
+
+// Reaching this conversion would stop the program.
+conform Fault to ConvertsTo<AppError> {
+    fn convert(error: Fault) -> AppError {
+        panic("converted a value that was never an error")
+    }
+}
+
+fn check(n: Int) -> Result<Int, Fault> {
+    if n < 0 {
+        return Err(Fault.Bad)
+    }
+    Ok(n)
+}
+
+fn same(n: Int) -> Result<Int, Fault> {
+    Ok(try check(n) + 1)
+}
+
+fn total(n: Int) -> Result<Int, AppError> {
+    Ok(try check(n) + try check(n + 1))
+}
+
+fn main() uses io {
+    print("{total(1)} {same(2)} {same(-1)}")
+}

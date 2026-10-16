@@ -47,9 +47,9 @@ impl Checker<'_> {
                         format_text(
                             self.budget,
                             format_args!(
-                                "`{name}` is a non-escaping function parameter: call it or \
-                             pass it along; storing or returning one needs an effect row \
-                             in its type, which arrives in v0.3"
+                                "`{name}` is a function parameter without a row: call it or \
+                             pass it along; storing or returning it needs the authority it may \
+                             have written into its type, as `fn() uses io`"
                             ),
                         )?,
                     )?;
@@ -533,7 +533,7 @@ impl Checker<'_> {
                     ty.instantiate_in(&args, self.budget)
                 })?;
                 let result = materialize::struct_type(self.budget, id, args)?;
-                return materialize::function_type(self.budget, fields, result);
+                return materialize::function_type(self.budget, fields, result, Row::free());
             }
             Some(TypeDef::Enum(_)) => {
                 self.error(
@@ -696,7 +696,7 @@ impl Checker<'_> {
         })?;
         let result =
             materialize::struct_type(self.budget, id, materialize::copy_tys(self.budget, &args)?)?;
-        materialize::function_type(self.budget, fields, result)
+        materialize::function_type(self.budget, fields, result, Row::free())
     }
 
     pub(super) fn resolved_variant_value(
@@ -725,8 +725,9 @@ impl Checker<'_> {
                 ty.instantiate_in(&args, self.budget)
             })?;
             let result = materialize::struct_type(self.budget, id, args)?;
-            let candidate = materialize::function_type(self.budget, fields, result)?;
-            let expected = self.resolve(expected)?;
+            let row = probe.fresh_row_in(self.budget, storage)?;
+            let candidate = materialize::function_type(self.budget, fields, result, row)?;
+            let expected = self.u.resolve_detached_in(expected, self.budget)?;
             let result = probe.is_compatible_in(&candidate, &expected, self.budget, storage);
             let result = retire::finish(self.budget, expected, result);
             retire::finish(self.budget, candidate, result)
@@ -743,9 +744,12 @@ impl Checker<'_> {
         let info = self.world.enum_info(enm);
         Unifier::with_temporary_in(self.budget, |probe, storage| {
             let args = probe.fresh_many_in(info.generics as usize, self.budget, storage)?;
-            let candidate =
+            let mut candidate =
                 materialize::variant_value_type(self.budget, self.world, enm, variant, &args)?;
-            let expected = self.resolve(expected)?;
+            if let Ty::Fn(_, _, row) = &mut candidate {
+                *row = probe.fresh_row_in(self.budget, storage)?;
+            }
+            let expected = self.u.resolve_detached_in(expected, self.budget)?;
             let result = probe.is_compatible_in(&candidate, &expected, self.budget, storage);
             let result = retire::finish(self.budget, expected, result);
             let result = retire::finish(self.budget, candidate, result);

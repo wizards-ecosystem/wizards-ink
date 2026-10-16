@@ -253,7 +253,7 @@ pub(super) fn ty_mentions_any_param(
                     pending.push(budget, value)?;
                     pending.push(budget, key)?;
                 }
-                Ty::Fn(arguments, result) => {
+                Ty::Fn(arguments, result, _) => {
                     pending.push(budget, result)?;
                     for argument in arguments.iter().rev() {
                         budget.work(1)?;
@@ -296,7 +296,7 @@ pub(super) fn bind_type_arg<'a>(
                         pending.push(budget, pair)?;
                     }
                 }
-                (Ty::Fn(left, left_result), Ty::Fn(right, right_result)) => {
+                (Ty::Fn(left, left_result, _), Ty::Fn(right, right_result, _)) => {
                     pending.push(budget, (left_result, right_result))?;
                     for pair in left.iter().zip(right).rev() {
                         budget.work(1)?;
@@ -358,7 +358,7 @@ fn ty_equal(budget: &dyn Budget, left: &Ty, right: &Ty) -> Result<bool, Compiler
                         pending.push(budget, pair)?;
                     }
                 }
-                (Ty::Fn(left, left_result), Ty::Fn(right, right_result))
+                (Ty::Fn(left, left_result, _), Ty::Fn(right, right_result, _))
                     if left.len() == right.len() =>
                 {
                     pending.push(budget, (left_result, right_result))?;

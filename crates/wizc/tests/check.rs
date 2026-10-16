@@ -971,6 +971,9 @@ fn fn_params_do_not_escape() {
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/fn_params_do_not_escape-02.wzi"
     ));
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/fn_params_do_not_escape-03.wzi"
+    ));
 }
 
 // ---- collections ----

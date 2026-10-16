@@ -35,6 +35,7 @@ pub(crate) struct TableStorage {
     pub(in crate::check) writeback_drops: MapStorage,
     pub(in crate::check) bindings: Cell<u64>,
     pub(in crate::check) holes: Cell<u64>,
+    pub(in crate::check) fn_flows: MapStorage,
     pub(in crate::check) expr_tys: MapStorage,
     pub(in crate::check) pat_tys: MapStorage,
 }
@@ -67,7 +68,7 @@ impl TableStorage {
         self.map_storages().into_iter().all(MapStorage::settled)
     }
 
-    pub(super) fn map_storages(&self) -> [&MapStorage; 21] {
+    pub(super) fn map_storages(&self) -> [&MapStorage; 22] {
         [
             &self.name_res,
             &self.storage_roots,
@@ -88,6 +89,7 @@ impl TableStorage {
             &self.unwind_drops,
             &self.pre_call_drops,
             &self.writeback_drops,
+            &self.fn_flows,
             &self.expr_tys,
             &self.pat_tys,
         ]
@@ -188,6 +190,9 @@ pub(super) struct InferenceResources {
     pub(super) holes_found: u64,
     pub(super) call_type_args: u64,
     pub(super) inout_types: u64,
+    pub(super) conversions: u64,
+    pub(super) flows: u64,
+    pub(super) row_checks: u64,
     pub(super) scope_spans: u64,
     pub(super) body_slots: u64,
     pub(super) body: Vec<BodyStorage>,
@@ -215,6 +220,9 @@ impl InferenceResources {
             holes_found: 0,
             call_type_args: 0,
             inout_types: 0,
+            conversions: 0,
+            flows: 0,
+            row_checks: 0,
             scope_spans: 0,
             body_slots: 0,
             body: Vec::new(),

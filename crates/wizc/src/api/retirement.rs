@@ -485,7 +485,11 @@ pub(super) fn retire_callable(
     )?;
     retire_text_collection(meter, &facts.reserved)?;
     retire_text_collection(meter, &facts.forwards)?;
-    retire_text_collection(meter, &facts.cleanup_forwards)
+    retire_text_collection(meter, &facts.cleanup_forwards)?;
+    if let Some(row) = &facts.row {
+        retire_text(meter, row)?;
+    }
+    Ok(())
 }
 
 fn retire_fit(meter: &dyn Budget, fit: &Fit) -> Result<(), CompilerError> {
@@ -649,6 +653,7 @@ mod tests {
             reserved: vec!["time".to_string()],
             forwards: vec!["callback".to_string()],
             cleanup_forwards: vec!["T".to_string()],
+            row: None,
         }
     }
 

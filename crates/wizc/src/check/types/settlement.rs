@@ -104,6 +104,7 @@ pub(super) fn work(
         || unifier.transactions != checkpoint.depth
         || checkpoint.bindings > unifier.bindings.len()
         || checkpoint.trail > unifier.trail.len()
+        || checkpoint.row_trail > unifier.row_trail.len()
     {
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
@@ -131,11 +132,23 @@ pub(super) fn work(
                 future = add(budget, future, current.retirement_work_in(budget)?)?;
                 restored.remember(*var, old, seen, budget)?;
             }
+            for _ in checkpoint.row_trail..unifier.row_trail.len() {
+                budget.work(1)?;
+                future = add(budget, future, 3)?;
+            }
             for index in checkpoint.bindings..unifier.bindings.len() {
                 budget.work(1)?;
                 if let super::unifier::Slot::Term { ty, previous, .. } = &unifier.bindings[index] {
                     future = add(budget, future, 8 + u64::from(previous.is_none()) * 2)?;
                     future = add(budget, future, ty.retirement_work_in(budget)?)?;
+                    continue;
+                }
+                if let super::unifier::Slot::Row(row) = &unifier.bindings[index] {
+                    future = add(
+                        budget,
+                        future,
+                        1 + row.as_ref().map_or(0, |row| row.retirement_work()) as u64,
+                    )?;
                     continue;
                 }
                 let var = u32::try_from(index).map_err(|_| budget.overflow_error())?;
@@ -154,6 +167,10 @@ pub(super) fn work(
             let (_, binding) = &unifier.trail[index];
             future = add(budget, future, 2)?;
             future = add(budget, future, binding.retirement_work_in(budget)?)?;
+        }
+        for _ in 0..unifier.row_trail.len() {
+            budget.work(1)?;
+            future = add(budget, future, 3)?;
         }
     }
     budget.poll()?;

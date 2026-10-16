@@ -1,0 +1,18 @@
+struct Saved {
+    run: fn() uses io
+}
+
+// A parameter with a row is bounded by it, so it may be kept, and a call of
+// it exercises the row.
+fn keep(run: fn() uses io) -> Saved {
+    Saved(run: run)
+}
+
+fn call(run: fn() uses io) uses io {
+    run()
+}
+
+fn main() uses io {
+    let saved = keep(fn() { print("kept") })
+    call(saved.run)
+}

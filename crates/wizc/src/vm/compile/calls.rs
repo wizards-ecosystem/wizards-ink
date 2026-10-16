@@ -311,6 +311,126 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The `Err` a converting `try` returns: the operand's error moves into
+    /// the conversion the checker chose, and its result is wrapped in `Err`.
+    pub(super) fn convert_error(
+        &mut self,
+        expr: ExprId,
+        operand: ExprId,
+        value: Reg,
+        span: Span,
+    ) -> Reg {
+        let module = self.module();
+        let res = self.tables(module).call_res[&expr].clone();
+        let bounds = self.frames.last().expect("a try body").param_bounds.clone();
+        let Ty::Enum(_, parts) = &self.tables(module).expr_tys[&operand] else {
+            unreachable!("a checked try operand is a Result")
+        };
+        let error_ty = parts[1].clone();
+        let target_ty = match res.target {
+            CallTarget::Fn(id) => {
+                let args = self
+                    .tables(module)
+                    .call_type_args
+                    .get(&expr)
+                    .cloned()
+                    .unwrap_or_default();
+                self.checked.world.fn_info(id).ret.instantiate(&args)
+            }
+            CallTarget::Requirement { bound, .. } => {
+                let lexical = self
+                    .frame()
+                    .lexical_fn
+                    .expect("a requirement has a named lexical witness owner");
+                self.checked.world.fn_info(lexical).witnesses[bound as usize].args[0].clone()
+            }
+            _ => unreachable!("a conversion calls a function"),
+        };
+        let window = self.temps(1 + self.dictionary_registers(res.target));
+        let moved = self.tables(module).linear_exprs.contains_key(&operand);
+        let error_ownership = self.ownership_class(module, &error_ty, &bounds);
+        self.note_ownership(window, error_ownership);
+        self.set_scalar_hint(window, scalar_type(&error_ty));
+        self.emit_field(
+            window,
+            value,
+            if moved {
+                OperandMode::Move
+            } else {
+                OperandMode::Copy
+            },
+            0,
+            span,
+        );
+        if moved {
+            let plan = self.intern_plan(CleanupPlan {
+                vacancies: Vec::new(),
+                entries: vec![CleanupDrop {
+                    slot: value,
+                    moved: vec![vec![0]],
+                }],
+                kind: PlanKind::Scope,
+            });
+            let scratch = self.temp();
+            self.emit(Op::Cleanup(scratch, plan), span);
+        }
+        let converted = self.temp();
+        let target_ownership = self.ownership_class(module, &target_ty, &bounds);
+        self.note_ownership(converted, target_ownership);
+        self.set_scalar_hint(converted, scalar_type(&target_ty));
+        let table = self.program.intern_writebacks(Vec::new());
+        match res.target {
+            CallTarget::Fn(id) => {
+                let passed = match self.tables(module).dictionaries.get(&expr).cloned() {
+                    Some(steps) => self.pass_dictionaries(window + 1, &steps, span, &[]),
+                    None => 0,
+                };
+                self.emit_pending(
+                    Op::Call(converted, Callee::Fn(id), window, 1 + passed, table),
+                    span,
+                    &[],
+                );
+            }
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                bound,
+            } => {
+                let call = BoundCall {
+                    dst: converted,
+                    window,
+                    count: 1,
+                    table,
+                    span,
+                };
+                self.call_through_bound(call, interface, requirement, bound, &[]);
+            }
+            _ => unreachable!("a conversion calls a function"),
+        }
+        let wrapped = self.temps(1);
+        self.note_ownership(wrapped, target_ownership);
+        self.emit(
+            Op::Assign(wrapped, Operand::local(converted, OperandMode::Move)),
+            span,
+        );
+        let error = self.temp();
+        self.note_ownership(
+            error,
+            if target_ownership == OwnershipClass::Linear {
+                OwnershipClass::Linear
+            } else {
+                OwnershipClass::Counted
+            },
+        );
+        let result = self.checked.world.result;
+        self.emit_pending(
+            Op::Call(error, Callee::Variant(result, 1), wrapped, 1, table),
+            span,
+            &[],
+        );
+        error
+    }
+
     pub(super) fn call_value(
         &mut self,
         expr: ExprId,

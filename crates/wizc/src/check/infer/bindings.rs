@@ -220,7 +220,8 @@ impl Checker<'_> {
                 .unwrap_or(self.ast.expr(body).span);
             self.push_discarded_obligation(self.copy_ty(body_ty)?, span)
         } else {
-            self.unify_at(
+            self.flow_into(
+                body,
                 body_ty,
                 ret,
                 self.ast.expr(body).span,
@@ -852,7 +853,9 @@ impl Checker<'_> {
         let local = &self.bodies[level].locals[slot as usize];
         let ty = self.copy_ty(&local.ty)?;
         let assignable = local.assignable;
-        let is_fn_param = local.is_param && matches!(self.shallow(&local.ty)?, Ty::Fn(..));
+        // A parameter whose type writes its row is bounded by it, so it may be kept.
+        let is_fn_param = local.is_param
+            && matches!(self.shallow(&local.ty)?, Ty::Fn(_, _, ref row) if !matches!(row, Row::Uses(_)));
         if level == top {
             return Ok(Some((
                 NameRes::Local(slot),

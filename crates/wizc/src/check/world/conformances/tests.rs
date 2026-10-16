@@ -82,7 +82,14 @@ fn a_head_is_the_type_constructor() {
     );
     assert_eq!(Head::Int.owner(&world), None);
     assert!(Head::of(&Ty::Tuple(vec![Ty::Int])).is_none());
-    assert!(Head::of(&Ty::Fn(Vec::new(), Box::new(Ty::Int))).is_none());
+    assert!(
+        Head::of(&Ty::Fn(
+            Vec::new(),
+            Box::new(Ty::Int),
+            crate::check::types::Row::free()
+        ))
+        .is_none()
+    );
     assert!(Head::of(&Ty::Param(0)).is_none());
     let applied = Head::Map.applied_to_params(&Ordinary, 2).unwrap();
     assert_eq!(
@@ -99,6 +106,79 @@ fn only_modules_the_program_declares_count_as_its_own() {
     assert!(world.declared_by_program(USER));
     world.prelude_module = Some(USER);
     assert!(!world.declared_by_program(USER));
+}
+
+/// A program's enum named `name`, with no type parameters.
+fn program_enum(world: &mut World, name: &str) -> EnumId {
+    let id = EnumId(world.enums.len() as u32);
+    world.enums.push(EnumInfo {
+        module: USER,
+        name: name.to_string(),
+        name_span: Span::new(0, 0),
+        docs: String::new(),
+        generics: 0,
+        generic_names: Vec::new(),
+        bounds: Vec::new(),
+        variants: Vec::new(),
+        is_pub: true,
+        is_opaque: false,
+        span: Span::new(0, 0),
+    });
+    id
+}
+
+#[test]
+fn a_program_type_written_directly_as_an_argument_owns_the_conformance() {
+    let mut world = World::new();
+    let app = program_enum(&mut world, "AppError");
+    let control = CompilerControl::new(CompilerProfile::default());
+    let meter = Controlled(&control);
+    let owns = |args: &[Ty]| world.owns_an_argument(&meter, args).unwrap();
+    assert!(owns(&[Ty::Enum(app, Vec::new())]));
+    assert!(owns(&[Ty::Int, Ty::Enum(app, Vec::new())]));
+    assert!(!owns(&[Ty::Enum(world.option, vec![Ty::Int])]));
+    assert!(!owns(&[Ty::List(Box::new(Ty::Enum(app, Vec::new())))]));
+    assert!(!owns(&[Ty::Param(0)]));
+    assert!(!owns(&[]));
+}
+
+#[test]
+fn a_second_applicable_conformance_competes_with_the_chosen_one() {
+    let mut world = World::new();
+    let into = interface(&mut world, "Into", 1);
+    let generic = conform(
+        &mut world,
+        Head::List,
+        1,
+        into,
+        vec![Ty::Param(0)],
+        Vec::new(),
+        no_bounds(1),
+    );
+    let ints = conform(
+        &mut world,
+        Head::List,
+        1,
+        into,
+        vec![Ty::Int],
+        Vec::new(),
+        no_bounds(1),
+    );
+    let control = CompilerControl::new(CompilerProfile::default());
+    let list = |inner: Ty| Ty::List(Box::new(inner));
+    let compete = |chosen, ty: &Ty, args: &[Ty]| {
+        world
+            .competing_conformance_in(&control, chosen, ty, into, args, EMPTY)
+            .unwrap()
+    };
+    assert_eq!(compete(generic, &list(Ty::Int), &[Ty::Int]), Some(ints));
+    assert_eq!(compete(ints, &list(Ty::Int), &[Ty::Int]), Some(generic));
+    assert_eq!(compete(generic, &list(Ty::Str), &[Ty::Str]), None);
+    assert_eq!(compete(generic, &Ty::Int, &[Ty::Int]), None);
+    assert_eq!(
+        world.head_arguments_in(&control, &list(Ty::Str)).unwrap(),
+        [Ty::Str]
+    );
 }
 
 #[test]
@@ -534,7 +614,13 @@ fn an_implementation_keeps_its_requirement_names_and_lends_its_callbacks() {
         Vec::new(),
         Vec::new(),
     );
-    let next = || Ty::Fn(vec![Ty::Str], Box::new(Ty::Str));
+    let next = || {
+        Ty::Fn(
+            vec![Ty::Str],
+            Box::new(Ty::Str),
+            crate::check::types::Row::free(),
+        )
+    };
     let wanted = requirement(
         vec![
             param("layer", false, Ty::Param(0), true),

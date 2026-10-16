@@ -12,7 +12,7 @@ fn empty(ty: &Ty) -> bool {
         | Ty::Task(inner)
         | Ty::Chan(inner) => matches!(**inner, Ty::Error),
         Ty::Map(key, value) => matches!(**key, Ty::Error) && matches!(**value, Ty::Error),
-        Ty::Fn(params, result) => params.is_empty() && matches!(**result, Ty::Error),
+        Ty::Fn(params, result, _) => params.is_empty() && matches!(**result, Ty::Error),
         Ty::Int
         | Ty::Float
         | Ty::Bool
@@ -40,7 +40,7 @@ fn descend(current: &mut Ty, ancestors: &mut Ty) -> bool {
         | Ty::Task(inner)
         | Ty::Chan(inner)
         | Ty::Map(inner, _)
-        | Ty::Fn(_, inner) => inner.as_mut(),
+        | Ty::Fn(_, inner, _) => inner.as_mut(),
         _ => unreachable!("a type with children"),
     };
     let child = mem::replace(slot, ancestors.take());
@@ -67,7 +67,7 @@ fn resume(current: &mut Ty, ancestors: &mut Ty) -> bool {
                 }
                 key.take()
             }
-            Ty::Fn(params, result) => {
+            Ty::Fn(params, result, _) => {
                 if let Some(sibling) = params.pop() {
                     *current = sibling;
                     return true;
@@ -125,12 +125,20 @@ mod tests {
                 3 => Ty::Set(Box::new(ty)),
                 4 => Ty::Deque(Box::new(ty)),
                 5 => Ty::Heap(Box::new(ty)),
-                6 => Ty::Fn(vec![Ty::Float, ty], Box::new(Ty::unit())),
+                6 => Ty::Fn(
+                    vec![Ty::Float, ty],
+                    Box::new(Ty::unit()),
+                    crate::check::types::Row::free(),
+                ),
                 7 => Ty::Task(Box::new(ty)),
                 8 => Ty::Chan(Box::new(ty)),
                 9 => Ty::Struct(StructId(0), vec![ty, Ty::Param(0)]),
                 10 => Ty::Enum(EnumId(0), vec![Ty::Var(0), ty]),
-                _ => Ty::Fn(vec![Ty::Bool], Box::new(ty)),
+                _ => Ty::Fn(
+                    vec![Ty::Bool],
+                    Box::new(ty),
+                    crate::check::types::Row::free(),
+                ),
             };
         }
         ty

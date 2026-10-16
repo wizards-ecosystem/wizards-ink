@@ -519,10 +519,19 @@ pub(super) fn task_of(budget: &dyn Budget, value: Ty) -> CheckResult<Ty> {
     Ok(owner.create(|| Ty::Task(value)).into_inner())
 }
 
-pub(super) fn function_type(budget: &dyn Budget, params: Vec<Ty>, ret: Ty) -> CheckResult<Ty> {
-    let owner = type_owner(budget)?;
+pub(super) fn function_type(
+    budget: &dyn Budget,
+    params: Vec<Ty>,
+    ret: Ty,
+    row: Row,
+) -> CheckResult<Ty> {
+    budget.work(row.work() as u64)?;
+    if row.retirement_work() != 0 {
+        budget.nodes(1)?;
+    }
+    let owner = RetirementPermit::new(budget, 1 + row.retirement_work() as u64)?;
     let ret = boxed(budget, ret)?;
-    Ok(owner.create(|| Ty::Fn(params, ret)).into_inner())
+    Ok(owner.create(|| Ty::Fn(params, ret, row)).into_inner())
 }
 
 /// What a dictionary slot holds: a tuple of its conformance's index, then
@@ -600,6 +609,6 @@ pub(super) fn variant_value_type(
         Ok(result)
     } else {
         let payload = instantiate_tys(budget, payload, args)?;
-        function_type(budget, payload, result)
+        function_type(budget, payload, result, Row::free())
     }
 }

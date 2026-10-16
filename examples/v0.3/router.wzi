@@ -1,0 +1,90 @@
+// A small router. Its handlers are kept in a table, and the function type they
+// are kept under says what calling one may do: `uses io`. Errors a handler meets
+// convert into the router's own as `try` propagates them.
+
+enum RouteError {
+    NotFound(String)
+    BadRequest(String)
+}
+
+enum ParseFailure {
+    NotNumeric(String)
+}
+
+conform ParseFailure to ConvertsTo<RouteError> {
+    fn convert(error: ParseFailure) -> RouteError {
+        match error {
+            ParseFailure.NotNumeric(text) =>
+                RouteError.BadRequest("`{text}` is not a number")
+        }
+    }
+}
+
+/// A path and the handler that answers it.
+struct Route {
+    path: String
+    handle: fn(String) -> Result<String, RouteError> uses io
+}
+
+fn parse(text: String) -> Result<Int, ParseFailure> {
+    match text.parse_int() {
+        Ok(n) => Ok(n)
+        Err(_) => Err(ParseFailure.NotNumeric(text))
+    }
+}
+
+// `try` turns a `ParseFailure` into a `RouteError` on its way out.
+fn square(input: String) -> Result<String, RouteError> {
+    let n = try parse(input)
+    Ok("{n * n}")
+}
+
+// The handler this returns prints, and the row on its result type says so.
+// `handle` is kept by that handler, so its type writes a row too.
+fn logged(
+    name: String,
+    handle: fn(String) -> Result<String, RouteError> uses io,
+) -> fn(String) -> Result<String, RouteError> uses io {
+    fn(input) {
+        print("{name} {input}")
+        handle(input)
+    }
+}
+
+fn dispatch(
+    routes: List<Route>,
+    path: String,
+    input: String,
+) -> Result<String, RouteError>
+    uses io
+{
+    for route in routes {
+        if route.path == path {
+            return route.handle(input)
+        }
+    }
+    Err(RouteError.NotFound(path))
+}
+
+fn answer(result: Result<String, RouteError>) -> String {
+    match result {
+        Ok(body) => "200 {body}"
+        Err(RouteError.NotFound(path)) => "404 {path}"
+        Err(RouteError.BadRequest(why)) => "400 {why}"
+    }
+}
+
+fn main() uses io {
+    let routes = [
+        Route(path: "/square", handle: square),
+        Route(path: "/logged", handle: logged("square", square)),
+    ]
+    print(answer(dispatch(routes, "/square", "7")))
+    print(answer(dispatch(routes, "/logged", "3")))
+    print(answer(dispatch(routes, "/square", "seven")))
+    print(answer(dispatch(routes, "/missing", "1")))
+}
+
+test "a converted error answers 400" {
+    assert answer(square("x")) == "400 `x` is not a number"
+}

@@ -56,16 +56,38 @@ fn load_config(path: String) -> Result<Config, ConfigError> {
   `try` at end of line is a parse error, closing the JS-`return` newline hazard).
 - `try expr` where `expr: Result<T, E>` has type `T`.
 - A function containing `try` must return `Result<_, E2>` where the propagated `E`
-  converts to `E2`. In the implemented surface, `E` and `E2` must be the same type;
-  interface-based error conversion is accepted M1 work under
-  [ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md). The prelude
-  declares the interface it converts through, `ConvertsTo<Target>`
-  ([chapter 10](10-traits.md#what-interfaces-do-not-have)); until `try` uses it under
-  G-057, a conversion is a call, `error.convert()`.
-  [ADR-0158](../decisions/0158-a-local-interface-argument-owns-its-conformance.md)
-  specifies the pending behavior: same-type propagation stays direct, differing errors
-  invoke one coherent authority-free conversion on `Err` only, and the error transfers
-  once. A locally owned nominal target can establish conformance ownership.
+  converts to `E2` (`try-needs-result` otherwise). When `E` is `E2`, `try` returns the
+  `Err` unchanged. When they differ, `E` converts through its one conformance to the
+  prelude's `ConvertsTo<E2>` ([chapter 10](10-traits.md#what-interfaces-do-not-have)):
+  on `Err` only, `try` moves the error into that conformance's `convert` and returns
+  `Err` of the result, so the error transfers exactly once and an `Ok` never reaches the
+  conversion. A type parameter `E` converts through its own `ConvertsTo<E2>` bound. No
+  conformance is `missing-conversion`, naming both types; two that apply are
+  `ambiguous-conversion`, naming both
+  ([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md),
+  [ADR-0158](../decisions/0158-a-local-interface-argument-owns-its-conformance.md)).
+  There is no built-in list of convertible errors.
+
+  ```wzi
+  enum AppError {
+      Usage(String)
+  }
+
+  conform ParseError to ConvertsTo<AppError> {
+      fn convert(error: ParseError) -> AppError {
+          AppError.Usage("a count must be a whole number")
+      }
+  }
+
+  fn count(text: String) -> Result<Int, AppError> {
+      Ok(try text.parse_int())
+  }
+  ```
+
+  An error type that nothing has settled where `try` is written is taken to be `E2`.
+  `convert` admits no authority, and a panic or a cancellation inside it is an ordinary
+  abnormal exit: the conversion's frame cleans up the error it owns, and
+  the frame `try` was leaving cleans up its own.
 - Scanning the left edge of a function shows every failure point, which is why the prefix
   form won over postfix `?`.
 

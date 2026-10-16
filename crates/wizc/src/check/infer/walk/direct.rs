@@ -137,7 +137,7 @@ impl<'a> Walk<'a> {
                 checker.error("type-application-value", span, "explicit type arguments apply to a directly resolved generic callable, not a stored function value")?;
             }
             match &mut checker.shallow(&callee)? {
-                Ty::Fn(params, ret) => {
+                Ty::Fn(params, ret, _) => {
                     let params = std::mem::take(params);
                     let ret = ret.take();
                     if args.len() != params.len() {

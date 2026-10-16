@@ -264,7 +264,11 @@ mod tests {
     #[test]
     fn functions_have_only_copy() {
         let world = world();
-        let f = Ty::Fn(vec![Ty::Int], Box::new(Ty::Int));
+        let f = Ty::Fn(
+            vec![Ty::Int],
+            Box::new(Ty::Int),
+            crate::check::types::Row::free(),
+        );
         for t in ALL.into_iter().filter(|trait_| *trait_ != Trait::Copy) {
             assert!(!holds(&world, &f, t, &[]));
         }
@@ -352,7 +356,11 @@ mod tests {
         assert!(holds(&world, &desc_float, Trait::Ord, &[]));
         assert!(!holds(&world, &desc_float, Trait::Hash, &[]));
 
-        let function = Ty::Fn(vec![Ty::Int], Box::new(Ty::Int));
+        let function = Ty::Fn(
+            vec![Ty::Int],
+            Box::new(Ty::Int),
+            crate::check::types::Row::free(),
+        );
         let desc_function = Ty::Enum(world.desc, vec![function]);
         for derived in ALL.into_iter().filter(|trait_| *trait_ != Trait::Copy) {
             assert!(!holds(&world, &desc_function, derived, &[]), "{derived:?}");
@@ -386,7 +394,11 @@ mod tests {
             .stack_size(1024 * 1024)
             .spawn(|| {
                 let world = world();
-                let leaf = Ty::Fn(Vec::new(), Box::new(Ty::Int));
+                let leaf = Ty::Fn(
+                    Vec::new(),
+                    Box::new(Ty::Int),
+                    crate::check::types::Row::free(),
+                );
                 let mut ty = leaf.clone();
                 for _ in 0..100_000 {
                     ty = Ty::List(Box::new(ty));

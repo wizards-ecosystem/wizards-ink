@@ -115,7 +115,8 @@ impl Checker<'_> {
                     self.instantiate_ty(&param.ty, &args)
                 })?;
                 let ret = self.instantiate_ty(&info.ret, &args)?;
-                Resolved::Value(NameRes::Fn(id), self.function_type(params, ret)?)
+                let row = Row::Uses(world.declared_row_in(self.budget, &info.declared_effects)?);
+                Resolved::Value(NameRes::Fn(id), self.function_type(params, ret, row)?)
             }
             ValueDef::Const(id) => {
                 let ty = match self.const_tys.get(id.0 as usize) {
@@ -133,7 +134,11 @@ impl Checker<'_> {
                         self.instantiate_ty(param, &args)
                     })?;
                     let ret = self.instantiate_ty(&sig.ret, &args)?;
-                    Resolved::Value(NameRes::Builtin(set[0]), self.function_type(params, ret)?)
+                    let row = Row::Uses(world.builtin_row_in(self.budget, sig.kind)?);
+                    Resolved::Value(
+                        NameRes::Builtin(set[0]),
+                        self.function_type(params, ret, row)?,
+                    )
                 } else {
                     Resolved::AmbiguousBuiltin
                 }

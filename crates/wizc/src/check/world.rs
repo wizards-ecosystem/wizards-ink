@@ -1400,6 +1400,10 @@ impl TypeNames for World {
     fn enum_name(&self, id: EnumId) -> &str {
         &self.enums[id.0 as usize].name
     }
+
+    fn effect_path(&self, id: effects::EffectId) -> &str {
+        self.effects.path(id)
+    }
 }
 
 impl TypeNames for std::sync::Arc<World> {
@@ -1409,6 +1413,10 @@ impl TypeNames for std::sync::Arc<World> {
 
     fn enum_name(&self, id: EnumId) -> &str {
         self.as_ref().enum_name(id)
+    }
+
+    fn effect_path(&self, id: effects::EffectId) -> &str {
+        self.as_ref().effect_path(id)
     }
 }
 
@@ -1477,7 +1485,7 @@ impl World {
             .iter()
             .map(|(_, ty)| ty.instantiate(args))
             .collect();
-        Ty::Fn(fields, Box::new(Ty::Struct(id, args.to_vec())))
+        Ty::Fn(fields, Box::new(Ty::Struct(id, args.to_vec())), Row::free())
     }
 
     pub fn variant_value_type(&self, id: EnumId, variant: u32, args: &[Ty]) -> Ty {
@@ -1491,7 +1499,7 @@ impl World {
         if payload.is_empty() {
             result
         } else {
-            Ty::Fn(payload, Box::new(result))
+            Ty::Fn(payload, Box::new(result), Row::free())
         }
     }
 
@@ -2157,6 +2165,54 @@ impl World {
 
     /// Publishes the prelude module's public functions, so they are in scope
     /// everywhere without an import: the same standing as `Some` or `print`.
+    /// The row a set of effects gives a function type: its canonical form.
+    pub(crate) fn declared_row_in(
+        &self,
+        budget: &dyn Budget,
+        effects: &EffectSet,
+    ) -> Result<EffectRow, CompilerError> {
+        let canonical = self.effects.canonical_in(budget, effects)?;
+        budget.work(canonical.iter().len() as u64)?;
+        budget.nodes(1)?;
+        let ids: Vec<effects::EffectId> = canonical.iter().collect();
+        let row = EffectRow::of(&ids);
+        canonical.retire_in(budget)?;
+        Ok(row)
+    }
+
+    /// Whether a row admits `effect`: some member of it covers the effect.
+    pub(crate) fn row_admits_in(
+        &self,
+        budget: &dyn Budget,
+        row: &EffectRow,
+        effect: effects::EffectId,
+    ) -> Result<bool, CompilerError> {
+        for &allowed in row.effects() {
+            if self.effects.covers_with_budget(budget, allowed, effect)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The row of a builtin used as a value: the effects it carries.
+    pub(crate) fn builtin_row_in(
+        &self,
+        budget: &dyn Budget,
+        kind: Builtin,
+    ) -> Result<EffectRow, CompilerError> {
+        let mut set = EffectSet::new_in(budget)?;
+        for path in builtin_effects(kind) {
+            budget.work(1)?;
+            if let Some(effect) = self.effects.lookup_with_budget(budget, path)? {
+                set.insert_in(budget, effect)?;
+            }
+        }
+        let row = self.declared_row_in(budget, &set);
+        set.retire_in(budget)?;
+        row
+    }
+
     pub fn is_prelude(&self, module: ModuleId) -> bool {
         self.prelude_module == Some(module)
     }
@@ -2477,7 +2533,7 @@ impl World {
                     let mut param_capacity = 0;
                     for (index, param) in def.params.iter().enumerate() {
                         meter.work(1)?;
-                        let ty = self.lower_signature_type(
+                        let ty = self.lower_parameter_type(
                             meter,
                             scope,
                             param.ty,
@@ -2529,7 +2585,7 @@ impl World {
                     let mut effect_params = bootstrap::materialize::vector(meter)?;
                     let mut effect_capacity = 0;
                     for (index, param) in params.iter().enumerate() {
-                        if !matches!(param.ty, Ty::Fn(..)) {
+                        if !matches!(param.ty, Ty::Fn(_, _, Row::Forwarded)) {
                             continue;
                         }
                         let value = bootstrap::materialize::record(meter, || meter.index(index))?;
@@ -3101,7 +3157,9 @@ impl World {
         self.effects.lookup_for(meter, None, &text)
     }
 
-    /// TypeRef to Ty within a module and a generic scope.
+    /// TypeRef to Ty within a module and a generic scope; `bare_row` is the
+    /// row of a function type written without one.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::check) fn lower_type(
         &self,
         budget: &dyn Budget,
@@ -3110,6 +3168,7 @@ impl World {
         generics: &[String],
         bounds: &[TraitSet],
         ty: ast::TypeId,
+        bare_row: &mut dyn FnMut() -> Result<Row, CompilerError>,
     ) -> Result<(Ty, Transferred<Vec<Diagnostic>>), CompilerError> {
         let meter = Controlled(budget);
         let mut diagnostics = TransferredVec::new(budget)?;
@@ -3124,6 +3183,7 @@ impl World {
             ty,
             &mut diagnostics,
             &mut TypeCheckMode::Immediate,
+            bare_row,
         );
         match lowered {
             Ok(lowered) => {
@@ -3160,7 +3220,33 @@ impl World {
                 checks,
                 capacity: check_capacity,
             },
+            &mut || Ok(Row::free()),
         )
+    }
+
+    /// A declared parameter's type: a bare function type at its top
+    /// forwards whatever the argument does.
+    fn lower_parameter_type<
+        M: bootstrap::materialize::BootstrapProducer,
+        D: TypeLoweringDiagnostics<M>,
+    >(
+        &self,
+        meter: &M,
+        scope: TypeLoweringScope<'_>,
+        ty: ast::TypeId,
+        diagnostics: &mut D,
+        checks: &mut Vec<SignatureTypeCheck>,
+        check_capacity: &mut u64,
+    ) -> Result<Ty, M::Error> {
+        let mut lowered =
+            self.lower_signature_type(meter, scope, ty, diagnostics, checks, check_capacity)?;
+        meter.work(1)?;
+        if let (ast::TypeRefKind::Fn { uses: None, .. }, Ty::Fn(_, _, row)) =
+            (&scope.module.ty(ty).kind, &mut lowered)
+        {
+            *row = Row::Forwarded;
+        }
+        Ok(lowered)
     }
 
     fn lower_path_type_with<
@@ -3817,10 +3903,11 @@ fn copy_ty_for_world<M: bootstrap::materialize::BootstrapProducer>(
         Ty::Set(value) => unary(meter, copy_ty_for_world(value, meter)?, Ty::Set),
         Ty::Deque(value) => unary(meter, copy_ty_for_world(value, meter)?, Ty::Deque),
         Ty::Heap(value) => unary(meter, copy_ty_for_world(value, meter)?, Ty::Heap),
-        Ty::Fn(params, ret) => function(
+        Ty::Fn(params, ret, row) => function(
             meter,
             copy_ty_vector(params, meter)?,
             copy_ty_for_world(ret, meter)?,
+            row.clone(),
         ),
         Ty::Task(value) => unary(meter, copy_ty_for_world(value, meter)?, Ty::Task),
         Ty::Chan(value) => unary(meter, copy_ty_for_world(value, meter)?, Ty::Chan),

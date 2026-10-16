@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 mod before_images;
 mod bindings;
+mod conversions;
 mod finalize;
+mod flows;
 mod materialize;
 mod members;
 mod names;
@@ -682,6 +684,9 @@ inference_checker! {
         bindings_start: usize => Cloned,
         call_type_args: Append<(ExprId, Vec<Ty>)> => Appended,
         inout_types: Append<PendingInout> => Appended,
+        conversions: Append<conversions::PendingConversion> => Appended,
+        flows: Append<flows::PendingFlow> => Appended,
+        row_checks: Append<flows::PendingRowCheck> => Appended,
         const_mode: bool => Cloned,
         allow_fn_param: bool => Cloned,
         scope_depth: u32 => Cloned,
@@ -738,6 +743,9 @@ impl<'a> Checker<'a> {
             bindings_start,
             call_type_args: Append::default(),
             inout_types: Append::default(),
+            conversions: Append::default(),
+            flows: Append::default(),
+            row_checks: Append::default(),
             scope_depth: 0,
             const_mode: false,
             allow_fn_param: false,

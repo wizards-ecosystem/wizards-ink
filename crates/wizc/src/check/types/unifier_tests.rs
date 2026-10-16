@@ -340,6 +340,7 @@ fn snapshot(unifier: &Unifier) -> Unifier {
     Unifier {
         bindings: unifier.bindings.clone(),
         trail: unifier.trail.clone(),
+        row_trail: unifier.row_trail.clone(),
         transactions: unifier.transactions,
         term_heads: unifier.term_heads.clone(),
     }
@@ -495,6 +496,7 @@ fn checkpoint_unifier() -> Unifier {
             .map(super::unifier::Slot::Variable)
             .collect(),
         trail: vec![(0, None)],
+        row_trail: Vec::new(),
         transactions: 1,
         term_heads: std::collections::HashMap::new(),
     }
@@ -705,6 +707,7 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
                     .map(super::unifier::Slot::Variable)
                     .collect(),
                 trail: Vec::new(),
+                row_trail: Vec::new(),
                 transactions: 0,
                 term_heads: std::collections::HashMap::new(),
             },
@@ -717,6 +720,7 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
                     .map(super::unifier::Slot::Variable)
                     .collect(),
                 trail: Vec::new(),
+                row_trail: Vec::new(),
                 transactions: 0,
                 term_heads: std::collections::HashMap::new(),
             },
@@ -729,6 +733,7 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
                     .map(super::unifier::Slot::Variable)
                     .collect(),
                 trail: vec![(0, None)],
+                row_trail: Vec::new(),
                 transactions: 1,
                 term_heads: std::collections::HashMap::new(),
             },
@@ -744,6 +749,7 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
             .map(super::unifier::Slot::Variable)
             .collect(),
         trail: vec![(0, Some(Ty::Int))],
+        row_trail: Vec::new(),
         transactions: 1,
         term_heads: std::collections::HashMap::new(),
     };
@@ -802,6 +808,7 @@ fn unifier_composite_retirement_has_exact_workspace_boundaries() {
             .map(super::unifier::Slot::Variable)
             .collect(),
         trail: vec![(0, Some(Ty::Tuple(Vec::new())))],
+        row_trail: Vec::new(),
         transactions: 1,
         term_heads: std::collections::HashMap::new(),
     };
@@ -849,6 +856,7 @@ fn unifier_bound_to(ty: Ty) -> Unifier {
             .map(super::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
+        row_trail: Vec::new(),
         transactions: 0,
         term_heads: std::collections::HashMap::new(),
     }
@@ -1084,6 +1092,7 @@ fn transactional_set_admits_the_trail_base_and_transfers_the_old_child() {
             .map(super::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
+        row_trail: Vec::new(),
         transactions: 1,
         term_heads: std::collections::HashMap::new(),
     };
@@ -1178,6 +1187,7 @@ fn early_read_answer_retires_the_shell_and_live_sibling() {
             .map(super::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
+        row_trail: Vec::new(),
         transactions: 0,
         term_heads: std::collections::HashMap::new(),
     };
@@ -1187,6 +1197,7 @@ fn early_read_answer_retires_the_shell_and_live_sibling() {
             .map(super::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
+        row_trail: Vec::new(),
         transactions: 0,
         term_heads: std::collections::HashMap::new(),
     };
@@ -1386,6 +1397,7 @@ fn free_probe_unifier() -> Unifier {
             .map(super::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
+        row_trail: Vec::new(),
         transactions: 0,
         term_heads: std::collections::HashMap::new(),
     }
@@ -1497,7 +1509,11 @@ fn compatible_structural_unification_extracts_every_owned_container_form() {
         ("heap", Ty::Heap(Box::new(Ty::Int))),
         (
             "function",
-            Ty::Fn(vec![Ty::Int, Ty::Bool], Box::new(Ty::Str)),
+            Ty::Fn(
+                vec![Ty::Int, Ty::Bool],
+                Box::new(Ty::Str),
+                crate::check::types::Row::free(),
+            ),
         ),
         ("task", Ty::Task(Box::new(Ty::Int))),
         ("channel", Ty::Chan(Box::new(Ty::Int))),
@@ -1603,10 +1619,12 @@ fn representative_compatible_structures() -> [(Ty, Ty); 2] {
             Ty::Fn(
                 vec![Ty::Int, Ty::List(Box::new(Ty::Str))],
                 Box::new(Ty::Map(Box::new(Ty::Str), Box::new(Ty::Bool))),
+                crate::check::types::Row::free(),
             ),
             Ty::Fn(
                 vec![Ty::Int, Ty::List(Box::new(Ty::Str))],
                 Box::new(Ty::Map(Box::new(Ty::Str), Box::new(Ty::Bool))),
+                crate::check::types::Row::free(),
             ),
         ),
     ]
@@ -1651,6 +1669,7 @@ fn nested_bound_mismatch_unifier() -> Unifier {
             .map(super::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
+        row_trail: Vec::new(),
         transactions: 0,
         term_heads: std::collections::HashMap::new(),
     }
@@ -1694,6 +1713,7 @@ fn occurs_mismatch_unifier() -> Unifier {
             .map(super::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
+        row_trail: Vec::new(),
         transactions: 0,
         term_heads: std::collections::HashMap::new(),
     }
@@ -1769,6 +1789,7 @@ fn open_transaction_probe_unifier() -> Unifier {
             .map(super::unifier::Slot::Variable)
             .collect(),
         trail: vec![(0, None)],
+        row_trail: Vec::new(),
         transactions: 1,
         term_heads: std::collections::HashMap::new(),
     }
@@ -1833,6 +1854,7 @@ fn compatibility_terminal_preserves_nonbinding_open_state_and_caller_storage() {
         let storage = UnifierStorage {
             bindings: Cell::new(4),
             trail: Cell::new(4),
+            row_trail: Cell::new(0),
             term_heads: Cell::new(0),
         };
         assert_eq!(
@@ -1852,6 +1874,7 @@ fn compatibility_terminal_preserves_nonbinding_open_state_and_caller_storage() {
                 let storage = UnifierStorage {
                     bindings: Cell::new(4),
                     trail: Cell::new(4),
+                    row_trail: Cell::new(0),
                     term_heads: Cell::new(0),
                 };
                 assert_stopped(&budget, stop, || {
@@ -1926,8 +1949,13 @@ fn controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isol
     let left = Ty::Fn(
         vec![first.clone(), Ty::Int, later.clone()],
         Box::new(Ty::Bool),
+        crate::check::types::Row::free(),
     );
-    let right = Ty::Fn(vec![Ty::Str, Ty::Bool, Ty::Float], Box::new(Ty::Str));
+    let right = Ty::Fn(
+        vec![Ty::Str, Ty::Bool, Ty::Float],
+        Box::new(Ty::Str),
+        crate::check::types::Row::free(),
+    );
     let checkpoint = unifier.checkpoint();
     assert_eq!(
         unifier.unify_in(&left, &right, &budget, &storage),
@@ -1977,6 +2005,7 @@ fn free_mark_unifier(transactional: bool) -> Unifier {
             .map(super::unifier::Slot::Variable)
             .collect(),
         trail: Vec::new(),
+        row_trail: Vec::new(),
         transactions: u32::from(transactional),
         term_heads: std::collections::HashMap::new(),
     }
@@ -1990,6 +2019,7 @@ fn duplicate_mark_unifier() -> (Unifier, Ty) {
                 .map(super::unifier::Slot::Variable)
                 .collect(),
             trail: Vec::new(),
+            row_trail: Vec::new(),
             transactions: 1,
             term_heads: std::collections::HashMap::new(),
         },
@@ -2092,6 +2122,7 @@ fn marking_is_atomic_at_every_workspace_and_publication_boundary() {
             let before = Unifier {
                 bindings: unifier.bindings.clone(),
                 trail: unifier.trail.clone(),
+                row_trail: unifier.row_trail.clone(),
                 transactions: unifier.transactions,
                 term_heads: unifier.term_heads.clone(),
             };
@@ -2119,6 +2150,7 @@ fn marking_is_atomic_at_every_workspace_and_publication_boundary() {
         let before = Unifier {
             bindings: unifier.bindings.clone(),
             trail: unifier.trail.clone(),
+            row_trail: unifier.row_trail.clone(),
             transactions: unifier.transactions,
             term_heads: unifier.term_heads.clone(),
         };

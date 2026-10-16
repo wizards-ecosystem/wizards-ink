@@ -104,7 +104,7 @@ fn admitted_function(budget: &StopAtPoll) -> Result<Ty, CompilerError> {
     let meter = Controlled(budget);
     let params = vector(&meter)?;
     let ret = leaf(&meter, || Ty::Bool)?;
-    function(&meter, params, ret)
+    function(&meter, params, ret, crate::check::types::Row::free())
 }
 
 #[test]

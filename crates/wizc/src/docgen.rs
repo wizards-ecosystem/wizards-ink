@@ -12,7 +12,7 @@
 use serde::Serialize;
 
 use crate::api::Session;
-use crate::check::types::{Ty, WithParams, display};
+use crate::check::types::{Row, Ty, WithParams, display};
 use crate::check::world::{RequirementNames, World};
 
 /// One documented item, in the order the source declares it.
@@ -29,7 +29,46 @@ pub struct Entry {
     pub reserved: Vec<String>,
     /// Whether a hole or unresolved call leaves `inferred` a lower bound.
     pub unknown: bool,
+    /// What each function type in the signature lets a call exercise, which
+    /// depends on where the type is written.
+    pub function_types: Vec<String>,
     pub docs: String,
+}
+
+/// One note per top-level function type among `typed`, naming what a call of
+/// a value of that type may exercise there.
+fn function_type_notes<'a>(
+    world: &World,
+    typed: impl IntoIterator<Item = (&'a str, &'a Ty)>,
+) -> Vec<String> {
+    typed
+        .into_iter()
+        .filter_map(|(name, ty)| {
+            let Ty::Fn(_, _, row) = ty else {
+                return None;
+            };
+            Some(match row {
+                Row::Forwarded => {
+                    format!(
+                        "{name}: a bare parameter, forwarding whatever the function passed does"
+                    )
+                }
+                Row::Uses(row) if row.is_free() => {
+                    format!("{name}: authority-free, a bare function type outside a parameter")
+                }
+                Row::Uses(row) => {
+                    let mut paths: Vec<&str> = row
+                        .effects()
+                        .iter()
+                        .map(|&id| world.effects.path(id))
+                        .collect();
+                    paths.sort_unstable();
+                    format!("{name}: a call may exercise at most {}", paths.join(", "))
+                }
+                Row::Var(_) => format!("{name}: inferred"),
+            })
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -92,6 +131,14 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 declared: None,
                 reserved: Vec::new(),
                 unknown: false,
+                function_types: if sealed {
+                    Vec::new()
+                } else {
+                    function_type_notes(
+                        world,
+                        info.fields.iter().map(|(field, ty)| (field.as_str(), ty)),
+                    )
+                },
                 docs: info.docs.clone(),
             });
         }
@@ -133,6 +180,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 declared: None,
                 reserved: Vec::new(),
                 unknown: false,
+                function_types: Vec::new(),
                 docs: info.docs.clone(),
             });
         }
@@ -193,6 +241,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 declared: None,
                 reserved: Vec::new(),
                 unknown: false,
+                function_types: Vec::new(),
                 docs: info.docs.clone(),
             });
         }
@@ -201,20 +250,35 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 continue;
             }
             let names = show_with(world, &info.generic_names);
-            let params: Vec<String> = info
+            let patterns: Vec<&str> = info
                 .params
                 .iter()
                 .map(|p| {
-                    let inout = if p.inout { "inout " } else { "" };
-                    let pattern = session.modules[index]
+                    session.modules[index]
                         .lowered
                         .module
                         .pat(p.pattern)
                         .span
-                        .text(&session.modules[index].source);
+                        .text(&session.modules[index].source)
+                })
+                .collect();
+            let params: Vec<String> = info
+                .params
+                .iter()
+                .zip(&patterns)
+                .map(|(p, pattern)| {
+                    let inout = if p.inout { "inout " } else { "" };
                     format!("{pattern}: {inout}{}", display(&p.ty, &names))
                 })
                 .collect();
+            let function_types = function_type_notes(
+                world,
+                patterns
+                    .iter()
+                    .copied()
+                    .zip(info.params.iter().map(|p| &p.ty))
+                    .chain([("result", &info.ret)]),
+            );
             let ret = if info.ret == Ty::unit() {
                 String::new()
             } else {
@@ -253,6 +317,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 declared,
                 reserved,
                 unknown: found.unknown,
+                function_types,
                 docs: info.docs.clone(),
             });
         }
@@ -268,6 +333,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 declared: None,
                 reserved: Vec::new(),
                 unknown: false,
+                function_types: Vec::new(),
                 docs: info.docs.clone(),
             });
         }
@@ -353,6 +419,9 @@ pub fn render(session: &Session, private: bool) -> String {
                     "<p class=\"contract\">reserved headroom: {}</p>",
                     escape(&entry.reserved.join(", "))
                 ));
+            }
+            for note in &entry.function_types {
+                page.push_str(&format!("<p class=\"contract\">{}</p>", escape(note)));
             }
             if entry.docs.is_empty() {
                 page.push_str("<p class=\"undocumented\">undocumented</p>");

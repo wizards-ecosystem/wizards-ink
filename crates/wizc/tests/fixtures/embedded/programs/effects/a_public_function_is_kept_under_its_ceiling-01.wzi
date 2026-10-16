@@ -1,0 +1,12 @@
+struct Hooks {
+    later: fn() -> Int
+}
+
+// The ceiling is the promise: `later` may print in a later version.
+pub fn later() -> Int uses io {
+    1
+}
+
+fn main() {
+    let _ = Hooks(later: later)
+}

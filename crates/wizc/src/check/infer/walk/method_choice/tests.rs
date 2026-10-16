@@ -233,7 +233,14 @@ fn ambiguous_method_projection_preserves_fixit_order_and_diagnostic_quota() {
                     walk.method_choice(
                         checker,
                         state,
-                        Some((0, Ty::Fn(vec![Ty::Int], Box::new(Ty::Int)))),
+                        Some((
+                            0,
+                            Ty::Fn(
+                                vec![Ty::Int],
+                                Box::new(Ty::Int),
+                                crate::check::types::Row::free(),
+                            ),
+                        )),
                         Some(viable()),
                         vec![(CallTarget::Fn(target), viable())],
                     )

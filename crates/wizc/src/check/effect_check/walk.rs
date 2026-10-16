@@ -161,11 +161,12 @@ impl<'a> Walker<'a> {
                         }
                         _ => {
                             self.budget.lookup(4)?;
-                            if matches!(
-                                self.tables.expr_tys.get(&expr),
-                                Some(crate::check::types::Ty::Fn(..))
-                            ) {
-                                self.effects.unknown = true;
+                            if let Some(crate::check::types::Ty::Fn(_, _, row)) =
+                                self.tables.expr_tys.get(&expr)
+                            {
+                                let found = self.row_summary(&row.clone())?;
+                                self.effects.absorb_in(self.budget, &found)?;
+                                self.retire_effects(found)?;
                             }
                         }
                     }
@@ -281,6 +282,7 @@ impl<'a> Walker<'a> {
                 then_branch,
                 else_branch,
             } => {
+                let position = self.branch_position(expr, position)?;
                 if let Some(other) = else_branch {
                     pending.push(|| Step::Expr(*other, position))?;
                 }
@@ -290,6 +292,7 @@ impl<'a> Walker<'a> {
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {
+                let position = self.branch_position(expr, position)?;
                 for arm in arms.iter().rev() {
                     self.budget.work(1)?;
                     pending.push(|| Step::Expr(arm.body, position))?;
@@ -301,18 +304,37 @@ impl<'a> Walker<'a> {
             }
             ExprKind::Block(block) => {
                 if let Some(tail) = block.tail {
+                    let position = self.branch_position(expr, position)?;
                     pending.push(|| Step::Expr(tail, position))?;
                 }
                 pending.extend(block.stmts.iter().rev().map(Step::Stmt))?;
             }
-            ExprKind::Hole | ExprKind::Missing => self.effects.unknown = true,
+            ExprKind::Hole | ExprKind::Missing => {
+                self.effects.unknown = true;
+                self.budget.lookup(4)?;
+                if matches!(
+                    self.tables.expr_tys.get(&expr),
+                    Some(crate::check::types::Ty::Fn(..))
+                ) {
+                    let mut found = FnEffects::new_in(self.budget)?;
+                    found.unknown = true;
+                    self.place_fn_value(expr, position, found)?;
+                }
+            }
             ExprKind::Break | ExprKind::Continue => {}
             ExprKind::Return(value) => {
                 if let Some(value) = value {
                     pending.push(|| Step::Expr(*value, Position::Value))?;
                 }
             }
-            ExprKind::Try(inner) => pending.push(|| Step::Expr(*inner, position))?,
+            ExprKind::Try(inner) => {
+                self.budget.lookup(4)?;
+                if let Some(conversion) = self.tables.call_res.get(&expr) {
+                    let target = conversion.target;
+                    pending.push(|| Step::CallTarget(expr, None, Some(target)))?;
+                }
+                pending.push(|| Step::Expr(*inner, position))?
+            }
             ExprKind::Spawn(thunk) => {
                 self.budget.work(1)?;
                 // The enclosing scope's exit waits for this task.
@@ -540,6 +562,10 @@ impl<'a> Walker<'a> {
             Some(CallTarget::Value) | None => {
                 if let Some(callee) = callee {
                     pending.push(|| Step::Expr(callee, Position::Callee))?;
+                } else if let Some(row) = self.method_field_row(expr, target)? {
+                    let found = self.row_summary(&row)?;
+                    self.effects.absorb_in(self.budget, &found)?;
+                    self.retire_effects(found)?;
                 } else {
                     self.effects.unknown = true;
                 }
@@ -555,6 +581,38 @@ impl<'a> Walker<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The row of the field a call by dot calls, `base.field(...)`.
+    fn method_field_row(
+        &self,
+        expr: ExprId,
+        target: Option<CallTarget>,
+    ) -> Result<Option<crate::check::types::Row>, CompilerError> {
+        if target != Some(CallTarget::Value) {
+            return Ok(None);
+        }
+        let ExprKind::MethodCall { base, .. } = self.ast().expr(expr).kind else {
+            return Ok(None);
+        };
+        self.budget.lookup(8)?;
+        let (Some(&field), Some(crate::check::types::Ty::Struct(id, args))) = (
+            self.tables.field_res.get(&expr),
+            self.tables.expr_tys.get(&base),
+        ) else {
+            return Ok(None);
+        };
+        self.budget.work(1)?;
+        let Some((_, ty)) = self.world.struct_info(*id).fields.get(field as usize) else {
+            return Ok(None);
+        };
+        let ty = ty.instantiate_in(args, self.budget)?;
+        let row = match &ty {
+            crate::check::types::Ty::Fn(_, _, row) => Some(row.clone()),
+            _ => None,
+        };
+        self.retire_ty(ty)?;
+        Ok(row)
     }
 
     fn apply_call_summary(&mut self, expr: ExprId, found: &FnEffects) -> Result<(), CompilerError> {

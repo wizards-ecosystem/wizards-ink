@@ -75,7 +75,12 @@ pub(super) enum Frame<'a> {
     ClosureDone {
         caller: Caller,
     },
-    TryDone,
+    TryDone(ExprId),
+    /// A converting `try` whose conversion returned; `ok` is the operand's
+    /// `Ok` payload, the `try`'s value.
+    TryConverted {
+        ok: ValueId,
+    },
     SpawnDone {
         caller: Caller,
     },
@@ -304,7 +309,8 @@ impl<'a> Checker<'a, '_> {
             Frame::MatchNext(state) => self.next_match_arm(state, work),
             Frame::MatchArmDone(state) => self.finish_match_arm(state, work),
             Frame::ClosureDone { caller } => self.finish_closure(caller, work),
-            Frame::TryDone => self.finish_try(work),
+            Frame::TryDone(expr) => self.finish_try(expr, work),
+            Frame::TryConverted { ok } => self.finish_try_conversion(ok, work),
             Frame::SpawnDone { caller } => self.finish_spawn(caller, work),
             Frame::ScopeSuspend => self.finish_scope_suspend(work),
             Frame::ScopeDone { caller, original } => self.finish_scope(caller, original, work),

@@ -236,8 +236,12 @@ fn overlap_matches_ground_instantiation_for_small_signatures() {
         Ty::Tuple(vec![Ty::Int, t()]),
         Ty::Tuple(vec![list(t()), t()]),
         Ty::Tuple(vec![t(), list(t())]),
-        Ty::Fn(vec![t()], Box::new(t())),
-        Ty::Fn(vec![Ty::Int], Box::new(Ty::Bool)),
+        Ty::Fn(vec![t()], Box::new(t()), crate::check::types::Row::free()),
+        Ty::Fn(
+            vec![Ty::Int],
+            Box::new(Ty::Bool),
+            crate::check::types::Row::free(),
+        ),
         Ty::Heap(Box::new(t())),
         Ty::Heap(Box::new(Ty::Int)),
         Ty::Map(Box::new(t()), Box::new(t())),
@@ -275,7 +279,7 @@ fn multivariable_overlap_matches_independent_ground_assignments() {
             0 => Ty::Tuple(parts),
             1 => {
                 let ret = parts.pop().unwrap();
-                Ty::Fn(parts, Box::new(ret))
+                Ty::Fn(parts, Box::new(ret), crate::check::types::Row::free())
             }
             2 => {
                 let key = parts.remove(0);
@@ -369,8 +373,15 @@ fn missing_type_module() -> ast::Module {
 fn lower_missing_type(profile: CompilerProfile) -> Result<CompilerUsage, CompilerError> {
     let budget = CompilerControl::new(profile);
     let module = missing_type_module();
-    let (ty, diagnostics) =
-        World::new().lower_type(&budget, ModuleId(0), &module, &[], &[], ast::TypeId(0))?;
+    let (ty, diagnostics) = World::new().lower_type(
+        &budget,
+        ModuleId(0),
+        &module,
+        &[],
+        &[],
+        ast::TypeId(0),
+        &mut || Ok(Row::free()),
+    )?;
     assert_eq!(ty, Ty::Error);
     assert_eq!(diagnostics.as_ref().len(), 1);
     assert_eq!(diagnostics.as_ref()[0].code, "unknown-type");
@@ -502,8 +513,17 @@ fn controlled_type_lowering_retires_diagnostics_on_abnormal_append_exit() {
     ] {
         let budget = StopAtDiagnosticAppend::new(stop);
         let module = missing_type_module();
-        let run =
-            || World::new().lower_type(&budget, ModuleId(0), &module, &[], &[], ast::TypeId(0));
+        let run = || {
+            World::new().lower_type(
+                &budget,
+                ModuleId(0),
+                &module,
+                &[],
+                &[],
+                ast::TypeId(0),
+                &mut || Ok(Row::free()),
+            )
+        };
         match stop {
             LoweringPublicationStop::Error => {
                 assert!(matches!(run(), Err(CompilerError::Invalidated)));
@@ -537,7 +557,15 @@ fn signature_walks_fit_an_ordinary_stack() {
         }
         let budget = CompilerControl::new(CompilerProfile::default());
         let (lowered, diagnostics) = world
-            .lower_type(&budget, ModuleId(0), &module, &[], &[], ast::TypeId(20_000))
+            .lower_type(
+                &budget,
+                ModuleId(0),
+                &module,
+                &[],
+                &[],
+                ast::TypeId(20_000),
+                &mut || Ok(Row::free()),
+            )
             .unwrap();
         assert!(diagnostics.as_ref().is_empty());
         let mut count = 0;
@@ -570,7 +598,7 @@ fn signature_walks_fit_an_ordinary_stack() {
 }
 
 #[test]
-fn type_lowering_keeps_parent_and_child_diagnostic_order() {
+fn type_lowering_reports_a_row_after_the_types_it_follows() {
     let mut module = ast::Module::default();
     for (index, text) in ["MissingA", "MissingB", "MissingC"].into_iter().enumerate() {
         let span = Span::new(index as u32, index as u32 + 1);
@@ -595,7 +623,13 @@ fn type_lowering_keeps_parent_and_child_diagnostic_order() {
                 params,
                 ret,
                 uses: Some(ast::UsesClause {
-                    effects: Vec::new(),
+                    effects: vec![ast::EffectPath {
+                        segments: vec![ast::Name {
+                            text: "nothing".into(),
+                            span,
+                        }],
+                        span,
+                    }],
                     span,
                 }),
             },
@@ -604,13 +638,26 @@ fn type_lowering_keeps_parent_and_child_diagnostic_order() {
     }
     let budget = CompilerControl::new(CompilerProfile::default());
     let (ty, diagnostics) = World::new()
-        .lower_type(&budget, ModuleId(0), &module, &[], &[], ast::TypeId(4))
+        .lower_type(
+            &budget,
+            ModuleId(0),
+            &module,
+            &[],
+            &[],
+            ast::TypeId(4),
+            &mut || Ok(Row::free()),
+        )
         .unwrap();
     assert_eq!(
         ty,
         Ty::Fn(
-            vec![Ty::Fn(vec![Ty::Error], Box::new(Ty::Error))],
-            Box::new(Ty::Error)
+            vec![Ty::Fn(
+                vec![Ty::Error],
+                Box::new(Ty::Error),
+                crate::check::types::Row::free()
+            )],
+            Box::new(Ty::Error),
+            crate::check::types::Row::free()
         )
     );
     let found: Vec<_> = diagnostics
@@ -621,11 +668,11 @@ fn type_lowering_keeps_parent_and_child_diagnostic_order() {
     assert_eq!(
         found,
         [
-            ("effect-in-type", 4),
-            ("effect-in-type", 3),
             ("unknown-type", 0),
             ("unknown-type", 1),
+            ("unknown-effect", 3),
             ("unknown-type", 2),
+            ("unknown-effect", 4),
         ]
     );
     retire::finish(&budget, ty, Ok(())).unwrap();
@@ -1306,6 +1353,7 @@ fn private_signature_types_keep_first_mention_order_in_all_containers() {
             world.option,
             vec![Ty::Struct(world.range, Vec::new())],
         )))),
+        crate::check::types::Row::free(),
     );
     let mut hidden = Vec::new();
     world.private_types_in(module, &ty, &mut hidden);

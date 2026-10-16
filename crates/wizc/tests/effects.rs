@@ -374,10 +374,325 @@ fn a_local_closure_carries_its_effects_to_its_call_site() {
     );
 }
 
+// ---- rows in function types ----
+
+const HANDLERS: &str = include_str!("fixtures/embedded/programs/effects/handlers-01.wzi");
+
+/// `main` with the named modules beside it, checked.
+fn check_group(main: &str, modules: &[(&str, &str)]) -> Checked {
+    let mut loaded = vec![project::analyze_source("main", "main.wzi", main.to_string()).unwrap()];
+    for (name, source) in modules {
+        loaded.push(
+            project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap(),
+        );
+    }
+    project::check_modules(&loaded, 0).unwrap()
+}
+
+/// The diagnostics `main` draws with the named modules beside it, as code and
+/// message.
+fn refusals(main: &str, modules: &[(&str, &str)]) -> Vec<(&'static str, String)> {
+    check_group(main, modules)
+        .module_tables()
+        .iter()
+        .flat_map(|table| table.diagnostics.iter())
+        .map(|diagnostic| (diagnostic.code, diagnostic.message.clone()))
+        .collect()
+}
+
+/// Runs `main` on the tree walker, the VM, and the VM with its native tier,
+/// requires one answer from all three, and returns it.
+fn run_everywhere(main: &str, modules: &[(&str, &str)]) -> String {
+    let main = main.to_string();
+    let modules: Vec<(String, String)> = modules
+        .iter()
+        .map(|(name, source)| (name.to_string(), source.to_string()))
+        .collect();
+    std::thread::spawn(move || {
+        let mut loaded = vec![project::analyze_source("main", "main.wzi", main).unwrap()];
+        for (name, source) in &modules {
+            loaded.push(
+                project::analyze_source(name, &format!("{name}.wzi"), source.clone()).unwrap(),
+            );
+        }
+        let loaded = project::with_prelude(loaded).unwrap();
+        let checked = project::check_modules(&loaded, 0).unwrap();
+        for table in checked.module_tables() {
+            assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);
+        }
+        let units: Vec<_> = loaded.iter().map(|module| module.unit()).collect();
+        let mut walked = Vec::new();
+        wizc::interp::run_main(
+            &checked,
+            &units,
+            vec!["main".into()],
+            wizc::interp::eval::TEST_SEED,
+            &mut walked,
+        )
+        .expect("the tree walker runs it");
+        let mut compiled = Vec::new();
+        wizc::vm::run_main(
+            &checked,
+            &units,
+            vec!["main".into()],
+            wizc::interp::eval::TEST_SEED,
+            &mut compiled,
+        )
+        .expect("the VM runs it");
+        assert_eq!(walked, compiled, "the tree walker and the VM agree");
+        let program = wizc::vm::compile(&checked, &units).expect("the program compiles");
+        let native = wizc::native::NativeProgram::compile(&program).expect("it lowers natively");
+        let launch = wizc::authority::Launch::unflagged(&checked);
+        let mut driver = wizc::runtime::SimulationDriver::new(wizc::interp::eval::TEST_SEED);
+        driver.strategy = wizc::runtime::ScheduleStrategy::Fifo;
+        let outcome = wizc::vm::run_main_on(
+            &checked,
+            &units,
+            &launch,
+            &mut driver,
+            wizc::execution::ExecutionProfile::default(),
+            Some(wizc::vm::NativeTier {
+                program: &program,
+                native: &native,
+            }),
+        );
+        assert_eq!((outcome.code, outcome.failure), (0, None));
+        let walked = String::from_utf8(walked).expect("utf-8");
+        assert_eq!(driver.stdout, walked, "the native tier agrees");
+        walked
+    })
+    .join()
+    .expect("no panic")
+}
+
+/// The paired programs of G-047. A handler that prints is kept in two layers
+/// of generic storage across a module boundary, through an alias, after a
+/// function returned it as a closure, and called where the table is served:
+/// the row on the stored type admits it, and no function of the generic
+/// module names any authority. Without that row the same handler is refused
+/// where it enters the table; a bare result type refuses the closure that
+/// prints; and the function that calls through the stored handler exercises
+/// its row. The function that returns the closure exercises nothing and
+/// retains the closure's authority.
 #[test]
-fn an_effect_row_in_a_type_is_refused_with_its_arrival_named() {
+fn stored_function_types_carry_their_rows() {
+    let safe = include_str!(
+        "fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-01.wzi"
+    );
+    assert_eq!(
+        run_everywhere(safe, &[("handlers", HANDLERS)]),
+        "visit /log\nlogged /log\n/echo\nno route for /missing\n"
+    );
+    let mut modules = vec![project::analyze_source("main", "main.wzi", safe.to_string()).unwrap()];
+    modules
+        .push(project::analyze_source("handlers", "handlers.wzi", HANDLERS.to_string()).unwrap());
+    let session = Session::from_modules(modules, 0).unwrap();
+    let rows = session.effects().unwrap();
+    for function in ["empty", "add", "find"] {
+        let row = rows.iter().find(|row| row.function == function).unwrap();
+        assert!(row.inferred.is_empty(), "{function}");
+        assert_eq!(row.declared, None, "{function}");
+    }
+    let logger = rows.iter().find(|row| row.function == "logger").unwrap();
+    assert!(logger.inferred.is_empty());
     assert!(
-        codes(include_str!("fixtures/embedded/programs/effects/an_effect_row_in_a_type_is_refused_with_its_arrival_named-01.wzi")).contains(&"effect-in-type")
+        logger
+            .origins
+            .iter()
+            .any(|origin| origin.effect == "io" && origin.provenance == "retained"),
+        "{:?}",
+        logger
+            .origins
+            .iter()
+            .map(|origin| &origin.provenance)
+            .collect::<Vec<_>>()
+    );
+
+    let unrowed = refusals(
+        include_str!(
+            "fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-02.wzi"
+        ),
+        &[("handlers", HANDLERS)],
+    );
+    assert_eq!(
+        unrowed[0],
+        (
+            "escaping-effectful-fn",
+            "this function value uses io, but the function type it flows into is \
+             authority-free: write `uses io` into that type"
+                .to_string()
+        )
+    );
+    let bare_result = refusals(
+        include_str!(
+            "fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-03.wzi"
+        ),
+        &[("handlers", HANDLERS)],
+    );
+    assert_eq!(
+        bare_result
+            .iter()
+            .map(|(code, _)| *code)
+            .collect::<Vec<_>>(),
+        ["escaping-effectful-fn"]
+    );
+    let unclaimed = refusals(
+        include_str!(
+            "fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-04.wzi"
+        ),
+        &[("handlers", HANDLERS)],
+    );
+    assert_eq!(
+        unclaimed.iter().map(|(code, _)| *code).collect::<Vec<_>>(),
+        ["missing-effect"]
+    );
+    assert!(
+        unclaimed[0].1.starts_with("`serve` uses io"),
+        "{unclaimed:?}"
+    );
+}
+
+/// A smaller row flows where a larger is expected: the empty row into any,
+/// a member into its namespace, covariantly in a result and contravariantly
+/// in a parameter; a larger row does not, and a row is written in its one
+/// spelling.
+#[test]
+fn rows_are_ordered_by_inclusion() {
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/rows_are_ordered_by_inclusion-01.wzi"
+    ));
+    let larger = refusals(
+        include_str!("fixtures/embedded/programs/effects/rows_are_ordered_by_inclusion-02.wzi"),
+        &[],
+    );
+    assert_eq!(
+        larger,
+        [(
+            "escaping-effectful-fn",
+            "this function value uses fs.write, but the function type it flows into allows \
+             only fs.read: widen that type's row to include fs.write"
+                .to_string()
+        )]
+    );
+    let variance = refusals(
+        include_str!("fixtures/embedded/programs/effects/rows_are_ordered_by_inclusion-03.wzi"),
+        &[],
+    );
+    assert_eq!(
+        variance.iter().map(|(code, _)| *code).collect::<Vec<_>>(),
+        ["row-exceeded", "row-exceeded"]
+    );
+    assert!(
+        variance[0]
+            .1
+            .starts_with("a function this value returns may exercise io")
+    );
+    assert!(
+        variance[1]
+            .1
+            .starts_with("the expected type passes this value functions that may exercise io")
+    );
+    assert_eq!(
+        refusals(
+            include_str!("fixtures/embedded/programs/effects/rows_are_ordered_by_inclusion-04.wzi"),
+            &[],
+        ),
+        [(
+            "uncanonical-effects",
+            "a row has one spelling, sorted and rolled up: write `uses fs`".to_string()
+        )]
+    );
+}
+
+/// A parameter with a written row is bounded by it and may be kept; a bare
+/// parameter forwards what it is passed and may not.
+#[test]
+fn a_kept_parameter_writes_its_row() {
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/a_kept_parameter_writes_its_row-01.wzi"
+    ));
+    let bare = refusals(
+        include_str!("fixtures/embedded/programs/effects/a_kept_parameter_writes_its_row-02.wzi"),
+        &[],
+    );
+    assert_eq!(bare.len(), 1, "{bare:?}");
+    assert_eq!(bare[0].0, "escaping-effectful-fn");
+    assert!(
+        bare[0].1.contains("forwards a parameter's effects"),
+        "{bare:?}"
+    );
+}
+
+/// A row written nowhere, on a binding or a list, takes every function that
+/// reaches it, and a call through it exercises them all; where the list then
+/// flows into a written row, each function is held to that row.
+#[test]
+fn a_row_left_to_inference_holds_what_reaches_it() {
+    clean(include_str!(
+        "fixtures/embedded/programs/effects/a_row_left_to_inference_holds_what_reaches_it-01.wzi"
+    ));
+    let found = refusals(
+        include_str!(
+            "fixtures/embedded/programs/effects/a_row_left_to_inference_holds_what_reaches_it-02.wzi"
+        ),
+        &[],
+    );
+    assert_eq!(
+        found.iter().map(|(code, _)| *code).collect::<Vec<_>>(),
+        ["escaping-effectful-fn"]
+    );
+}
+
+/// A function value whose summary is unknown fits no row, and the refusal
+/// names where the unknown comes from.
+#[test]
+fn an_unknown_function_value_fits_no_row() {
+    let found = refusals(
+        include_str!(
+            "fixtures/embedded/programs/effects/an_unknown_function_value_fits_no_row-01.wzi"
+        ),
+        &[],
+    );
+    let unknown: Vec<_> = found
+        .iter()
+        .filter(|(code, _)| *code == "unknown-authority")
+        .map(|(_, message)| message.as_str())
+        .collect();
+    assert_eq!(
+        unknown,
+        [
+            "this function value's authority is not known, because it comes from a `???` hole, \
+             so it cannot flow where a function that uses at most io is required",
+            "this function value's authority is not known, because it comes from a closure \
+             whose body reaches a `???` hole or a call nothing resolves, so it cannot flow where \
+             a function that uses at most io is required",
+        ]
+    );
+}
+
+/// A function value, rowed or not, is never data: no channel carries it and
+/// it has no text form.
+#[test]
+fn a_function_value_is_never_serialized() {
+    let found = codes(include_str!(
+        "fixtures/embedded/programs/effects/a_function_value_is_never_serialized-01.wzi"
+    ));
+    assert_eq!(found, ["missing-bound", "not-displayable", "missing-bound"]);
+}
+
+/// A public function is kept under its declared ceiling, not its current
+/// body's authority: a later version may grow into the ceiling.
+#[test]
+fn a_public_function_is_kept_under_its_ceiling() {
+    let found = refusals(
+        include_str!(
+            "fixtures/embedded/programs/effects/a_public_function_is_kept_under_its_ceiling-01.wzi"
+        ),
+        &[],
+    );
+    assert_eq!(
+        found.iter().map(|(code, _)| *code).collect::<Vec<_>>(),
+        ["escaping-effectful-fn"]
     );
 }
 

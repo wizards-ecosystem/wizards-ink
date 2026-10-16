@@ -199,6 +199,9 @@ pub struct ModuleTables {
     pub bindings: Vec<Binding>,
     /// Every `???` in the module, and the type that belongs there.
     pub holes: Vec<Hole>,
+    /// For each function value that flows into a typed position, the row of
+    /// that position: what the value's authority must fit.
+    pub fn_flows: HashMap<ast::ExprId, types::Row>,
     /// The resolved type of every expression and every pattern binding, so a
     /// tool never re-derives one.
     pub expr_tys: HashMap<ast::ExprId, types::Ty>,

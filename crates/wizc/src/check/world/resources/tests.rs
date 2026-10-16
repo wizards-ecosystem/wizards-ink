@@ -596,7 +596,11 @@ fn recursive_shapes_reach_the_same_fixed_point_and_keep_fixed_resources() {
     assert_eq!(world.cleanup_params_in(&budget, &task).unwrap(), [0]);
     for ty in [
         Ty::Chan(Box::new(Ty::Param(0))),
-        Ty::Fn(vec![Ty::Param(0)], Box::new(Ty::Param(0))),
+        Ty::Fn(
+            vec![Ty::Param(0)],
+            Box::new(Ty::Param(0)),
+            crate::check::types::Row::free(),
+        ),
     ] {
         assert!(!world.holds_resource_in(&budget, &ty).unwrap());
         assert!(world.cleanup_params_in(&budget, &ty).unwrap().is_empty());

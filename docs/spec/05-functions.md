@@ -278,13 +278,16 @@ compiler's in-place reuse makes it as fast as mutation.
 
 ### Function types and effects
 
-A bare `fn` type in **parameter position** is implicitly capture-polymorphic: `map`,
-`filter`, and `retry` accept authority-free and authority-using functions alike, and
-forward their argument's full capture summary. A bare `fn` type in a **struct field or
-return position** means authority-free; storing or returning a function that exercises
-authority requires the row in its type: `fn() -> Response uses net`. Behavior facets
-remain flow-sensitive while concrete and become unknown when a structural annotation
-erases them ([chapter 13](13-effects.md)).
+A function type may carry a **row** after its result, the authority a call of it may
+exercise: `fn() -> Response uses net`. A bare `fn` type in **parameter position** is
+implicitly capture-polymorphic: `map`, `filter`, and `retry` accept authority-free and
+authority-using functions alike, and forward their argument's full capture summary. A
+bare `fn` type in a **struct field, an enum payload, a result or a type argument** has
+the empty row and means authority-free; storing or returning a function that exercises
+authority requires the row in its type. A smaller row flows where a larger one is
+expected. Behavior facets remain flow-sensitive while concrete and become unknown when a
+structural annotation erases them ([chapter 13](13-effects.md#a-function-type-carries-a-row)
+owns these rules).
 
 ## Effect clauses (`uses`): enforced
 
@@ -338,13 +341,18 @@ Higher-order functions are effect-polymorphic with nothing written: a bare `fn` 
 **parameter** position forwards whatever its argument does, so `map`'s bare-looking
 signature is *polymorphic*, not a claim of authority freedom. Anywhere else (a struct
 field, a return type, a list element) a bare `fn` type means **authority-free**, and the
-compiler enforces it: a function value exercising authority may be called, bound to a local, or passed to a
-parameter the callee only *calls*, but not stored or returned. That rule follows the
-value: a parameter the callee stores or returns escapes too, and a bare `fn` nested
-inside a parameter's type (`List<fn() -> Int>`) is a data position, not a parameter.
-Writing the authority row into the type
-(`fn() -> Response uses net`) parses today and is refused with a note; it arrives with
-the capability runtime in v0.3.
+compiler enforces it: a function value exercising authority may be called, bound to a
+local, or passed to a parameter the callee only *calls*, but stored or returned only
+under a function type whose row admits that authority. That rule follows the value: a
+bare parameter the callee stores or returns escapes too, so a parameter that is kept
+writes its row (`handler: fn() uses io`), and a bare `fn` nested inside a parameter's
+type (`List<fn() -> Int>`) is a data position, not a parameter. The polymorphism is
+rank-1: only a declared function's own parameters forward, and a function type's
+parameters never do.
+
+A function whose result is a function type writes that type's row first and its own
+clause after it: `fn logger() -> fn(String) uses io uses fs.read` returns a callable
+that may print, and reading files is `logger`'s own authority.
 
 ## Entry point
 

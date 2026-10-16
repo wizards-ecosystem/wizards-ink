@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use super::materialize::{Materializer, PrepaidWorkspace, Producer};
 use super::walk::{self, Rewrite};
-use super::{Ty, Unifier};
+use super::{Row, Ty, Unifier};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Slot {
@@ -12,6 +12,8 @@ pub(super) enum Slot {
         fingerprint: u64,
         previous: Option<u32>,
     },
+    /// A row variable, which `Row::Var` names and no type does.
+    Row(Option<Row>),
 }
 
 impl Slot {
@@ -19,6 +21,7 @@ impl Slot {
         match self {
             Self::Variable(value) => value,
             Self::Term { .. } => panic!("an immutable term is not a unification variable"),
+            Self::Row(_) => panic!("a row variable is not a type variable"),
         }
     }
 
@@ -26,6 +29,7 @@ impl Slot {
         match self {
             Self::Variable(value) => value,
             Self::Term { .. } => panic!("an immutable term cannot be bound"),
+            Self::Row(_) => panic!("a row variable is not a type variable"),
         }
     }
 }
@@ -33,6 +37,7 @@ impl Slot {
 pub(crate) struct UnifierStorage {
     pub(super) bindings: Cell<u64>,
     pub(super) trail: Cell<u64>,
+    pub(super) row_trail: Cell<u64>,
     pub(super) term_heads: Cell<u64>,
 }
 
@@ -134,6 +139,7 @@ impl UnifierStorage {
         Self {
             bindings: Cell::new(0),
             trail: Cell::new(0),
+            row_trail: Cell::new(0),
             term_heads: Cell::new(0),
         }
     }
@@ -172,6 +178,7 @@ impl Unifier {
             |ty| Ok(Rewrite::Descend(ty)),
             Ok,
             Ok,
+            walk::copy_row,
             |value| self.intern_node(value, materializer, storage),
         )
         .map(super::PrepaidTy::transfer)
@@ -197,7 +204,7 @@ impl Unifier {
             | Ty::Set(_)
             | Ty::Deque(_)
             | Ty::Heap(_)
-            | Ty::Fn(_, _)
+            | Ty::Fn(..)
             | Ty::Task(_)
             | Ty::Chan(_) => {}
             _ => return Ok(value),
@@ -210,6 +217,10 @@ impl Unifier {
                 Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Never | Ty::Error => {}
                 _ => unreachable!("interned children are scalar references"),
             }
+        }
+        if let Ty::Fn(_, _, row) = ty {
+            materializer.work(row.work())?;
+            row.hash(&mut hash);
         }
         let fingerprint = hash.finish();
         self.intern_fingerprint(value, fingerprint, materializer, storage)
@@ -307,7 +318,10 @@ impl Unifier {
                     work = materializer.add(work, 3)?;
                     work = materializer.add(work, ty.retirement_work_for(materializer)?)?;
                 }
-                Slot::Variable(None) => {}
+                Slot::Row(Some(row)) => {
+                    work = materializer.add(work, row.retirement_work())?;
+                }
+                Slot::Variable(None) | Slot::Row(None) => {}
             }
         }
         if !self.term_heads.is_empty() {
@@ -320,6 +334,13 @@ impl Unifier {
             work = materializer.add(work, 3)?;
             if let Some(ty) = binding {
                 work = materializer.add(work, ty.retirement_work_for(materializer)?)?;
+            }
+        }
+        for (_, binding) in &self.row_trail {
+            materializer.work(3)?;
+            work = materializer.add(work, 3)?;
+            if let Some(row) = binding {
+                work = materializer.add(work, row.retirement_work())?;
             }
         }
         materializer.poll()?;
@@ -340,6 +361,90 @@ impl Unifier {
         materializer.poll()?;
         self.bindings.push(Slot::Variable(None));
         Ok(Ty::Var(index))
+    }
+
+    pub(super) fn fresh_row_with<M: Producer>(
+        &mut self,
+        materializer: &M,
+        storage: &UnifierStorage,
+    ) -> Result<Row, M::Error> {
+        materializer.work(1)?;
+        let index = materializer.index(self.bindings.len())?;
+        materializer.nodes(1)?;
+        UnifierStorage::grow(materializer, &mut self.bindings, &storage.bindings, 1)?;
+        materializer.prepay_retirement(1)?;
+        materializer.poll()?;
+        self.bindings.push(Slot::Row(None));
+        Ok(Row::Var(index))
+    }
+
+    pub(super) fn row_with<M: Materializer>(
+        &self,
+        row: &Row,
+        materializer: &M,
+    ) -> Result<Row, M::Error> {
+        let mut row = row;
+        loop {
+            materializer.work(1)?;
+            let Row::Var(var) = row else {
+                return Ok(row.clone());
+            };
+            match &self.bindings[*var as usize] {
+                Slot::Row(Some(bound)) => row = bound,
+                Slot::Row(None) => return Ok(row.clone()),
+                Slot::Variable(_) | Slot::Term { .. } => {
+                    unreachable!("a row variable names a row slot")
+                }
+            }
+        }
+    }
+
+    /// Unifies two rows: a forwarded row meets anything, a variable takes
+    /// the other row, and two known rows must be equal.
+    pub(super) fn unify_rows_with<M: Producer>(
+        &mut self,
+        left: &Row,
+        right: &Row,
+        materializer: &M,
+        storage: &UnifierStorage,
+    ) -> Result<bool, M::Error> {
+        let left = self.row_with(left, materializer)?;
+        let right = self.row_with(right, materializer)?;
+        materializer.work(left.work())?;
+        match (left, right) {
+            (Row::Forwarded, _) | (_, Row::Forwarded) => Ok(true),
+            (Row::Var(left), Row::Var(right)) if left == right => Ok(true),
+            (Row::Var(var), row) | (row, Row::Var(var)) => {
+                self.set_row_with(var, row, materializer, storage)?;
+                Ok(true)
+            }
+            (left, right) => Ok(left == right),
+        }
+    }
+
+    fn set_row_with<M: Producer>(
+        &mut self,
+        var: u32,
+        row: Row,
+        materializer: &M,
+        storage: &UnifierStorage,
+    ) -> Result<(), M::Error> {
+        materializer.work(1)?;
+        if self.transactions > 0 {
+            materializer.nodes(1)?;
+            UnifierStorage::grow(materializer, &mut self.row_trail, &storage.row_trail, 1)?;
+            materializer.prepay_retirement(3)?;
+        }
+        materializer.prepay_retirement(row.retirement_work())?;
+        materializer.poll()?;
+        let Slot::Row(slot) = &mut self.bindings[var as usize] else {
+            unreachable!("a row variable names a row slot")
+        };
+        let old = slot.replace(row);
+        if self.transactions > 0 {
+            self.row_trail.push((var, old));
+        }
+        Ok(())
     }
 
     pub(super) fn fresh_many_with<M: Producer>(
@@ -387,6 +492,7 @@ impl Unifier {
             match &self.bindings[*var as usize] {
                 Slot::Variable(Some(bound)) | Slot::Term { ty: bound, .. } => ty = bound,
                 Slot::Variable(None) => return Ok(ty),
+                Slot::Row(_) => unreachable!("a type variable names a type slot"),
             }
         }
     }
@@ -399,20 +505,43 @@ impl Unifier {
         walk::copy(self.shallow_ref_with(ty, materializer)?, materializer)
     }
 
+    pub(super) fn resolve_detached_with<M: Producer>(
+        &self,
+        ty: &Ty,
+        materializer: &M,
+    ) -> Result<Ty, M::Error> {
+        let value = walk::rebuild_nominals(
+            ty,
+            materializer,
+            |ty| {
+                Ok(match self.shallow_ref_with(ty, materializer)? {
+                    Ty::Var(_) => {
+                        materializer.nodes(1)?;
+                        Rewrite::materialized_error(materializer)?
+                    }
+                    ty => Rewrite::Descend(ty),
+                })
+            },
+            Ok,
+            Ok,
+            |row| {
+                Ok(match self.row_with(row, materializer)? {
+                    Row::Var(_) => Row::Forwarded,
+                    row => row,
+                })
+            },
+            Ok,
+        )?;
+        materializer.poll()?;
+        Ok(value.transfer())
+    }
+
     pub(super) fn resolve_with<M: Producer>(
         &self,
         ty: &Ty,
         materializer: &M,
     ) -> Result<Ty, M::Error> {
-        walk::rebuild_with(ty, materializer, |ty| {
-            Ok(match self.shallow_ref_with(ty, materializer)? {
-                Ty::Var(_) => {
-                    materializer.nodes(1)?;
-                    Rewrite::materialized_error(materializer)?
-                }
-                ty => Rewrite::Descend(ty),
-            })
-        })
+        Ok(self.resolve_prepaid_with(ty, materializer)?.transfer())
     }
 
     pub(super) fn resolve_prepaid_with<M: Producer>(
@@ -420,15 +549,25 @@ impl Unifier {
         ty: &Ty,
         materializer: &M,
     ) -> Result<super::PrepaidTy, M::Error> {
-        walk::rebuild_prepaid(ty, materializer, |ty| {
-            Ok(match self.shallow_ref_with(ty, materializer)? {
-                Ty::Var(_) => {
-                    materializer.nodes(1)?;
-                    Rewrite::materialized_error(materializer)?
-                }
-                ty => Rewrite::Descend(ty),
-            })
-        })
+        let value = walk::rebuild_nominals(
+            ty,
+            materializer,
+            |ty| {
+                Ok(match self.shallow_ref_with(ty, materializer)? {
+                    Ty::Var(_) => {
+                        materializer.nodes(1)?;
+                        Rewrite::materialized_error(materializer)?
+                    }
+                    ty => Rewrite::Descend(ty),
+                })
+            },
+            Ok,
+            Ok,
+            |row| self.row_with(row, materializer),
+            Ok,
+        )?;
+        materializer.poll()?;
+        Ok(value)
     }
 
     pub(super) fn known_with<M: Producer>(
@@ -436,9 +575,17 @@ impl Unifier {
         ty: &Ty,
         materializer: &M,
     ) -> Result<Ty, M::Error> {
-        walk::rebuild_with(ty, materializer, |ty| {
-            Ok(Rewrite::Descend(self.shallow_ref_with(ty, materializer)?))
-        })
+        let value = walk::rebuild_nominals(
+            ty,
+            materializer,
+            |ty| Ok(Rewrite::Descend(self.shallow_ref_with(ty, materializer)?)),
+            Ok,
+            Ok,
+            |row| self.row_with(row, materializer),
+            Ok,
+        )?;
+        materializer.poll()?;
+        Ok(value.transfer())
     }
 
     pub(super) fn mark_with<M: Producer>(
@@ -600,6 +747,7 @@ impl Unifier {
                 let binding = match binding {
                     Slot::Variable(Some(ty)) => Slot::Variable(Some(walk::copy(ty, materializer)?)),
                     Slot::Variable(None) => Slot::Variable(None),
+                    Slot::Row(row) => Slot::Row(row.clone()),
                     Slot::Term {
                         ty,
                         fingerprint,

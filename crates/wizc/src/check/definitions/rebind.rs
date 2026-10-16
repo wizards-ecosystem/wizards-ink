@@ -411,6 +411,7 @@ impl Rebinding<'_> {
             writeback_drops,
             bindings,
             holes,
+            fn_flows,
             expr_tys,
             pat_tys,
         } = source;
@@ -456,6 +457,7 @@ impl Rebinding<'_> {
         expr_map!(linear_temps, |value| self.scalar(*value));
         pat_map!(linear_pats, |value| self.ty(value));
         expr_map!(pre_call_drops, |value| self.drop_plan(value));
+        expr_map!(fn_flows, |value| self.row(value));
         expr_map!(expr_tys, |value| self.ty(value));
         pat_map!(pat_tys, |value| self.ty(value));
         self.map(
@@ -624,6 +626,7 @@ impl Rebinding<'_> {
             self.budget,
             |id| self.semantic(Kind::Struct, &self.bindings.structs, id.0),
             |id| self.semantic(Kind::Enum, &self.bindings.enums, id.0),
+            |id| self.effect(id),
         )
     }
 
@@ -635,6 +638,7 @@ impl Rebinding<'_> {
             self.budget,
             |id| self.semantic(Kind::Struct, &self.bindings.structs, id.0),
             |id| self.semantic(Kind::Enum, &self.bindings.enums, id.0),
+            |id| self.effect(id),
         )
     }
 
@@ -643,6 +647,13 @@ impl Rebinding<'_> {
         id: crate::check::effects::EffectId,
     ) -> Result<crate::check::effects::EffectId, CompilerError> {
         self.semantic(Kind::Effect, &self.bindings.effects, id.0)
+    }
+
+    pub(in crate::check) fn row(
+        &self,
+        row: &crate::check::types::Row,
+    ) -> Result<crate::check::types::Row, CompilerError> {
+        crate::check::types::rebind_row(self.budget, |id| self.effect(id))(row)
     }
 
     pub(in crate::check) fn function_id(&self, id: FnId) -> Result<FnId, CompilerError> {

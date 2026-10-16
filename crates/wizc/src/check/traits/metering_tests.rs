@@ -232,7 +232,11 @@ fn greatest_fixed_point_and_nominal_cycle_blame_keep_their_declared_order() {
 #[test]
 fn owned_blame_transfers_the_first_failing_child_and_preserves_opacity() {
     let mut world = empty_world();
-    let function = Ty::Fn(Vec::new(), Box::new(Ty::Int));
+    let function = Ty::Fn(
+        Vec::new(),
+        Box::new(Ty::Int),
+        crate::check::types::Row::free(),
+    );
     let contents = Ty::Tuple(vec![
         Ty::Int,
         Ty::Map(Box::new(Ty::Param(0)), Box::new(function)),
