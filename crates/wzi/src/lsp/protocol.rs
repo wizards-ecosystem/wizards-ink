@@ -152,7 +152,7 @@ impl fmt::Display for CallableText<'_> {
             text_row(formatter, "Cleanup forwards", &facts.cleanup_forwards)?;
         }
         formatter.write_str("\n\n")?;
-        formatter.write_str(crate::SUSPENSION_NOTE)
+        formatter.write_str(crate::queries::SUSPENSION_NOTE)
     }
 }
 

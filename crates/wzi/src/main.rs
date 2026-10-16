@@ -25,8 +25,6 @@ use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 
-const SUSPENSION_NOTE: &str = "Inferred suspension describes parking, where pending cancellation is also delivered. Fuel checks at call entries and loop back-edges can yield or deliver cancellation without it, and this summary does not bound synchronous host-callback duration.";
-
 #[derive(Parser)]
 #[command(name = "wzi", version, about = "The Wizzy language toolchain")]
 struct Cli {
@@ -1370,7 +1368,7 @@ fn authority_transition(
                 }
             }
             output.stdout().push_str("\n")?;
-            output.stdout().push_str(SUSPENSION_NOTE)?;
+            output.stdout().push_str(queries::SUSPENSION_NOTE)?;
             output.stdout().push_str("\nThis compares admitted authority and capture facts; it is not a signature, behavior or package certificate.\n")?;
         }
         transition.retire_with_request(&request)?;
@@ -1470,7 +1468,7 @@ fn prepare_capabilities(
             )?;
         }
         output.stdout().push_str("\n")?;
-        output.stdout().push_str(SUSPENSION_NOTE)?;
+        output.stdout().push_str(queries::SUSPENSION_NOTE)?;
         output.stdout().push_str("\n")?;
     }
     manifest.retire_with_request(request)?;
@@ -2948,7 +2946,7 @@ mod tests {
                     "Cleanup forwards: T",
                     "<prelude>",
                     "g053_manifest_rich_facts.output at ",
-                    super::SUSPENSION_NOTE,
+                    crate::queries::SUSPENSION_NOTE,
                 ] {
                     assert!(
                         expected.0.contains(text),
