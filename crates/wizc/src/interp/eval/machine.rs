@@ -364,8 +364,13 @@ enum Cont {
         value: ExprId,
     },
     Try {
+        expr: ExprId,
         span: Span,
         operand: ExprId,
+    },
+    /// A converting `try`'s conversion returned the error to propagate.
+    Converted {
+        span: Span,
     },
     Aggregate(AggregateState, AggregateKind),
     MapKey(MapState),
@@ -626,7 +631,11 @@ impl Machine<'_, '_> {
                 None => self.start_abandon(span, Signal::Return(Value::unit())),
             },
             ast::ExprKind::Try(operand) => {
-                self.conts.push(Cont::Try { span, operand });
+                self.conts.push(Cont::Try {
+                    expr,
+                    span,
+                    operand,
+                });
                 Action::Eval(operand)
             }
             ast::ExprKind::List(elems) => self.start_aggregate(elems, AggregateKind::List),
@@ -1344,15 +1353,27 @@ impl Machine<'_, '_> {
                 self.forget_expr(returned);
                 self.start_abandon(span, Signal::Return(value))
             }
-            Cont::Try { span, operand } => match value {
+            Cont::Try {
+                expr,
+                span,
+                operand,
+            } => match value {
                 Value::Enum {
                     id,
                     variant,
                     payload,
                 } if id == self.interp.world().result => {
                     self.forget_expr(operand);
+                    let module = self.module();
                     if variant == 0 {
                         Action::Value(payload[0].clone())
+                    } else if let Some(res) =
+                        self.interp.tables(module).call_res.get(&expr).cloned()
+                    {
+                        self.conts.push(Cont::Converted { span });
+                        let mut call = ResolvedCall::new(expr, res, None, Vec::new(), false, span);
+                        call.params.push(payload[0].clone());
+                        self.dispatch_resolved(call)
                     } else {
                         self.start_abandon(
                             span,
@@ -1366,6 +1387,14 @@ impl Machine<'_, '_> {
                 }
                 _ => unreachable!("try operand type survived checking"),
             },
+            Cont::Converted { span } => {
+                let error = Value::Enum {
+                    id: self.interp.world().result,
+                    variant: 1,
+                    payload: Heap::new(vec![value]),
+                };
+                self.start_abandon(span, Signal::Return(error))
+            }
             Cont::Aggregate(mut state, kind) => {
                 state.values.push(value);
                 self.next_aggregate(state, kind)

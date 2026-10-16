@@ -331,9 +331,12 @@ impl<'a> Walk<'a> {
                     }
                     let ret = checker.copy_ty(&checker.body().ret)?;
                     let ret_ok = checker.fresh()?;
-                    let fn_result = checker.result_of(ret_ok, err)?;
-                    if !checker.unify_compatible(&ret, &fn_result)? {
-                        checker.error("try-needs-result", span, "`try` propagates the error, so the enclosing function must return Result with the same error type")?;
+                    let target = checker.fresh()?;
+                    let fn_result = checker.result_of(ret_ok, checker.copy_ty(&target)?)?;
+                    if checker.unify_compatible(&ret, &fn_result)? {
+                        checker.propagate_error(expr, err, target, span)?;
+                    } else {
+                        checker.error("try-needs-result", span, "`try` propagates the error, so the enclosing function must return Result")?;
                     }
                     walk.result(ok)?;
 

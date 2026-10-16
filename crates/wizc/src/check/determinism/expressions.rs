@@ -133,7 +133,7 @@ impl<'a> Checker<'a, '_> {
             }
             ExprKind::Try(inner) => {
                 let inner = *inner;
-                work.defer(self.budget, Frame::TryDone)?;
+                work.defer(self.budget, Frame::TryDone(expr))?;
                 work.expr(self.budget, inner)?;
             }
             ExprKind::Spawn(thunk) => {
@@ -410,7 +410,20 @@ impl<'a> Checker<'a, '_> {
         Ok(())
     }
 
-    pub(super) fn finish_try(&mut self, work: &mut Traversal<'a>) -> Result<(), CompilerError> {
+    pub(super) fn finish_try(
+        &mut self,
+        expr: ExprId,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        self.budget.lookup(4)?;
+        if let Some(target) = self
+            .tables(work.module)
+            .call_res
+            .get(&expr)
+            .map(|call| call.target)
+        {
+            return self.enter_try_conversion(expr, target, work);
+        }
         let returned =
             self.workspace
                 .value_projected(self.budget, work.value, self.result_variant("Err")?)?;
@@ -433,6 +446,107 @@ impl<'a> Checker<'a, '_> {
         work.value = self
             .workspace
             .value_projected(self.budget, value, Projection::Field(0))?;
+        Ok(())
+    }
+
+    /// A converting `try` returns `Err(convert(error))`: the conversion is an
+    /// ordinary call of the operand's `Err` payload.
+    fn enter_try_conversion(
+        &mut self,
+        expr: ExprId,
+        target: CallTarget,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        let module = work.module;
+        let payload =
+            self.workspace
+                .value_projected(self.budget, work.value, self.result_variant("Err")?)?;
+        let payload = self
+            .workspace
+            .value_projected(self.budget, payload, Projection::Field(0))?;
+        let ok =
+            self.workspace
+                .value_projected(self.budget, work.value, self.result_variant("Ok")?)?;
+        let ok = self
+            .workspace
+            .value_projected(self.budget, ok, Projection::Field(0))?;
+        work.defer(self.budget, Frame::TryConverted { ok })?;
+        let site = Site::new(module, self.ast(module).expr(expr).span);
+        let CallTarget::Fn(id) = target else {
+            // A conversion through a bound reaches whichever implementation
+            // the caller's type argument selects.
+            work.state.suspensions = work
+                .state
+                .suspensions
+                .checked_add(1)
+                .ok_or_else(|| self.budget.overflow_error())?;
+            if let Some(mut facts) = work.state.facts {
+                self.workspace
+                    .fact_unknown(self.budget, &mut facts, UnknownKind::Call, site)?;
+                work.state.facts = Some(facts);
+            }
+            work.value = self.workspace.value_unknown(self.budget)?;
+            return Ok(());
+        };
+        if self.call_crosses(id)? {
+            work.state.suspensions = work
+                .state
+                .suspensions
+                .checked_add(1)
+                .ok_or_else(|| self.budget.overflow_error())?;
+        }
+        let actuals = self
+            .workspace
+            .value_list_push(self.budget, ValueListId::EMPTY, payload)?;
+        if work.state.discover_scopes && work.state.call_context.is_none() && self.read_reach(id)? {
+            self.check_channel_aliasing(module, expr, id, actuals)?;
+        }
+        let outer = self.workspace.type_stack_top(work.state.type_args);
+        let type_start = self.workspace.begin_types();
+        self.budget.lookup(4)?;
+        let type_count = self
+            .tables(module)
+            .call_type_args
+            .get(&expr)
+            .map_or(0, Vec::len);
+        for index in 0..type_count {
+            self.budget.lookup(4)?;
+            if let Some(ty) = self
+                .tables(module)
+                .call_type_args
+                .get(&expr)
+                .and_then(|types| types.get(index))
+            {
+                self.budget.work(1)?;
+                let ty = ty.instantiate_in(self.workspace.type_slice(outer), self.budget)?;
+                self.workspace.push_type(self.budget, ty)?;
+            }
+        }
+        let type_args = self.workspace.finish_types(self.budget, type_start)?;
+        if work.state.facts.is_some() || self.ty_may_hold_channel(&self.world.fn_info(id).ret)? {
+            self.enter_named(id, actuals, CallableListId::EMPTY, type_args, site, work)
+        } else {
+            work.value = None;
+            Ok(())
+        }
+    }
+
+    pub(super) fn finish_try_conversion(
+        &mut self,
+        ok: ValueId,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        let returned =
+            self.workspace
+                .value_prefixed(self.budget, work.value, Projection::Field(0))?;
+        let returned =
+            self.workspace
+                .value_prefixed(self.budget, returned, self.result_variant("Err")?)?;
+        if work.state.returns.is_some() {
+            self.workspace
+                .return_frame_add(self.budget, work.state.returns, returned)?;
+        }
+        work.value = ok;
         Ok(())
     }
 

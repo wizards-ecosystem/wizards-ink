@@ -989,11 +989,46 @@ docs/decisions/0133-an-interface-is-conformed-to-explicitly.md.",
 A conformance is declared with the type or with the interface: in the package that
 owns one of them. Every module of a program is one package until packages land, so a
 program conforms its own types to any interface, and any type to its own interfaces.
-A conformance between a standard type and a standard interface belongs to neither, so
-the program wraps the type in a struct of its own and conforms that.
+A type the program declares, written directly as an interface argument, owns the
+conformance too: `conform ParseError to ConvertsTo<AppError>` belongs to the program
+that declares `AppError`. An import alias owns nothing, and neither does a standard
+container around the program's type, as in `ConvertsTo<List<AppError>>`.
+
+A conformance between standard types and a standard interface belongs to none of
+them, so the program wraps the type in a struct of its own and conforms that.
 
 See docs/spec/10-traits.md and
-docs/decisions/0133-an-interface-is-conformed-to-explicitly.md.",
+docs/decisions/0158-a-local-interface-argument-owns-its-conformance.md.",
+    ),
+    (
+        "missing-conversion",
+        "\
+`try` propagates an error out of a function whose error type is another type, and the
+propagated type does not conform to `ConvertsTo` of the function's. A propagated error
+becomes the function's through exactly one conformance to the prelude's
+`ConvertsTo<Target>`, which `try` calls on the `Err` path only:
+
+    conform ParseError to ConvertsTo<AppError> {
+        fn convert(error: ParseError) -> AppError {
+            AppError.Usage(\"not a number\")
+        }
+    }
+
+Declare that conformance, with the error type or with the target, or handle the error
+where `try` is written. There is no built-in list of errors that convert.
+
+See docs/spec/07-errors.md and
+docs/decisions/0158-a-local-interface-argument-owns-its-conformance.md.",
+    ),
+    (
+        "ambiguous-conversion",
+        "\
+`try` found two conformances that convert this error into the function's error type.
+A conversion is never chosen by import or declaration order, so `try` names both and
+converts through neither; the second declaration is also `duplicate-conformance`.
+Remove one of them.
+
+See docs/spec/07-errors.md and docs/spec/10-traits.md.",
     ),
     (
         "interface-bound-place",

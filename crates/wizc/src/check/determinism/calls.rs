@@ -310,25 +310,7 @@ impl<'a> Checker<'a, '_> {
                 self.enter_builtin(expr, id, actuals, type_args, work)
             }
             Some(CallTarget::Fn(id)) => {
-                self.read_summary(id)?;
-                let found = &self.effects.fns[id.0 as usize];
-                let crosses = if found.unknown {
-                    true
-                } else {
-                    self.budget.lookup(1)?;
-                    if found
-                        .facets
-                        .contains(&crate::check::effect_check::BehaviorFacet::Suspend)
-                    {
-                        true
-                    } else {
-                        self.budget.lookup(1)?;
-                        found
-                            .facets
-                            .contains(&crate::check::effect_check::BehaviorFacet::Terminate)
-                    }
-                };
-                if crosses {
+                if self.call_crosses(id)? {
                     work.state.suspensions = work
                         .state
                         .suspensions
@@ -426,6 +408,29 @@ impl<'a> Checker<'a, '_> {
                 Ok(())
             }
         }
+    }
+
+    /// Whether a call of `id` may suspend or end the task, so what follows it
+    /// in a scope crosses a suspension.
+    pub(super) fn call_crosses(&mut self, id: FnId) -> Result<bool, CompilerError> {
+        self.read_summary(id)?;
+        let found = &self.effects.fns[id.0 as usize];
+        Ok(if found.unknown {
+            true
+        } else {
+            self.budget.lookup(1)?;
+            if found
+                .facets
+                .contains(&crate::check::effect_check::BehaviorFacet::Suspend)
+            {
+                true
+            } else {
+                self.budget.lookup(1)?;
+                found
+                    .facets
+                    .contains(&crate::check::effect_check::BehaviorFacet::Terminate)
+            }
+        })
     }
 
     pub(super) fn finish_optional_call(

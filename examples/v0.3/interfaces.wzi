@@ -80,7 +80,7 @@ enum AppError {
     Usage(String)
 }
 
-// The prelude's conversion interface; `try` does not convert through it yet.
+// The prelude's conversion interface, which `try` converts through.
 conform ParseFailure to ConvertsTo<AppError> {
     fn convert(error: ParseFailure) -> AppError {
         match error {
@@ -96,11 +96,8 @@ fn parse(text: String) -> Result<Int, ParseFailure> {
     }
 }
 
-fn lift<T, E: ConvertsTo<AppError>>(result: Result<T, E>) -> Result<T, AppError> {
-    match result {
-        Ok(value) => Ok(value)
-        Err(error) => Err(error.convert())
-    }
+fn workers(text: String) -> Result<Int, AppError> {
+    Ok(try parse(text))
 }
 
 fn main() uses io {
@@ -110,7 +107,7 @@ fn main() uses io {
     var counter = Countdown(from: 3)
     print("total {total(&counter)}, left {counter.from}")
 
-    match lift(parse("four")) {
+    match workers("four") {
         Ok(n) => print("parsed {n}")
         Err(AppError.Usage(message)) => print(message)
     }

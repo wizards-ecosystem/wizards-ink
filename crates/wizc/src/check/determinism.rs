@@ -1570,9 +1570,17 @@ fn collect_reach(
                     }
                 }
             }
+            ExprKind::Try(base) => {
+                budget.lookup(4)?;
+                if let Some(call) = found.call_res.get(&expr)
+                    && let CallTarget::Fn(id) = call.target
+                {
+                    result.calls.insert_in(budget, id)?;
+                }
+                workspace.reach_push(budget, module, *base)?;
+            }
             ExprKind::Field { base, .. }
             | ExprKind::Unary { operand: base, .. }
-            | ExprKind::Try(base)
             | ExprKind::Spawn(base) => {
                 workspace.reach_push(budget, module, *base)?;
             }

@@ -304,7 +304,14 @@ impl<'a> Walker<'a> {
                     pending.push(|| Step::Expr(*value, Position::Value))?;
                 }
             }
-            ExprKind::Try(inner) => pending.push(|| Step::Expr(*inner, position))?,
+            ExprKind::Try(inner) => {
+                self.budget.lookup(4)?;
+                if let Some(conversion) = self.tables.call_res.get(&expr) {
+                    let target = conversion.target;
+                    pending.push(|| Step::CallTarget(expr, None, Some(target)))?;
+                }
+                pending.push(|| Step::Expr(*inner, position))?
+            }
             ExprKind::Spawn(thunk) => {
                 self.budget.work(1)?;
                 let ExprKind::Closure { body, .. } = self.ast().expr(*thunk).kind else {

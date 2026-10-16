@@ -1465,3 +1465,197 @@ fn a_bounded_body_check_stops_cleanly_at_every_admission_and_poll() {
         }
     }
 }
+
+const CONVERTS: &str = "interface Named {
+    fn named(value: Self) -> String
+}
+
+struct Code {
+    value: Int
+}
+
+conform Code to Named {
+    fn named(code: Code) -> String {
+        \"code {code.value}\"
+    }
+}
+
+enum AppError {
+    Failed(String)
+}
+
+struct Fault<T> {
+    cause: T
+}
+
+conform Fault<T: Named> to ConvertsTo<AppError> {
+    fn convert(fault: Fault<T>) -> AppError {
+        AppError.Failed(fault.cause.named())
+    }
+}
+
+fn fail(code: Int) -> Result<Int, Fault<Code>> {
+    Err(Fault(cause: Code(value: code)))
+}
+
+fn settle<E: ConvertsTo<AppError>>(result: Result<Int, E>) -> Result<Int, AppError> {
+    Ok(try result)
+}
+
+fn run(code: Int) -> Result<Int, AppError> {
+    let first = try fail(code)
+    let second = try settle(fail(code))
+    Ok(first + second)
+}
+";
+
+/// Checking the body of the function named `name` in `module`, with `budget`.
+fn check_named_body(
+    budget: &dyn Budget,
+    checked: &Checked,
+    module: &project::ModuleData,
+    name: &str,
+) -> Result<crate::check::ModuleTables, CompilerError> {
+    let id = checked
+        .world
+        .fns
+        .iter()
+        .position(|info| info.name == name)
+        .expect("a declared function");
+    let id = crate::check::types::FnId(id as u32);
+    crate::check::infer::check_fn_body_in(
+        budget,
+        &checked.world,
+        checked.world.fn_info(id).module,
+        module.ast(),
+        id,
+        &checked.const_tys,
+        crate::check::ModuleTables::default(),
+        &mut crate::check::infer::TableStorage::default(),
+    )
+}
+
+/// The `try` expressions of `module`, in source order.
+fn tries(module: &project::ModuleData) -> Vec<ExprId> {
+    module
+        .ast()
+        .exprs
+        .iter()
+        .enumerate()
+        .filter(|(_, expr)| matches!(expr.kind, ExprKind::Try(_)))
+        .map(|(index, _)| ExprId(index as u32))
+        .collect()
+}
+
+/// A `try` whose error differs from its function's records the conversion it
+/// calls as its own call: a conformance's function, with the dictionaries its
+/// conformance's bounds need, or a type parameter's bound. A `try` whose error
+/// is the function's own records nothing, and propagates directly.
+#[test]
+fn a_converting_try_records_the_conversion_it_calls() {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", CONVERTS.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    for table in checked.module_tables() {
+        assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);
+    }
+    let [in_settle, converted, direct] = tries(&modules[0])[..] else {
+        panic!("three `try` expressions")
+    };
+    let fault = checked
+        .world
+        .conformances
+        .iter()
+        .position(|info| {
+            info.implementations[0].is_some_and(|f| checked.world.fn_info(f).name == "convert")
+        })
+        .map(|index| ConformanceId(index as u32))
+        .expect("the conversion's conformance");
+    let named = conformance_of(&checked, "Code");
+    let tables = &checked.module_tables()[0];
+    let convert = checked.world.conformance_info(fault).implementations[0].unwrap();
+    assert_eq!(tables.call_res[&converted].target, CallTarget::Fn(convert));
+    assert_eq!(
+        tables.dictionaries[&converted],
+        [Evidence::Conformance(named)]
+    );
+    assert_eq!(tables.call_type_args[&converted].len(), 1);
+    assert!(matches!(
+        tables.call_res[&in_settle].target,
+        CallTarget::Requirement {
+            requirement: 0,
+            bound: 0,
+            ..
+        }
+    ));
+    assert!(!tables.call_res.contains_key(&direct));
+    assert!(!tables.dictionaries.contains_key(&in_settle));
+}
+
+/// The check of a body whose `try` converts, the conversion's settlement
+/// among it, has an exact bill and refuses a unit under on work or storage;
+/// and an error, a cancellation or a panic at any admission or poll stops it
+/// with that error or that panic, charging nothing after the stop.
+#[test]
+fn a_converting_body_check_stops_cleanly_at_every_admission_and_poll() {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", CONVERTS.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let measured = CompilerControl::new(CompilerProfile::default());
+    let tables = check_named_body(&measured, &checked, &modules[0], "run").unwrap();
+    assert_eq!(tables.diagnostics, []);
+    let usage = measured.usage();
+    for (work, storage, succeeds) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let result = check_named_body(&budget, &checked, &modules[0], "run");
+        if succeeds {
+            let result = result.unwrap();
+            assert_eq!(result.call_res, tables.call_res);
+            assert_eq!(result.dictionaries, tables.dictionaries);
+            assert_eq!(budget.usage(), usage);
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+        }
+    }
+
+    let trace = StopBudget::new(None);
+    check_named_body(&trace, &checked, &modules[0], "run").unwrap();
+    let targets = (1..=trace.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)));
+    for (admission, index) in targets {
+        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = StopBudget::new(Some((admission, index, stop)));
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                check_named_body(&budget, &checked, &modules[0], "run")
+            }));
+            match (stop, result) {
+                (Stop::Error, Ok(Err(error))) => assert_eq!(error, CompilerError::Invalidated),
+                (Stop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
+                (Stop::Panic, Err(_)) => {}
+                _ => panic!("an unexpected outcome at {admission} {index}"),
+            }
+            assert_eq!(
+                budget.control.usage(),
+                budget.usage_at_stop.get().expect("the stop was reached"),
+                "charged after a stop at {admission} {index}"
+            );
+        }
+    }
+}

@@ -1,0 +1,26 @@
+import errors as errors
+import errors.AppError as AppError
+import std.fs as files
+
+// `files.Error` is the standard library's, and `AppError` is this program's,
+// so the program may declare the conversion between them.
+conform files.Error to ConvertsTo<AppError> {
+    fn convert(error: files.Error) -> AppError {
+        AppError.Unreadable("the settings file cannot be read")
+    }
+}
+
+fn settings(path: String) -> Result<Int, AppError> uses fs.read {
+    let text = try files.read_text(path)
+    Ok(try errors.scan(text))
+}
+
+fn measure(text: String) -> Result<Int, AppError> {
+    Ok(try errors.scan(text))
+}
+
+fn main() uses fs.read, io {
+    print(errors.describe(settings("missing/settings.conf")))
+    print(errors.describe(measure("\"open")))
+    print(errors.describe(measure("closed")))
+}

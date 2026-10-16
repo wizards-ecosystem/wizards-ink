@@ -1,0 +1,99 @@
+resource Entry {
+    name: String
+    log: Channel<String>
+}
+
+fn close(entry: Entry) {
+    match entry {
+        Entry(name, log) => log.send("closed {name}")
+    }
+}
+
+// Closed on the way out of `step`, after the conversion's frame: it prints
+// every cleanup recorded before it.
+resource Guard {
+    log: Channel<String>
+}
+
+fn close(guard: Guard) uses io {
+    match guard {
+        Guard(log) => {
+            log.close()
+            loop {
+                match log.receive() {
+                    Some(line) => print(line)
+                    None => break
+                }
+            }
+            print("closed guard")
+        }
+    }
+}
+
+enum Fault {
+    Waiting(Entry, Channel<Int>, Channel<Int>)
+}
+
+enum AppError {
+    Held(Entry, Int)
+}
+
+// The conversion waits, so a sibling's failure cancels it there.
+conform Fault to ConvertsTo<AppError> {
+    fn convert(error: Fault) -> AppError {
+        match error {
+            Fault.Waiting(entry, ready, blocked) => {
+                ready.send(1)
+                AppError.Held(entry, blocked.receive().unwrap())
+            }
+        }
+    }
+}
+
+fn open(
+    log: Channel<String>,
+    ready: Channel<Int>,
+    blocked: Channel<Int>,
+) -> Result<Int, Fault> {
+    Err(Fault.Waiting(Entry(name: "waiting", log: log), ready, blocked))
+}
+
+fn step(
+    log: Channel<String>,
+    ready: Channel<Int>,
+    blocked: Channel<Int>,
+) -> Result<Int, AppError>
+    uses io
+{
+    let guard = Guard(log: log)
+    let value = try open(log, ready, blocked)
+    Ok(value)
+}
+
+fn worker(log: Channel<String>, ready: Channel<Int>, blocked: Channel<Int>) -> Int
+    uses io
+{
+    match step(log, ready, blocked) {
+        Ok(value) => value
+        Err(AppError.Held(entry, value)) => {
+            close(entry)
+            value
+        }
+    }
+}
+
+fn fail() -> Int {
+    panic("sibling failed")
+}
+
+fn main() uses io {
+    let log: Channel<String> = channel(16)
+    let ready: Channel<Int> = channel(0)
+    let blocked: Channel<Int> = channel(0)
+    scope {
+        let waiting = spawn worker(log, ready, blocked)
+        let _ = ready.receive()
+        let _ = spawn fail()
+        let _ = waiting.join()
+    }
+}

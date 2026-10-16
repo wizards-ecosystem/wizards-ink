@@ -571,6 +571,9 @@ impl Checker<'_> {
     pub(super) fn finish(mut self) -> CheckResult<ModuleTables> {
         self.assert_settled();
         self.probes.assert_finished();
+        for pending in std::mem::take(&mut self.conversions) {
+            self.settle_conversion(pending)?;
+        }
         for index in 0..self.holes_found.len() {
             self.budget.work(1)?;
             let expr = self.holes_found[index].0;
