@@ -253,6 +253,7 @@ fn real_concurrency_paths_preserve_guest_behavior_with_and_without_collection() 
     for source in cases {
         let collector = twin(source, false, Limits::default());
         assert!(collector.complete());
+        parks_have_static_suspension(source, &collector);
         kinds.extend(collector.events.iter().map(|event| event.observation.kind));
         let refused = twin(
             source,
@@ -292,6 +293,108 @@ fn real_concurrency_paths_preserve_guest_behavior_with_and_without_collection() 
             outcome: Checkpoint::Delivered
         }
     )));
+}
+
+/// The top-level function whose text holds `offset`, by its column-zero `fn` line.
+fn enclosing_function(source: &str, offset: u32) -> Option<&str> {
+    let mut current = None;
+    let mut start = 0;
+    for line in source.split_inclusive('\n') {
+        if start > offset as usize {
+            break;
+        }
+        if let Some(rest) = line.strip_prefix("fn ") {
+            current = rest.split(['(', '<']).next();
+        } else if !line.starts_with([' ', '}', '\n', '\r']) {
+            current = None;
+        }
+        start += line.len();
+    }
+    current
+}
+
+/// Every observed park lies in a function whose static summary admits suspension.
+fn parks_have_static_suspension(source: &str, collector: &Collector) -> Vec<String> {
+    let session = wizc::api::Session::from_modules(
+        vec![wizc::project::analyze_source("main", "main.wzi", source.to_owned()).unwrap()],
+        0,
+    )
+    .unwrap();
+    let rows = session.effects().unwrap();
+    let main = collector
+        .sources
+        .iter()
+        .find(|source| source.path == "main.wzi")
+        .unwrap()
+        .module;
+    let mut parked = Vec::new();
+    for event in &collector.events {
+        let (Kind::Parked { .. }, Some(site)) = (event.observation.kind, event.observation.site)
+        else {
+            continue;
+        };
+        if site.module != main {
+            continue;
+        }
+        let name = enclosing_function(source, site.span.start)
+            .unwrap_or_else(|| panic!("park at {site:?} outside a function"));
+        let row = rows.iter().find(|row| row.function == name).unwrap();
+        assert!(
+            row.unknown || row.behavior.iter().any(|facet| facet == "suspend"),
+            "`{name}` parks at {site:?} without a static suspend fact"
+        );
+        parked.push(name.to_owned());
+    }
+    parked
+}
+
+#[test]
+fn every_observed_park_has_a_static_suspend_fact_on_success_and_failure() {
+    let source =
+        include_str!("fixtures/embedded/programs/runtime_observations/static_suspension_twins.wzi");
+    let collector = twin(source, false, Limits::default());
+    assert_eq!(collector.guest.unwrap().code, 0);
+    let parked = parks_have_static_suspension(source, &collector);
+    for name in ["waits_for_children", "joins", "hands_over"] {
+        assert!(parked.iter().any(|park| park == name), "{name}: {parked:?}");
+    }
+    assert!(collector.events.iter().any(|event| matches!(
+        event.observation.kind,
+        Kind::Parked {
+            wait: Wait::Scope { .. },
+            ..
+        }
+    ) && event.observation.site.is_some_and(|site| {
+        enclosing_function(source, site.span.start) == Some("waits_for_children")
+    })));
+    let session = wizc::api::Session::from_modules(
+        vec![wizc::project::analyze_source("main", "main.wzi", source.to_owned()).unwrap()],
+        0,
+    )
+    .unwrap();
+    let rows = session.effects().unwrap();
+    let behavior = |name: &str| {
+        rows.iter()
+            .find(|row| row.function == name)
+            .unwrap()
+            .behavior
+            .clone()
+    };
+    assert_eq!(behavior("waits_for_children"), ["suspend"]);
+    assert!(behavior("pure_loop").is_empty());
+    assert!(behavior("work").is_empty());
+
+    let failing = include_str!(
+        "fixtures/embedded/programs/runtime_observations/static_suspension_failure.wzi"
+    );
+    let collector = twin(failing, false, Limits::default());
+    assert_eq!(collector.guest.unwrap().failure_kind, Some("panic"));
+    let parked = parks_have_static_suspension(failing, &collector);
+    assert!(
+        parked
+            .iter()
+            .any(|park| park == "fails_while_sibling_waits")
+    );
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -799,4 +902,50 @@ fn callback_panic_from_a_real_builtin_is_preserved_even_after_observation_refusa
             }
         }
     }
+}
+
+/// Each crossing reports how its value travelled, and collecting the reports
+/// changes neither the guest's behavior nor its costs.
+#[test]
+fn crossings_report_how_each_value_crossed() {
+    use wizc::runtime::observations::{Crossing, CrossingSite};
+    let crossed = |source: &str| -> Vec<(CrossingSite, Crossing)> {
+        let collector = twin(source, false, Limits::default());
+        assert!(collector.complete());
+        collector
+            .events
+            .iter()
+            .filter_map(|event| match event.observation.kind {
+                Kind::Crossed { site, mode } => Some((site, mode)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        crossed(include_str!(
+            "fixtures/embedded/programs/memory/unique_and_aliased_sends_differ_only_in_cost-01.wzi"
+        )),
+        [(CrossingSite::Send, Crossing::Move)]
+    );
+    assert_eq!(
+        crossed(include_str!(
+            "fixtures/embedded/programs/memory/unique_and_aliased_sends_differ_only_in_cost-02.wzi"
+        )),
+        [(CrossingSite::Send, Crossing::Copy)]
+    );
+    assert_eq!(
+        crossed(include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-10.wzi"
+        )),
+        [
+            (CrossingSite::Spawn, Crossing::Move),
+            (CrossingSite::Result, Crossing::Copy)
+        ]
+    );
+    assert_eq!(
+        crossed(include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-13.wzi"
+        )),
+        [(CrossingSite::Result, Crossing::Move)]
+    );
 }

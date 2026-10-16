@@ -1,2 +1,2 @@
-import helpers as helpers
+import helpers
 fn main() {}

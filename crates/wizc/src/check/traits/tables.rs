@@ -785,7 +785,7 @@ mod tests {
             let cache = TableCache::unsettled(&meter)?;
             cache.prepare_drop(&meter)
         });
-        assert_exact(62, 736, |control| {
+        assert_exact(70, 816, |control| {
             let meter = Controlled(control);
             let owners = OpaqueOwners::new(&meter)?;
             let cache = TableCache::settled(owners, &meter)?;
@@ -854,7 +854,7 @@ mod tests {
         let success = AdmissionBudget::new(None);
         cache.prepare_drop(&Controlled(&success)).unwrap();
         let admissions = success.admitted.borrow().clone();
-        assert_eq!(admissions, [1, 7, 7, 7, 7, 7, 7]);
+        assert_eq!(admissions, [1, 7, 7, 7, 7, 7, 7, 7]);
         let usage = success.control.usage();
         assert_exact(usage.work, usage.storage, |control| {
             cache.prepare_drop(&Controlled(control))

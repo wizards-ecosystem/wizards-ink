@@ -116,7 +116,15 @@ impl Retirement for PatRes {
 
 impl Retirement for BodyInfo {
     fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
-        record(budget, [&self.slot_tys, &self.param_bounds, &self.cells])
+        record(
+            budget,
+            [
+                &self.slot_tys as &dyn Retirement,
+                &self.param_bounds,
+                &self.cells,
+                &self.entry_captures,
+            ],
+        )
     }
 }
 

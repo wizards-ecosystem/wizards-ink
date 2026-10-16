@@ -274,13 +274,13 @@ fn blank_lines_collapse_to_one() {
 #[test]
 fn items_are_separated_by_one_blank_line() {
     assert_eq!(
-        idempotent("import std.fs as fs\nimport std.env as env\nfn f() {\n    let a = 1\n}\n"),
-        "import std.fs as fs\nimport std.env as env\n\nfn f() {\n    let a = 1\n}\n"
+        idempotent("import std.fs\nimport std.env\nfn f() {\n    let a = 1\n}\n"),
+        "import std.fs\nimport std.env\n\nfn f() {\n    let a = 1\n}\n"
     );
     // An author's own grouping of imports survives.
     assert_eq!(
-        idempotent("import std.fs as fs\n\nimport std.env as env\n"),
-        "import std.fs as fs\n\nimport std.env as env\n"
+        idempotent("import std.fs\n\nimport std.env\n"),
+        "import std.fs\n\nimport std.env\n"
     );
 }
 
@@ -434,8 +434,8 @@ fn effect_declarations_and_rows_format() {
 #[test]
 fn uses_clauses_are_sorted() {
     assert_eq!(
-        idempotent("import std.fs as fs\n\nfn f() uses io, fs.read {\n    let a = 1\n}\n"),
-        "import std.fs as fs\n\nfn f() uses fs.read, io {\n    let a = 1\n}\n"
+        idempotent("import std.fs\n\nfn f() uses io, fs.read {\n    let a = 1\n}\n"),
+        "import std.fs\n\nfn f() uses fs.read, io {\n    let a = 1\n}\n"
     );
 }
 

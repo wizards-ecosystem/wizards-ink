@@ -28,7 +28,7 @@ impl Workspace {
             let path = root.join(file);
             std::fs::write(
                 &path,
-                "import shared as shared\nfn main() { let _: Int = shared.value() }\n",
+                "import shared\nfn main() { let _: Int = shared.value() }\n",
             )
             .expect("entry source");
             service
@@ -598,7 +598,7 @@ fn graph_reload_and_incremental_preparations_share_one_publication_boundary() {
         let shared = src.join("shared.wzi");
         std::fs::write(
             &main,
-            "import shared as shared\nfn main() { let _: Int = shared.value() }\n",
+            "import shared\nfn main() { let _: Int = shared.value() }\n",
         )
         .expect("project entry");
         std::fs::write(&shared, SAVED).expect("project shared module");
@@ -627,7 +627,7 @@ fn graph_reload_and_incremental_preparations_share_one_publication_boundary() {
             .sessions()
             .map(Session::query_counts)
             .collect::<Vec<_>>();
-        let changed = "import extra as extra\npub fn value() -> Int { extra.answer() }\n";
+        let changed = "import extra\npub fn value() -> Int { extra.answer() }\n";
         let result = service.change_buffer_with(
             BufferChange::Edit {
                 file: &file,

@@ -6,8 +6,8 @@
 //
 //   wzi run report.wzi --allow fs.read:./data --allow net:api.example.com
 
-import std.fs as fs
-import std.net as net
+import std.fs
+import std.net
 
 // This function can read ONLY what the FsRead value it holds allows, not because a
 // sandbox watches it, but because no other authority exists in its world.

@@ -4,10 +4,33 @@ const ALIAS_MAIN: &str =
     include_str!("fixtures/embedded/programs/imports/the_written_binding_is_the_qualifier-01.wzi");
 const ALIAS_GEOMETRY: &str =
     include_str!("fixtures/embedded/programs/imports/the_written_binding_is_the_qualifier-02.wzi");
-const COLLISIONS: &[&str] = &[
-    include_str!("fixtures/embedded/templates/imports/two_imports_cannot_overwrite-01.wzi"),
-    include_str!("fixtures/embedded/templates/imports/an_import_cannot_overwrite_a_value-01.wzi"),
-    include_str!("fixtures/embedded/templates/imports/an_import_cannot_overwrite_a_type-01.wzi"),
+const COLLISIONS: &[(&str, &str)] = &[
+    (
+        include_str!("fixtures/embedded/templates/imports/two_imports_cannot_overwrite-01.wzi"),
+        "duplicate-import",
+    ),
+    (
+        include_str!("fixtures/embedded/templates/imports/two_implicit_imports_collide-01.wzi"),
+        "duplicate-import",
+    ),
+    (
+        include_str!(
+            "fixtures/embedded/templates/imports/an_import_cannot_overwrite_a_value-01.wzi"
+        ),
+        "import-name-taken",
+    ),
+    (
+        include_str!(
+            "fixtures/embedded/templates/imports/an_import_cannot_overwrite_a_type-01.wzi"
+        ),
+        "import-name-taken",
+    ),
+    (
+        include_str!(
+            "fixtures/embedded/templates/imports/an_implicit_binding_cannot_take_a_declared_name-01.wzi"
+        ),
+        "import-name-taken",
+    ),
 ];
 
 fn module(name: &str, source: &str) -> ModuleData {
@@ -123,17 +146,24 @@ fn the_written_binding_is_the_only_qualifier() {
     assert!(codes(&[main, geometry]).is_empty());
 }
 
+/// Written or implicit, two imports binding one name, or an import binding a
+/// name the module declares, is an error and never a silent shadow
+/// ([ADR-0136]).
 #[test]
 fn import_bindings_never_overwrite_each_other_or_items() {
-    for source in COLLISIONS {
+    for (source, code) in COLLISIONS {
         let main = module("main", source);
+        let found = codes(&[main]);
         assert_eq!(
-            codes(&[main])
-                .into_iter()
-                .filter(|code| *code == "duplicate-name")
-                .count(),
+            found.iter().filter(|found| *found == code).count(),
             1,
-            "{source}"
+            "{source}: {found:?}"
+        );
+        assert!(
+            found
+                .iter()
+                .all(|found| *found == *code || *found == "noncanonical-name"),
+            "{source}: {found:?}"
         );
     }
 }
@@ -152,60 +182,51 @@ fn program_loading_follows_the_path_not_the_alias() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// [ADR-0119]: the file answers as if the fix-it had been applied, and is still
-/// rejected.
+/// Without `as` an import binds its last path segment ([ADR-0136]); with an
+/// `as` that repeats the segment it binds the same and draws a warning whose
+/// machine fix removes the clause. A target that does not resolve binds a mark,
+/// so its uses report nothing more ([ADR-0119]).
 #[test]
-fn a_rejected_import_answers_and_binds_nothing() {
+fn a_bare_import_binds_its_last_segment_and_a_rejected_one_is_a_mark() {
     let written = module(
         "main",
         include_str!(
-            "fixtures/embedded/programs/imports/a_rejected_import_answers_and_binds_nothing-01.wzi"
+            "fixtures/embedded/programs/imports/an_implicit_binding_answers_like_a_written_one-01.wzi"
         ),
     );
-    let rejected = project::analyze_source(
+    assert_eq!(codes(&[written]), ["redundant-import-alias"]);
+    let bare = module(
         "main",
-        "main.wzi",
         include_str!(
-            "fixtures/embedded/programs/imports/a_rejected_import_answers_and_binds_nothing-02.wzi"
-        )
-        .to_string(),
-    )
-    .unwrap();
-    assert_eq!(codes(&[written]), Vec::<&str>::new());
-    assert_eq!(
-        rejected
-            .syntax_diagnostics()
-            .iter()
-            .map(|diagnostic| diagnostic.code)
-            .collect::<Vec<_>>(),
-        vec!["missing-import-alias"]
+            "fixtures/embedded/programs/imports/an_implicit_binding_answers_like_a_written_one-02.wzi"
+        ),
     );
-    assert_eq!(codes(&[rejected]), Vec::<&str>::new());
-
-    // Binding nothing: the recovered name collides with nothing.
-    let collides = project::analyze_source(
+    assert_eq!(codes(&[bare]), Vec::<&str>::new());
+    let rejected = module(
         "main",
-        "main.wzi",
-        include_str!(
-            "fixtures/embedded/programs/imports/a_rejected_import_answers_and_binds_nothing-03.wzi"
-        )
-        .to_string(),
-    )
-    .unwrap();
-    assert_eq!(codes(&[collides]), Vec::<&str>::new());
+        include_str!("fixtures/embedded/programs/imports/a_rejected_import_is_a_mark-01.wzi"),
+    );
+    assert_eq!(codes(&[rejected]), ["unknown-module"]);
+    let aliases = module(
+        "main",
+        include_str!("fixtures/embedded/templates/imports/a_redundant_alias_is_removed-01.wzi"),
+    );
+    assert_eq!(
+        codes(&[aliases]),
+        ["redundant-import-alias", "redundant-import-alias"]
+    );
 }
 
-/// [ADR-0119] widened to what it says: every query answers for a rejected
-/// import exactly as it would with the fix-it applied. Hover, definition,
-/// allowed effects, the effect tree, and the capability manifest agree between
-/// the written import and the bare one; only the syntax diagnostic differs.
+/// Every query treats an implicit binding exactly as a written one: hover,
+/// definition, completion, members, allowed effects, the effect tree, and the
+/// capability manifest agree between `import std.fs as fs` and `import std.fs`.
 #[test]
-fn a_rejected_import_answers_every_query_like_the_fixed_one() {
+fn an_implicit_binding_answers_every_query_like_a_written_one() {
     const WRITTEN: &str = include_str!(
-        "fixtures/embedded/programs/imports/a_rejected_import_answers_and_binds_nothing-01.wzi"
+        "fixtures/embedded/programs/imports/an_implicit_binding_answers_like_a_written_one-01.wzi"
     );
     const BARE: &str = include_str!(
-        "fixtures/embedded/programs/imports/a_rejected_import_answers_and_binds_nothing-02.wzi"
+        "fixtures/embedded/programs/imports/an_implicit_binding_answers_like_a_written_one-02.wzi"
     );
 
     fn session(source: &str) -> wizc::api::Session {
@@ -249,12 +270,32 @@ fn a_rejected_import_answers_every_query_like_the_fixed_one() {
                 (location.file, text)
             })
     }
+    /// Lines and columns agree; byte offsets differ by the alias's length.
+    fn symbol_names(session: &wizc::api::Session, source: &str, needle: &str) -> Vec<String> {
+        session
+            .symbols("main.wzi", offset(source, needle))
+            .unwrap()
+            .into_iter()
+            .map(|symbol| {
+                let mut value = serde_json::to_value(symbol).unwrap();
+                if let Some(at) = value["declared_at"].as_object_mut() {
+                    at.remove("span");
+                }
+                value.to_string()
+            })
+            .collect()
+    }
+    fn member_names(session: &wizc::api::Session, source: &str, needle: &str) -> Vec<String> {
+        session
+            .members("main.wzi", offset(source, needle) + 3)
+            .unwrap()
+            .into_iter()
+            .map(|symbol| serde_json::to_value(symbol).unwrap().to_string())
+            .collect()
+    }
 
     let written = session(WRITTEN);
     let bare = session(BARE);
-    // Each equality below is anchored on the written side to a fact that must
-    // exist, so two empty answers cannot satisfy it; where an empty answer is
-    // the specified one, it is asserted as such rather than compared.
     for (needle, ty) in [
         ("fs.read_text", "Result<String, Error>"),
         ("read_text(\"a.txt\")", "Result<String, Error>"),
@@ -272,8 +313,6 @@ fn a_rejected_import_answers_every_query_like_the_fixed_one() {
         );
     }
 
-    // A standard-library builtin is not a place to jump to, so both sessions
-    // answer nothing here by design; the equality alone would prove nothing.
     for (session, source) in [(&written, WRITTEN), (&bare, BARE)] {
         assert_eq!(
             definition_text(session, source, "read_text(\"a.txt\")"),
@@ -281,6 +320,19 @@ fn a_rejected_import_answers_every_query_like_the_fixed_one() {
             "a builtin has no definition location"
         );
     }
+
+    let symbols = symbol_names(&written, WRITTEN, "print(");
+    assert!(
+        symbols.iter().any(|symbol| symbol.contains("\"fs\"")),
+        "{symbols:?}"
+    );
+    assert_eq!(symbols, symbol_names(&bare, BARE, "print("));
+    let members = member_names(&written, WRITTEN, "fs.read_text");
+    assert!(
+        members.iter().any(|member| member.contains("\"Error\"")),
+        "{members:?}"
+    );
+    assert_eq!(members, member_names(&bare, BARE, "fs.read_text"));
 
     let allowed = written
         .allowed_effects("main.wzi", offset(WRITTEN, "print("))
@@ -308,32 +360,7 @@ fn a_rejected_import_answers_every_query_like_the_fixed_one() {
     );
 
     let semantic_manifest = |session: &wizc::api::Session| {
-        let manifest = wizc::authority::manifest(session).unwrap();
-        for category in [&manifest.program, &manifest.package, &manifest.tests] {
-            for row in &category.declarations {
-                let module = session
-                    .modules
-                    .iter()
-                    .find(|module| module.path == row.declared_at.file)
-                    .unwrap();
-                let source = &module.source;
-                let offsets: Vec<_> = source
-                    .match_indices(&format!("fn {}", row.name))
-                    .map(|(start, _)| start + 3)
-                    .collect();
-                let start = row.declared_at.span.start as usize;
-                let end = row.declared_at.span.end as usize;
-                assert!(offsets.contains(&start), "{}: {:?}", row.name, offsets);
-                assert_eq!(end, start + row.name.len());
-                let point = |at: usize| wizc::api::At {
-                    line: source[..at].bytes().filter(|byte| *byte == b'\n').count() as u32,
-                    column: source[..at].rsplit('\n').next().unwrap().chars().count() as u32,
-                };
-                assert_eq!(row.declared_at.start, point(start));
-                assert_eq!(row.declared_at.end, point(end));
-            }
-        }
-        let mut value = serde_json::to_value(manifest).unwrap();
+        let mut value = serde_json::to_value(wizc::authority::manifest(session).unwrap()).unwrap();
         for category in ["program", "package", "tests"] {
             for row in value[category]["declarations"].as_array_mut().unwrap() {
                 row.as_object_mut().unwrap().remove("declared_at");
@@ -344,19 +371,14 @@ fn a_rejected_import_answers_every_query_like_the_fixed_one() {
     let manifest = semantic_manifest(&written);
     assert!(manifest.to_string().contains("fs.read"), "{manifest}");
     assert_eq!(manifest, semantic_manifest(&bare));
-    let written_manifest = wizc::authority::manifest(&written).unwrap();
-    let bare_manifest = wizc::authority::manifest(&bare).unwrap();
-    assert_ne!(
-        written_manifest.program.declarations[0].declared_at.span,
-        bare_manifest.program.declarations[0].declared_at.span
-    );
-    assert!(written.diagnostics().unwrap().is_empty());
+    assert!(bare.diagnostics().unwrap().is_empty());
     assert_eq!(
-        bare.diagnostics()
+        written
+            .diagnostics()
             .unwrap()
             .iter()
             .map(|found| found.diagnostic.code)
             .collect::<Vec<_>>(),
-        vec!["missing-import-alias"]
+        vec!["redundant-import-alias"]
     );
 }

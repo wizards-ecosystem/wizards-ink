@@ -297,6 +297,7 @@ impl Arena<'_> {
             | ExprKind::Range { .. }
             | ExprKind::Unary { .. }
             | ExprKind::Binary { .. }
+            | ExprKind::Chain { .. }
             | ExprKind::If { .. }
             | ExprKind::Try(_)
             | ExprKind::Spawn(_)

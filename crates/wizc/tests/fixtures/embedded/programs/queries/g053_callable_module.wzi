@@ -1,5 +1,5 @@
-import std.io as io
-import other as other
+import std.io
+import other
 
 pub fn answer() -> Int uses io {
     1

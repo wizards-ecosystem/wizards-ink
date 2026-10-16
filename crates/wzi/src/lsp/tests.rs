@@ -210,6 +210,7 @@ fn typed_completion_reaches_answer_admission_and_zero_bytes_stays_sticky() {
                     &super::protocol::CompletionReply {
                         is_incomplete: false,
                         items: &items,
+                        prefix_typability: None,
                     },
                 )
             },
@@ -723,9 +724,9 @@ fn cancelling_a_ready_change_or_close_keeps_documents_and_publications() {
 
 #[test]
 fn did_change_and_save_retire_staged_maps_when_reload_fails() {
-    const MAIN: &str = "import shared as shared\nfn main() -> Int { shared.value() }\n";
+    const MAIN: &str = "import shared\nfn main() -> Int { shared.value() }\n";
     const ORIGINAL: &str = "pub fn value() -> Int { 1 }\n";
-    const MISSING: &str = "import absent as absent\npub fn value() -> Int { absent.value() }\n";
+    const MISSING: &str = "import absent\npub fn value() -> Int { absent.value() }\n";
 
     let root = std::env::temp_dir().join(format!(
         "wzi-lsp-reload-load-{}-{}",
@@ -2082,7 +2083,7 @@ fn a_shared_module_diagnostic_is_published_once() {
     let numbers = root.join("numbers.wzi");
     let first = root.join("first.wzi");
     let second = root.join("second.wzi");
-    let entry = "import numbers as numbers\n\nfn main() {\n    let _ = numbers.value()\n}\n";
+    let entry = "import numbers\n\nfn main() {\n    let _ = numbers.value()\n}\n";
     std::fs::write(&numbers, "pub fn value() -> Int { \"wrong\" }\n")
         .expect("broken shared module");
     std::fs::write(&first, entry).expect("first entry");
@@ -3133,9 +3134,11 @@ fn projected_query_owners_retire_before_lsp_publication() {
                                         .map_err(QueryError::from)
                                 });
                         match symbols {
-                            Ok(symbols) => {
-                                Ok(super::features::CompletionOwners { symbols, ranked })
-                            }
+                            Ok(symbols) => Ok(super::features::CompletionOwners {
+                                symbols,
+                                ranked,
+                                prefix: None,
+                            }),
                             Err(error) => ranked
                                 .retire_with_request(request)
                                 .map_err(QueryError::from)
@@ -3162,6 +3165,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
                             &super::protocol::CompletionReply {
                                 is_incomplete: false,
                                 items: &items,
+                                prefix_typability: None,
                             },
                         )
                     },
@@ -3380,7 +3384,7 @@ fn closing_an_import_buffer_republishes_the_restored_program() {
     std::fs::create_dir_all(&root).expect("scratch directory");
     let main = root.join("main.wzi");
     let imported = root.join("numbers.wzi");
-    let main_source = "import numbers as numbers\n\nfn require_int(n: Int) -> Int { n }\n\nfn main() {\n    let _ = require_int(numbers.value())\n}\n";
+    let main_source = "import numbers\n\nfn require_int(n: Int) -> Int { n }\n\nfn main() {\n    let _ = require_int(numbers.value())\n}\n";
     std::fs::write(&main, main_source).expect("main source");
     std::fs::write(&imported, "pub fn value() -> Int { 1 }\n").expect("saved import");
     let main_uri = to_uri(&main.to_string_lossy());
@@ -3459,7 +3463,7 @@ fn removing_an_import_clears_the_dropped_modules_diagnostics() {
     std::fs::create_dir_all(&root).expect("scratch directory");
     let main = root.join("main.wzi");
     let imported = root.join("numbers.wzi");
-    let source = "import numbers as numbers\n\nfn main() {}\n";
+    let source = "import numbers\n\nfn main() {}\n";
     std::fs::write(&main, source).expect("entry source");
     std::fs::write(&imported, "pub fn value() { print(\"x\") }\n").expect("import source");
     let imported_uri = to_uri(&imported.to_string_lossy());
@@ -4413,7 +4417,7 @@ fn assert_callable_text(text: &str, inferred: bool, expanded: bool) {
         "{text}"
     );
     assert!(!text.contains("Callable facts incomplete"), "{text}");
-    assert!(text.contains("fuel scheduling can still occur"));
+    assert!(text.contains("where pending cancellation is also delivered"));
     assert!(text.contains("this summary does not bound synchronous host-callback duration"));
 }
 
@@ -4498,7 +4502,7 @@ fn callable_text_keeps_fuel_host_duration_and_unknown_bounds_distinct() {
     assert!(hover.callable.as_ref().unwrap().inferred.is_empty());
     assert!(!hover.callable.as_ref().unwrap().unknown);
     assert!(text.contains("Behavior: none"));
-    assert!(text.contains("fuel scheduling can still occur"));
+    assert!(text.contains("where pending cancellation is also delivered"));
     hover.retire_with_request(&request).unwrap();
     request.try_publish().unwrap();
 
@@ -4531,6 +4535,56 @@ fn callable_text_keeps_fuel_host_duration_and_unknown_bounds_distinct() {
             assert!(text.contains("known lower bounds"));
         }
         assert!(text.contains("this summary does not bound synchronous host-callback duration"));
+        hover.retire_with_request(&request).unwrap();
+        request.try_publish().unwrap();
+    }
+}
+
+#[test]
+fn hover_shows_queue_waits_scope_waits_and_cancellation_delivery() {
+    use crate::serve::tests::callable_position;
+    let source = include_str!(
+        "../../../wizc/tests/fixtures/embedded/programs/runtime_observations/static_suspension_twins.wzi"
+    );
+    let mut service = crate::queries::Service::new();
+    let file = "untitled:suspension";
+    service.open_buffer(file, source.to_string()).unwrap();
+    for (needle, behavior) in [
+        ("join()", vec!["suspend"]),
+        ("send(3)", vec!["state", "suspend"]),
+        ("receive()", vec!["state", "suspend"]),
+        ("waits_for_children()}", vec!["suspend"]),
+        ("hands_over()}", vec!["state", "suspend"]),
+        ("pure_loop()}", vec![]),
+    ] {
+        let (line, character) = callable_position(source, needle);
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let position = LspPosition {
+            path: file.to_string(),
+            line,
+            character,
+        };
+        let (session, offset) = selected_position(&request, &service, &position).unwrap();
+        let hover = session
+            .hover_with_request(&request, file, offset)
+            .unwrap()
+            .unwrap();
+        let facts = hover.callable.as_ref().expect(needle);
+        assert_eq!(facts.behavior, behavior, "{needle}");
+        assert!(!facts.unknown, "{needle}");
+        let text = super::protocol::HoverText(&hover).to_string();
+        assert!(
+            text.contains(if behavior.is_empty() {
+                "Behavior: none"
+            } else if behavior.len() == 1 {
+                "Behavior: suspend"
+            } else {
+                "Behavior: state, suspend"
+            }),
+            "{needle}: {text}"
+        );
+        assert!(text.contains("where pending cancellation is also delivered"));
+        assert!(text.contains("loop back-edges can yield or deliver cancellation"));
         hover.retire_with_request(&request).unwrap();
         request.try_publish().unwrap();
     }
@@ -4578,6 +4632,7 @@ fn callable_publication_limits_keep_hover_and_completion_atomic() {
                                 &super::protocol::CompletionReply {
                                     is_incomplete: false,
                                     items: &items,
+                                    prefix_typability: None,
                                 },
                             )
                         }

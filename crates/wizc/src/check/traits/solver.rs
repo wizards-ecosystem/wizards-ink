@@ -59,7 +59,7 @@ impl Table {
                 let info = &world.structs[index];
                 let next = if info.is_opaque && info.module != from {
                     Formula::new(wanted != Trait::Copy || info.is_resource, meter)?
-                } else if info.is_resource {
+                } else if info.is_resource && wanted != Trait::Transfer {
                     Formula::new(true, meter)?
                 } else {
                     let mut next = Formula::new(false, meter)?;
@@ -145,6 +145,9 @@ impl Table {
                         }
                         Ty::Float => {
                             walk.value(Formula::new(self.wanted == Trait::Hash, meter)?, meter)?;
+                        }
+                        Ty::Task(inner) if self.wanted == Trait::Copy => {
+                            walk.step(Step::Visit(inner), meter)?;
                         }
                         Ty::Fn(..) | Ty::Task(_) | Ty::Chan(_) => {
                             walk.value(Formula::new(self.wanted != Trait::Copy, meter)?, meter)?;

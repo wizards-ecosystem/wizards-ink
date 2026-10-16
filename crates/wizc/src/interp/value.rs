@@ -478,6 +478,42 @@ pub(crate) enum ValueProjection {
 }
 
 impl Value {
+    /// How a value crossing to another task travels when `holders` of the
+    /// references to its root are the crossing's own: it moves when nothing
+    /// else shares the root. A value without a counted root is copied.
+    pub(crate) fn crossing(&self, holders: usize) -> crate::runtime::observations::Crossing {
+        use crate::runtime::observations::Crossing;
+        let count = match self {
+            Value::Str(text) => match &text.repr {
+                StringRepr::Heap(text) => text.strong_count(),
+                StringRepr::Inline(_) => return Crossing::Copy,
+            },
+            Value::List(list) => list.storage.strong_count(),
+            Value::Tuple(values) | Value::Heap(values) => values.strong_count(),
+            Value::Struct { fields, .. } => fields.strong_count(),
+            Value::Enum { payload, .. } => payload.strong_count(),
+            Value::Map(map) => map.strong_count(),
+            Value::Set(set) => set.strong_count(),
+            Value::Deque(values) => values.strong_count(),
+            Value::Closure(closure) => closure.strong_count(),
+            Value::Task(task) => task.strong_count(),
+            Value::Chan(channel) => channel.strong_count(),
+            Value::Int(_)
+            | Value::Float(_)
+            | Value::Bool(_)
+            | Value::Unit
+            | Value::Fn(_)
+            | Value::Builtin(_)
+            | Value::StructCtor(_)
+            | Value::VariantCtor(_, _) => return Crossing::Copy,
+        };
+        if count <= holders {
+            Crossing::Move
+        } else {
+            Crossing::Copy
+        }
+    }
+
     fn selected_ref(&self, path: &[ValueProjection]) -> Option<&Value> {
         let mut value = self;
         for projection in path {
@@ -749,6 +785,10 @@ pub(crate) fn cleanup_plan(
                 }
             }
             Value::Enum { payload, .. } => push_children(&mut work, payload.iter(), &moved),
+            Value::Closure(closure) => {
+                let captures: Vec<Value> = closure.captures.iter().map(Capture::read).collect();
+                push_children(&mut work, captures.iter(), &[]);
+            }
             Value::Int(_)
             | Value::Float(_)
             | Value::Bool(_)
@@ -759,7 +799,6 @@ pub(crate) fn cleanup_plan(
             | Value::Builtin(_)
             | Value::StructCtor(_)
             | Value::VariantCtor(_, _)
-            | Value::Closure(_)
             | Value::Task(_)
             | Value::Chan(_) => {}
         }
@@ -1507,14 +1546,15 @@ impl HeapPayload for ClosureValue {
 impl HeapPayload for TaskResult {
     fn drain_into(&mut self, work: &mut Vec<Value>) {
         if let TaskResult::Done(value) = std::mem::replace(self, TaskResult::Cancelled) {
-            work.push(value);
+            super::heap::retire_owned(std::iter::once(value), work);
         }
     }
 }
 
 impl HeapPayload for ChanState {
     fn drain_into(&mut self, work: &mut Vec<Value>) {
-        work.extend(self.queue.drain(..));
+        super::heap::retire_owned(self.queue.drain(..), work);
+        // A parked sender's entry is a copy: the sender still owns its value.
         work.extend(self.senders.drain(..).map(|sender| sender.value));
         self.receivers.clear();
     }

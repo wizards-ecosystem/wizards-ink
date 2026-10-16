@@ -21,8 +21,8 @@ use serde_json::Value;
 use serde_json::json;
 use wizc::api::{
     At, AuthorityTransition, FileDiagnostic, FnEffects, HoleAt, HoleContext, Hover, Location,
-    OwnedSarifReport, ProgramView, RetainedInputUsage, RetireWithRequest, Session, SourcePositions,
-    Symbol, WorkspaceChange,
+    OwnedSarifReport, PrefixTypability, ProgramView, RetainedInputUsage, RetireWithRequest,
+    Session, SourcePositions, Symbol, WorkspaceChange,
 };
 #[cfg(test)]
 use wizc::compiler_control::CompilerProfile;
@@ -34,6 +34,8 @@ use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner, retire_
 #[path = "queries/edit.rs"]
 mod edit;
 use edit::BufferChange;
+
+pub(crate) const SUSPENSION_NOTE: &str = "Inferred suspension describes parking, where pending cancellation is also delivered. Fuel checks at call entries and loop back-edges can yield or deliver cancellation without it, and this summary does not bound synchronous host-callback duration.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum QueryError {
@@ -59,7 +61,9 @@ pub(crate) enum QueryAnswer<'request> {
     Holes(Vec<HoleAt>),
     Fits(Option<HoleAt>),
     ContextFor(Option<HoleContext>),
+    PrefixTypability(Option<PrefixTypability>),
     Effects(Vec<FnEffects>),
+    Capabilities(wizc::authority::Manifest),
     AuthorityTransition(Box<AuthorityTransition>),
     Formatted(String),
     FormatDiagnostics(Vec<Diagnostic>),
@@ -96,7 +100,9 @@ impl Serialize for QueryAnswer<'_> {
             Self::Holes(holes) => holes.serialize(serializer),
             Self::Fits(hole) => hole.serialize(serializer),
             Self::ContextFor(context) => context.serialize(serializer),
+            Self::PrefixTypability(answer) => answer.serialize(serializer),
             Self::Effects(effects) => effects.serialize(serializer),
+            Self::Capabilities(manifest) => manifest.serialize(serializer),
             Self::AuthorityTransition(transition) => transition.serialize(serializer),
             Self::Formatted(text) => FormattedAnswer { text }.serialize(serializer),
             Self::FormatDiagnostics(diagnostics) => {
@@ -138,7 +144,9 @@ impl QueryAnswer<'_> {
             Self::Holes(holes) => holes.retire_with_request(request),
             Self::Fits(hole) => hole.retire_with_request(request),
             Self::ContextFor(context) => context.retire_with_request(request),
+            Self::PrefixTypability(answer) => answer.retire_with_request(request),
             Self::Effects(effects) => effects.retire_with_request(request),
+            Self::Capabilities(manifest) => manifest.retire_with_request(request),
             Self::AuthorityTransition(transition) => transition.retire_with_request(request),
             Self::Formatted(text) => text.retire_with_request(request),
             Self::FormatDiagnostics(diagnostics) => diagnostics.retire_with_request(request),
@@ -768,7 +776,9 @@ enum QueryKind {
     Holes,
     Fits,
     ContextFor,
+    PrefixTypability,
     Effects,
+    Capabilities,
     AuthorityTransition,
     Format,
     Explain,
@@ -951,10 +961,38 @@ pub const QUERIES: &[Query] = &[
         ],
     },
     Query {
+        kind: QueryKind::PrefixTypability,
+        name: "prefixTypability",
+        summary: "Whether the file's text before a position can still extend to a well-typed \
+                  program: possible with a completion witness, impossible with a sound \
+                  argument, or unknown with its reason.",
+        params: &[
+            text("file", ParamRule::Required, "path"),
+            position("line", "zero-based line"),
+            position("column", "zero-based column"),
+            position(
+                "expectedRevision",
+                "the published source revision the answer must hold for",
+            ),
+        ],
+    },
+    Query {
         kind: QueryKind::Effects,
         name: "effects",
         summary: "What every function in the program can do.",
         params: &[],
+    },
+    Query {
+        kind: QueryKind::Capabilities,
+        name: "capabilities",
+        summary: "The derived authority manifest of the program containing a file: inferred \
+                  requirements and each declaration's inferred authority beside its declared \
+                  ceiling.",
+        params: &[text(
+            "file",
+            ParamRule::Required,
+            "path of a file in the program",
+        )],
     },
     Query {
         kind: QueryKind::AuthorityTransition,
@@ -1649,6 +1687,19 @@ impl Service {
                     session.context_for_with_request(request, file, offset)?,
                 ))
             }
+            QueryKind::PrefixTypability => {
+                let (file, offset) = self.position_with_request(request, params)?;
+                let revision = params["expectedRevision"].as_u64().ok_or_else(|| {
+                    request_error(
+                        request,
+                        format_args!("expectedRevision must be an unsigned integer"),
+                    )
+                })?;
+                let session = self.for_file_with_request(request, file)?;
+                Ok(QueryAnswer::PrefixTypability(
+                    session.prefix_typability_with_request(request, file, offset, revision)?,
+                ))
+            }
             QueryKind::Effects => {
                 self.any_open_with_request(request)?;
                 let mut all = Vec::new();
@@ -1659,6 +1710,19 @@ impl Service {
                     append_transferred_values(request, &mut all, &mut capacity, effects)?;
                 }
                 Ok(QueryAnswer::Effects(all))
+            }
+            QueryKind::Capabilities => {
+                let file = value_text(
+                    request,
+                    params.get("file").ok_or_else(|| {
+                        request_error(request, format_args!("capabilities needs `file`"))
+                    })?,
+                    "file",
+                )?;
+                let session = self.for_file_with_request(request, file)?;
+                Ok(QueryAnswer::Capabilities(
+                    wizc::authority::manifest_with_request(session, request)?,
+                ))
             }
             QueryKind::Format => {
                 let file = value_text(
@@ -3365,7 +3429,7 @@ mod tests {
         let first = root.join("first.wzi");
         let second = root.join("second.wzi");
         write(&shared, "pub fn value() -> Int { 1 }\n");
-        let entry = "import shared as shared\n\nfn main() -> Int { shared.value() }\n";
+        let entry = "import shared\n\nfn main() -> Int { shared.value() }\n";
         write(&first, entry);
         write(&second, entry);
 
@@ -3410,7 +3474,7 @@ mod tests {
                 "edit",
                 &json!({
                     "file": main.to_string_lossy(),
-                    "source": "import extra as extra\n\nfn main() { let _ = extra.value() }\n",
+                    "source": "import extra\n\nfn main() { let _ = extra.value() }\n",
                 }),
             )
             .expect("entry edit");
@@ -3441,7 +3505,7 @@ mod tests {
         let second = root.join("second.wzi");
         let saved = "pub fn value() -> Int { 1 }\n";
         write(&shared, saved);
-        let entry = "import shared as shared\n\nfn main() -> Int { shared.value() }\n";
+        let entry = "import shared\n\nfn main() -> Int { shared.value() }\n";
         write(&first, entry);
         write(&second, entry);
 
@@ -3474,7 +3538,7 @@ mod tests {
         write(&imported, "pub fn value() -> Int { 1 }\n");
         write(
             &main,
-            "import numbers as numbers\n\nfn main() { let _ = numbers.value() }\n",
+            "import numbers\n\nfn main() { let _ = numbers.value() }\n",
         );
 
         let mut service = Service::new();
@@ -3539,8 +3603,8 @@ mod tests {
         std::fs::create_dir_all(&src).expect("source directory");
         let main = src.join("main.wzi");
         let helper = src.join("helper.wzi");
-        let before = "import helper as helper\n\nfn main() { let _ = helper.value() }\n";
-        let after = "import helper as helper\n\nfn main() { let _ = helper.value() + 1 }\n";
+        let before = "import helper\n\nfn main() { let _ = helper.value() }\n";
+        let after = "import helper\n\nfn main() { let _ = helper.value() + 1 }\n";
         write(&main, before);
         write(&helper, "pub fn value() -> Int { 1 }\n");
 
@@ -3804,7 +3868,7 @@ mod tests {
                 "edit",
                 &json!({
                     "file": entry.to_string_lossy(),
-                    "source": "import extra as extra\n\nfn main() { let _ = extra.value() }\n",
+                    "source": "import extra\n\nfn main() { let _ = extra.value() }\n",
                 }),
             )
             .expect_err("ambiguous import must refuse the graph reload");

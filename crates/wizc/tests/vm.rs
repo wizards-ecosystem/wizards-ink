@@ -1040,6 +1040,46 @@ fn parameter_and_local_struct_binders_agree() {
     assert_eq!(agree("parameter binders", source), "14\n21\n3\n");
 }
 
+/// `if let` and `while let` bind only when the pattern matches, and `break`
+/// and `continue` inside `while let` act on it ([ADR-0136]).
+#[test]
+fn conditional_patterns_bind_only_when_they_match() {
+    let output = agree(
+        "conditional patterns",
+        include_str!(
+            "fixtures/embedded/programs/vm/conditional_patterns_bind_only_when_they_match-01.wzi"
+        ),
+    );
+    assert_eq!(
+        output,
+        "3.0 6.0 0.0\nfirst even 4\nparsed 3\nfailed: empty\nseen 1 left [5, 4, 3]\nnone\n"
+    );
+}
+
+/// A chain reads each operand once, left to right, and stops at the first
+/// comparison that fails ([ADR-0136]).
+#[test]
+fn an_ordering_chain_evaluates_each_operand_once() {
+    let output = agree(
+        "ordering chains",
+        include_str!(
+            "fixtures/embedded/programs/vm/an_ordering_chain_evaluates_each_operand_once-01.wzi"
+        ),
+    );
+    assert_eq!(
+        output,
+        "true [\"a\", \"b\", \"c\", \"d\"]\n\
+         false [\"a\", \"b\"]\n\
+         false [\"a\", \"b\", \"c\"]\n\
+         true false true\n\
+         true false true\n\
+         true false true\n\
+         true\n\
+         true false true\n\
+         one digit\n"
+    );
+}
+
 #[test]
 fn bitwise_int_agrees() {
     let output = agree(
@@ -1365,6 +1405,14 @@ fn labeled_variants_agree() {
         out,
         "[Circle(radius: 5), Rect(width: 1, height: 9), Rect(width: 3, height: 2)]\n\
          circle 5\nrect 1x9\nrect 3x2\nSome(1) true true\n"
+    );
+    let out = agree(
+        "labeled variants in conditional patterns",
+        include_str!("fixtures/embedded/programs/vm/labeled_variants_agree-04.wzi"),
+    );
+    assert_eq!(
+        out,
+        "invalid: bad\nother NotFound(path: \"b\")\nmissing y\nmissing x\n"
     );
 }
 

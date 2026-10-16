@@ -143,8 +143,10 @@ the ceiling used to admit a candidate distinct from its current body's exercise:
 public `io` headroom still excludes the function from an authority-free typed hole.
 Growing or decreasing inference within that ceiling changes callable facts without
 changing admission. LSP hover and completion display these facts and uncertainty beside
-the signature. Inferred suspension describes parking; fuel scheduling can still occur,
-and the absence of `suspend` does not bound synchronous host-callback duration.
+the signature. Inferred suspension describes parking, where pending cancellation is
+also delivered. Fuel checks at call entries and loop back-edges can yield or deliver
+cancellation without it, and the absence of `suspend` does not bound synchronous
+host-callback duration.
 
 ## Effect namespacing and extensibility
 

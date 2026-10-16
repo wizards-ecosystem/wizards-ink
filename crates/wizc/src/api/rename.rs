@@ -130,8 +130,22 @@ enum Identity {
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 enum Role {
     Token,
-    ShorthandExplicit { field: String },
-    ShorthandField { explicit: String },
+    ShorthandExplicit {
+        field: String,
+    },
+    ShorthandField {
+        explicit: String,
+    },
+    /// The binding of an import with no `as`: its path's last segment.
+    ImplicitImport {
+        segment: String,
+    },
+    /// A written `as` binding, with the last path segment it would repeat
+    /// and that segment's span.
+    Alias {
+        segment: String,
+        path: (u32, u32),
+    },
 }
 
 #[derive(PartialEq, Eq, Debug)]
@@ -488,10 +502,18 @@ impl Session {
         request: &CompilerRequest,
         role: &AnalysisRole,
         occurrences: &[Occurrence],
-        changes: HashMap<Identity, String>,
-        changes_capacity: u64,
+        mut changes: HashMap<Identity, String>,
+        mut changes_capacity: u64,
     ) -> Result<WorkspaceChange, RenameError> {
         let meter = request.control();
+        let all = occurrences;
+        if let Err(error) =
+            follow_implicit_imports(meter, occurrences, &mut changes, &mut changes_capacity)
+        {
+            return finish_owned(meter, changes, Err(error.into()), |meter, changes| {
+                retire_change_map(meter, changes, changes_capacity)
+            });
+        }
         let mut ordered_changes = Vec::new();
         let mut ordered_changes_capacity = 0;
         let built = (|| -> Result<WorkspaceChange, RenameError> {
@@ -591,6 +613,28 @@ impl Session {
                 {
                     meter.work(1)?;
                     let prepared = (|| -> Result<(), RenameError> {
+                        if let Some((span, replacement)) = import_replacement(
+                            meter,
+                            &occurrences.values,
+                            all,
+                            &changes,
+                            Span::new(start, end),
+                        )? {
+                            ensure_bucket(
+                                meter,
+                                &mut by_module,
+                                &mut by_module_capacity,
+                                module,
+                                MODULE_KEY_BYTES,
+                            )?;
+                            meter.lookup(MODULE_KEY_BYTES)?;
+                            let bucket = by_module
+                                .get_mut(&module)
+                                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+                            let edit = TextEdit { span, replacement };
+                            push_node(meter, &mut bucket.values, &mut bucket.capacity, edit)?;
+                            return Ok(());
+                        }
                         let mut has_shorthand = false;
                         for occurrence in &occurrences.values {
                             meter.work(1)?;
@@ -645,7 +689,9 @@ impl Session {
                                 .get(&occurrence.identity)
                                 .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
                             let replacement = match &occurrence.role {
-                                Role::Token => copy_owned_text(meter, new_name)?,
+                                Role::Token | Role::Alias { .. } | Role::ImplicitImport { .. } => {
+                                    copy_owned_text(meter, new_name)?
+                                }
                                 Role::ShorthandExplicit { field } => {
                                     format_owned_text(meter, format_args!("{field}: {new_name}"))?
                                 }
@@ -1164,9 +1210,33 @@ impl Session {
                 meter.work(1)?;
                 match item {
                     ast::Item::Import(import) => {
-                        if let Some(binding) = &import.binding {
+                        if let Some(binding) = import.bound_name()
+                            && let Some(last) = import.path.last()
+                        {
                             let identity = Identity::ImportBinding(index, binding.span);
-                            push(meter, out, identity, index, binding.span, Role::Token, true)?;
+                            let segment = copy_owned_text(meter, &last.text)?;
+                            let role = if import.binding.is_some() {
+                                Role::Alias {
+                                    segment,
+                                    path: (last.span.start, last.span.end),
+                                }
+                            } else {
+                                Role::ImplicitImport { segment }
+                            };
+                            push(meter, out, identity, index, binding.span, role, true)?;
+                            if let [module, _] = import.path.as_slice()
+                                && let Some(target) = self.project_module(meter, &module.text)?
+                            {
+                                push(
+                                    meter,
+                                    out,
+                                    Identity::Module(target),
+                                    index,
+                                    module.span,
+                                    Role::Token,
+                                    false,
+                                )?;
+                            }
                             if let Some(definition) =
                                 self.imported_type(meter, index, &binding.text)?
                                 && let Some(segment) = import.path.last()
@@ -2536,7 +2606,23 @@ impl Session {
         Ok(None)
     }
 
-    /// `import shapes.Describe as Describe`, where `shapes` declares the interface.
+    /// The project module a path's first segment names.
+    fn project_module(
+        &self,
+        meter: &dyn Budget,
+        name: &str,
+    ) -> Result<Option<usize>, CompilerError> {
+        for (index, data) in self.modules.iter().enumerate() {
+            meter.work(1)?;
+            if !data.is_prelude() && text_eq(meter, &data.name, name)? {
+                return Ok(Some(index));
+            }
+        }
+        meter.poll()?;
+        Ok(None)
+    }
+
+    /// `import shapes.Describe`, where `shapes` declares the interface.
     fn imported_interface(
         &self,
         meter: &dyn Budget,
@@ -2653,8 +2739,7 @@ impl Session {
                 continue;
             };
             if !import
-                .binding
-                .as_ref()
+                .bound_name()
                 .is_some_and(|binding| binding.span == span)
             {
                 continue;
@@ -2778,7 +2863,10 @@ fn target_at(
         {
             continue;
         }
-        let implicit = matches!(occurrence.role, Role::ShorthandField { .. });
+        let implicit = matches!(
+            occurrence.role,
+            Role::ShorthandField { .. } | Role::ImplicitImport { .. }
+        );
         let key = (occurrence.span.len(), implicit, !occurrence.declaration);
         if best.is_none_or(|(_, best_key)| key < best_key) {
             best = Some((occurrence.identity, key));
@@ -3710,6 +3798,107 @@ fn map_get<'a, V>(
     Ok(value)
 }
 
+/// A bare import binds its last segment, so renaming the module or type the
+/// segment names renames the binding and every use of it too.
+fn follow_implicit_imports(
+    meter: &dyn Budget,
+    occurrences: &[Occurrence],
+    changes: &mut HashMap<Identity, String>,
+    capacity: &mut u64,
+) -> Result<(), CompilerError> {
+    for binding in occurrences {
+        meter.work(1)?;
+        if !matches!(binding.role, Role::ImplicitImport { .. }) {
+            continue;
+        }
+        meter.lookup(IDENTITY_KEY_BYTES)?;
+        if changes.contains_key(&binding.identity) {
+            continue;
+        }
+        for path in occurrences {
+            meter.work(1)?;
+            if path.role != Role::Token
+                || path.module != binding.module
+                || path.span != binding.span
+            {
+                continue;
+            }
+            meter.lookup(IDENTITY_KEY_BYTES)?;
+            if let Some(name) = changes.get(&path.identity) {
+                let name = copy_owned_text(meter, name)?;
+                insert_change(meter, changes, capacity, binding.identity, name)?;
+                break;
+            }
+        }
+    }
+    meter.poll()
+}
+
+/// The edit for an import's binding, when it is not the plain replacement:
+/// a bare import gains `as` only when its binding and path part ways, and an
+/// alias renamed to the segment it repeats is removed.
+fn import_replacement(
+    meter: &dyn Budget,
+    bucket: &[&Occurrence],
+    all: &[Occurrence],
+    changes: &HashMap<Identity, String>,
+    span: Span,
+) -> Result<Option<(Span, String)>, CompilerError> {
+    for occurrence in bucket {
+        meter.work(1)?;
+        match &occurrence.role {
+            Role::ImplicitImport { segment } => {
+                let mut path = segment.as_str();
+                for other in bucket {
+                    meter.work(1)?;
+                    if other.role == Role::Token {
+                        meter.lookup(IDENTITY_KEY_BYTES)?;
+                        if let Some(name) = changes.get(&other.identity) {
+                            path = name;
+                        }
+                    }
+                }
+                meter.lookup(IDENTITY_KEY_BYTES)?;
+                let bound = changes
+                    .get(&occurrence.identity)
+                    .map_or(segment.as_str(), String::as_str);
+                let replacement = if text_eq(meter, path, bound)? {
+                    copy_owned_text(meter, path)?
+                } else {
+                    format_owned_text(meter, format_args!("{path} as {bound}"))?
+                };
+                return Ok(Some((span, replacement)));
+            }
+            Role::Alias { segment, path } => {
+                meter.lookup(IDENTITY_KEY_BYTES)?;
+                let Some(bound) = changes.get(&occurrence.identity) else {
+                    return Ok(None);
+                };
+                if !text_eq(meter, bound, segment)? {
+                    return Ok(None);
+                }
+                for other in all {
+                    meter.work(1)?;
+                    if other.module == occurrence.module
+                        && other.span == Span::new(path.0, path.1)
+                        && other.role == Role::Token
+                    {
+                        meter.lookup(IDENTITY_KEY_BYTES)?;
+                        if changes.contains_key(&other.identity) {
+                            return Ok(None);
+                        }
+                    }
+                }
+                let removed = copy_owned_text(meter, "")?;
+                return Ok(Some((Span::new(path.1, span.end), removed)));
+            }
+            _ => {}
+        }
+    }
+    meter.poll()?;
+    Ok(None)
+}
+
 fn insert_change(
     meter: &dyn Budget,
     values: &mut HashMap<Identity, String>,
@@ -3861,6 +4050,9 @@ fn retire_role(meter: &dyn Budget, role: &Role) -> Result<(), CompilerError> {
         Role::Token => Ok(()),
         Role::ShorthandExplicit { field } => retire_text(meter, field),
         Role::ShorthandField { explicit } => retire_text(meter, explicit),
+        Role::ImplicitImport { segment } | Role::Alias { segment, .. } => {
+            retire_text(meter, segment)
+        }
     }
 }
 
@@ -3959,6 +4151,12 @@ fn occurrence_key_bytes(meter: &dyn Budget, occurrence: &Occurrence) -> Result<u
             .ok_or_else(|| meter.overflow_error())?,
         Role::ShorthandField { explicit } => u64_len(meter, explicit.len())?
             .checked_add(1)
+            .ok_or_else(|| meter.overflow_error())?,
+        Role::ImplicitImport { segment } => u64_len(meter, segment.len())?
+            .checked_add(1)
+            .ok_or_else(|| meter.overflow_error())?,
+        Role::Alias { segment, .. } => u64_len(meter, segment.len())?
+            .checked_add(9)
             .ok_or_else(|| meter.overflow_error())?,
     };
     IDENTITY_KEY_BYTES
@@ -5280,24 +5478,39 @@ mod tests {
     }
 
     /// Another module reaches the interface through the path of an import
-    /// and a qualified bound; the import's own binding is a separate name.
+    /// and a qualified bound. A written binding is a separate name; a bare
+    /// import's binding is its last segment, so it follows the rename.
     #[test]
     fn an_interface_renames_across_the_modules_that_import_it() {
+        let shapes = "pub interface Describe {\n    fn describe(value: Self) -> String\n}\n";
+        let renamed_shapes =
+            "pub interface Describes {\n    fn describe(value: Self) -> String\n}\n";
         let session = session_of(&[
             (
                 "main",
-                "import shapes as shapes\nimport shapes.Describe as Describe\n\nfn first<T: Describe>(value: T) -> T {\n    value\n}\n\nfn second<T: shapes.Describe>(value: T) -> T {\n    value\n}\n",
+                "import shapes\nimport shapes.Describe as Describing\n\nfn first<T: Describing>(value: T) -> T {\n    value\n}\n\nfn second<T: shapes.Describe>(value: T) -> T {\n    value\n}\n",
             ),
-            (
-                "shapes",
-                "pub interface Describe {\n    fn describe(value: Self) -> String\n}\n",
-            ),
+            ("shapes", shapes),
         ]);
         assert_eq!(
             renamed(&session, "shapes.wzi", "Describe", "Describes"),
             [
-                "import shapes as shapes\nimport shapes.Describes as Describe\n\nfn first<T: Describe>(value: T) -> T {\n    value\n}\n\nfn second<T: shapes.Describes>(value: T) -> T {\n    value\n}\n",
-                "pub interface Describes {\n    fn describe(value: Self) -> String\n}\n",
+                "import shapes\nimport shapes.Describes as Describing\n\nfn first<T: Describing>(value: T) -> T {\n    value\n}\n\nfn second<T: shapes.Describes>(value: T) -> T {\n    value\n}\n",
+                renamed_shapes,
+            ]
+        );
+        let session = session_of(&[
+            (
+                "main",
+                "import shapes\nimport shapes.Describe\n\nfn first<T: Describe>(value: T) -> T {\n    value\n}\n\nfn second<T: shapes.Describe>(value: T) -> T {\n    value\n}\n",
+            ),
+            ("shapes", shapes),
+        ]);
+        assert_eq!(
+            renamed(&session, "shapes.wzi", "Describe", "Describes"),
+            [
+                "import shapes\nimport shapes.Describes\n\nfn first<T: Describes>(value: T) -> T {\n    value\n}\n\nfn second<T: shapes.Describes>(value: T) -> T {\n    value\n}\n",
+                renamed_shapes,
             ]
         );
     }

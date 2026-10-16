@@ -1,4 +1,4 @@
-import vault as vault
+import vault
 
 fn main() {
     let token = vault.token(1)

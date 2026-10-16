@@ -1367,7 +1367,9 @@ fn authority_transition(
                     ))?;
                 }
             }
-            output.stdout().push_str("\nInferred suspension describes parking; fuel scheduling can still occur, and this summary does not bound synchronous host-callback duration.\nThis compares admitted authority and capture facts; it is not a signature, behavior or package certificate.\n")?;
+            output.stdout().push_str("\n")?;
+            output.stdout().push_str(queries::SUSPENSION_NOTE)?;
+            output.stdout().push_str("\nThis compares admitted authority and capture facts; it is not a signature, behavior or package certificate.\n")?;
         }
         transition.retire_with_request(&request)?;
         output.finish()
@@ -1465,7 +1467,9 @@ fn prepare_capabilities(
                 &manifest.tests,
             )?;
         }
-        output.stdout().push_str("\nInferred suspension describes parking; fuel scheduling can still occur, and this summary does not bound synchronous host-callback duration.\n")?;
+        output.stdout().push_str("\n")?;
+        output.stdout().push_str(queries::SUSPENSION_NOTE)?;
+        output.stdout().push_str("\n")?;
     }
     manifest.retire_with_request(request)?;
     Ok((output.finish()?, incomplete))
@@ -2942,7 +2946,7 @@ mod tests {
                     "Cleanup forwards: T",
                     "<prelude>",
                     "g053_manifest_rich_facts.output at ",
-                    "Inferred suspension describes parking; fuel scheduling can still occur, and this summary does not bound synchronous host-callback duration.",
+                    crate::queries::SUSPENSION_NOTE,
                 ] {
                     assert!(
                         expected.0.contains(text),

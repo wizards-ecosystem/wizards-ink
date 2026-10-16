@@ -53,6 +53,7 @@ Each run reports the following operations and their outcomes:
 | `function_edit_ns` | a one-token edit inside one function body, then the diagnostics |
 | `type_at_ns` | the hover query at one expression |
 | `fits_ns` | the completion query at one argument position |
+| `prefix_pairing` | `expectedType` and `prefixTypability` sampled alternately, each `--repeats` times with a fresh request, at the same between-token argument position in the last function of `lib0` (the rehearsal uses `pipeline.transcript`); raw latencies, nearest-rank distributions, the last answers, and the ratio of the two p50s against the G-031 bound of twice `expectedType` |
 | `format_ns` | formatting one library module |
 | `rename_ns` | a project-wide rename of one function |
 | `cancellation` | opening the project again on a thread and withdrawing the request 25 ms in: whether the cancellation was signalled, how the open ended, and the time from the signal to its answer |

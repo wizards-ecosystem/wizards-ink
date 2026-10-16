@@ -241,21 +241,16 @@ pub struct GenericParam {
 #[derive(Clone, Debug)]
 pub struct Import {
     pub path: Vec<Name>,
-    /// The name explicitly written after `as`. Missing only while recovering
-    /// from an invalid import.
+    /// The name written after `as`, when there is one.
     pub binding: Option<Name>,
     pub span: Span,
 }
 
 impl Import {
-    /// The name the author wrote; a rejected import binds nothing ([ADR-0118]).
+    /// The name this import binds: the one after `as`, or else the last path
+    /// segment ([ADR-0136]).
     pub fn bound_name(&self) -> Option<&Name> {
-        self.binding.as_ref()
-    }
-
-    /// The name the fix-it would insert, which resolves to a mark ([ADR-0119]).
-    pub fn recovered_name(&self) -> Option<&Name> {
-        self.binding.is_none().then(|| self.path.last()).flatten()
+        self.binding.as_ref().or(self.path.last())
     }
 }
 
@@ -410,6 +405,14 @@ pub enum ExprKind {
         lhs: ExprId,
         rhs: ExprId,
     },
+    /// `a < b <= c`: each operand evaluated at most once, left to right,
+    /// stopping at the first comparison that fails. `ops[i]` joins
+    /// `operands[i]` and `operands[i + 1]`; only a refused chain mixes
+    /// directions or holds `==` and `!=`.
+    Chain {
+        operands: Vec<ExprId>,
+        ops: Vec<BinOp>,
+    },
     If {
         cond: ExprId,
         then_branch: ExprId,
@@ -418,6 +421,7 @@ pub enum ExprKind {
     Match {
         scrutinee: ExprId,
         arms: Vec<MatchArm>,
+        source: MatchSource,
     },
     Block(Block),
     Closure {
@@ -456,6 +460,16 @@ pub struct Arg {
     pub is_ref: bool,
     /// `..base`: the value a struct update copies its other fields from.
     pub is_base: bool,
+}
+
+/// The surface form a `match` was written as. `if let` and `while let` lower
+/// to a `match` whose second and last arm is a `_` the compiler wrote: the
+/// `else` branch, `{}` when there is none, or `break`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MatchSource {
+    Match,
+    IfLet { has_else: bool },
+    WhileLet,
 }
 
 #[derive(Clone, Debug)]

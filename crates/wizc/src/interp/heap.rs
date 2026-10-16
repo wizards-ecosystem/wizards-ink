@@ -52,6 +52,14 @@ pub struct RuntimeCounters {
     pub logical_frees: u64,
     pub system_frees: u64,
     pub cow_clones: u64,
+    /// Values that crossed to another task with nothing else sharing them.
+    pub crossing_moves: u64,
+    /// Values that crossed still shared with their sender; copy-on-write
+    /// separates the two at the first write.
+    pub crossing_copies: u64,
+    /// Atomic promotions at a crossing. Only shared-state construction
+    /// promotes and none has shipped, so this stays zero.
+    pub crossing_promotes: u64,
     pub immortal_allocations: u64,
     pub immortal_hits: u64,
     pub live: u64,
@@ -202,6 +210,11 @@ struct Engine {
     /// budget ([ADR-0018]); teardown retires them through synthetic turns under
     /// the same bound ([ADR-0140]).
     orphaned: DeferredQueue,
+    /// Values a channel or task identity still owned when its last reference
+    /// went. A running machine closes their linear parts before it executes
+    /// further ([ADR-0132]); with no machine running they are ordinary drops.
+    retired: Vec<Value>,
+    machines: u32,
     live: u64,
     counters: RuntimeCounters,
 }
@@ -242,6 +255,79 @@ impl Engine {
 thread_local! {
     static ENGINE: RefCell<Engine> = RefCell::new(Engine::default());
     static TRACKING: Cell<bool> = const { Cell::new(false) };
+    static RETIRED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Hands what a retiring identity still owns to the running machine, or to
+/// `work` to be freed when no machine runs.
+pub(crate) fn retire_owned(values: impl Iterator<Item = Value>, work: &mut Vec<Value>) {
+    let mut values = values.peekable();
+    if values.peek().is_none() {
+        return;
+    }
+    let collected = engine(|engine| {
+        if engine.machines == 0 {
+            return false;
+        }
+        engine.retired.extend(&mut values);
+        true
+    })
+    .unwrap_or(false);
+    if collected {
+        RETIRED.set(true);
+    } else {
+        work.extend(values);
+    }
+}
+
+/// Whether the active heap task or the orphaned queue still holds drops.
+pub(crate) fn deferred_pending() -> bool {
+    engine(|engine| {
+        !engine.orphaned.chunks.is_empty()
+            || engine
+                .active_task
+                .and_then(|task| engine.tasks.get(&task))
+                .is_some_and(|queue| !queue.chunks.is_empty())
+    })
+    .unwrap_or(false)
+}
+
+pub(crate) fn retirements_pending() -> bool {
+    RETIRED.get()
+}
+
+pub(crate) fn take_retired() -> Vec<Value> {
+    RETIRED.set(false);
+    engine(|engine| std::mem::take(&mut engine.retired)).unwrap_or_default()
+}
+
+/// Marks a machine as running for as long as it lives, so identities that
+/// retire meanwhile hand it what they own.
+pub(crate) struct RunningMachine(PhantomData<Rc<()>>);
+
+impl RunningMachine {
+    pub(crate) fn new() -> Self {
+        let _ = engine(|engine| engine.machines += 1);
+        Self(PhantomData)
+    }
+}
+
+impl Drop for RunningMachine {
+    fn drop(&mut self) {
+        let left = engine(|engine| {
+            engine.machines -= 1;
+            if engine.machines == 0 {
+                std::mem::take(&mut engine.retired)
+            } else {
+                Vec::new()
+            }
+        })
+        .unwrap_or_default();
+        if !left.is_empty() {
+            RETIRED.set(false);
+        }
+        drop(left);
+    }
 }
 
 pub(crate) fn tracking() -> bool {
@@ -694,6 +780,18 @@ fn record_release() {
     let _ = engine(|engine| engine.counters.releases += 1);
 }
 
+pub(crate) fn record_crossing(crossing: crate::runtime::observations::Crossing) {
+    if !tracking() {
+        return;
+    }
+    use crate::runtime::observations::Crossing;
+    let _ = engine(|engine| match crossing {
+        Crossing::Move => engine.counters.crossing_moves += 1,
+        Crossing::Copy => engine.counters.crossing_copies += 1,
+        Crossing::Promote => engine.counters.crossing_promotes += 1,
+    });
+}
+
 pub(crate) fn record_cow_clone() {
     if !tracking() {
         return;
@@ -922,7 +1020,7 @@ impl<T: 'static> Heap<T> {
         unsafe { self.ptr.as_ref().header.word.get() }
     }
 
-    fn strong_count(&self) -> usize {
+    pub(crate) fn strong_count(&self) -> usize {
         let word = self.word();
         if word == IMMORTAL {
             IMMORTAL
@@ -1235,6 +1333,9 @@ mod tests {
                 logical_frees: 2,
                 system_frees: 1,
                 cow_clones: 0,
+                crossing_moves: 0,
+                crossing_copies: 0,
+                crossing_promotes: 0,
                 immortal_allocations: 0,
                 immortal_hits: 0,
                 live: 0,

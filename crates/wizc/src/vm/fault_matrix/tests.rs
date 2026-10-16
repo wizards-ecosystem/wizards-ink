@@ -502,3 +502,86 @@ fn borrowed_world_validation_preserves_canonical_identity_and_rejection_order() 
         );
     }
 }
+
+fn uncovered_fixture_reports() -> Vec<MatrixReport> {
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/programs/coverage/uncovered_host_failures.wzi"
+    );
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = super::super::compile(&checked, &units).unwrap();
+    let world = SimulationWorld::default();
+    (0..3)
+        .map(|test| {
+            let request = MatrixRequest {
+                test,
+                seed: 5,
+                profile: ExecutionProfile::default(),
+                world: &world,
+                options: MatrixOptions::default(),
+                assess_publication: None,
+            };
+            run(&program, &checked, &units, request)
+                .unwrap()
+                .report
+                .unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn an_injected_failure_the_test_cannot_distinguish_is_uncovered() {
+    let reports = uncovered_fixture_reports();
+    let flags: Vec<Vec<bool>> = reports
+        .iter()
+        .map(|report| report.cases.iter().map(|case| case.uncovered).collect())
+        .collect();
+    assert_eq!(flags, [vec![true], vec![false], vec![false]]);
+    assert!(!reports[0].baseline.uncovered);
+    assert_eq!(reports[1].cases[0].facts.stdout, "write failed\n");
+    assert!(reports[2].cases[0].facts.failure.is_some());
+    let mut incomplete = reports[0].cases[0].clone();
+    incomplete.execution_replay_complete = false;
+    assert!(!uncovered(&reports[0].baseline.facts, &incomplete));
+}
+
+#[test]
+fn a_divergent_replay_makes_the_case_incomplete_and_names_the_divergence() {
+    let reports = uncovered_fixture_reports();
+    let case = &reports[0].cases[0];
+    let target = case.target.as_ref();
+    assert!(case.complete);
+    assert_eq!(replay_divergence(None, &case.facts, &case.replay), None);
+    assert!(execution_replay_complete(
+        target,
+        &case.facts,
+        &case.replay,
+        false
+    ));
+    assert_eq!(
+        replay_divergence(Some("host result 1 differs"), &case.facts, &case.replay),
+        Some("host result 1 differs")
+    );
+    let mut changed = case.replay.clone();
+    changed.stdout.push_str("only on replay\n");
+    let divergence = replay_divergence(None, &case.facts, &changed);
+    assert_eq!(
+        divergence,
+        Some("matrix facts differ on independent replay")
+    );
+    assert!(!execution_replay_complete(
+        target,
+        &case.facts,
+        &changed,
+        divergence.is_some()
+    ));
+    let reasons = case_reasons(target, &case.facts, &changed, divergence.is_some(), false);
+    assert_eq!(
+        reasons.iter().flatten().copied().collect::<Vec<_>>(),
+        ["replay-divergence"]
+    );
+}

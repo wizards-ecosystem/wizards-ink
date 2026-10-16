@@ -1,5 +1,5 @@
-import shapes.Describe as Describe
-import shapes.Point as Point
+import shapes.Describe
+import shapes.Point
 
 // `shapes` already conforms `Point` to `Describe`.
 conform Point to Describe {

@@ -1,10 +1,12 @@
 use crate::ast;
 use crate::check::transaction::TransferredVec;
-use crate::check::transaction::retire::{Retirement, prepare_diagnostic};
+use crate::check::transaction::retire::{Retirement, prepare_diagnostic, push_diagnostic_fixit};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
-use crate::diagnostics::{Diagnostic, Severity};
+use crate::compiler_control::diagnostics::{new_edits, push_edit};
+use crate::compiler_control::materialize::{Budget, text_eq};
+use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::naming::{NameClass, canonicalize_in, is_canonical_in};
+use crate::span::Span;
 
 pub(super) fn check_module(
     budget: &dyn Budget,
@@ -42,6 +44,9 @@ pub(super) fn check_module(
                     }
                     if let Some(binding) = &import.binding {
                         names.check(binding, class, "import binding")?;
+                        if let Some(last) = last {
+                            names.redundant_alias(last, binding)?;
+                        }
                     }
                 }
                 ast::Item::Struct(def) => {
@@ -129,6 +134,51 @@ impl Names<'_> {
             self.check(&generic.name, NameClass::UpperCamel, "generic parameter")?;
         }
         Ok(())
+    }
+
+    /// `import std.fs as fs` binds what `import std.fs` already does.
+    fn redundant_alias(
+        &mut self,
+        last: &ast::Name,
+        alias: &ast::Name,
+    ) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
+        if !text_eq(self.budget, &last.text, &alias.text)? {
+            return Ok(());
+        }
+        let text = &alias.text;
+        let mut diagnostic = prepare_diagnostic(
+            self.budget,
+            Severity::Warning,
+            "redundant-import-alias",
+            alias.span,
+        )?
+        .create(format_args!(
+            "an import already binds its last segment, so `as {text}` repeats it: remove the alias"
+        ))?;
+        let mut edits = new_edits(self.budget)?;
+        let mut capacity = 0;
+        let pushed = push_edit(
+            self.budget,
+            &mut edits,
+            &mut capacity,
+            Span::new(last.span.end, alias.span.end),
+            format_args!(""),
+        );
+        if let Err(error) = pushed {
+            return diagnostic.finish_in(self.budget, Err(error));
+        }
+        if let Err(error) = push_diagnostic_fixit(
+            self.budget,
+            &mut diagnostic,
+            &mut 0,
+            format_args!("remove `as {text}`"),
+            edits,
+            Applicability::MachineApplicable,
+        ) {
+            return diagnostic.finish_in(self.budget, Err(error));
+        }
+        self.diagnostics.push(self.budget, diagnostic)
     }
 
     fn check(

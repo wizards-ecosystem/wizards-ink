@@ -120,6 +120,10 @@ impl MovedPaths {
         })
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub(super) fn copy_in(&self, budget: &dyn Budget) -> Result<Self> {
         let mut copied = Self::new(budget)?;
         reserve_vec(
@@ -741,16 +745,35 @@ pub(super) struct BodyPatch {
     pub(super) key: ExprId,
     pub(super) slots: Vec<Ty>,
     pub(super) capacity: u64,
+    pub(super) captures: Vec<(u32, u32)>,
+    capture_capacity: u64,
 }
 
 impl BodyPatch {
     pub(super) fn new(budget: &dyn Budget, key: ExprId) -> Result<Self> {
         let slots = empty_vec(budget)?;
+        let captures = empty_vec(budget)?;
         admit(budget, 1, || Self {
             key,
             slots,
             capacity: 0,
+            captures,
+            capture_capacity: 0,
         })
+    }
+
+    pub(super) fn push_capture(
+        &mut self,
+        budget: &dyn Budget,
+        capture: u32,
+        slot: u32,
+    ) -> Result<()> {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        reserve_one(budget, &mut self.captures, &mut self.capture_capacity)?;
+        budget.poll()?;
+        self.captures.push((capture, slot));
+        Ok(())
     }
 
     pub(super) fn push(&mut self, budget: &dyn Budget, ty: Ty) -> Result<()> {
@@ -765,7 +788,8 @@ impl BodyPatch {
 
 impl Retirement for BodyPatch {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
-        add(budget, 1, self.slots.retirement_work_in(budget)?)
+        let work = add(budget, 1, self.slots.retirement_work_in(budget)?)?;
+        add(budget, work, self.captures.retirement_work_in(budget)?)
     }
 }
 
@@ -810,6 +834,9 @@ impl TempPlan {
                 budget.work(1)?;
                 output.bodies[index].push(budget, rebinding.ty(ty)?)?;
             }
+            for (capture, slot) in &patch.captures {
+                output.bodies[index].push_capture(budget, *capture, *slot)?;
+            }
         }
         budget.poll()?;
         Ok(output)
@@ -849,6 +876,49 @@ impl TempPlan {
     pub(super) fn get(&self, budget: &dyn Budget, expr: ExprId) -> Result<Option<u32>> {
         budget.lookup(4)?;
         Ok(self.values.get(&expr).copied())
+    }
+
+    /// The slot and type a spawned body gave one of its linear captures.
+    pub(super) fn entry_capture(
+        &self,
+        budget: &dyn Budget,
+        body: ExprId,
+        base: u32,
+        capture: u32,
+    ) -> Result<Option<(u32, &Ty)>> {
+        for patch in &self.bodies {
+            budget.work(1)?;
+            if patch.key != body {
+                continue;
+            }
+            for (index, slot) in &patch.captures {
+                budget.work(1)?;
+                if *index == capture {
+                    let offset = slot
+                        .checked_sub(base)
+                        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+                    let ty = patch
+                        .slots
+                        .get(offset as usize)
+                        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+                    return Ok(Some((*slot, ty)));
+                }
+            }
+            return Ok(None);
+        }
+        Ok(None)
+    }
+
+    pub(super) fn entry_capture_ty(
+        &self,
+        budget: &dyn Budget,
+        body: ExprId,
+        base: u32,
+        capture: u32,
+    ) -> Result<Option<&Ty>> {
+        Ok(self
+            .entry_capture(budget, body, base, capture)?
+            .map(|(_, ty)| ty))
     }
 
     pub(super) fn start_body(&mut self, budget: &dyn Budget, key: ExprId) -> Result<usize> {

@@ -44,7 +44,7 @@ impl<'a> Walk<'a> {
                 work.push(|| Frame::Flow(Flow::Normal))?;
                 work.push(|| Frame::Unwind(stmt.span))?;
                 if let Some(message) = message {
-                    work.push(|| Frame::Maybe(*message))?;
+                    work.push(|| Frame::Maybe(*message, Use::Value))?;
                 }
                 work.push(|| Frame::Expr(*cond, Use::Value))?;
             }

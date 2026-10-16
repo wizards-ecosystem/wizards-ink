@@ -1,4 +1,4 @@
-import shapes as shapes
+import shapes
 
 fn area(c: shapes.Crate, scale: Int) -> Int {
     c.area() * scale

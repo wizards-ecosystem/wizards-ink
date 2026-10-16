@@ -1,0 +1,19 @@
+fn blocked(ch: Channel<Int>) {
+    let _ = ch.receive()
+}
+
+fn fail() {
+    panic("child failed")
+}
+
+fn fails_while_sibling_waits() {
+    let ch: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn blocked(ch)
+        let _ = spawn fail()
+    }
+}
+
+fn main() {
+    fails_while_sibling_waits()
+}

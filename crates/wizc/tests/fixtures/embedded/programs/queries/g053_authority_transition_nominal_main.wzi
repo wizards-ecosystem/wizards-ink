@@ -1,5 +1,5 @@
-import first as first
-import second as second
+import first
+import second
 
 pub fn answer() -> Int uses first.cache {
     1

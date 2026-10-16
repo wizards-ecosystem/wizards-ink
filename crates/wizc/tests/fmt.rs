@@ -523,6 +523,38 @@ fn if_branches_share_one_layout() {
     );
 }
 
+/// `if let` joins its chain's one layout group and `while let` takes the
+/// `while` layout ([ADR-0108], [ADR-0136]).
+#[test]
+fn conditional_patterns_take_the_if_and_while_layouts() {
+    let canonical = include_str!(
+        "fixtures/embedded/layout-inputs/fmt/conditional_patterns_take_the_if_and_while_layouts-02.wzi"
+    );
+    let noisy = include_str!(
+        "fixtures/embedded/layout-inputs/fmt/conditional_patterns_take_the_if_and_while_layouts-01.wzi"
+    );
+    assert_eq!(assert_safe("noisy conditional patterns", noisy), canonical);
+    assert_eq!(
+        assert_safe("canonical conditional patterns", canonical),
+        canonical
+    );
+}
+
+/// A chain is one expression on the comparison level: it breaks before an
+/// operator like any binary run, and a parenthesized comparison stays one
+/// operand ([ADR-0136]).
+#[test]
+fn ordering_chains_format_as_one_expression() {
+    let canonical = include_str!(
+        "fixtures/embedded/layout-inputs/fmt/ordering_chains_format_as_one_expression-02.wzi"
+    );
+    let noisy = include_str!(
+        "fixtures/embedded/layout-inputs/fmt/ordering_chains_format_as_one_expression-01.wzi"
+    );
+    assert_eq!(assert_safe("noisy chains", noisy), canonical);
+    assert_eq!(assert_safe("canonical chains", canonical), canonical);
+}
+
 /// Deeply nested expressions are formatted, not crashed on. The formatter walks
 /// the tree recursively, so it runs on the same generous stack the interpreter
 /// uses.

@@ -1,6 +1,6 @@
 ---
 title: Testing Wizzy programs
-description: Write test blocks beside the code, run them with wzi test, filter them, get JSON results, and keep warnings and formatting drift out of CI.
+description: Write test blocks beside the code, run them with wzi test, filter them, get JSON results, measure coverage and host-failure handling, and keep warnings and formatting drift out of CI.
 sidebar:
   order: 2
 ---
@@ -52,6 +52,42 @@ of 97 fails with `assertion failed: 97 == 100`.
 `--tree-walk` runs the tests on the reference tree-walking interpreter instead of the
 bytecode VM. The two must agree on every program they both support, and CI compares them.
 Tests that use `spawn` or `scope` are VM-only; the tree walker refuses them.
+
+## See what the tests exercised
+
+`--coverage` reports which bytecode instructions and branch outcomes the selected tests
+ran, mapped back to source, and which of the compiler's declared failure paths they
+reached: `try` propagation, panics, assertions, host errors, cleanup, cancellation,
+resource limits and child-task failures. From the repository root:
+
+```sh
+wzi test examples/site/query_target.wzi --coverage --seed 1
+```
+
+After the ordinary results, the report begins:
+
+```text
+coverage: 23/215 instructions; 1/18 branch outcomes
+seed: 1
+failure tryPropagation: 0 declared; 0 consulted; 0 failed
+failure panic: 37 declared; 3 consulted; 0 failed
+failure assertion: 1 declared; 1 consulted; 0 failed
+```
+
+Later lines name the source lines whose failure path never ran, such as
+`unexercised assertion: examples/site/query_target.wzi line 16`: the assertion there
+was checked but never failed. Most declared sites belong to the prelude, the standard
+functions compiled with every program, so the counts are larger than the file
+suggests. `--json` returns the same report as data, with every site and its span.
+
+`--fault-matrix` asks what happens when the host fails. It first runs the tests
+normally, then reruns each one in a simulated world, injecting one failed host operation
+at a time and replaying every case under the printed seed. A case marked `uncovered`
+passed with the same output as the run without the failure: nothing in that test
+notices the failed write or read. Neither flag works with `--tree-walk`; the command
+refuses the combination rather than report zero coverage. The
+[CLI reference](../../reference/cli/#coverage-and-deterministic-faults) lists the
+simulation and limit options.
 
 ## Keep the tree clean in CI
 

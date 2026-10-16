@@ -13,7 +13,7 @@ fn main(caps: Caps) uses io {
 ";
 
 const READS: &str = "\
-import std.fs as fs
+import std.fs
 
 fn main(caps: Caps) uses fs.read, io {
     consume(caps)

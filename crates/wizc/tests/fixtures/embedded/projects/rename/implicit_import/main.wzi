@@ -1,0 +1,16 @@
+import geometry
+import geometry.Shape
+import std.env as environment
+
+fn side(shape: Shape) -> Int {
+    match shape {
+        Square(side) => side
+        Dot => 0
+    }
+}
+
+fn main() uses env {
+    assert geometry.area(2, 3) == 6
+    assert side(Shape.Square(3)) == 3
+    let _ = environment.args()
+}

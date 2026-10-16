@@ -42,7 +42,7 @@ Bare uppercase variants resolve against enums declared in the current module, en
 explicitly imported by type name, and the prelude. When two such enums declare the same
 name, the pattern is ambiguous and must be qualified; a scrutinee type does not silently
 choose between them. An enum reached through a module import uses
-`binding.Enum.Variant`; `import geometry.Shape as Shape` instead places `Shape` in scope
+`binding.Enum.Variant`; `import geometry.Shape` instead places `Shape` in scope
 and makes its variants bare candidates. Thus `Circle(r)` may match a local or type-imported
 `Shape.Circle`, and `Shape.Circle(r)` always names it explicitly.
 
@@ -94,9 +94,41 @@ Guarded arms don't count toward exhaustiveness (the compiler can't evaluate guar
 Unreachable arms (already fully covered above) are compile errors rather than warnings, because dead
 patterns are bugs.
 
-## `if let` and `while let`: deliberately absent
+## `if let` and `while let`
 
-v0.1 has neither form. `while` takes exactly one `Bool` condition
-([spec/04](04-expressions-and-control-flow.md)); it does not add a pattern-driven mismatch
-rule. `match` with a `_` arm covers the need. Sugar is added only if the example corpus
-shows it earning its complexity (see [CONTRIBUTING.md](../../CONTRIBUTING.md) rule 4).
+`if let PAT = EXPR { } else { }` runs its first block when the pattern matches the value
+of `EXPR`, with the pattern's bindings in scope there and nowhere else, and its `else`
+when the pattern does not match
+([ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)). It is
+`match EXPR { PAT => { ... } _ => { ... } }` written for the one case that matters, and
+it follows the rules of an `if`: the `else` is optional, an `if let` without `else`
+produces no value, both branches of one with `else` have the same type, and `else if` and
+`else if let` chain in any order.
+
+```wzi
+fn describe(found: Int?) -> String {
+    if let Some(n) = found { "found {n}" } else { "missing" }
+}
+```
+
+`while let PAT = EXPR { }` evaluates `EXPR` before every pass and runs the body while the
+pattern matches, then ends the loop. It is the `while` loop with a pattern in place of a
+`Bool` ([spec/04](04-expressions-and-control-flow.md)): `break` leaves it, `continue`
+evaluates `EXPR` again, and cleanup and cancellation apply exactly as in any loop.
+
+```wzi
+fn drain(queue: inout List<Int>) -> Int {
+    var total = 0
+    while let Some(top) = queue.pop() {
+        total += top
+    }
+    total
+}
+```
+
+`EXPR` is evaluated once per test. The pattern takes the value as a `match` arm does, so a
+resource it binds moves into the body ([chapter 12](12-resources.md)). The pattern must be
+refutable: one that matches every value of the type, such as a plain name, a tuple, or a
+struct, is the compile error `irrefutable-let-pattern`, because the test could never fail.
+`match` remains the construct that must cover every case; `if let` and `while let` never
+report `non-exhaustive`.

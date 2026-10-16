@@ -26,6 +26,8 @@ pub(super) struct ClosureState<'a> {
     pub(super) break_states: Vec<loops::BreakGroup<'a>>,
     pub(super) break_state_capacity: u64,
     pub(super) closing: Option<StructId>,
+    pub(super) spawned: Option<(ExprId, u32)>,
+    pub(super) body: Span,
 }
 
 pub(super) struct MatchState<'a> {
@@ -53,7 +55,7 @@ pub(super) enum Frame<'a> {
     Discard(ExprId, Span),
     Unwind(Span),
     Drops(Span),
-    Maybe(ExprId),
+    Maybe(ExprId, Use),
     Rejoin(State<'a>),
     Arguments(ExprId, &'a [ast::Arg]),
     PreCall(ExprId),
@@ -188,7 +190,10 @@ impl<'a> Walk<'a> {
         while let Some(frame) = work.pop()? {
             self.budget.work(1)?;
             match frame {
-                Frame::Expr(expr, usage) => self.start_expr(expr, usage, &mut work)?,
+                Frame::Expr(expr, usage) => {
+                    self.observe_from(self.expr_span(expr)?.start)?;
+                    self.start_expr(expr, usage, &mut work)?
+                }
                 Frame::AfterExpr(expr, own) => {
                     let span = self.expr_span(expr)?;
                     self.record_unwind(span)?;
@@ -221,10 +226,10 @@ impl<'a> Walk<'a> {
                 Frame::Discard(expr, span) => self.discard_result(expr, span)?,
                 Frame::Unwind(span) => self.record_unwind(span)?,
                 Frame::Drops(span) => self.record_drops(span, 0)?,
-                Frame::Maybe(expr) => {
+                Frame::Maybe(expr, usage) => {
                     let entry = self.state.copy_in(self.budget)?;
                     work.push(|| Frame::Rejoin(entry))?;
-                    work.push(|| Frame::Expr(expr, Use::Value))?;
+                    work.push(|| Frame::Expr(expr, usage))?;
                 }
                 Frame::Rejoin(entry) => self.rejoin(entry)?,
                 Frame::PreCall(expr) => {

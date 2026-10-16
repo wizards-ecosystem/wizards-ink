@@ -1,0 +1,105 @@
+// A pipeline that hands one resource from task to task. A `Ledger` has exactly
+// one owner: each stage receives it, records into it and sends it on, and the
+// end of the line closes it. Sending it moves it, so no two stages can hold it
+// at once, and a ledger left anywhere when a stage fails is still closed once.
+
+resource Ledger {
+    name: String
+    entries: List<Int>
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name, entries: entries) => {
+            print("{name} closed with {entries.len()} entries")
+        }
+    }
+}
+
+fn open(name: String) -> Ledger {
+    Ledger(name: name, entries: [])
+}
+
+fn total(ledger: inout Ledger) -> Int uses io {
+    var sum = 0
+    for amount in ledger.entries {
+        sum += amount
+    }
+    sum
+}
+
+// A stage records its amount into every ledger that arrives and passes the
+// ledger on. When its input closes, it closes its output.
+fn stage(input: Channel<Ledger>, output: Channel<Ledger>, amount: Int) uses io {
+    loop {
+        match input.receive() {
+            Some(arrived) => {
+                var ledger = arrived
+                ledger.entries.push(amount)
+                output.send(ledger)
+            }
+            None => break
+        }
+    }
+    output.close()
+}
+
+// A ledger moved into a task comes back through its one `join`.
+fn audit(name: String, amounts: List<Int>) -> Int uses io {
+    let ledger = open(name)
+    scope {
+        let worker = spawn fill(ledger, amounts)
+        var filled = worker.join()
+        let sum = total(&filled)
+        close(filled)
+        sum
+    }
+}
+
+fn fill(ledger: Ledger, amounts: List<Int>) -> Ledger uses io {
+    var ledger = ledger
+    for amount in amounts {
+        ledger.entries.push(amount)
+    }
+    ledger
+}
+
+fn main() uses io {
+    let first: Channel<Ledger> = channel(1)
+    let middle: Channel<Ledger> = channel(1)
+    let last: Channel<Ledger> = channel(1)
+    scope {
+        let _ = spawn stage(first, middle, 10)
+        let _ = spawn stage(middle, last, 32)
+        first.send(open("audit"))
+        first.send(open("backup"))
+        first.close()
+        loop {
+            match last.receive() {
+                Some(arrived) => {
+                    var ledger = arrived
+                    print("{ledger.name} totals {total(&ledger)}")
+                    close(ledger)
+                }
+                None => break
+            }
+        }
+    }
+    print("ad hoc totals {audit("ad hoc", [1, 2, 3])}")
+}
+
+test "a stage records into every ledger it passes on" {
+    let input: Channel<Ledger> = channel(1)
+    let output: Channel<Ledger> = channel(1)
+    input.send(open("t"))
+    input.close()
+    stage(input, output, 7)
+    match output.receive() {
+        Some(arrived) => {
+            var ledger = arrived
+            assert total(&ledger) == 7
+            close(ledger)
+        }
+        None => panic("the stage passed nothing on")
+    }
+}

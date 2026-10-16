@@ -194,6 +194,26 @@ fn a_projected_option_field_compares_with_none_like_the_vm() {
 }
 
 #[test]
+fn an_ordering_chain_runs_natively_like_the_vm() {
+    let source = include_str!(
+        "fixtures/embedded/programs/native_agreement/an_ordering_chain_runs_natively_like_the_vm-01.wzi"
+    );
+    for body in ["count_inside", "between"] {
+        agree(source, body, "401\ntrue false false\n");
+    }
+}
+
+#[test]
+fn conditional_patterns_run_natively_like_the_vm() {
+    let source = include_str!(
+        "fixtures/embedded/programs/native_agreement/conditional_patterns_run_natively_like_the_vm-01.wzi"
+    );
+    for body in ["halvings", "odd_part"] {
+        agree(source, body, "3 0 6\n5 7 0\n");
+    }
+}
+
+#[test]
 fn a_match_on_a_projected_field_takes_the_vm_arm() {
     agree(
         include_str!(
@@ -631,7 +651,7 @@ fn identifiers(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The modules a source imports other than `std`'s, each with the names it
-/// takes from that module: `import lexer.Token as Token` and `lexer.next(...)`
+/// takes from that module: `import lexer.Token` and `lexer.next(...)`
 /// take `Token` and `next` from `lexer`.
 fn imported_modules(source: &str) -> Vec<(&str, Vec<&str>)> {
     let mut names: Vec<_> = source

@@ -1,9 +1,9 @@
-import models as models
+import models as records
 
 fn main() uses io {
-    let user: models.User<Int> = models.make(id: 1, name: "Ada")
-    print(models.describe(user))
-    print("{models.default_id}")
-    let choice = models.Choice.Value(3)
-    print(models.describe(choice))
+    let user: records.User<Int> = records.make(id: 1, name: "Ada")
+    print(records.describe(user))
+    print("{records.default_id}")
+    let choice = records.Choice.Value(3)
+    print(records.describe(choice))
 }

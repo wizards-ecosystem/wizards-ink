@@ -195,7 +195,9 @@ impl Module {
                     sink.push(*branch)?;
                 }
             }
-            ExprKind::Match { scrutinee, arms } => {
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
                 sink.push(*scrutinee)?;
                 for arm in arms {
                     sink.inspect()?;
@@ -221,7 +223,11 @@ impl Module {
                     }
                 }
             }
-            ExprKind::List(items) | ExprKind::Tuple(items) => {
+            ExprKind::List(items)
+            | ExprKind::Tuple(items)
+            | ExprKind::Chain {
+                operands: items, ..
+            } => {
                 for item in items {
                     sink.push(*item)?;
                 }

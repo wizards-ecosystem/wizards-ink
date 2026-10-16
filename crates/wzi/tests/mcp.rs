@@ -181,6 +181,51 @@ fn modern_stdio_uses_explicit_workspace_state_end_to_end() {
     );
     assert_eq!(diagnostics["result"]["isError"], false);
     assert!(diagnostics["result"]["structuredContent"].is_array());
+    let prefix = exchange(
+        &mut input,
+        &mut output,
+        &modern(
+            30,
+            "tools/call",
+            serde_json::json!({
+                "name": "prefixTypability",
+                "arguments": {
+                    "workspace": workspace,
+                    "file": file,
+                    "line": 3,
+                    "column": 0,
+                    "expectedRevision": 0,
+                },
+            }),
+        ),
+    );
+    assert_eq!(prefix["result"]["isError"], false, "{prefix}");
+    let answer = &prefix["result"]["structuredContent"];
+    assert_eq!(answer["verdict"], "possible", "{answer}");
+    assert_eq!(answer["scope"]["revision"], 0);
+    let refused = exchange(
+        &mut input,
+        &mut output,
+        &modern(
+            31,
+            "tools/call",
+            serde_json::json!({
+                "name": "prefixTypability",
+                "arguments": {
+                    "workspace": workspace,
+                    "file": file,
+                    "line": 3,
+                    "column": 0,
+                    "expectedRevision": 7,
+                },
+            }),
+        ),
+    );
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert!(
+        refused.to_string().contains("compiler-invalidated"),
+        "{refused}"
+    );
     let closed = exchange(
         &mut input,
         &mut output,
@@ -317,6 +362,11 @@ fn every_advertised_tool_can_be_called() {
             reply["result"]["isError"], true,
             "`{name}` reported a tool error: {reply}"
         );
+        if name == "prefixTypability" {
+            let answer = &reply["result"]["structuredContent"];
+            assert!(answer["verdict"].is_string(), "{answer}");
+            assert_eq!(answer["scope"]["revision"], 0);
+        }
         if name == "authorityTransition" {
             let transition = &reply["result"]["structuredContent"];
             assert_eq!(transition["assessed"], true);

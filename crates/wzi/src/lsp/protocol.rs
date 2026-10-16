@@ -151,7 +151,8 @@ impl fmt::Display for CallableText<'_> {
             formatter.write_str("\n\n")?;
             text_row(formatter, "Cleanup forwards", &facts.cleanup_forwards)?;
         }
-        formatter.write_str("\n\nInferred suspension describes parking; fuel scheduling can still occur, and this summary does not bound synchronous host-callback duration.")
+        formatter.write_str("\n\n")?;
+        formatter.write_str(crate::queries::SUSPENSION_NOTE)
     }
 }
 
@@ -178,6 +179,9 @@ pub(super) struct CompletionReply<'a> {
     #[serde(rename = "isIncomplete")]
     pub(super) is_incomplete: bool,
     pub(super) items: &'a [CompletionItem<'a>],
+    /// Wizzy's answer for the text before the cursor, for a client that asked.
+    #[serde(rename = "prefixTypability", skip_serializing_if = "Option::is_none")]
+    pub(super) prefix_typability: Option<&'a wizc::api::PrefixTypability>,
 }
 
 #[derive(Serialize)]
@@ -424,6 +428,7 @@ pub(super) struct ClientCapabilities {
     pub(super) code_action_literals: bool,
     pub(super) completion_preselect: bool,
     pub(super) completion_kind_mask: u32,
+    pub(super) prefix_typability: bool,
 }
 
 impl Default for ClientCapabilities {
@@ -434,6 +439,7 @@ impl Default for ClientCapabilities {
             code_action_literals: false,
             completion_preselect: false,
             completion_kind_mask: (1_u32 << 19) - 2,
+            prefix_typability: false,
         }
     }
 }
@@ -662,12 +668,26 @@ impl ClientCapabilities {
             }
             None => ClientCapabilities::default().completion_kind_mask,
         };
+        let prefix_typability = match json_path_with_request(
+            request,
+            params,
+            &["capabilities", "experimental", "wizzyPrefixTypability"],
+        )? {
+            Some(value) => value.as_bool().ok_or_else(|| {
+                request_error(
+                    request,
+                    format_args!("experimental.wizzyPrefixTypability must be boolean"),
+                )
+            })?,
+            None => false,
+        };
         Ok(ClientCapabilities {
             document_changes,
             rename_files: document_changes && rename_files,
             code_action_literals,
             completion_preselect,
             completion_kind_mask,
+            prefix_typability,
         })
     }
 

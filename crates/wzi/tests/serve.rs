@@ -99,7 +99,12 @@ fn every_query_answers() {
         ("holes", serde_json::json!({})),
         ("fits", at.clone()),
         ("contextFor", at.clone()),
+        (
+            "prefixTypability",
+            serde_json::json!({ "file": path, "line": 6, "column": 22, "expectedRevision": 0 }),
+        ),
         ("effects", serde_json::json!({})),
+        ("capabilities", serde_json::json!({ "file": path })),
         ("format", serde_json::json!({ "file": path })),
         ("explain", serde_json::json!({ "code": "missing-effect" })),
         ("explained", serde_json::json!({})),
@@ -172,7 +177,9 @@ fn a_query_asked_wrongly_is_answered_wrongly_and_not_fatally() {
         "holes",
         "fits",
         "contextFor",
+        "prefixTypability",
         "effects",
+        "capabilities",
         "format",
         "explain",
         "explained",
@@ -253,4 +260,84 @@ fn a_malformed_line_does_not_end_the_session() {
         .expect("a last reply");
     let reply: serde_json::Value = serde_json::from_str(last).expect("JSON");
     assert_eq!(reply["ok"], true, "the session ended early: {reply}");
+}
+
+/// The answer names the revision it holds for, and a request prepared against
+/// a revision the service has moved past is refused rather than answered.
+#[test]
+fn prefix_typability_names_its_revision_and_refuses_a_stale_one() {
+    let file = program();
+    let path = file.display().to_string();
+    let after_print =
+        serde_json::json!({ "file": path, "line": 7, "column": 0, "expectedRevision": 0 });
+    let mut stale = after_print.clone();
+    stale["expectedRevision"] = serde_json::json!(1);
+    let edited = std::fs::read_to_string(&file)
+        .expect("source")
+        .replace("hello", "hi");
+    let mut current = after_print.clone();
+    current["expectedRevision"] = serde_json::json!(1);
+    let replies = serve(&[
+        ask("open", serde_json::json!({ "file": path })),
+        ask("prefixTypability", after_print.clone()),
+        ask("prefixTypability", stale),
+        ask(
+            "edit",
+            serde_json::json!({ "file": path, "source": edited }),
+        ),
+        ask("prefixTypability", after_print),
+        ask("prefixTypability", current),
+    ]);
+    let answer = &replies[2]["result"];
+    assert_eq!(answer["verdict"], "possible", "{answer}");
+    assert_eq!(answer["witness"], "\n\n}");
+    assert_eq!(answer["scope"]["revision"], 0);
+    assert_eq!(answer["scope"]["file"], path);
+    assert!(answer["profile"]["limits"].is_object());
+    assert_eq!(replies[3]["ok"], false);
+    assert_eq!(replies[3]["error"]["code"], "compiler-invalidated");
+    assert_eq!(replies[4]["ok"], true);
+    assert_eq!(replies[5]["error"]["code"], "compiler-invalidated");
+    assert_eq!(replies[6]["result"]["scope"]["revision"], 1);
+    assert_eq!(replies[6]["result"]["verdict"], "possible");
+    let _ = std::fs::remove_dir_all(file.parent().expect("parent"));
+}
+
+/// The manifest a service client reads keeps a declaration's inferred
+/// authority beside its declared ceiling, so reserved headroom stays visible.
+#[test]
+fn capabilities_keep_inferred_authority_beside_the_declared_ceiling() {
+    let root =
+        std::env::temp_dir().join(format!("wizzy-serve-capabilities-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("temp");
+    let file = root.join("main.wzi");
+    std::fs::write(
+        &file,
+        "pub fn later(n: Int) -> Int uses io {\n    n\n}\n\nfn main() uses io {\n    print(\"{later(1)}\")\n}\n",
+    )
+    .expect("write");
+    let path = file.display().to_string();
+    let replies = serve(&[
+        ask("open", serde_json::json!({ "file": path })),
+        ask("capabilities", serde_json::json!({ "file": path })),
+    ]);
+    let manifest = &replies[2]["result"];
+    let later = manifest["package"]["declarations"]
+        .as_array()
+        .expect("package declarations")
+        .iter()
+        .find(|declaration| declaration["name"] == "later")
+        .unwrap_or_else(|| panic!("{manifest}"));
+    assert_eq!(later["callable"]["inferred"], serde_json::json!([]));
+    assert_eq!(later["callable"]["declared"], serde_json::json!(["io"]));
+    assert_eq!(later["callable"]["reserved"], serde_json::json!(["io"]));
+    let program: Vec<_> = manifest["program"]["inferred"]
+        .as_array()
+        .expect("program requirements")
+        .iter()
+        .map(|requirement| requirement["effect"].clone())
+        .collect();
+    assert_eq!(program, [serde_json::json!("io")]);
+    let _ = std::fs::remove_dir_all(root);
 }

@@ -419,11 +419,12 @@ fn capture_payload_moves_do_not_confuse_refillable_storage_with_ownership() {
         );
         assert_eq!(ownership::verify(&program), Ok(()));
         program.bodies[0].captures[0].ownership = Class::Linear;
+        program.bodies[0].code[0] = Op::Load(0, Operand::new(Root::Capture(0), OperandMode::Copy));
         assert!(matches!(
             ownership::verify(&program),
             Err(ExecutionError::InvalidBytecode {
                 pc: None,
-                invariant: "capture declarations cannot introduce unsupported linear callables",
+                invariant: "a linear capture moves into a register before the body runs",
                 ..
             })
         ));

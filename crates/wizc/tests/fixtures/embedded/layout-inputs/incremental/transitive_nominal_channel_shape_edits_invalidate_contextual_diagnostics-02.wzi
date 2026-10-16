@@ -1,2 +1,2 @@
-import shapes as shapes
+import shapes
 pub struct Wrap<T> { root: shapes.Root<T> }

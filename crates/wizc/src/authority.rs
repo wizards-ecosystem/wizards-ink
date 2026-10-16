@@ -78,11 +78,7 @@ pub struct ManifestDeclaration {
 pub(crate) fn leaves_inference_complete(code: &str) -> bool {
     matches!(
         code,
-        "missing-effect"
-            | "dead-effect"
-            | "wrong-effects"
-            | "uncanonical-effects"
-            | "missing-import-alias"
+        "missing-effect" | "dead-effect" | "wrong-effects" | "uncanonical-effects"
     )
 }
 

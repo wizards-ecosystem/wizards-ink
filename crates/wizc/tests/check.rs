@@ -57,6 +57,34 @@ fn a_heap_is_not_iterable_sorted_or_a_key() {
     }
 }
 
+/// Every operand of a chain has the first one's type, which needs `Ord` once:
+/// one mistake is one diagnostic, never one per link.
+#[test]
+fn an_ordering_chain_compares_one_ordered_type() {
+    let mut codes = check_codes(include_str!(
+        "fixtures/embedded/programs/check/an_ordering_chain_compares_one_ordered_type-01.wzi"
+    ));
+    codes.sort();
+    assert_eq!(codes, ["missing-bound", "missing-bound", "type-mismatch"]);
+}
+
+/// `match` stays the exhaustive construct: a pattern that always matches is a
+/// mistake in `if let` and `while let`, and their branches type the way an
+/// `if` does, with the binding in scope only where it matched ([ADR-0136]).
+#[test]
+fn a_conditional_pattern_must_be_refutable() {
+    let mut codes = check_codes(include_str!(
+        "fixtures/embedded/programs/check/a_conditional_pattern_must_be_refutable-01.wzi"
+    ));
+    codes.sort();
+    assert_eq!(codes, ["irrefutable-let-pattern"; 3]);
+    let mut codes = check_codes(include_str!(
+        "fixtures/embedded/programs/check/a_conditional_pattern_must_be_refutable-02.wzi"
+    ));
+    codes.sort();
+    assert_eq!(codes, ["type-mismatch", "type-mismatch", "unknown-name"]);
+}
+
 #[test]
 fn list_extrema_require_an_ordered_element() {
     assert_code(

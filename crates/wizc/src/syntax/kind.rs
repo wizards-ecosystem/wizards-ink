@@ -62,6 +62,8 @@ pub enum NodeKind {
     IndexExpr,
     RangeExpr,
     IfExpr,
+    /// `let PAT = EXPR` as the test of an `if` or a `while`.
+    LetCondition,
     MatchExpr,
     MatchArm,
     MatchGuard,

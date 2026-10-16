@@ -1,2 +1,2 @@
-import values as values
+import values
 fn main() { let _: Int = values.answer() }

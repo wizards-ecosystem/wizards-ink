@@ -74,6 +74,28 @@ pub enum HostOutcome {
     Panic,
 }
 
+/// How a value crossed to another task ([ADR-0132]). A move leaves the sender
+/// nothing that shares its storage; a copy leaves the receiver sharing it with
+/// the sender until either writes, when copy-on-write separates them; only a
+/// shared-state constructor promotes, and none has shipped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Crossing {
+    Move,
+    Copy,
+    Promote,
+}
+
+/// Where a value crossed: a committed channel send, a spawned task's capture,
+/// or a task's result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CrossingSite {
+    Send,
+    Spawn,
+    Result,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NativeTransition {
@@ -106,6 +128,10 @@ pub enum Kind {
         instance: u64,
     },
     Retired,
+    Crossed {
+        site: CrossingSite,
+        mode: Crossing,
+    },
     CancellationCheckpoint {
         outcome: Checkpoint,
     },
@@ -241,6 +267,10 @@ pub enum Category {
     QueueAbandoned,
     Resumed,
     Retired,
+    Crossed {
+        site: CrossingSite,
+        mode: Crossing,
+    },
     Parked {
         cause: WaitCause,
     },
@@ -301,6 +331,7 @@ impl Kind {
             Self::QueueAbandoned => Category::QueueAbandoned,
             Self::Resumed => Category::Resumed,
             Self::Retired => Category::Retired,
+            Self::Crossed { site, mode } => Category::Crossed { site, mode },
             Self::Parked { wait, .. } => Category::Parked {
                 cause: wait.cause(),
             },
@@ -391,7 +422,7 @@ impl Collector {
         limits: Limits,
     ) -> Self {
         let mut result = Self {
-            schema_version: 1,
+            schema_version: 2,
             backend,
             timing,
             seed,
@@ -414,6 +445,7 @@ impl Collector {
                     "parking",
                     "readyQueue",
                     "cancellation",
+                    "crossings",
                     "nativeContinuations",
                 ]
             },
@@ -423,6 +455,7 @@ impl Collector {
                     "parking",
                     "readyQueue",
                     "cancellation",
+                    "crossings",
                     "nativeContinuations",
                     "foreignCalls",
                     "componentCalls",
@@ -601,26 +634,7 @@ impl Collector {
                 self.tasks.swap_remove(index);
             }
         }
-        let absent_source = if observation.site.is_some_and(|site| {
-            self.sources
-                .iter()
-                .all(|source| source.module != site.module)
-        }) {
-            Some(AbsentSource::MetadataRefused)
-        } else if observation.site.is_none() {
-            Some(
-                if matches!(
-                    observation.kind,
-                    Kind::HostBegin { .. } | Kind::HostEnd { .. }
-                ) {
-                    AbsentSource::HostEntry
-                } else {
-                    AbsentSource::RuntimeTransition
-                },
-            )
-        } else {
-            None
-        };
+        let absent_source = self.absent_source(observation.site, category);
         let event = Event {
             sequence: stamp.sequence,
             elapsed_nanoseconds: stamp.nanos,
@@ -649,6 +663,28 @@ impl Collector {
                     .zip(interval.nanoseconds)
                     .map(|(a, b)| a.max(b));
             }
+        }
+    }
+
+    fn absent_source(&self, site: Option<SourceSite>, category: Category) -> Option<AbsentSource> {
+        match site {
+            Some(site)
+                if self
+                    .sources
+                    .iter()
+                    .all(|source| source.module != site.module) =>
+            {
+                Some(AbsentSource::MetadataRefused)
+            }
+            Some(_) => None,
+            None if matches!(
+                category,
+                Category::HostBegin { .. } | Category::HostEnd { .. }
+            ) =>
+            {
+                Some(AbsentSource::HostEntry)
+            }
+            None => Some(AbsentSource::RuntimeTransition),
         }
     }
 
@@ -718,30 +754,35 @@ impl Collector {
             "Logical steps are event order, not elapsed time. Host intervals do not imply guest parking."
         )?;
         for row in &self.aggregates {
-            let (path, line) = row
-                .site
-                .and_then(|site| {
-                    self.sources
+            let source = row.site.and_then(|site| {
+                self.sources
+                    .iter()
+                    .find(|source| source.module == site.module)
+                    .map(|source| (source, site))
+            });
+            match source {
+                Some((source, site)) => write!(
+                    out,
+                    "{}:{}",
+                    source.path,
+                    source
+                        .source
+                        .as_bytes()
                         .iter()
-                        .find(|source| source.module == site.module)
-                        .map(|source| {
-                            (
-                                source.path.as_str(),
-                                source
-                                    .source
-                                    .as_bytes()
-                                    .iter()
-                                    .take(site.span.start as usize)
-                                    .filter(|byte| **byte == b'\n')
-                                    .count()
-                                    + 1,
-                            )
-                        })
-                })
-                .unwrap_or(("<source unavailable>", 1));
+                        .take(site.span.start as usize)
+                        .filter(|byte| **byte == b'\n')
+                        .count()
+                        + 1
+                )?,
+                None => out.write_all(match self.absent_source(row.site, row.kind) {
+                    Some(AbsentSource::HostEntry) => b"<host entry>",
+                    Some(AbsentSource::RuntimeTransition) => b"<runtime transition>",
+                    Some(AbsentSource::MetadataRefused) | None => b"<source metadata refused>",
+                })?,
+            }
             writeln!(
                 out,
-                "{path}:{line} task {:?} {:?}: count {}, intervals {}, order steps {}, elapsed ns {:?}, max ns {:?}",
+                " task {:?} {:?}: count {}, intervals {}, order steps {}, elapsed ns {:?}, max ns {:?}",
                 row.task,
                 row.kind,
                 row.count,
@@ -1176,6 +1217,50 @@ mod tests {
         });
         assert_eq!(c.refusal, Some(Refusal::IdentityExhausted));
         assert_eq!(c.omitted, 1);
+    }
+
+    #[test]
+    fn trace_and_profile_name_the_same_reason_for_an_absent_source() {
+        let mut c = collector(Limits::default());
+        let task = Task {
+            slot: 1,
+            generation: 0,
+        };
+        c.observe(event(
+            task,
+            Kind::HostBegin {
+                operation: HostOperation::Stdout,
+            },
+        ));
+        c.observe(event(task, Kind::Retired));
+        c.observe(Observation {
+            task: Some(task),
+            site: Some(SourceSite {
+                module: 99,
+                span: Span::new(0, 1),
+                body: None,
+                pc: None,
+            }),
+            kind: Kind::Queued,
+        });
+        let reasons: Vec<_> = c.events.iter().map(|event| event.absent_source).collect();
+        assert_eq!(
+            reasons,
+            [
+                Some(AbsentSource::HostEntry),
+                Some(AbsentSource::RuntimeTransition),
+                Some(AbsentSource::MetadataRefused),
+            ]
+        );
+        let summary = String::from_utf8(c.summary().unwrap()).unwrap();
+        for location in [
+            "\n<host entry> task",
+            "\n<runtime transition> task",
+            "\n<source metadata refused> task",
+        ] {
+            assert!(summary.contains(location), "{summary}");
+        }
+        assert!(!summary.contains("<source unavailable>"));
     }
 
     #[test]

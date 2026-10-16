@@ -1,5 +1,5 @@
-import std.fs as fs
-import sink.Sink as Sink
+import std.fs
+import sink.Sink
 
 struct Disk {
     path: String

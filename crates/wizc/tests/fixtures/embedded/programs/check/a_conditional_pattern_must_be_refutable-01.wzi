@@ -1,0 +1,19 @@
+struct Point {
+    x: Int
+    y: Int
+}
+
+fn f(p: Point) uses io {
+    if let Point(x, ..) = p {
+        print("{x}")
+    }
+    while let n = 3 {
+        print("{n}")
+    }
+    while let (a, b) = (1, 2) {
+        print("{a} {b}")
+        break
+    }
+}
+
+fn main() {}

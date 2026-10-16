@@ -148,6 +148,15 @@ host-result mapping, and unwind machine.
 - The VM host-stack edge is closed. `map`, `filter`, and `sort_by_key` are Wizzy prelude
   functions, so callbacks run on the guest stack and may suspend. No builtin calls back
   into Wizzy.
+- A handoff has one owner at every instant. A spawned closure's linear captures move
+  into registers of its body as the task starts, and a task cancelled before it starts
+  closes them on its entry unwind. A send or receive that fails hands back what it still
+  owns: its arguments, unless a completed send gave the value away, and a delivery it
+  never took. A channel or task identity whose last handle goes hands what it still holds
+  to the machine, which closes it before the next instruction runs, or before the frame
+  that released it leaves. The program's last frame drains the deferred drops left, at
+  the per-turn budget, before it returns, so teardown never finds a value that still
+  needs closing. A linear task result moves out to its one joiner.
 - Constant initializers use VM data frames and remain scheduler-atomic. The tree-walker
   evaluates their checked dependency plan iteratively.
 - Driver effects, scheduler choices, and host faults share indexed traces. Simulation is
@@ -162,7 +171,10 @@ defer delivery; those transitions are reported explicitly. Synchronous host call
 intervals and native continuation transitions remain separate categories. The
 [runtime observation reference](tooling.md#runtime-observations) describes the
 implemented report, collection refusals and backend limits. Observation durations
-do not strengthen the scheduler's guarantees.
+do not strengthen the scheduler's guarantees. The static `suspend` fact covers every
+observed park: a function that evaluates `spawn` carries it because its scope waits
+for the task, and the runtime tests check each observed park against the summary of
+the function that contains it.
 
 ## Schedule-independent scopes
 
@@ -195,12 +207,15 @@ one deep-copies. Never a semantic difference, only speed. Closures passed to `sp
 follow the escaping-capture rules ([spec/05](../spec/05-functions.md)): captures are
 values, so a spawned task can never share mutable state by accident.
 
-Every channel message and completed task result must satisfy the structural `Data` bound
-([ADR-0071](../decisions/0071-identity-payloads-require-data.md)). Functions, task and
-channel handles, resources, and values containing them cannot cross those identity-owned
-boundaries. This keeps the reference-counted language heap acyclic; it is a memory law,
-not a static deadlock claim. The all-blocked runtime detector remains the liveness
-backstop.
+Every channel message and completed task result must satisfy the structural `Transfer`
+bound ([ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md)):
+`Data` crosses by copy, and a resource made of `Data` and transferable parts crosses by
+move. Functions, task and channel handles, capabilities, and values containing them
+cannot cross those identity-owned boundaries. A moved value has exactly one owner, so the
+edge from the store to it is a move, not a share, and the reference-counted language heap
+stays acyclic ([ADR-0071](../decisions/0071-identity-payloads-require-data.md)); it is a
+memory law, not a static deadlock claim. The all-blocked runtime detector remains the
+liveness backstop.
 
 ## Shared state: actors, then an expert module
 

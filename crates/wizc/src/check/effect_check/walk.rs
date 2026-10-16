@@ -270,6 +270,12 @@ impl<'a> Walker<'a> {
                 pending.push(|| Step::Expr(*rhs, Position::Value))?;
                 pending.push(|| Step::Expr(*lhs, Position::Value))?;
             }
+            ExprKind::Chain { operands, .. } => {
+                for operand in operands.iter().rev() {
+                    self.budget.work(1)?;
+                    pending.push(|| Step::Expr(*operand, Position::Value))?;
+                }
+            }
             ExprKind::If {
                 cond,
                 then_branch,
@@ -281,7 +287,9 @@ impl<'a> Walker<'a> {
                 pending.push(|| Step::Expr(*then_branch, position))?;
                 pending.push(|| Step::Expr(*cond, Position::Value))?;
             }
-            ExprKind::Match { scrutinee, arms } => {
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
                 for arm in arms.iter().rev() {
                     self.budget.work(1)?;
                     pending.push(|| Step::Expr(arm.body, position))?;
@@ -307,6 +315,10 @@ impl<'a> Walker<'a> {
             ExprKind::Try(inner) => pending.push(|| Step::Expr(*inner, position))?,
             ExprKind::Spawn(thunk) => {
                 self.budget.work(1)?;
+                // The enclosing scope's exit waits for this task.
+                self.effects
+                    .facets
+                    .insert_in(self.budget, BehaviorFacet::Suspend)?;
                 let ExprKind::Closure { body, .. } = self.ast().expr(*thunk).kind else {
                     unreachable!("a spawn thunk is a closure")
                 };

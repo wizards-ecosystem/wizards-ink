@@ -24,6 +24,9 @@ const CHILD_FAILURE: &str =
 const REFUSED_SPAWN: &str = include_str!(
     "../../../tests/fixtures/embedded/programs/guest_depth_vm/refused-cleanup-spawn-01.wzi"
 );
+const REFUSED_MOVE: &str = include_str!(
+    "../../../tests/fixtures/embedded/programs/guest_depth_vm/refused-cleanup-spawn-02.wzi"
+);
 const PRESTART_CANCEL: &str =
     include_str!("../../../tests/fixtures/embedded/programs/guest_depth_vm/prestart-cancel-01.wzi");
 const RETURN_DELIVERY: &str =
@@ -486,5 +489,67 @@ fn a_zero_limit_cleanup_spawn_has_an_unpublished_child_identity() {
                 "unpublished children are never scheduled"
             );
         }
+    }
+}
+
+/// A spawn refused admission never had a task to own what it captured by
+/// move: the spawning frame keeps it and closes it as the refusal unwinds.
+#[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn a_refused_spawn_closes_what_it_would_have_moved() {
+    let (modules, checked) = load(REFUSED_MOVE);
+    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+    let program = crate::vm::compile(&checked, &units).expect("executable fixture");
+    #[cfg(not(target_family = "wasm"))]
+    let native = crate::native::NativeProgram::compile(&program).expect("native compilation");
+    let marker = crate::check::types::StructId(
+        checked
+            .world
+            .structs
+            .iter()
+            .position(|info| info.module == checked.entry && info.name == "Marker")
+            .expect("resource fixture") as u32,
+    );
+    for &use_native in backends() {
+        let mut output = Vec::new();
+        let mut stderr = Vec::new();
+        let failure = {
+            let mut driver =
+                crate::runtime::ProductionDriver::new(Vec::new(), 41, &mut output, &mut stderr);
+            #[cfg(not(target_family = "wasm"))]
+            let mut vm = if use_native {
+                Vm::new_native_with_profile(&program, &checked, &mut driver, &native, profile(0))
+            } else {
+                Vm::new_with_profile(&program, &checked, &mut driver, profile(0))
+            }
+            .expect("valid profile");
+            #[cfg(target_family = "wasm")]
+            let mut vm = {
+                assert!(!use_native);
+                Vm::new_with_profile(&program, &checked, &mut driver, profile(0))
+                    .expect("valid profile")
+            };
+            let args = ["first", "second"]
+                .into_iter()
+                .map(|name| Value::Struct {
+                    id: marker,
+                    fields: Heap::new(vec![Value::str(name)]),
+                })
+                .collect();
+            vm.call_named_fn_with(named(&checked, "own"), args)
+                .expect_err("host entry refused")
+        };
+        assert_eq!(limit(&failure, 0, 1).site, FailureSite::HostEntry);
+        assert_eq!(failure.suppressed.len(), 2);
+        let output = String::from_utf8(output).expect("text");
+        assert_eq!(
+            output,
+            "closed second
+closed second token
+closed first
+closed first token
+"
+        );
+        assert!(stderr.is_empty());
     }
 }
