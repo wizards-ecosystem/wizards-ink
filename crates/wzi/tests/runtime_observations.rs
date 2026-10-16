@@ -156,7 +156,7 @@ fn guest_panic_cancellation_and_resource_refusal_still_publish_typed_outcomes() 
 #[test]
 fn summary_race_keeps_guest_outcome_and_existing_summary_separate() {
     let f = Fixture::new(
-        "import std.fs as fs\nfn main() uses fs.write { let _ = fs.write_text(\"report/summary.txt\", \"guest owns this file\") }",
+        "import std.fs\nfn main() uses fs.write { let _ = fs.write_text(\"report/summary.txt\", \"guest owns this file\") }",
     );
     let output = f.run(&["run", "main.wzi", "--observations", "report"]);
     assert_eq!(output.status.code(), Some(1));

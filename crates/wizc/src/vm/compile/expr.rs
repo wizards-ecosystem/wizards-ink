@@ -198,6 +198,18 @@ impl<'a> Compiler<'a> {
                 });
             }
             ExprKind::Binary { op, lhs, rhs } => self.binary(op, lhs, rhs, dst, span),
+            ExprKind::Chain { operands, ops } => {
+                let mark = self.mark();
+                let chain = values::Chain {
+                    operands,
+                    ops,
+                    exits: Vec::new(),
+                    dst,
+                    mark,
+                    span,
+                };
+                self.chain(chain, None, 0);
+            }
             ExprKind::If {
                 cond,
                 then_branch,
@@ -224,7 +236,9 @@ impl<'a> Compiler<'a> {
                     });
                 });
             }
-            ExprKind::Match { scrutinee, arms } => {
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
                 let mark = self.mark();
                 self.after_temp(scrutinee, move |this, value| {
                     this.match_arms(arms.into_iter(), value, dst, span, Vec::new(), mark);

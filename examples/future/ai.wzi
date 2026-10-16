@@ -4,7 +4,7 @@
 // AI is an ordinary effectful library: `effect ai` is DECLARED BY THE LIBRARY, not
 // built into the compiler. The core language works perfectly with no AI provider.
 
-import ai as ai        // a third-party package; declares `effect ai` and needs caps.net
+import ai        // a third-party package; declares `effect ai` and needs caps.net
 
 enum Category {
     Billing

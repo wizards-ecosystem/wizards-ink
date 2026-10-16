@@ -1,5 +1,5 @@
-import std.io as io
-import std.fs as fs
+import std.io
+import std.fs
 
 struct Factory {
     make: fn() -> Int

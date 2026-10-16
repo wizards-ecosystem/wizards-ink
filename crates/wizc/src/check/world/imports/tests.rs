@@ -100,34 +100,41 @@ fn declared_names_borrow_text_and_pay_for_growth_and_selected_disposal() {
 }
 
 #[test]
-fn empty_ordinary_and_marked_imports_have_independent_exact_bills() {
-    for (marked, work, storage) in [(false, 37, 324), (true, 30, 292)] {
+fn written_implicit_and_marked_imports_have_independent_exact_bills() {
+    for (path, binding, bound, marked, work, storage) in [
+        (&["x"][..], Some("a"), "a", false, 37, 324),
+        (&["x"][..], None, "x", false, 37, 324),
+        (&["z"][..], None, "z", true, 157, 500),
+    ] {
+        let diagnostics_limit = u64::from(marked);
         for (work_limit, storage_limit, success) in [
             (work, storage, true),
             (work - 1, storage, false),
             (work, storage - 1, false),
         ] {
             let (mut world, main, users) = world();
-            let ast = module([import(&["x"], if marked { None } else { Some("a") }, 0)]);
+            let ast = module([import(path, binding, 0)]);
             let mut diagnostics = Vec::new();
             let bank = TableStorage::default();
-            let budget = control(work_limit, storage_limit, 0);
+            let budget = control(work_limit, storage_limit, diagnostics_limit);
             let result =
                 world.resolve_imports_in(&budget, main, &ast, &users, &mut diagnostics, &bank);
             if success {
                 result.unwrap();
-                assert_eq!(budget.usage(), usage(work, storage));
+                assert_eq!(budget.usage().work, work);
+                assert_eq!(budget.usage().storage, storage);
                 if marked {
                     assert!(world.module(main).imports.is_empty());
-                    assert_eq!(world.module(main).marked_imports["x"], Some(users["x"]));
+                    assert_eq!(world.module(main).marked_imports[bound], None);
+                    assert_eq!(diagnostics.len(), 1);
                 } else {
-                    assert_eq!(world.module(main).imports["a"], users["x"]);
+                    assert_eq!(world.module(main).imports[bound], users["x"]);
                     assert!(world.module(main).marked_imports.is_empty());
+                    assert!(diagnostics.is_empty());
                 }
             } else {
                 assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
             }
-            assert!(diagnostics.is_empty());
         }
     }
     let (mut world, main, users) = world();
@@ -167,7 +174,7 @@ fn ordinary_alias_admission_precedes_target_failure_and_namespace_collisions() {
     assert_eq!(diagnostics, expected);
     assert_eq!(
         diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
-        ["unknown-module", "duplicate-name"]
+        ["unknown-module", "duplicate-import"]
     );
     assert_eq!(
         diagnostics[0].message,
@@ -175,7 +182,7 @@ fn ordinary_alias_admission_precedes_target_failure_and_namespace_collisions() {
     );
     assert_eq!(
         diagnostics[1].message,
-        "import binding `a` is already declared in this module"
+        "another import already binds `a`: give one of them its own name with `as`"
     );
     assert!(controlled.module(main).imports.is_empty());
 
@@ -208,19 +215,21 @@ fn ordinary_alias_admission_precedes_target_failure_and_namespace_collisions() {
                 .map(|d| d.message.as_str())
                 .collect::<Vec<_>>(),
             [
-                "`a` is already defined in this module",
-                "import binding `a` is already declared in this module"
+                "this module declares `a`, so the import cannot bind it: give the import its own name with `as`",
+                "another import already binds `a`: give one of them its own name with `as`"
             ]
         );
         assert!(world.module(main).imports.is_empty());
     }
 }
 
+/// Without `as` an import binds its last segment, and only a target that
+/// fails to resolve leaves its binding a mark ([ADR-0136], [ADR-0119]).
 #[test]
-fn marked_replacements_do_not_claim_ordinary_aliases_or_types() {
+fn an_implicit_binding_is_ordinary_and_only_a_failed_target_is_marked() {
     let (mut resolved, main, users) = world();
     let ast = module([import(&["x"], None, 1), import(&["x"], None, 2)]);
-    let budget = control(55, 420, 0);
+    let budget = CompilerControl::new(Default::default());
     let mut diagnostics = Vec::new();
     resolved
         .resolve_imports_in(
@@ -232,60 +241,55 @@ fn marked_replacements_do_not_claim_ordinary_aliases_or_types() {
             &TableStorage::default(),
         )
         .unwrap();
-    assert_eq!(budget.usage(), usage(55, 420));
-    assert_eq!(resolved.module(main).marked_imports["x"], Some(users["x"]));
-    assert!(resolved.module(main).imports.is_empty());
+    assert_eq!(resolved.module(main).imports["x"], users["x"]);
+    assert!(resolved.module(main).marked_imports.is_empty());
+    assert_eq!(
+        diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["duplicate-import"]
+    );
+
+    let (mut resolved, main, users) = world();
+    let ast = module([import(&["std", "fs", "Error"], None, 4)]);
+    let mut diagnostics = Vec::new();
+    resolved
+        .resolve_imports_in(
+            &budget,
+            main,
+            &ast,
+            &users,
+            &mut diagnostics,
+            &TableStorage::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        resolved.module(main).types["Error"],
+        TypeDef::Enum(resolved.fs_error)
+    );
+    assert!(resolved.module(main).marked_imports.is_empty());
     assert!(diagnostics.is_empty());
 
-    for (work, storage) in [(54, 420), (55, 419)] {
-        let (mut limited, limited_main, limited_users) = world();
-        let result = limited.resolve_imports_in(
-            &control(work, storage, 0),
-            limited_main,
-            &ast,
-            &limited_users,
-            &mut Vec::new(),
-            &TableStorage::default(),
-        );
-        assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+    for (path, binding, bound) in [
+        (&["wrong", "x"][..], None, "x"),
+        (&["z"][..], Some("a"), "a"),
+        (&["std", "fs", "Nope"][..], None, "Nope"),
+    ] {
+        let (mut resolved, main, users) = world();
+        let ast = module([import(path, binding, 5)]);
+        let mut diagnostics = Vec::new();
+        resolved
+            .resolve_imports_in(
+                &budget,
+                main,
+                &ast,
+                &users,
+                &mut diagnostics,
+                &TableStorage::default(),
+            )
+            .unwrap();
+        assert_eq!(resolved.module(main).marked_imports[bound], None);
+        assert!(resolved.module(main).imports.is_empty());
+        assert_eq!(diagnostics.len(), 1, "{path:?}");
     }
-
-    let ast = module([
-        import(&["x"], Some("x"), 3),
-        import(&["std", "fs", "Error"], None, 4),
-    ]);
-    let budget = CompilerControl::new(Default::default());
-    resolved
-        .resolve_imports_in(
-            &budget,
-            main,
-            &ast,
-            &users,
-            &mut diagnostics,
-            &TableStorage::default(),
-        )
-        .unwrap();
-    assert_eq!(resolved.module(main).imports["x"], users["x"]);
-    assert_eq!(resolved.module(main).marked_imports["x"], Some(users["x"]));
-    assert_eq!(resolved.module(main).marked_imports["Error"], None);
-    assert!(!resolved.module(main).types.contains_key("Error"));
-    assert!(diagnostics.is_empty());
-
-    let ast = module([import(&["wrong", "x"], None, 5)]);
-    resolved
-        .resolve_imports_in(
-            &budget,
-            main,
-            &ast,
-            &users,
-            &mut diagnostics,
-            &TableStorage::default(),
-        )
-        .unwrap();
-    assert_eq!(resolved.module(main).marked_imports["x"], None);
-    assert_eq!(resolved.module(main).imports["x"], users["x"]);
-    assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "unknown-module");
 }
 
 #[test]
@@ -496,8 +500,8 @@ fn ordinary_import_admits_every_owner_before_abnormal_exit() {
 }
 
 #[test]
-fn marked_import_admits_every_owner_before_abnormal_exit() {
-    const ADMISSIONS: [u64; 4] = [1, 2, 1, 1];
+fn implicit_import_admits_every_owner_before_abnormal_exit() {
+    const ADMISSIONS: [u64; 5] = [1, 1, 1, 1, 1];
     let (mut world, main, users) = world();
     let ast = module([import(&["x"], None, 0)]);
     let budget = AdmissionBudget::new(None);
@@ -513,94 +517,10 @@ fn marked_import_admits_every_owner_before_abnormal_exit() {
         )
         .unwrap();
     assert_eq!(budget.admitted.borrow().as_slice(), ADMISSIONS);
-    assert_eq!(budget.control.usage(), usage(30, 292));
-    assert_eq!(world.module(main).marked_imports["x"], Some(users["x"]));
+    assert_eq!(budget.control.usage(), usage(37, 324));
+    assert_eq!(world.module(main).imports["x"], users["x"]);
     assert!(diagnostics.is_empty());
     assert_fresh_import_admission_stops(&ast, &ADMISSIONS);
-}
-
-fn world_with_marked_none() -> (World, ModuleId, HashMap<String, ModuleId>) {
-    let (mut world, main, mut users) = world();
-    let mut diagnostics = Vec::new();
-    world.resolve_imports(
-        main,
-        &module([import(&["std", "fs", "Error"], None, 0)]),
-        &users,
-        &mut diagnostics,
-    );
-    assert!(diagnostics.is_empty());
-    assert_eq!(world.module(main).marked_imports["Error"], None);
-    let target = users["x"];
-    users.insert("Error".into(), target);
-    (world, main, users)
-}
-
-#[test]
-fn marked_replacement_admits_the_new_value_before_abnormal_exit() {
-    const ADMISSIONS: [u64; 2] = [1, 2];
-    let ast = module([import(&["Error"], None, 1)]);
-    let (mut world, main, users) = world_with_marked_none();
-    let budget = AdmissionBudget::new(None);
-    let mut diagnostics = Vec::new();
-    world
-        .resolve_imports_in(
-            &budget,
-            main,
-            &ast,
-            &users,
-            &mut diagnostics,
-            &TableStorage::default(),
-        )
-        .unwrap();
-    assert_eq!(budget.admitted.borrow().as_slice(), ADMISSIONS);
-    assert_eq!(budget.control.usage(), usage(48, 192));
-    assert_eq!(
-        world.module(main).marked_imports["Error"],
-        Some(users["Error"])
-    );
-    assert!(diagnostics.is_empty());
-
-    for target in 1..=ADMISSIONS.len() {
-        for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
-            let (mut world, main, users) = world_with_marked_none();
-            let budget = AdmissionBudget::new(Some((target, stop)));
-            let mut diagnostics = Vec::new();
-            let result = world.resolve_imports_in(
-                &budget,
-                main,
-                &ast,
-                &users,
-                &mut diagnostics,
-                &TableStorage::default(),
-            );
-            match stop {
-                AdmissionStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
-                AdmissionStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
-                AdmissionStop::Panic => unreachable!(),
-            }
-            budget.assert_stopped_without_cleanup_charge(&ADMISSIONS[..target]);
-            assert_eq!(world.module(main).marked_imports["Error"], None);
-            assert!(diagnostics.is_empty());
-        }
-
-        let (mut world, main, users) = world_with_marked_none();
-        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
-        let mut diagnostics = Vec::new();
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            world.resolve_imports_in(
-                &budget,
-                main,
-                &ast,
-                &users,
-                &mut diagnostics,
-                &TableStorage::default(),
-            )
-        }));
-        assert!(result.is_err());
-        budget.assert_stopped_without_cleanup_charge(&ADMISSIONS[..target]);
-        assert_eq!(world.module(main).marked_imports["Error"], None);
-        assert!(diagnostics.is_empty());
-    }
 }
 
 #[test]
@@ -628,11 +548,11 @@ fn type_import_values_have_their_own_admissions() {
     assert!(diagnostics.is_empty());
     assert_fresh_import_admission_stops(&ast, &[1, 1, 1, 1, 1]);
 
-    let (mut marked_world, main, users) = world();
+    let (mut implicit_world, main, users) = world();
     let ast = module([import(&["std", "fs", "Error"], None, 0)]);
     let budget = AdmissionBudget::new(None);
     let mut diagnostics = Vec::new();
-    marked_world
+    implicit_world
         .resolve_imports_in(
             &budget,
             main,
@@ -642,11 +562,14 @@ fn type_import_values_have_their_own_admissions() {
             &TableStorage::default(),
         )
         .unwrap();
-    assert_eq!(budget.admitted.borrow().as_slice(), [1, 1, 1, 1]);
-    assert_eq!(budget.control.usage(), usage(80, 229));
-    assert_eq!(marked_world.module(main).marked_imports["Error"], None);
+    assert_eq!(budget.admitted.borrow().as_slice(), [1, 1, 1, 1, 1]);
+    assert_eq!(budget.control.usage(), usage(95, 325));
+    assert_eq!(
+        implicit_world.module(main).types["Error"],
+        TypeDef::Enum(implicit_world.fs_error)
+    );
     assert!(diagnostics.is_empty());
-    assert_fresh_import_admission_stops(&ast, &[1, 1, 1, 1]);
+    assert_fresh_import_admission_stops(&ast, &[1, 1, 1, 1, 1]);
 }
 
 struct CancelAt {

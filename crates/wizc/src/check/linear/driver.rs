@@ -50,7 +50,7 @@ pub(super) enum Frame<'a> {
     Discard(ExprId, Span),
     Unwind(Span),
     Drops(Span),
-    Maybe(ExprId),
+    Maybe(ExprId, Use),
     Rejoin(State<'a>),
     Arguments(ExprId, &'a [ast::Arg]),
     PreCall(ExprId),
@@ -218,10 +218,10 @@ impl<'a> Walk<'a> {
                 Frame::Discard(expr, span) => self.discard_result(expr, span)?,
                 Frame::Unwind(span) => self.record_unwind(span)?,
                 Frame::Drops(span) => self.record_drops(span, 0)?,
-                Frame::Maybe(expr) => {
+                Frame::Maybe(expr, usage) => {
                     let entry = self.state.copy_in(self.budget)?;
                     work.push(|| Frame::Rejoin(entry))?;
-                    work.push(|| Frame::Expr(expr, Use::Value))?;
+                    work.push(|| Frame::Expr(expr, usage))?;
                 }
                 Frame::Rejoin(entry) => self.rejoin(entry)?,
                 Frame::PreCall(expr) => {

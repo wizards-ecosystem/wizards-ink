@@ -43,7 +43,11 @@ pub(super) fn collect(
                 push(budget, &mut pending, &mut pending_capacity, || *end)?;
                 push(budget, &mut pending, &mut pending_capacity, || *start)?;
             }
-            ast::ExprKind::Tuple(elems) | ast::ExprKind::List(elems) => {
+            ast::ExprKind::Tuple(elems)
+            | ast::ExprKind::List(elems)
+            | ast::ExprKind::Chain {
+                operands: elems, ..
+            } => {
                 for expr in elems.iter().rev() {
                     push(budget, &mut pending, &mut pending_capacity, || *expr)?;
                 }

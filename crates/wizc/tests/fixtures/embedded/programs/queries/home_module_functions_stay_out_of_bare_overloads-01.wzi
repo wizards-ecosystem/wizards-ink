@@ -1,4 +1,4 @@
-import shapes as shapes
+import shapes
 
 fn main() {
     let box = shapes.Box(value: 1)

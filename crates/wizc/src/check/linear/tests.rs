@@ -947,6 +947,7 @@ fn mixed_shape(depth: usize) -> (ast::Module, ExprId) {
                         guard: Some(condition),
                         body,
                     }],
+                    source: ast::MatchSource::Match,
                 },
             ),
             2 => push(

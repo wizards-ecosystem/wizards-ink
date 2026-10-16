@@ -1,4 +1,4 @@
-import types as types
+import types
 import types.RemoteUser as ImportedUser
 
 struct User {

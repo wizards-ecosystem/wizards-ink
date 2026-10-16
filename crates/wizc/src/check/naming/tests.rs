@@ -661,3 +661,51 @@ fn populated_diagnostic_append_stops_need_no_post_hoc_cleanup_work() {
     assert!(result.is_err());
     budget.assert_no_cleanup_charge();
 }
+
+#[test]
+fn a_redundant_alias_has_one_exact_removal_and_a_rename_has_none() {
+    for (source, fixed) in [
+        ("import std.fs as fs\n", "import std.fs\n"),
+        ("import std.fs as fs", "import std.fs"),
+        (
+            "import std.fs as fs  // keep\r\n",
+            "import std.fs  // keep\r\n",
+        ),
+        (
+            "import lexer.TokenKind as TokenKind\r\n",
+            "import lexer.TokenKind\r\n",
+        ),
+    ] {
+        let lowered = crate::lower::lower(source).unwrap();
+        let budget = CompilerControl::new(Default::default());
+        let (diagnostics, _) = finish_batch(check_module(&budget, &lowered.module).unwrap());
+        let found = diagnostics.as_ref();
+        assert_eq!(found.len(), 1, "{source:?}");
+        assert_eq!(found[0].code, "redundant-import-alias");
+        assert_eq!(found[0].severity, Severity::Warning);
+        assert_eq!(found[0].fixits.len(), 1);
+        assert_eq!(
+            found[0].fixits[0].applicability,
+            Applicability::MachineApplicable
+        );
+        assert_eq!(
+            crate::diagnostics::apply(source, &found[0].fixits[0].edits)
+                .unwrap()
+                .as_deref(),
+            Some(fixed),
+            "{source:?}"
+        );
+        let _ = diagnostics.finish_in(&budget, Ok(()));
+    }
+    for source in [
+        "import compiler.diagnostics as diag\n",
+        "import std.fs as files\n",
+        "import std.fs\n",
+    ] {
+        let lowered = crate::lower::lower(source).unwrap();
+        let budget = CompilerControl::new(Default::default());
+        let (diagnostics, _) = finish_batch(check_module(&budget, &lowered.module).unwrap());
+        assert!(diagnostics.as_ref().is_empty(), "{source:?}");
+        let _ = diagnostics.finish_in(&budget, Ok(()));
+    }
+}

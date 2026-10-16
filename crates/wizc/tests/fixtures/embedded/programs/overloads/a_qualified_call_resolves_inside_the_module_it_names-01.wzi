@@ -1,4 +1,4 @@
-import lib as lib
+import lib
 
 fn describe(p: lib.Pixel) -> String {
     "MAIN"

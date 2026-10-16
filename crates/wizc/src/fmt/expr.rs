@@ -23,6 +23,7 @@ impl<'a> Builder<'a> {
             K::ReturnStmt | K::BreakStmt | K::ContinueStmt => self.flat(node, Flat::KeywordStmt)?,
             K::FieldExpr | K::CallExpr | K::IndexExpr => self.emit_postfix(node)?,
             K::IfExpr => self.emit_if(node, statement, true)?,
+            K::LetCondition => self.flat(node, Flat::Let(false))?,
             K::MatchExpr => self.emit_match(node)?,
             K::ClosureExpr => self.flat(node, Flat::Closure)?,
             K::Block => self.emit(node, Emit::Block(false, true, true))?,

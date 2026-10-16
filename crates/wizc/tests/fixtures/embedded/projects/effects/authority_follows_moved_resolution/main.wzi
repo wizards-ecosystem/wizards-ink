@@ -1,6 +1,6 @@
-import sensor as sensor
-import sensor.Reading as Reading
-import sensor.Source as Source
+import sensor
+import sensor.Reading
+import sensor.Source
 
 fn describe(reading: Reading) -> String uses fs.read {
     "{reading.label()}={reading.load()}"

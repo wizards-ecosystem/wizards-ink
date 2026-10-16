@@ -1,4 +1,4 @@
-import geometry as geometry
+import geometry
 
 fn f() -> Float {
     let p = geometry.Point(x: 1.0, y: 2.0)

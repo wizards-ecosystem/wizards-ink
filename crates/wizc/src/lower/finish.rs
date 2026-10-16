@@ -220,6 +220,10 @@ impl Lowerer<'_, '_, '_> {
                 },
                 operand: children.next().expect("a unary operand").expr(),
             },
+            N::BinaryExpr if let Some(chain) = self.comparison_chain(node)? => ExprKind::Chain {
+                operands: collect(self.meter, children.map(Built::expr))?,
+                ops: chain.ops,
+            },
             N::BinaryExpr => {
                 let lhs = children.next().expect("a left operand").expr();
                 let rhs = children.next().expect("a right operand").expr();
@@ -293,6 +297,29 @@ impl Lowerer<'_, '_, '_> {
                 end: children.next().expect("a range end").expr(),
                 inclusive: self.has(node, T::DotDotEq)?,
             },
+            N::IfExpr if self.node_of(node, N::LetCondition)?.is_some() => {
+                let pat = children.next().expect("an if let pattern").pat();
+                let scrutinee = children.next().expect("an if let value").expr();
+                let then_branch = children.next().expect("a then branch").expr();
+                let otherwise = children.next().map(Built::expr);
+                let has_else = otherwise.is_some();
+                let otherwise = match otherwise {
+                    Some(otherwise) => otherwise,
+                    None => self.alloc_expr(
+                        ExprKind::Block(Block {
+                            stmts: Vec::new(),
+                            tail: None,
+                        }),
+                        Span::new(span.end, span.end),
+                    )?,
+                };
+                let arms = self.conditional_arms(pat, then_branch, otherwise, span.start)?;
+                ExprKind::Match {
+                    scrutinee,
+                    arms,
+                    source: MatchSource::IfLet { has_else },
+                }
+            }
             N::IfExpr => ExprKind::If {
                 cond: children.next().expect("an if condition").expr(),
                 then_branch: children.next().expect("a then branch").expr(),
@@ -309,7 +336,11 @@ impl Lowerer<'_, '_, '_> {
                         arm
                     }),
                 )?;
-                ExprKind::Match { scrutinee, arms }
+                ExprKind::Match {
+                    scrutinee,
+                    arms,
+                    source: MatchSource::Match,
+                }
             }
             N::SpawnExpr => {
                 let inner = children.next().expect("a spawn operand").expr();
@@ -435,6 +466,31 @@ impl Lowerer<'_, '_, '_> {
                     body,
                 }))
             }
+            N::WhileStmt if let Some(condition) = self.node_of(node, N::LetCondition)? => {
+                let span = self.span(node)?;
+                let header = self.span(condition)?;
+                let body = children.next().expect("a loop body").expr();
+                let pat = children.next().expect("a while let pattern").pat();
+                let scrutinee = children.next().expect("a while let value").expr();
+                let exit = self.alloc_expr(ExprKind::Break, Span::new(span.end, span.end))?;
+                let arms = self.conditional_arms(pat, body, exit, span.start)?;
+                let test = self.alloc_expr(
+                    ExprKind::Match {
+                        scrutinee,
+                        arms,
+                        source: MatchSource::WhileLet,
+                    },
+                    Span::new(header.start, span.end),
+                )?;
+                let body = self.alloc_expr(
+                    ExprKind::Block(Block {
+                        stmts: Vec::new(),
+                        tail: Some(test),
+                    }),
+                    header,
+                )?;
+                Some(StmtKind::Loop(LoopKind::Infinite { body }))
+            }
             N::WhileStmt => {
                 let body = children.next().expect("a loop body").expr();
                 let condition = children.next().expect("a loop condition").expr();
@@ -452,6 +508,35 @@ impl Lowerer<'_, '_, '_> {
             }),
             _ => None,
         })
+    }
+
+    /// `PAT => matched` and the compiler's `_ => otherwise`. The `_` is
+    /// zero-width at the keyword's start, so no query lands on a pattern
+    /// nobody wrote. Every node the compiler adds has a span of its own,
+    /// because cleanup plans are keyed by span.
+    fn conditional_arms(
+        &mut self,
+        pat: PatId,
+        matched: ExprId,
+        otherwise: ExprId,
+        at: u32,
+    ) -> Result<Vec<MatchArm>, CompilerError> {
+        let wildcard = self.alloc_pat(PatKind::Wildcard(Vec::new()), Span::new(at, at))?;
+        collect(
+            self.meter,
+            [
+                MatchArm {
+                    pat,
+                    guard: None,
+                    body: matched,
+                },
+                MatchArm {
+                    pat: wildcard,
+                    guard: None,
+                    body: otherwise,
+                },
+            ],
+        )
     }
 
     fn finish_string_parts(

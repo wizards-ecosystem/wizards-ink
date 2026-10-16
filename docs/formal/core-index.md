@@ -146,6 +146,7 @@ variant therefore fails compilation until its stable key is mapped here.
 | `expr.range` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/range.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `expr.unary` | `E-EXPR`, `P-PURE` | `crates/wizc/tests/differential.rs` |
 | `expr.binary` | `E-EXPR`, `P-PURE`, `R-CONTROL` | `crates/wizc/tests/differential.rs` |
+| `expr.chain` | `E-EXPR`, `P-PURE`, `R-CONTROL` | `crates/wizc/tests/differential.rs` |
 | `expr.if` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs` |
 | `expr.match` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/vm.rs` |
 | `expr.block` | `E-EXPR`, `R-CONTEXT` | `crates/wizc/tests/run.rs` |
