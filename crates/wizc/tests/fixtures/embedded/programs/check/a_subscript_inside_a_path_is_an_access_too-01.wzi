@@ -2,6 +2,6 @@ struct S {
     a: Int
 }
 
-fn take(xs: inout List<Int>, v: Int) {
-    xs.push(v)
+fn take(xs: inout List<Int>, f: fn() -> Int) {
+    xs.push(f())
 }

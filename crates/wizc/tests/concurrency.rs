@@ -155,6 +155,21 @@ fn cancellation_reaches_a_thread_that_never_blocks() {
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
+/// Cancellation inside an argument arrives before exclusive access begins,
+/// so the task closes its ledger exactly as it was.
+#[test]
+fn cancellation_during_argument_evaluation_writes_nothing_back() {
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/cancellation_during_argument_evaluation_writes_nothing_back-01.wzi"
+    ));
+    assert_eq!(
+        out,
+        "closed task [1]
+"
+    );
+    assert!(panic.starts_with("panic: stop"), "{panic}");
+}
+
 #[test]
 fn a_failure_reaches_a_parent_that_is_only_computing() {
     let (_, panic) = run(include_str!(

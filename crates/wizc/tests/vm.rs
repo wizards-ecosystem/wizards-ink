@@ -1300,6 +1300,46 @@ fn inout_paths_agree() {
     assert_eq!(out, "2 [1, 4, 4, 2, 5] 6\n");
 }
 
+/// Two-phase calls: arguments are evaluated before exclusive access begins.
+/// A panic inside an argument leaves the place untaken, so the caller closes
+/// it unchanged; a place an argument invalidated fails when access begins.
+#[test]
+fn two_phase_calls_agree() {
+    let out = agree(
+        "two-phase calls",
+        include_str!("fixtures/embedded/programs/vm/two_phase_calls_agree-01.wzi"),
+    );
+    assert_eq!(
+        out,
+        "[9, 2, 3, 3, 1, 50, 60, 7]
+"
+    );
+    for (label, source, printed, failure) in [
+        (
+            "a panicking argument",
+            include_str!("fixtures/embedded/programs/vm/two_phase_calls_agree-02.wzi"),
+            "closed audit [1, 1]
+",
+            "panic: stop",
+        ),
+        (
+            "an argument that invalidates a place",
+            include_str!("fixtures/embedded/programs/vm/two_phase_calls_agree-03.wzi"),
+            "before
+",
+            "panic: index 1 is out of bounds (length 1)",
+        ),
+    ] {
+        let (walked, compiled) = both(
+            vec![("main".to_string(), source.to_string())],
+            vec!["main".to_string()],
+        );
+        assert_eq!(walked, compiled, "{label}");
+        assert_eq!(walked.0, printed, "{label}");
+        assert!(walked.1.starts_with(failure), "{label}: {}", walked.1);
+    }
+}
+
 #[test]
 fn mutating_iteration_agrees() {
     let out = agree(

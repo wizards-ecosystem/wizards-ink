@@ -455,10 +455,6 @@ fn exclusivity_enforced() {
         &format!("{sw}fn f() {{\n    var xs = [1, 2]\n    swap2(&xs[0], &xs[1])\n}}\n"),
         "exclusivity",
     );
-    assert_code(
-        include_str!("fixtures/embedded/programs/check/exclusivity_enforced-03.wzi"),
-        "exclusivity",
-    );
 }
 
 #[test]
@@ -491,9 +487,9 @@ fn a_closure_is_an_access_to_what_it_captures() {
     ));
 }
 
-/// core.md §4: the walk that finds what a call reads must be total over the
-/// term syntax: a form it does not visit is a form that can read storage
-/// while the call holds it.
+/// core.md §4: the walk that finds what a closure argument reads must be total
+/// over the term syntax: a form it does not visit is a form that can read
+/// storage while the call holds it.
 ///
 /// A path stopped at the place it named and never looked at the subscripts it
 /// walked through, so `ys[xs.len() - 3].a` read `xs` in silence while the
@@ -509,7 +505,7 @@ fn a_subscript_inside_a_path_is_an_access_too() {
                 "{take}fn g() {{
     var xs = [1, 2, 3]
     let ys = [S(a: 7)]
-    take(&xs, {read})
+    take(&xs, fn() {{ {read} }})
 }}
 "
             ),
@@ -522,7 +518,7 @@ fn a_subscript_inside_a_path_is_an_access_too() {
     var xs = [1, 2, 3]
     let ys = [S(a: 7)]
     let i = 0
-    take(&xs, ys[i].a)
+    take(&xs, fn() {{ ys[i].a }})
 }}
 "
     ));
@@ -541,41 +537,50 @@ fn exclusivity_is_about_storage_not_about_names() {
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-02.wzi"
     ));
-    // Another argument's path is a read, and it used to slip through because
-    // only non-`&` arguments were checked.
-    assert_code(
-        include_str!(
-            "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-03.wzi"
-        ),
-        "exclusivity",
-    );
     // A receiver taken by value is not storage the call holds, so reading it
     // again is not a violation: it used to be one for any dot-call.
     assert_clean(include_str!(
-        "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-04.wzi"
+        "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-03.wzi"
     ));
-    // An `inout` receiver still is.
+}
+
+/// Two-phase calls ([ADR-0136] item 1): the callee and every ordinary argument
+/// are evaluated, left to right, before exclusive access to any `inout` place
+/// begins, so an argument may read or even update the storage the call is
+/// about to take.
+#[test]
+fn arguments_evaluate_before_exclusive_access_begins() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-03.wzi"
+        ),
+    ] {
+        assert_clean(source);
+    }
+    // What stays refused: two overlapping places, and a place an argument
+    // already moved, whether it is passed or the receiver.
     assert_code(
         include_str!(
-            "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-05.wzi"
+            "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-04.wzi"
         ),
         "exclusivity",
     );
-    // Reading the whole thing overlaps every path into it.
-    assert_code(
+    for source in [
         include_str!(
-            "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-06.wzi"
+            "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-05.wzi"
         ),
-        "exclusivity",
-    );
-    // Exempting one argument's own path must not exempt a disjoint argument
-    // under the same aggregate root.
-    assert_code(
         include_str!(
-            "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-07.wzi"
+            "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-06.wzi"
         ),
-        "exclusivity",
-    );
+    ] {
+        assert_eq!(check_codes(source), ["use-after-move"]);
+    }
 }
 
 // ---- structs and enums ----

@@ -10,13 +10,16 @@ impl<'a> Walk<'a> {
         work: &mut Work<'a>,
     ) -> Result<()> {
         let span = self.expr_span(expr)?;
+        let as_place = matches!(usage, Use::Place);
         if !matches!(usage, Use::Walk)
             && let Some((slot, path)) = self.linear_place(expr)?
         {
             if matches!(usage, Use::Value) {
                 self.take_path(slot, path, span, self.has_resource_ancestor(expr)?)?;
             } else {
-                self.read_path(slot, path.as_slice(), span)?;
+                if !as_place {
+                    self.read_path(slot, path.as_slice(), span)?;
+                }
                 path.finish(self.budget)?;
             }
             self.record_unwind(span)?;
@@ -51,12 +54,16 @@ impl<'a> Walk<'a> {
                 work.push(|| Frame::Discard(*base, span))?;
                 match place {
                     Some((PlaceRoot::Local(slot), path)) => {
-                        self.read_path(slot, path.as_slice(), span)?;
+                        if !as_place {
+                            self.read_path(slot, path.as_slice(), span)?;
+                        }
                         path.finish(self.budget)?;
                     }
                     Some((PlaceRoot::Capture, path)) => {
                         path.finish(self.budget)?;
-                        work.push(|| Frame::Expr(*base, Use::Borrow))?;
+                        work.push(|| {
+                            Frame::Expr(*base, if as_place { Use::Place } else { Use::Borrow })
+                        })?;
                     }
                     None => {
                         if linear {
@@ -67,7 +74,9 @@ impl<'a> Walk<'a> {
                                 "bind the containing value, then move a direct field, or decompose it with a pattern",
                             )?;
                         }
-                        work.push(|| Frame::Expr(*base, Use::Borrow))?;
+                        work.push(|| {
+                            Frame::Expr(*base, if as_place { Use::Place } else { Use::Borrow })
+                        })?;
                     }
                 }
             }
@@ -87,7 +96,7 @@ impl<'a> Walk<'a> {
                     if self.receiver_mutates(expr)? {
                         self.check_comparison_mutation(*base)?;
                     }
-                    Use::Borrow
+                    Use::Place
                 } else {
                     Use::Value
                 };
@@ -122,7 +131,12 @@ impl<'a> Walk<'a> {
                 }
                 work.push(|| Frame::Consume(*index))?;
                 work.push(|| Frame::Expr(*index, Use::Value))?;
-                work.push(|| Frame::Expr(*base, if consuming { Use::Value } else { Use::Borrow }))?;
+                let base_use = match (consuming, as_place) {
+                    (true, _) => Use::Value,
+                    (false, true) => Use::Place,
+                    (false, false) => Use::Borrow,
+                };
+                work.push(|| Frame::Expr(*base, base_use))?;
             }
             ExprKind::Range { start, end, .. } => work.aggregate(&[*start, *end])?,
             ExprKind::Unary { operand, .. } => {

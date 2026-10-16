@@ -1,0 +1,10 @@
+fn swap2(a: inout Int, b: inout Int) {
+    let t = a
+    a = b
+    b = t
+}
+
+fn main() {
+    var x = 1
+    swap2(&x, &x)
+}

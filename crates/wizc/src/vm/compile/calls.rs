@@ -463,7 +463,6 @@ impl<'a> Compiler<'a> {
                     base,
                     Box::new(move |this, (root, path)| {
                         let (_, param) = seat.expect("an inout receiver is a parameter");
-                        this.emit(Op::CheckPlace(root, path), at);
                         state.filled[param as usize] = true;
                         let fact = state
                             .res
@@ -544,7 +543,6 @@ impl<'a> Compiler<'a> {
                         let (slot, param) = state
                             .seat(&|source| matches!(source, ArgSource::Given(i) if *i == index))
                             .expect("a ref argument is a parameter");
-                        this.emit(Op::CheckPlace(root, path), at);
                         state.filled[param as usize] = true;
                         let fact = state
                             .res
@@ -655,6 +653,12 @@ impl<'a> Compiler<'a> {
         }
 
         writebacks.sort_by_key(|entry| entry.param);
+        for entry in &writebacks {
+            let Place { root, path } = entry.source.place;
+            if !self.program.paths[path as usize].is_empty() {
+                self.emit_pending(Op::CheckPlace(root, path), entry.span, &pending);
+            }
+        }
         for (ordinal, entry) in writebacks.iter_mut().enumerate() {
             entry.return_plan = self.writeback_plan(expr, ordinal as u32);
             let fact = res

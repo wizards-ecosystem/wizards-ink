@@ -122,6 +122,31 @@ fn pushing_through_a_user_function_is_linear() {
     });
 }
 
+/// Two-phase calls: the argument reads the list before the push takes it, and
+/// releases its read first, so the push still mutates in place.
+#[test]
+fn an_argument_that_reads_the_place_stays_linear() {
+    stays_linear(|n| {
+        format!(
+            include_str!(
+                "fixtures/embedded/templates/in_place/an_argument_that_reads_the_place_stays_linear-01.wzi"
+            ),
+            n = n
+        )
+    });
+    let (out, _, _) = both(&format!(
+        include_str!(
+            "fixtures/embedded/templates/in_place/an_argument_that_reads_the_place_stays_linear-01.wzi"
+        ),
+        n = 4
+    ));
+    assert_eq!(
+        out,
+        "4 3
+"
+    );
+}
+
 #[test]
 fn writing_a_map_key_is_linear() {
     stays_linear(|n| {
@@ -171,7 +196,8 @@ fn codes(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Nothing in the call may read the place, in *any* expression form.
+/// Nothing that can run while the call holds the place may read it, in *any*
+/// expression form: a closure passed alongside runs during the call.
 ///
 /// This is the whole of what makes the move safe rather than merely fast: the
 /// value is gone from its slot between the take and the writeback, and
@@ -180,7 +206,8 @@ fn codes(source: &str) -> Vec<&'static str> {
 /// put `()` into a `List<Int>`: one of them crashed the interpreter on
 /// `unreachable!` afterwards. The walker is exhaustive now, so a new
 /// expression form cannot compile until it has been considered; these are the
-/// four that were missing, plus the one case that was covered.
+/// four that were missing, plus the one case that was covered. A plain
+/// argument is evaluated before the take, so it may read the place.
 #[test]
 fn nothing_else_in_the_call_may_read_the_place() {
     const HOLD: &str = include_str!(
@@ -191,28 +218,34 @@ fn nothing_else_in_the_call_may_read_the_place() {
     );
     for (what, source) in [
         (
-            "a plain argument",
-            include_str!("fixtures/embedded/programs/in_place/nothing_else_in_the_call_may_read_the_place-03.wzi").to_string(),
-        ),
-        (
             "a match guard",
-            format!("{HOLD}fn main() uses io {{\n    var xs = [1, 2, 3]\n    let n = hold(&xs, fn() {{ match 0 {{ z if xs.len() > 0 => 1, _ => 2 }} }})\n    print(\"{{n}}\")\n}}\n"),
+            format!(
+                "{HOLD}fn main() uses io {{\n    var xs = [1, 2, 3]\n    let n = hold(&xs, fn() {{ match 0 {{ z if xs.len() > 0 => 1, _ => 2 }} }})\n    print(\"{{n}}\")\n}}\n"
+            ),
         ),
         (
             "an assert message",
-            format!("{RUN}fn main() uses io {{\n    var xs = [1, 2, 3]\n    run(&xs, fn() {{ assert false, \"saw {{xs}}\" }})\n}}\n"),
+            format!(
+                "{RUN}fn main() uses io {{\n    var xs = [1, 2, 3]\n    run(&xs, fn() {{ assert false, \"saw {{xs}}\" }})\n}}\n"
+            ),
         ),
         (
             "a scope body",
-            format!("{RUN}fn main() uses io {{\n    var xs = [1, 2, 3]\n    run(&xs, fn() {{ scope {{ print(\"{{xs}}\") }} }})\n}}\n"),
+            format!(
+                "{RUN}fn main() uses io {{\n    var xs = [1, 2, 3]\n    run(&xs, fn() {{ scope {{ print(\"{{xs}}\") }} }})\n}}\n"
+            ),
         ),
         (
             "a spawn body",
-            format!("{RUN}fn main() uses io {{\n    var xs = [1, 2, 3]\n    run(&xs, fn() {{ scope {{ let t = spawn print(\"{{xs}}\") }} }})\n}}\n"),
+            format!(
+                "{RUN}fn main() uses io {{\n    var xs = [1, 2, 3]\n    run(&xs, fn() {{ scope {{ let t = spawn print(\"{{xs}}\") }} }})\n}}\n"
+            ),
         ),
         (
             "the right-hand side of an operator",
-            format!("{HOLD}fn main() uses io {{\n    var xs = [1, 2, 3]\n    let n = hold(&xs, fn() {{ 1 + xs.len() }})\n    print(\"{{n}}\")\n}}\n"),
+            format!(
+                "{HOLD}fn main() uses io {{\n    var xs = [1, 2, 3]\n    let n = hold(&xs, fn() {{ 1 + xs.len() }})\n    print(\"{{n}}\")\n}}\n"
+            ),
         ),
     ] {
         let found = codes(&source);
