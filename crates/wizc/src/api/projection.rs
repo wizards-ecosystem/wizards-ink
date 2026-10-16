@@ -2030,6 +2030,26 @@ impl<'session, 'request> Projection<'session, 'request> {
         })
     }
 
+    /// The expected type of the hole at `offset`, without ranking its fits.
+    pub(super) fn written_hole_type(
+        &mut self,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<String>, CompilerError> {
+        let meter = self.request.control();
+        let Some(index) = self.index_of(file)? else {
+            return Ok(None);
+        };
+        for hole in &self.session.checked.module_tables[index].holes {
+            meter.work(1)?;
+            if hole.span.start <= offset && offset <= hole.span.end {
+                return self.show(&hole.ty).map(Some);
+            }
+        }
+        meter.poll()?;
+        Ok(None)
+    }
+
     pub(super) fn written_hole(
         &mut self,
         file: &str,
