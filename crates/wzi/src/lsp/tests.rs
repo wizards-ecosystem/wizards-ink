@@ -210,6 +210,7 @@ fn typed_completion_reaches_answer_admission_and_zero_bytes_stays_sticky() {
                     &super::protocol::CompletionReply {
                         is_incomplete: false,
                         items: &items,
+                        prefix_typability: None,
                     },
                 )
             },
@@ -3133,9 +3134,11 @@ fn projected_query_owners_retire_before_lsp_publication() {
                                         .map_err(QueryError::from)
                                 });
                         match symbols {
-                            Ok(symbols) => {
-                                Ok(super::features::CompletionOwners { symbols, ranked })
-                            }
+                            Ok(symbols) => Ok(super::features::CompletionOwners {
+                                symbols,
+                                ranked,
+                                prefix: None,
+                            }),
                             Err(error) => ranked
                                 .retire_with_request(request)
                                 .map_err(QueryError::from)
@@ -3162,6 +3165,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
                             &super::protocol::CompletionReply {
                                 is_incomplete: false,
                                 items: &items,
+                                prefix_typability: None,
                             },
                         )
                     },
@@ -4578,6 +4582,7 @@ fn callable_publication_limits_keep_hover_and_completion_atomic() {
                                 &super::protocol::CompletionReply {
                                     is_incomplete: false,
                                     items: &items,
+                                    prefix_typability: None,
                                 },
                             )
                         }

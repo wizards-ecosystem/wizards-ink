@@ -21,8 +21,8 @@ use serde_json::Value;
 use serde_json::json;
 use wizc::api::{
     At, AuthorityTransition, FileDiagnostic, FnEffects, HoleAt, HoleContext, Hover, Location,
-    OwnedSarifReport, ProgramView, RetainedInputUsage, RetireWithRequest, Session, SourcePositions,
-    Symbol, WorkspaceChange,
+    OwnedSarifReport, PrefixTypability, ProgramView, RetainedInputUsage, RetireWithRequest,
+    Session, SourcePositions, Symbol, WorkspaceChange,
 };
 #[cfg(test)]
 use wizc::compiler_control::CompilerProfile;
@@ -59,6 +59,7 @@ pub(crate) enum QueryAnswer<'request> {
     Holes(Vec<HoleAt>),
     Fits(Option<HoleAt>),
     ContextFor(Option<HoleContext>),
+    PrefixTypability(Option<PrefixTypability>),
     Effects(Vec<FnEffects>),
     AuthorityTransition(Box<AuthorityTransition>),
     Formatted(String),
@@ -96,6 +97,7 @@ impl Serialize for QueryAnswer<'_> {
             Self::Holes(holes) => holes.serialize(serializer),
             Self::Fits(hole) => hole.serialize(serializer),
             Self::ContextFor(context) => context.serialize(serializer),
+            Self::PrefixTypability(answer) => answer.serialize(serializer),
             Self::Effects(effects) => effects.serialize(serializer),
             Self::AuthorityTransition(transition) => transition.serialize(serializer),
             Self::Formatted(text) => FormattedAnswer { text }.serialize(serializer),
@@ -138,6 +140,7 @@ impl QueryAnswer<'_> {
             Self::Holes(holes) => holes.retire_with_request(request),
             Self::Fits(hole) => hole.retire_with_request(request),
             Self::ContextFor(context) => context.retire_with_request(request),
+            Self::PrefixTypability(answer) => answer.retire_with_request(request),
             Self::Effects(effects) => effects.retire_with_request(request),
             Self::AuthorityTransition(transition) => transition.retire_with_request(request),
             Self::Formatted(text) => text.retire_with_request(request),
@@ -768,6 +771,7 @@ enum QueryKind {
     Holes,
     Fits,
     ContextFor,
+    PrefixTypability,
     Effects,
     AuthorityTransition,
     Format,
@@ -948,6 +952,22 @@ pub const QUERIES: &[Query] = &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),
             position("column", "zero-based column"),
+        ],
+    },
+    Query {
+        kind: QueryKind::PrefixTypability,
+        name: "prefixTypability",
+        summary: "Whether the file's text before a position can still extend to a well-typed \
+                  program: possible with a completion witness, impossible with a sound \
+                  argument, or unknown with its reason.",
+        params: &[
+            text("file", ParamRule::Required, "path"),
+            position("line", "zero-based line"),
+            position("column", "zero-based column"),
+            position(
+                "expectedRevision",
+                "the published source revision the answer must hold for",
+            ),
         ],
     },
     Query {
@@ -1647,6 +1667,19 @@ impl Service {
                 let session = self.for_file_with_request(request, file)?;
                 Ok(QueryAnswer::ContextFor(
                     session.context_for_with_request(request, file, offset)?,
+                ))
+            }
+            QueryKind::PrefixTypability => {
+                let (file, offset) = self.position_with_request(request, params)?;
+                let revision = params["expectedRevision"].as_u64().ok_or_else(|| {
+                    request_error(
+                        request,
+                        format_args!("expectedRevision must be an unsigned integer"),
+                    )
+                })?;
+                let session = self.for_file_with_request(request, file)?;
+                Ok(QueryAnswer::PrefixTypability(
+                    session.prefix_typability_with_request(request, file, offset, revision)?,
                 ))
             }
             QueryKind::Effects => {

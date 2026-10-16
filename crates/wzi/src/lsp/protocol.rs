@@ -178,6 +178,9 @@ pub(super) struct CompletionReply<'a> {
     #[serde(rename = "isIncomplete")]
     pub(super) is_incomplete: bool,
     pub(super) items: &'a [CompletionItem<'a>],
+    /// Wizzy's answer for the text before the cursor; clients may ignore it.
+    #[serde(rename = "prefixTypability")]
+    pub(super) prefix_typability: Option<&'a wizc::api::PrefixTypability>,
 }
 
 #[derive(Serialize)]

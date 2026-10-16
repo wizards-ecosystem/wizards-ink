@@ -185,7 +185,10 @@ impl<'a> Walk<'a> {
         while let Some(frame) = work.pop()? {
             self.budget.work(1)?;
             match frame {
-                Frame::Expr(expr, usage) => self.start_expr(expr, usage, &mut work)?,
+                Frame::Expr(expr, usage) => {
+                    self.observe_from(self.expr_span(expr)?.start)?;
+                    self.start_expr(expr, usage, &mut work)?
+                }
                 Frame::AfterExpr(expr, own) => {
                     let span = self.expr_span(expr)?;
                     self.record_unwind(span)?;

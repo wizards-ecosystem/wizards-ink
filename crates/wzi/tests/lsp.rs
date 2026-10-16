@@ -895,3 +895,35 @@ fn home_module_functions_are_dot_members_but_not_bare_overloads() {
         .expect("bare definition");
     assert!(bare["result"].is_null(), "{bare}");
 }
+
+/// Completion carries the compiler's prefix answer for the text before the
+/// cursor, at the revision the completion was computed against.
+#[test]
+fn completion_carries_the_prefix_typability_of_the_text_before_the_cursor() {
+    let output = talk(&[
+        request(1, "initialize", serde_json::json!({})),
+        initialized(),
+        open(URI, PROGRAM),
+        request(2, "textDocument/completion", at(URI, 6, 0)),
+        request(3, "textDocument/completion", at(URI, 5, 4)),
+        request(4, "shutdown", serde_json::json!({})),
+        serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let all = replies(&output);
+    let result = |id: u64| {
+        all.iter()
+            .find(|reply| reply["id"] == id)
+            .unwrap_or_else(|| panic!("no reply {id}: {all:?}"))["result"]
+            .clone()
+    };
+    let complete = result(2);
+    assert!(complete["items"].is_array(), "{complete}");
+    let prefix = &complete["prefixTypability"];
+    assert_eq!(prefix["verdict"], "possible", "{prefix}");
+    assert_eq!(prefix["witness"], "\n\n}");
+    assert_eq!(prefix["scope"]["revision"], 0);
+    let before_call = result(3);
+    assert_eq!(before_call["prefixTypability"]["verdict"], "unknown");
+    assert!(before_call["prefixTypability"]["reason"].is_string());
+}

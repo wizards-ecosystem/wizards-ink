@@ -41,7 +41,7 @@ use documents::{
 };
 use features::{
     CompletionOwners, FormattedDocument, code_actions, completion_items, definition_location,
-    fitting, formatted_edit, lsp_position, member_context, rename_at, selected_position,
+    fitting, formatted_edit, lsp_position, member_context, prefix_at, rename_at, selected_position,
     workspace_edit,
 };
 use identity::{
@@ -855,10 +855,11 @@ pub fn run_with_profile(
                         continue;
                     }
                 };
-                let owners = if let Some(symbols) = member_context {
+                let mut owners = if let Some(symbols) = member_context {
                     CompletionOwners {
                         symbols,
                         ranked: Vec::new(),
+                        prefix: None,
                     }
                 } else {
                     // Away from a dot, the compiler already knows what belongs
@@ -888,8 +889,23 @@ pub fn run_with_profile(
                             continue;
                         }
                     };
-                    CompletionOwners { symbols, ranked }
+                    CompletionOwners {
+                        symbols,
+                        ranked,
+                        prefix: None,
+                    }
                 };
+                match prefix_at(&request, &service, &position) {
+                    Ok(prefix) => owners.prefix = prefix,
+                    Err(message) => {
+                        let failure = match owners.retire_with_request(&request) {
+                            Ok(()) => message,
+                            Err(error) => QueryError::Compiler(error),
+                        };
+                        publish_query_request_failed(out, &request, id, failure)?;
+                        continue;
+                    }
+                }
                 publish_temporary_reply(out, &request, id, owners, |owners, id| {
                     let items = completion_items(
                         &request,
@@ -903,6 +919,7 @@ pub fn run_with_profile(
                         &CompletionReply {
                             is_incomplete: false,
                             items: &items,
+                            prefix_typability: owners.prefix.as_ref(),
                         },
                     )
                 })?;

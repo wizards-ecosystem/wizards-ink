@@ -134,6 +134,18 @@ impl<'a> ModuleReferences<'a> {
         self.values.as_slice()
     }
 
+    pub(crate) fn finish<R>(
+        self,
+        budget: &dyn Budget,
+        result: Result<R, CompilerError>,
+    ) -> Result<R, CompilerError> {
+        let values = self.values.finish();
+        match result {
+            Ok(value) => values.retire_in(budget).map(|()| value),
+            Err(error) => Err(values.reject_in(budget, error)),
+        }
+    }
+
     pub(crate) fn finish_checked(
         self,
         budget: &dyn Budget,

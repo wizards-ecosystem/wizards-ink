@@ -120,6 +120,10 @@ impl MovedPaths {
         })
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub(super) fn copy_in(&self, budget: &dyn Budget) -> Result<Self> {
         let mut copied = Self::new(budget)?;
         reserve_vec(
