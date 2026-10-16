@@ -25,11 +25,10 @@ conform ParseFailure to ConvertsTo<AppError> {
     }
 }
 
-// The conversion is an ordinary call through the bound.
-fn lift<T, E: ConvertsTo<AppError>>(result: Result<T, E>) -> Result<T, AppError> {
-    match result {
-        Ok(value) => Ok(value)
-        Err(error) => Err(error.convert())
+// `ParseError` is the prelude's: `AppError` makes this conformance the program's.
+conform ParseError to ConvertsTo<AppError> {
+    fn convert(error: ParseError) -> AppError {
+        AppError.Usage("a count must be a whole number")
     }
 }
 
@@ -48,9 +47,18 @@ fn parse(text: String) -> Result<Int, ParseFailure> {
 }
 
 fn start(port: String, workers: String) -> Result<Int, AppError> {
-    let port = try lift(load(port))
-    let workers = try lift(parse(workers))
+    let port = try load(port)
+    let workers = try parse(workers)
     Ok(port + workers)
+}
+
+fn count(text: String) -> Result<Int, AppError> {
+    Ok(try text.parse_int())
+}
+
+// A type parameter converts through its bound.
+fn settle<E: ConvertsTo<AppError>>(result: Result<Int, E>) -> Result<Int, AppError> {
+    Ok(try result)
 }
 
 fn explain(result: Result<Int, AppError>) -> String {
@@ -65,4 +73,7 @@ fn main() uses io {
     print(explain(start("port", "4")))
     print(explain(start("host", "4")))
     print(explain(start("port", "four")))
+    print(explain(count("4.5")))
+    print(explain(settle(load("port"))))
+    print(explain(settle(parse("x"))))
 }

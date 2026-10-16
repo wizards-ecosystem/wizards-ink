@@ -1,0 +1,8 @@
+struct Saved {
+    run: fn() uses io
+}
+
+fn main() {
+    let _ = Saved(run: ???)
+    let _ = Saved(run: fn() { ??? })
+}

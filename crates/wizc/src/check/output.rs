@@ -15,7 +15,7 @@ use super::types::Ty;
 use super::types::materialize::Controlled;
 use super::{AstIdentity, Checked, ExecutionModule, MainAbi, MainEntry, ModuleTables};
 
-const MODULE_TABLE_RETIREMENT_WORK: u64 = 26;
+const MODULE_TABLE_RETIREMENT_WORK: u64 = 27;
 const EXECUTION_MODULE_RETIREMENT_WORK: u64 = 8;
 const CHECKED_ADDED_RETIREMENT_WORK: u64 = 3;
 const NO_MAIN_RETIREMENT_WORK: u64 = 1;
@@ -1391,7 +1391,7 @@ mod tests {
 
     const WORLD_PREPARATION_WORK: u64 = 4_294 + 98;
     const WORLD_PREPARATION_STORAGE: u64 = 1_072;
-    const MODULE_TABLES_FORMULA: (u64, u64, u64) = (1 + 26, 1 + 26, 0);
+    const MODULE_TABLES_FORMULA: (u64, u64, u64) = (1 + 27, 1 + 27, 0);
     const CONST_TYS_FORMULA: (u64, u64, u64) = (2, 2, 0);
     const EFFECTS_FORMULA: (u64, u64, u64) = (3, 3, 0);
     const ENTRY_FORMULA: (u64, u64, u64) = (1, 1, 0);
@@ -1470,9 +1470,9 @@ mod tests {
         assert_retirement_formula(&checked.const_graph, CONST_GRAPH_FORMULA);
         assert_retirement_formula(&checked.execution_modules, EXECUTION_MODULES_FORMULA);
         assert_retirement_formula(&checked.execution_identity, EXECUTION_IDENTITY_FORMULA);
-        assert_eq!(FIELD_RETIREMENT_WORK, 48);
-        assert_eq!(FIELD_FORMULA_WORK, 48);
-        assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 4_390 + 2 + 98 + 2);
+        assert_eq!(FIELD_RETIREMENT_WORK, 49);
+        assert_eq!(FIELD_FORMULA_WORK, 49);
+        assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 4_392 + 2 + 98 + 2);
         assert_eq!(CHECKED_RETIREMENT_FIXTURE_STORAGE, 1_072);
 
         let cleanup = CompilerControl::new(CompilerProfile::default());

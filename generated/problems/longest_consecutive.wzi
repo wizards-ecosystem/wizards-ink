@@ -1,8 +1,5 @@
 fn longest_consecutive(numbers: List<Int>) -> Int {
-    var present = Set<Int>()
-    for number in numbers {
-        present.add(number)
-    }
+    let present = numbers.to_set()
 
     var best = 0
     // Only a number with no predecessor starts a run, so each run is walked once.

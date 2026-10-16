@@ -405,33 +405,57 @@ See docs/design/effects.md.",
     (
         "escaping-effectful-fn",
         "\
-An effectful function value is being stored, returned, or otherwise kept.
+A function value is stored, returned, or passed where its function type does not
+allow the authority it may exercise.
 
-A bare `fn` type in *parameter* position is effect-polymorphic: `map(xs, f)` has
-whatever effects `f` has, and neither signature says a word about it. But a bare
-`fn` type in *data* means authority-free, so a function value that escapes (into
-a struct, a list, a return) must not exercise authority. That does not mean
-referentially pure: state, suspension, termination, determinism, and uncertainty
-are separate behavior facets.
+A function type carries a row, `fn() uses io`: the most a call of a value of that
+type may exercise. A bare `fn` type in *parameter* position is capture-polymorphic:
+`map(xs, f)` has whatever effects `f` has, and neither signature says a word about
+it. A bare `fn` type anywhere else, in a struct field, a list element or a return
+type, has the empty row and means authority-free.
 
     fn later() -> fn() {
         fn() { print(\"hi\") }      // error: this closure uses io
     }
 
-Until effect rows in types arrive in v0.3, call it where it is made, or pass it
-to a parameter the callee only calls:
+Write the authority into the type, and the value fits. A smaller row flows where a
+larger one is expected, so an authority-free function fits too:
 
-    fn run_it(f: fn() -> Int) -> Int {
-        f()                       // fine: `f` is only called
+    fn later() -> fn() uses io {
+        fn() { print(\"hi\") }
     }
 
-A parameter is not an escape hatch by itself. `fn keep(f: fn() -> Int) -> fn()
--> Int { f }` returns what it was given, so what goes in escapes; and a `fn`
-nested inside a parameter's type (`List<fn() -> Int>`) is data position, so a
-collection of handlers is not expressible either. What matters is whether the
-callee can keep it, not where it sits in the signature.
+Calling a value of that type then exercises `io` where it is called. A bare
+parameter forwards what it is given and cannot be stored as it is; write the row
+on the parameter, `f: fn() uses io`, to keep it.
+
+A `fn` nested inside a parameter's type, as in `List<fn() -> Int>`, is a data
+position like any other: a collection of handlers that may print is
+`List<fn() -> Int uses io>`.
 
 See docs/design/effects.md and docs/spec/05-functions.md.",
+    ),
+    (
+        "unknown-authority",
+        "\
+A function value flows into a typed position, but what it may exercise is not
+known: it comes from a `???` hole, source the parser could not read, or a call
+nothing resolves. An unknown summary fits no row, so the value is refused rather
+than assumed authority-free. Fill in the hole or fix the call, and the check runs
+on what is there.
+
+See docs/spec/13-effects.md.",
+    ),
+    (
+        "row-exceeded",
+        "\
+A function value's type has a function type inside it, as a parameter or a
+result, whose row does not fit the expected type's. Rows are ordered by inclusion,
+covariantly in a result and contravariantly in a parameter: a function returning
+`fn() uses io` does not fit where a function returning `fn()` is expected, and a
+function accepting only `fn()` does not fit where callers pass `fn() uses io`.
+
+See docs/decisions/0037-surface-forks.md, section 4.",
     ),
     (
         "use-after-move",
@@ -1042,11 +1066,46 @@ docs/decisions/0133-an-interface-is-conformed-to-explicitly.md.",
 A conformance is declared with the type or with the interface: in the package that
 owns one of them. Every module of a program is one package until packages land, so a
 program conforms its own types to any interface, and any type to its own interfaces.
-A conformance between a standard type and a standard interface belongs to neither, so
-the program wraps the type in a struct of its own and conforms that.
+A type the program declares, written directly as an interface argument, owns the
+conformance too: `conform ParseError to ConvertsTo<AppError>` belongs to the program
+that declares `AppError`. An import alias owns nothing, and neither does a standard
+container around the program's type, as in `ConvertsTo<List<AppError>>`.
+
+A conformance between standard types and a standard interface belongs to none of
+them, so the program wraps the type in a struct of its own and conforms that.
 
 See docs/spec/10-traits.md and
-docs/decisions/0133-an-interface-is-conformed-to-explicitly.md.",
+docs/decisions/0158-a-local-interface-argument-owns-its-conformance.md.",
+    ),
+    (
+        "missing-conversion",
+        "\
+`try` propagates an error out of a function whose error type is another type, and the
+propagated type does not conform to `ConvertsTo` of the function's. A propagated error
+becomes the function's through exactly one conformance to the prelude's
+`ConvertsTo<Target>`, which `try` calls on the `Err` path only:
+
+    conform ParseError to ConvertsTo<AppError> {
+        fn convert(error: ParseError) -> AppError {
+            AppError.Usage(\"not a number\")
+        }
+    }
+
+Declare that conformance, with the error type or with the target, or handle the error
+where `try` is written. There is no built-in list of errors that convert.
+
+See docs/spec/07-errors.md and
+docs/decisions/0158-a-local-interface-argument-owns-its-conformance.md.",
+    ),
+    (
+        "ambiguous-conversion",
+        "\
+`try` found two conformances that convert this error into the function's error type.
+A conversion is never chosen by import or declaration order, so `try` names both and
+converts through neither; the second declaration is also `duplicate-conformance`.
+Remove one of them.
+
+See docs/spec/07-errors.md and docs/spec/10-traits.md.",
     ),
     (
         "interface-bound-place",

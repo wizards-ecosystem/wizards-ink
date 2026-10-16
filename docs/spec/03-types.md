@@ -382,7 +382,10 @@ operator works on `Result`; failure handling belongs to `try`
   (dot-callable via UFCS): `push`, `pop` (→ `T?`), `len`, `contains`, `map`, `filter`,
   `swap(i, j)`, `sort()` (on `List<T: Ord>`), `sort_by_key(f)`, `sorted()` (the same order
   as a value), `concat(ys)`, `index_of(v)` (→ `Int?`), `insertion_point(v)`, `min()` and
-  `max()` (→ `T?`), and on `List<String>`: `join(sep)`.
+  `max()` (→ `T?`), `last()` (→ `T?`), `reversed()` (the elements back to front, as a
+  value), `to_set()`, `count(f)` (how many elements `f` accepts), `all(f)` (whether `f`
+  accepts every element, stopping at the first it refuses, and `true` for an empty list),
+  on `List<Int>`: `sum()`, and on `List<String>`: `join(sep)`.
   `filled(count: n, value: v)` builds a list of `n` copies
   ([ADR-0094](../decisions/0094-the-evidence-gated-collection-surface-lands.md)), and
   `insertion_point` is the first index at which a value could be inserted keeping a sorted
@@ -406,7 +409,12 @@ operator works on `Result`; failure handling belongs to `try`
   the stored key and value while retaining the first insertion position. Replaced linear
   values are closed after every literal operand has evaluated, newest replacement first;
   if that cleanup fails, the still-pending map is closed before the failure propagates.
-  `m[k]` returns `V?`; `m[k] = v` inserts/updates (map must be `var`). Core
+  `m[k]` returns `V?`; `m[k] = v` inserts/updates (map must be `var`). A present entry
+  is also a place, so `m[k].push(v)` updates it in place and panics when the key is
+  absent; `m.insert_if_absent(k, v)` stores `v` only when `k` is absent and leaves a
+  present entry untouched, so a grouped update is `groups.insert_if_absent(key, [])`
+  followed by `groups[key].push(word)`. It requires `V: Copy`, because a present key
+  would otherwise abandon the unused `v`. Core
   methods: `len`, `contains_key`, `remove` (amortized O(1),
   [ADR-0095](../decisions/0095-removing-a-map-entry-is-constant-time.md)), `keys`,
   `values`, and `first_entry()` (→ the oldest
@@ -440,14 +448,28 @@ operator works on `Result`; failure handling belongs to `try`
 - `Deque<T>`: double-ended queue with amortized O(1) `push_front`, `push_back`,
   `pop_front`, and `pop_back`, constructed empty as `Deque<T>()`. The pushes mutate and
   return `()`; the pops return `T?`. `front()` and `back()` inspect without mutation and
-  return `T?`; `len()` reports the number of elements. Iteration is front to back. A deque
-  has value semantics, not channel-like shared identity.
+  return `T?`; `len()` reports the number of elements. `pop_front_while(f)` and
+  `pop_back_while(f)` remove from that end while `f` accepts the element there, call `f`
+  once per element they examine, stop at the first element `f` refuses or at an empty
+  deque, and return `()`, so a monotonic-queue drain is one statement. Iteration is front
+  to back. A deque has value semantics, not channel-like shared identity.
 - `Heap<T: Ord>`: a **min-heap** priority queue, constructed empty as `Heap<T>()`
   ([ADR-0094](../decisions/0094-the-evidence-gated-collection-surface-lands.md)).
   `push(value)` mutates and returns `()`; `pop()` removes and returns the smallest as
   `T?`; `peek()` reads it without removing; `len()` counts. A **max-heap is
   `Heap<Desc<T>>`**, because `Desc` already reverses a derived order
-  ([chapter 10](10-traits.md)).
+  ([chapter 10](10-traits.md)), and `inner()` takes the value back out of a `Desc`:
+
+  ```wzi
+  fn largest(values: List<Int>) -> Int? {
+      var heap = Heap<Desc<Int>>()
+      for value in values {
+          heap.push(Desc(value))
+      }
+      heap.pop()?.inner()
+  }
+  ```
+
   A heap has one observable order and it is the order things leave it in, so it is **not
   iterable**: `for x in h` is `not-iterable` rather than an order the type does not have,
   and `Show` renders it in pop order. Equality is the multiset it holds, not the array

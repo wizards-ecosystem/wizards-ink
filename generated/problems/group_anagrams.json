@@ -26,33 +26,19 @@
     "machinery": [
       "Map<String, List<String>> of groups",
       "chars() then sorted() then join",
-      "contains_key branch to initialize an absent group"
+      "insert_if_absent to start a group, then the groups[key] place to append"
     ]
   },
   "bound": "meets",
   "reading": {
     "python": {
-      "grade": "worse",
-      "note": "The key now matches: `word.chars().sorted().join(\"\")` against `\"\".join(sorted(w))`. An existing group mutates in place, but initializing the first value needs a contains branch where Python's defaultdict needs none."
+      "grade": "comparable",
+      "note": "The key matches `\"\".join(sorted(w))`, and `groups.insert_if_absent(key, [])` then `groups[key].push(word)` is the two-step form of `groups.setdefault(key, []).append(w)`; Python's defaultdict saves the first line."
     },
     "rust": {
       "grade": "comparable",
-      "note": "Rust also builds the key from a collected and sorted sequence; its `entry(key).or_default().push(w)` is tighter than Wizzy's contains-and-initialize branch, and its lifetimes are noisier."
+      "note": "Rust's `entry(key).or_default().push(w)` is one chained line where Wizzy writes two statements, because a Wizzy call cannot return a place; Wizzy needs no borrow of the map to do it."
     }
   },
-  "bucket_three": [
-    {
-      "kind": "standard_library",
-      "summary": "There is no insert-with-default map entry API, so grouped insertion needs a contains-and-initialize branch.",
-      "evidence": "An existing value can mutate in place as `groups[key].push(word)`, but the first value needs `if groups.contains_key(key) { ... } else { groups[key] = [word] }`. ADR-0094 leaves a grouped entry API open deliberately because `m[k]` already has both lookup and place meanings.",
-      "checks": {
-        "absent": [
-          {
-            "scope": "prelude",
-            "name": "entry"
-          }
-        ]
-      }
-    }
-  ]
+  "bucket_three": []
 }

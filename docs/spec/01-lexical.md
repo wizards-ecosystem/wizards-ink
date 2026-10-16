@@ -148,8 +148,12 @@ Three companion rules close the classic newline-inference bug holes
   `a -c` is a compile error. This makes "a line accidentally starting a new statement
   with `-`" impossible to write ambiguously.
 - **An unused non-unit expression result is a compile error.** Only the final expression
-  of a block may produce a value without consuming it; a discarded value must be written
-  `let _ = expr`. A stray `-c` statement is therefore an error, never silently dead code.
+  of a block may produce a value without consuming it. A bare expression statement may be
+  `()` or an expression that never produces a value (`return`, `break`, `panic(...)`);
+  anything else is `unused-result`, and the diagnostic offers the edit that writes
+  `let _ = ` in front of it. `let _ = expr` discards any value, and on a resource it runs
+  the cleanup at that point ([chapter 12](12-resources.md)). A stray `-c` statement is
+  therefore an error, never silently dead code.
 - **A name bound and never mentioned is a warning.** `_` discards a value; a leading
   underscore on a real name records intentional non-use while keeping it referable:
   `let _reason = reason`. An ordinary unused name is a *warning*, not an error, because

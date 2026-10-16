@@ -192,7 +192,7 @@ impl<'a> Walk<'a> {
                 let ty = checker.share_type(walk.take()?)?;
                 checker.span_hint = outer;
                 if let Some(expected) = finish_expected {
-                    checker.unify_at(&ty, &expected, span, "this expression")?;
+                    checker.flow_into(expr, &ty, &expected, span, "this expression")?;
                 }
                 Self::record(checker, expr, span, &ty, potential_events)?;
                 walk.result(ty)
@@ -235,7 +235,7 @@ impl<'a> Walk<'a> {
                     let ty = checker.share_type(walk.take()?)?;
                     let span = checker.ast.expr(expr).span;
                     if let Some(expected) = finish_expected {
-                        checker.unify_at(&ty, &expected, span, "this closure")?;
+                        checker.flow_into(expr, &ty, &expected, span, "this closure")?;
                     }
                     Self::record(checker, expr, span, &ty, potential_events)?;
                     walk.result(ty)

@@ -553,6 +553,8 @@ pub struct CaseReport {
     pub replay_divergence: Option<String>,
     pub publication_assessment: PublicationAssessment,
     pub execution_replay_complete: bool,
+    /// The injected failure left the test passing with the baseline's output and exits.
+    pub uncovered: bool,
     pub complete: bool,
     pub incomplete_reasons: Vec<String>,
 }
@@ -752,13 +754,15 @@ pub(crate) fn run_with_ledger(
             };
             match run_case(program, checked, units, case_request, Some(target), ledger)? {
                 CaseOutcome {
-                    report: Some(case), ..
+                    report: Some(mut case),
+                    ..
                 } => {
                     ledger.usage.completed_cases = ledger
                         .usage
                         .completed_cases
                         .checked_add(1)
                         .expect("bounded completed pairs");
+                    case.uncovered = uncovered(&report.baseline.facts, &case);
                     report.cases.push(case);
                 }
                 CaseOutcome {
@@ -967,9 +971,7 @@ fn run_case(
             AggregatePhase::Replay,
         ));
     }
-    let divergence = replay_driver
-        .divergence()
-        .or_else(|| (facts != replay).then_some("matrix facts differ on independent replay"));
+    let divergence = replay_divergence(replay_driver.divergence(), &facts, &replay);
     let admitted = (|| {
         if let Some(target) = target {
             ledger.admit(bounds::target_extra(target)?)?;
@@ -998,15 +1000,8 @@ fn run_case(
             ));
         }
     };
-    let execution_replay_complete = facts.coverage.cleanup_complete
-        && replay.coverage.cleanup_complete
-        && facts.coverage.origin_errors.is_empty()
-        && replay.coverage.origin_errors.is_empty()
-        && facts.refusal.is_none()
-        && replay.refusal.is_none()
-        && applied_fault_matches(target, &facts)
-        && applied_fault_matches(target, &replay)
-        && replay_divergence.is_none();
+    let execution_replay_complete =
+        execution_replay_complete(target, &facts, &replay, replay_divergence.is_some());
     let violations = if execution_replay_complete {
         request
             .assess_publication
@@ -1026,16 +1021,13 @@ fn run_case(
         assessed: execution_replay_complete && request.assess_publication.is_some(),
         violations,
     };
-    let reasons = [
-        (target.is_none() && facts.failure.is_some()).then_some("baseline-guest-failure"),
-        (facts.refusal.is_some() || replay.refusal.is_some()).then_some("matrix-execution-limit"),
-        (!facts.coverage.cleanup_complete || !replay.coverage.cleanup_complete)
-            .then_some("cleanup-incomplete"),
-        (!applied_fault_matches(target, &facts) || !applied_fault_matches(target, &replay))
-            .then_some("fault-not-applied-at-target"),
-        replay_divergence.is_some().then_some("replay-divergence"),
-        (!publication_assessment.violations.is_empty()).then_some("publication-contract-violation"),
-    ];
+    let reasons = case_reasons(
+        target,
+        &facts,
+        &replay,
+        replay_divergence.is_some(),
+        !publication_assessment.violations.is_empty(),
+    );
     let reason_values = || {
         reasons
             .iter()
@@ -1102,7 +1094,61 @@ fn run_case(
         replay_divergence,
         publication_assessment,
         execution_replay_complete,
+        uncovered: false,
     }))
+}
+
+fn replay_divergence<'a>(
+    driver: Option<&'a str>,
+    facts: &CaseFacts,
+    replay: &CaseFacts,
+) -> Option<&'a str> {
+    driver.or_else(|| (facts != replay).then_some("matrix facts differ on independent replay"))
+}
+
+fn execution_replay_complete(
+    target: Option<&crate::runtime::HostOccurrence>,
+    facts: &CaseFacts,
+    replay: &CaseFacts,
+    diverged: bool,
+) -> bool {
+    facts.coverage.cleanup_complete
+        && replay.coverage.cleanup_complete
+        && facts.coverage.origin_errors.is_empty()
+        && replay.coverage.origin_errors.is_empty()
+        && facts.refusal.is_none()
+        && replay.refusal.is_none()
+        && applied_fault_matches(target, facts)
+        && applied_fault_matches(target, replay)
+        && !diverged
+}
+
+fn case_reasons(
+    target: Option<&crate::runtime::HostOccurrence>,
+    facts: &CaseFacts,
+    replay: &CaseFacts,
+    diverged: bool,
+    violated: bool,
+) -> [Option<&'static str>; 6] {
+    [
+        (target.is_none() && facts.failure.is_some()).then_some("baseline-guest-failure"),
+        (facts.refusal.is_some() || replay.refusal.is_some()).then_some("matrix-execution-limit"),
+        (!facts.coverage.cleanup_complete || !replay.coverage.cleanup_complete)
+            .then_some("cleanup-incomplete"),
+        (!applied_fault_matches(target, facts) || !applied_fault_matches(target, replay))
+            .then_some("fault-not-applied-at-target"),
+        diverged.then_some("replay-divergence"),
+        violated.then_some("publication-contract-violation"),
+    ]
+}
+
+fn uncovered(baseline: &CaseFacts, case: &CaseReport) -> bool {
+    case.target.is_some()
+        && case.execution_replay_complete
+        && case.facts.failure.is_none()
+        && case.facts.stdout == baseline.stdout
+        && case.facts.stderr == baseline.stderr
+        && case.facts.requested_exits == baseline.requested_exits
 }
 
 fn aggregate_stop(facts: &CaseFacts) -> Option<AggregateReason> {

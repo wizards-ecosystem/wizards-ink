@@ -381,7 +381,7 @@ impl<'a> HoleFits<'a> {
             meter.poll()?;
             return Ok(());
         }
-        if let Ty::Fn(params, ret) = &candidate.ty
+        if let Ty::Fn(params, ret, _) = &candidate.ty
             && params.len() <= 2
             && shape_matches_for(meter, ret, self.expected)?
         {
@@ -572,7 +572,7 @@ fn shape_matches_for<'a, M: Producer>(
                         pending.push(meter, candidate, expected)?;
                     }
                 }
-                (Ty::Fn(ap, ar), Ty::Fn(bp, br)) if ap.len() == bp.len() => {
+                (Ty::Fn(ap, ar, _), Ty::Fn(bp, br, _)) if ap.len() == bp.len() => {
                     pending.push(meter, ar, br)?;
                     for (candidate, expected) in ap.iter().zip(bp).rev() {
                         meter.work(1)?;

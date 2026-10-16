@@ -1,0 +1,32 @@
+pub enum AppError {
+    Unreadable(String)
+    Invalid(String)
+}
+
+pub enum FormatError {
+    Unterminated(Int)
+}
+
+conform FormatError to ConvertsTo<AppError> {
+    fn convert(error: FormatError) -> AppError {
+        match error {
+            FormatError.Unterminated(line) =>
+                AppError.Invalid("line {line} is never closed")
+        }
+    }
+}
+
+pub fn scan(text: String) -> Result<Int, FormatError> {
+    if text.contains("\"") {
+        return Err(FormatError.Unterminated(1))
+    }
+    Ok(text.len())
+}
+
+pub fn describe(result: Result<Int, AppError>) -> String {
+    match result {
+        Ok(size) => "{size} characters"
+        Err(AppError.Unreadable(why)) => why
+        Err(AppError.Invalid(why)) => why
+    }
+}

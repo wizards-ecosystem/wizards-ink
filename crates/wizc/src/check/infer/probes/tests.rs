@@ -286,7 +286,7 @@ fn potentiality_keeps_independent_failures_and_missing_input_precedence() {
                     .push(Diagnostic::error("independent", span, "sibling error"))
             }
             "format" => fixture.obligation(
-                Ty::Fn(vec![], Box::new(Ty::Int)),
+                Ty::Fn(vec![], Box::new(Ty::Int), crate::check::types::Row::free()),
                 span,
                 Requirement::Interpolation(None),
             ),

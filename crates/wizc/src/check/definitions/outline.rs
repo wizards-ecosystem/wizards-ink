@@ -108,6 +108,7 @@ impl Outline {
     pub(in crate::check) fn ty(
         &mut self,
         budget: &dyn Budget,
+        world: &crate::check::world::World,
         ty: &Ty,
         structs: &[Arc<Identity>],
         enums: &[Arc<Identity>],
@@ -145,7 +146,7 @@ impl Outline {
                     Ty::Set(_) => 9,
                     Ty::Deque(_) => 10,
                     Ty::Heap(_) => 11,
-                    Ty::Fn(_, _) => 12,
+                    Ty::Fn(..) => 12,
                     Ty::Task(_) => 13,
                     Ty::Chan(_) => 14,
                     Ty::Struct(_, _) => 15,
@@ -174,6 +175,20 @@ impl Outline {
                     Ty::Param(index) | Ty::Var(index) => self.scalar(budget, u64::from(*index))?,
                     Ty::Fixed(kind) => self.scalar(budget, *kind as u64)?,
                     Ty::Raw(kind) => self.scalar(budget, *kind as u64)?,
+                    Ty::Fn(_, _, row) => match row {
+                        crate::check::types::Row::Forwarded => self.scalar(budget, 0)?,
+                        crate::check::types::Row::Var(index) => {
+                            self.scalar(budget, 1)?;
+                            self.scalar(budget, u64::from(*index))?;
+                        }
+                        crate::check::types::Row::Uses(row) => {
+                            self.scalar(budget, 2)?;
+                            self.count(budget, row.effects().len())?;
+                            for &effect in row.effects() {
+                                self.effect(budget, world, effect)?;
+                            }
+                        }
+                    },
                     _ => {}
                 }
                 let mut count = 0_u64;
@@ -251,6 +266,7 @@ impl Outline {
     fn witnesses(
         &mut self,
         budget: &dyn Budget,
+        world: &crate::check::world::World,
         keys: &DefinitionKeys,
         witnesses: &[crate::check::world::BoundWitness],
     ) -> Result<(), CompilerError> {
@@ -261,7 +277,7 @@ impl Outline {
             self.definition(budget, &keys.interfaces[witness.interface.0 as usize])?;
             self.count(budget, witness.args.len())?;
             for arg in &witness.args {
-                self.ty(budget, arg, &keys.structs, &keys.enums)?;
+                self.ty(budget, world, arg, &keys.structs, &keys.enums)?;
             }
         }
         Ok(())
@@ -270,6 +286,7 @@ impl Outline {
     fn parameters(
         &mut self,
         budget: &dyn Budget,
+        world: &crate::check::world::World,
         keys: &DefinitionKeys,
         params: &[crate::check::world::ParamSig],
         source: Option<&SourceModule<'_>>,
@@ -285,7 +302,7 @@ impl Outline {
                 }
                 None => self.scalar(budget, 0)?,
             }
-            self.ty(budget, &param.ty, &keys.structs, &keys.enums)?;
+            self.ty(budget, world, &param.ty, &keys.structs, &keys.enums)?;
             match param.default {
                 Some(default) => {
                     self.scalar(budget, 1)?;
@@ -320,9 +337,9 @@ impl Outline {
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         output.scalar(budget, u64::from(info.is_pub))?;
         output.bounds(budget, &info.bounds, &info.generic_names)?;
-        output.witnesses(budget, keys, &info.witnesses)?;
-        output.parameters(budget, keys, &info.params, Some(source))?;
-        output.ty(budget, &info.ret, &keys.structs, &keys.enums)?;
+        output.witnesses(budget, world, keys, &info.witnesses)?;
+        output.parameters(budget, world, keys, &info.params, Some(source))?;
+        output.ty(budget, world, &info.ret, &keys.structs, &keys.enums)?;
         output.effects(budget, world, &info.declared_effects)?;
         output.count(budget, info.effect_params.len())?;
         for param in &info.effect_params {
@@ -356,7 +373,7 @@ impl Outline {
         let mut output = Self::new(budget)?;
         output.scalar(budget, u64::from(info.is_pub))?;
         output.bounds(budget, &info.bounds, &info.generic_names)?;
-        output.witnesses(budget, keys, &info.witnesses)?;
+        output.witnesses(budget, world, keys, &info.witnesses)?;
         output.count(budget, info.params.len())?;
         for param in &info.params {
             output.scalar(budget, u64::from(param.inout))?;
@@ -367,7 +384,7 @@ impl Outline {
                 }
                 None => output.scalar(budget, 0)?,
             }
-            output.ty(budget, &param.ty, &keys.structs, &keys.enums)?;
+            output.ty(budget, world, &param.ty, &keys.structs, &keys.enums)?;
             match param.default {
                 Some(default) => {
                     output.scalar(budget, 1)?;
@@ -379,7 +396,7 @@ impl Outline {
                 None => output.scalar(budget, 0)?,
             }
         }
-        output.ty(budget, &info.ret, &keys.structs, &keys.enums)?;
+        output.ty(budget, world, &info.ret, &keys.structs, &keys.enums)?;
         match info.conformance {
             Some(id) => {
                 output.scalar(budget, 1)?;
@@ -405,7 +422,7 @@ impl Outline {
         output.count(budget, info.fields.len())?;
         for (name, ty) in &info.fields {
             output.text(budget, name)?;
-            output.ty(budget, ty, &keys.structs, &keys.enums)?;
+            output.ty(budget, world, ty, &keys.structs, &keys.enums)?;
         }
         match info.close {
             Some(id) => {
@@ -433,7 +450,7 @@ impl Outline {
             output.text(budget, name)?;
             output.count(budget, payload.len())?;
             for ty in payload {
-                output.ty(budget, ty, &keys.structs, &keys.enums)?;
+                output.ty(budget, world, ty, &keys.structs, &keys.enums)?;
             }
         }
         Ok(output)
@@ -452,8 +469,8 @@ impl Outline {
         output.count(budget, info.requirements.len())?;
         for requirement in &info.requirements {
             output.text(budget, &requirement.name)?;
-            output.parameters(budget, keys, &requirement.params, None)?;
-            output.ty(budget, &requirement.ret, &keys.structs, &keys.enums)?;
+            output.parameters(budget, world, keys, &requirement.params, None)?;
+            output.ty(budget, world, &requirement.ret, &keys.structs, &keys.enums)?;
             output.effects(budget, world, &requirement.declared_effects)?;
             output.count(budget, requirement.effect_params.len())?;
             for param in &requirement.effect_params {
@@ -473,7 +490,7 @@ impl Outline {
         let info = &world.conformances[index];
         let mut output = Self::new(budget)?;
         output.bounds(budget, &info.bounds, &info.generic_names)?;
-        output.witnesses(budget, keys, &info.witnesses)?;
+        output.witnesses(budget, world, keys, &info.witnesses)?;
         let tag = match info.head {
             None => 0,
             Some(Head::Int) => 1,
@@ -505,7 +522,7 @@ impl Outline {
         }
         output.count(budget, info.args.len())?;
         for arg in &info.args {
-            output.ty(budget, arg, &keys.structs, &keys.enums)?;
+            output.ty(budget, world, arg, &keys.structs, &keys.enums)?;
         }
         output.count(budget, info.implementations.len())?;
         for implementation in &info.implementations {
@@ -528,7 +545,7 @@ impl Outline {
         inferred: &Ty,
     ) -> Result<Self, CompilerError> {
         let mut output = Self::constant_signature(budget, world, keys, index)?;
-        output.ty(budget, inferred, &keys.structs, &keys.enums)?;
+        output.ty(budget, world, inferred, &keys.structs, &keys.enums)?;
         Ok(output)
     }
 
@@ -544,7 +561,7 @@ impl Outline {
         match &info.annotation {
             Some(annotation) => {
                 output.scalar(budget, 1)?;
-                output.ty(budget, annotation, &keys.structs, &keys.enums)?;
+                output.ty(budget, world, annotation, &keys.structs, &keys.enums)?;
             }
             None => output.scalar(budget, 0)?,
         }

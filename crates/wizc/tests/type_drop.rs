@@ -100,6 +100,7 @@ fn branches() -> Ty {
         Ty::Fn(
             vec![Ty::Error, Ty::List(Box::new(Ty::Int)), Ty::Bool],
             Box::new(Ty::Tuple(vec![Ty::Str, Ty::Float])),
+            wizc::check::types::Row::free(),
         ),
         Ty::Struct(StructId(0), vec![Ty::Bool, Ty::Param(0)]),
         Ty::Enum(EnumId(0), vec![Ty::Var(0), Ty::Error]),
@@ -116,9 +117,21 @@ fn empty_frames() -> Ty {
         Ty::Map(Box::new(Ty::Error), Box::new(Ty::Error)),
         Ty::Map(Box::new(Ty::Error), Box::new(Ty::Int)),
         Ty::Map(Box::new(Ty::Int), Box::new(Ty::Error)),
-        Ty::Fn(Vec::new(), Box::new(Ty::Error)),
-        Ty::Fn(Vec::new(), Box::new(Ty::Int)),
-        Ty::Fn(vec![Ty::Bool], Box::new(Ty::Error)),
+        Ty::Fn(
+            Vec::new(),
+            Box::new(Ty::Error),
+            wizc::check::types::Row::free(),
+        ),
+        Ty::Fn(
+            Vec::new(),
+            Box::new(Ty::Int),
+            wizc::check::types::Row::free(),
+        ),
+        Ty::Fn(
+            vec![Ty::Bool],
+            Box::new(Ty::Error),
+            wizc::check::types::Row::free(),
+        ),
         Ty::Struct(StructId(0), Vec::new()),
         Ty::Enum(EnumId(0), Vec::new()),
     ])
@@ -131,7 +144,11 @@ fn nested() -> Ty {
             0 => Ty::List(Box::new(value)),
             1 => Ty::Tuple(vec![Ty::Bool, value, Ty::Str]),
             2 => Ty::Map(Box::new(value), Box::new(Ty::Bool)),
-            _ => Ty::Fn(vec![Ty::Float, value], Box::new(Ty::unit())),
+            _ => Ty::Fn(
+                vec![Ty::Float, value],
+                Box::new(Ty::unit()),
+                wizc::check::types::Row::free(),
+            ),
         };
     }
     value

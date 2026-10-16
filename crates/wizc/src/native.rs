@@ -8535,6 +8535,12 @@ fn compile_body(
             .define_data(data, &description)
             .map_err(|error| error.to_string())?;
         let global = module.declare_data_in_func(data, &mut context.func);
+        // Data segments are mapped apart from code, so the address is absolute.
+        if let cranelift::codegen::ir::GlobalValueData::Symbol { colocated, .. } =
+            &mut context.func.global_values[global]
+        {
+            *colocated = false;
+        }
         field_paths.insert(*path, (global, count));
     }
     let mut function_context = cranelift::frontend::FunctionBuilderContext::new();

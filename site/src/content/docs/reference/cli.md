@@ -17,7 +17,7 @@ rest take the whole project.
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `check`          | Lex, parse, resolve, and type-check a file and its imports. `--format human`, `json`, or `sarif`; `--deny-warnings` fails on warnings.                   |
 | `capabilities`   | Report the authority of running the program, of calling its public API, and of running its tests, computed from its effects.                             |
-| `run`            | Run `fn main()` on the bytecode VM. `--allow <effect>` and `--deny-all` narrow authority before `main`; `--tree-walk` selects the reference interpreter. |
+| `run`            | Run `fn main()` on the bytecode VM. `--allow <effect>` and `--deny-all` narrow authority before `main`; `--tree-walk` selects the reference interpreter; `--observations <dir>` writes runtime observations. |
 | `build`          | Compile a clean program in the portable scalar subset to a versioned `.wzb` image at `--output`; an existing destination is never replaced.              |
 | `test`           | Run the test blocks of one file or the whole project. `--filter`, `--json`, `--nocapture`, coverage and fault-matrix controls, and the same authority flags as `run`. |
 | `new`            | Scaffold a project: `src/main.wzi`, `tests/`, and the agent instruction files. No manifest, because nothing reads one yet.                               |
@@ -77,6 +77,43 @@ zero means a report was produced, not that the replacement passed an acceptance 
 See [authority-transition query](../tooling/#comparing-authority-before-an-edit) for supported
 edits, evidence, and uncertainty.
 
+## Runtime observations
+
+`wzi run --observations <directory>` records where control left the running program:
+quantum yields, parks and their matching wakes, ready-queue intervals, cancellation and
+scope-failure checkpoints, and synchronous host callbacks such as `print` or a file
+read. Guest output stays on its ordinary streams:
+
+```sh
+wzi run examples/site/concurrency.wzi --observations obs
+```
+
+The command prints `[36, 49]` and writes two reports. `observations.json` is the
+trace: every event with its task, source span and interval. `summary.txt` is the
+profile: one row per task, source line and event category, with counts, intervals
+and elapsed time. It begins:
+
+```text
+Runtime observations: Vm; Monotonic; complete collection
+Retained 23 / observed 23; omitted 0; refusal None
+```
+
+The command creates the directory when its parent exists. An existing directory is
+accepted only when it holds neither report: a report is never replaced. Both reports name the backend and the categories it cannot observe. The VM
+observes every category above. `--tree-walk` observes host callbacks only and still
+refuses concurrent programs. Foreign and component calls are unobserved on every
+backend. Durations come from a monotonic clock and include instrumentation overhead;
+they describe this run, not a latency bound. Collection stops at 65,536 events, and
+its other fixed limits are in the
+[runtime observation reference](../tooling/#runtime-observations); an exhausted limit
+marks the report incomplete while the program keeps running. A row without a source
+location names why: a host entry, a runtime transition such as a task retiring, or
+refused source metadata.
+
+The static side of the same question is in hover and `wzi effects --json`: a function
+with the `suspend` behavior fact may park, and every call entry and loop back-edge is a
+fuel check where the task may yield or receive a pending cancellation.
+
 ## Coverage and deterministic faults
 
 Coverage is available on the VM test runner:
@@ -89,15 +126,19 @@ wzi test --fault-matrix --seed 47 --simulation world.json --json
 
 `--coverage` counts bytecode instructions and branch outcomes at source-mapped sites. It
 also reports declared and observed `try` propagation, panic, assertion, host error,
-cleanup, cancellation, resource-limit, and child-task failure paths. It fails the command
-when cleanup is incomplete or an observed failure cannot be tied back to its compiler
-origin.
+cleanup, cancellation, resource-limit, and child-task failure paths. Human output
+prints the seed and, for each kind, the source lines whose declared failure path never
+ran; `--json` names every site with its span and counts. It fails the command when
+cleanup is incomplete or an observed failure cannot be tied back to its compiler origin.
 
 `--fault-matrix` first runs ordinary tests through the production host, where they can
 perform their authorized effects. It then runs a separate simulated matrix with one
 fresh baseline followed, if it succeeds and its replay completes, by one case per
 fallible host occurrence recorded there, and independently replays every case under the
-reported seed. The optional
+reported seed. Each case injects a `PermissionDenied` host error. A case is marked
+uncovered when the test still passes with the baseline's output and exits, so nothing in
+the test distinguishes the failure; uncovered cases are reported and do not fail the
+command. The optional
 simulation JSON configures only the matrix and accepts `files`, `directories`, `stdin`,
 `env`, `args`, and `nowMs`; unknown or duplicate fields fail before guest code runs. Use
 `--matrix-steps-per-phase N` to bound ordinary execution and shielded cleanup separately;

@@ -52,7 +52,7 @@ impl From<&Ty> for Derived {
             Ty::Set(inner) => Self::Set(Box::new(Self::from(inner.as_ref()))),
             Ty::Deque(inner) => Self::Deque(Box::new(Self::from(inner.as_ref()))),
             Ty::Heap(inner) => Self::Heap(Box::new(Self::from(inner.as_ref()))),
-            Ty::Fn(args, result) => Self::Fn(
+            Ty::Fn(args, result, _) => Self::Fn(
                 args.iter().map(Self::from).collect(),
                 Box::new(Self::from(result.as_ref())),
             ),
@@ -82,8 +82,16 @@ fn every_variant_preserves_derived_debug_in_all_formatting_modes() {
         Ty::Set(Box::new(Ty::Str)),
         Ty::Deque(Box::new(Ty::Float)),
         Ty::Heap(Box::new(Ty::Int)),
-        Ty::Fn(vec![], Box::new(Ty::unit())),
-        Ty::Fn(vec![Ty::Str, Ty::Int], Box::new(Ty::Bool)),
+        Ty::Fn(
+            vec![],
+            Box::new(Ty::unit()),
+            crate::check::types::Row::free(),
+        ),
+        Ty::Fn(
+            vec![Ty::Str, Ty::Int],
+            Box::new(Ty::Bool),
+            crate::check::types::Row::free(),
+        ),
         Ty::Task(Box::new(Ty::Bool)),
         Ty::Chan(Box::new(Ty::Str)),
         Ty::Struct(StructId(31), vec![]),

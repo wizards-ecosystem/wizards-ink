@@ -2198,3 +2198,48 @@ fn field_path_refuses_to_replace_the_owner_of_a_borrowed_source() {
         assert!(state.owned(0));
     }
 }
+
+/// The JIT maps code and data segments separately, possibly more than 2 GiB
+/// apart, so no reference out of a function's own code may be PC-relative:
+/// every symbol and called function is non-colocated, an absolute address.
+#[test]
+fn every_reference_out_of_a_function_is_absolute() {
+    let mut program = super::tests::program(
+        vec![
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 1,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::Return(1),
+        ],
+        2,
+    );
+    program.paths.push(vec![Proj::Field(0); 2]);
+    program.bodies[0].params = vec![crate::vm::code::ParamDecl {
+        mode: crate::vm::code::ParamMode::ByValue,
+        ownership: crate::vm::code::OwnershipClass::Counted,
+    }];
+    program.bodies[0].scalar[0] = false;
+    program.bodies[0].scalar_types[0] = None;
+    program.bodies[0].scalar_results[1] = Some(ScalarType::Int);
+    let mut symbols = 0;
+    NativeProgram::compile_observed(&program, &mut |_, function| {
+        for (_, global) in function.global_values.iter() {
+            if let cranelift::codegen::ir::GlobalValueData::Symbol { colocated, .. } = global {
+                symbols += 1;
+                assert!(!colocated, "a data symbol is addressed PC-relative");
+            }
+        }
+        for (_, callee) in function.dfg.ext_funcs.iter() {
+            assert!(!callee.colocated, "a callee is addressed PC-relative");
+        }
+    })
+    .expect("compile a field path");
+    assert!(symbols > 0, "the field path is a data symbol");
+}

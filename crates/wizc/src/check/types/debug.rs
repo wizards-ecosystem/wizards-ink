@@ -1,6 +1,6 @@
 use std::fmt;
 
-use super::Ty;
+use super::{Row, Ty};
 
 #[derive(Clone, Copy)]
 enum Value<'a> {
@@ -8,6 +8,7 @@ enum Value<'a> {
     List(&'a [Ty]),
     Id(&'static str, u32),
     Number(u32),
+    Row(&'a Row),
 }
 
 enum Step<'a> {
@@ -60,6 +61,7 @@ impl fmt::Debug for Ty {
                 }
                 Step::Value(value, depth) => match value {
                     Value::Number(number) => fmt::Debug::fmt(&number, f)?,
+                    Value::Row(row) => fmt::Debug::fmt(row, f)?,
                     Value::Id(name, number) => {
                         fields(
                             f,
@@ -124,12 +126,19 @@ impl fmt::Debug for Ty {
                             ("Map(", ")"),
                             [Value::Ty(key), Value::Ty(value)].into_iter(),
                         )?,
-                        Ty::Fn(args, result) => fields(
+                        Ty::Fn(args, result, row) if *row == Row::free() => fields(
                             f,
                             &mut pending,
                             depth,
                             ("Fn(", ")"),
                             [Value::List(args), Value::Ty(result)].into_iter(),
+                        )?,
+                        Ty::Fn(args, result, row) => fields(
+                            f,
+                            &mut pending,
+                            depth,
+                            ("Fn(", ")"),
+                            [Value::List(args), Value::Ty(result), Value::Row(row)].into_iter(),
                         )?,
                         Ty::Struct(id, args) => fields(
                             f,

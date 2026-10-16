@@ -112,6 +112,43 @@ fn public_docs_separate_inferred_behavior_from_reserved_authority() {
 }
 
 #[test]
+fn function_types_say_what_a_call_may_exercise() {
+    let session = session(include_str!(
+        "fixtures/embedded/programs/docs/function_types_say_what_a_call_may_exercise-01.wzi"
+    ));
+    let modules = wizc::docgen::collect(&session, false);
+    let notes = |name: &str| {
+        modules
+            .iter()
+            .flat_map(|module| &module.items)
+            .find(|item| item.name == name)
+            .expect("a documented item")
+            .function_types
+            .clone()
+    };
+    assert_eq!(
+        notes("Route"),
+        [
+            "handler: a call may exercise at most io",
+            "fallback: authority-free, a bare function type outside a parameter",
+        ]
+    );
+    assert_eq!(
+        notes("each"),
+        ["visit: a bare parameter, forwarding whatever the function passed does"]
+    );
+    let page = wizc::docgen::render(&session, false);
+    assert!(
+        page.contains("handler: fn(String) -&gt; String uses io"),
+        "{page}"
+    );
+    assert!(
+        page.contains("handler: a call may exercise at most io"),
+        "{page}"
+    );
+}
+
+#[test]
 fn private_is_for_writing_not_publishing() {
     let page = wizc::docgen::render(&session(PROGRAM), true);
     assert!(page.contains("hidden"));

@@ -1,0 +1,22 @@
+import std.fs as fs
+
+test "a swallowed write failure is uncovered" {
+    match fs.write_text("out", "saved") {
+        Ok(_) => {}
+        Err(_) => {}
+    }
+}
+
+test "a reported write failure is covered" {
+    match fs.write_text("out", "saved") {
+        Ok(_) => {}
+        Err(_) => print("write failed")
+    }
+}
+
+test "a failing write fails the test" {
+    match fs.write_text("out", "saved") {
+        Ok(_) => {}
+        Err(_) => panic("write failed")
+    }
+}

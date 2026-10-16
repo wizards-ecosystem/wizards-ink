@@ -5,6 +5,9 @@ impl Checker<'_> {
     pub(super) fn fresh(&mut self) -> CheckResult<Ty> {
         self.u.fresh_in(self.budget, &self.resources.unifier)
     }
+    pub(super) fn fresh_row(&mut self) -> CheckResult<Row> {
+        self.u.fresh_row_in(self.budget, &self.resources.unifier)
+    }
     pub(super) fn fresh_many(&mut self, count: usize) -> CheckResult<Vec<Ty>> {
         self.u
             .fresh_many_in(count, self.budget, &self.resources.unifier)
@@ -94,8 +97,13 @@ impl Checker<'_> {
         let ty = materialize::task_of(self.budget, value)?;
         self.share_type(ty)
     }
-    pub(super) fn function_type(&mut self, params: Vec<Ty>, result: Ty) -> CheckResult<Ty> {
-        let ty = materialize::function_type(self.budget, params, result)?;
+    pub(super) fn function_type(
+        &mut self,
+        params: Vec<Ty>,
+        result: Ty,
+        row: Row,
+    ) -> CheckResult<Ty> {
+        let ty = materialize::function_type(self.budget, params, result, row)?;
         self.share_type(ty)
     }
     pub(super) fn tuple_type(&mut self, values: Vec<Ty>) -> CheckResult<Ty> {

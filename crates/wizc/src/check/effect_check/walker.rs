@@ -1,7 +1,7 @@
 use crate::ast::{self, ExprId};
 use crate::check::transaction::retire::{Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Producer};
-use crate::check::types::{FnId, InterfaceId, Ty};
+use crate::check::types::{EffectRow, FnId, InterfaceId, Row, Ty};
 use crate::check::world::{self, World};
 use crate::check::{CaptureSource, ModuleTables, NameRes};
 use crate::compiler_control::{
@@ -25,6 +25,11 @@ pub(super) enum Position {
     PolyArg,
     Callee,
     Bind(usize, u32),
+    /// A value position whose row `fn_flows` records for this expression,
+    /// inherited by the branches that produce its value.
+    Flow(ExprId),
+    /// A binding whose initializer's row `fn_flows` records.
+    BindFlow(usize, u32, ExprId),
 }
 
 pub(super) struct Scope<'a> {
@@ -180,6 +185,11 @@ impl<'a> Walker<'a> {
         self.budget.work(count)
     }
 
+    pub(super) fn retire_ty(&self, ty: Ty) -> Result<(), CompilerError> {
+        self.budget.work(ty.retirement_work_in(self.budget)?)?;
+        Ok(())
+    }
+
     pub(super) fn retire_effects(&self, effects: FnEffects) -> Result<(), CompilerError> {
         self.budget.work(effects.retirement_work_in(self.budget)?)?;
         Ok(())
@@ -261,6 +271,82 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// What calling a value of a type whose row is `row` may do: the row's
+    /// authority, supplied, with every behavior a stored function value may
+    /// have; or whatever reached the row variable.
+    pub(super) fn row_summary(&self, row: &Row) -> Result<FnEffects, CompilerError> {
+        match row {
+            Row::Uses(row) => {
+                let mut found = FnEffects::new_in(self.budget)?;
+                for &effect in row.effects() {
+                    self.budget.work(1)?;
+                    found.ground.insert_in(self.budget, effect)?;
+                    found.origins.insert_in(
+                        self.budget,
+                        CaptureOrigin {
+                            effect,
+                            provenance: CaptureProvenance::Supplied,
+                        },
+                    )?;
+                }
+                for facet in [
+                    BehaviorFacet::State,
+                    BehaviorFacet::Suspend,
+                    BehaviorFacet::Nondeterministic,
+                    BehaviorFacet::Terminate,
+                    BehaviorFacet::Nonportable,
+                ] {
+                    self.budget.work(1)?;
+                    found.facets.insert_in(self.budget, facet)?;
+                }
+                Ok(found)
+            }
+            Row::Var(var) => match self.slots.row_in(self.budget, *var)? {
+                Some(found) => found.copy_in(self.budget),
+                None => FnEffects::new_in(self.budget),
+            },
+            Row::Forwarded => {
+                let mut found = FnEffects::new_in(self.budget)?;
+                found.unknown = true;
+                Ok(found)
+            }
+        }
+    }
+
+    /// The row of the position `expr` flows into, recorded for it or for the
+    /// expression whose value it produces.
+    fn flow_row(&self, expr: ExprId, position: Position) -> Result<Option<Row>, CompilerError> {
+        self.budget.lookup(4)?;
+        if let Some(row) = self.tables.fn_flows.get(&expr) {
+            return Ok(Some(row.clone()));
+        }
+        let inherited = match position {
+            Position::Flow(at) | Position::BindFlow(_, _, at) => at,
+            _ => return Ok(None),
+        };
+        self.budget.lookup(4)?;
+        Ok(self.tables.fn_flows.get(&inherited).cloned())
+    }
+
+    /// The position the branches of `expr` place their value in.
+    pub(super) fn branch_position(
+        &self,
+        expr: ExprId,
+        position: Position,
+    ) -> Result<Position, CompilerError> {
+        if !matches!(position, Position::Value | Position::Bind(..)) {
+            return Ok(position);
+        }
+        self.budget.lookup(4)?;
+        if !self.tables.fn_flows.contains_key(&expr) {
+            return Ok(position);
+        }
+        Ok(match position {
+            Position::Bind(scope, slot) => Position::BindFlow(scope, slot, expr),
+            _ => Position::Flow(expr),
+        })
+    }
+
     fn slot_effects(
         &self,
         scope: usize,
@@ -287,8 +373,40 @@ impl<'a> Walker<'a> {
         match self.slots.get_in(self.budget, &key)? {
             Some(found) if captured => found.captured_in(self.budget),
             Some(found) => found.copy_in(self.budget),
-            None => FnEffects::new_in(self.budget),
+            None => {
+                // Bound by no initializer here: a parameter, whose type's row
+                // says what calling it may do.
+                let found = match self.slot_row(scope, slot)? {
+                    Some(row) => self.row_summary(&row)?,
+                    None => return FnEffects::new_in(self.budget),
+                };
+                if captured {
+                    let result = found.captured_in(self.budget);
+                    self.retire_effects(found)?;
+                    result
+                } else {
+                    Ok(found)
+                }
+            }
         }
+    }
+
+    /// The row of a function-typed slot of the body `scope` walks.
+    fn slot_row(&self, scope: usize, slot: u32) -> Result<Option<Row>, CompilerError> {
+        let body = match (self.scopes[scope].body, self.scopes[scope].fn_id) {
+            (Some(body), _) => body,
+            (None, Some(id)) => self.world.fn_info(id).body,
+            (None, None) => return Ok(None),
+        };
+        self.budget.lookup(4)?;
+        let Some(info) = self.tables.bodies.get(&body) else {
+            return Ok(None);
+        };
+        self.budget.work(1)?;
+        Ok(match info.slot_tys.get(slot as usize) {
+            Some(Ty::Fn(_, _, row)) => Some(row.clone()),
+            _ => None,
+        })
     }
 
     /// What a call through an interface bound may do: whatever its
@@ -418,25 +536,98 @@ impl<'a> Walker<'a> {
         position: Position,
         found: FnEffects,
     ) -> Result<(), CompilerError> {
-        if !found.is_empty_in(self.budget)? {
+        if !found.is_empty_in(self.budget)? || self.public_ceiling(expr)?.is_some() {
+            let row = self.flow_row(expr, position)?;
+            let stored = match &row {
+                Some(Row::Uses(allowed)) => {
+                    self.hold_to_row(expr, &found, allowed)?;
+                    true
+                }
+                Some(Row::Var(var)) => {
+                    self.slots_grew |= self.slots.absorb_row_in(self.budget, *var, &found)?;
+                    false
+                }
+                Some(Row::Forwarded) | None => false,
+            };
             match position {
                 Position::PolyArg | Position::Callee => {
                     self.effects.absorb_in(self.budget, &found)?;
                 }
-                Position::Bind(scope, slot) => {
+                Position::Bind(scope, slot) | Position::BindFlow(scope, slot, _) => {
                     self.budget.work(1)?;
                     let key = (self.scopes[scope].body, slot);
                     self.slots_grew |= self.slots.absorb_in(self.budget, key, &found)?;
                 }
-                Position::Value => {
-                    if !found.is_authority_free_in(self.budget)? {
+                Position::Value | Position::Flow(_) => {
+                    if row.is_none() && !found.is_authority_free_in(self.budget)? {
                         self.erased = true;
                         self.report_escape(expr, &found)?;
+                    } else if stored {
+                        for effect in found.ground.iter() {
+                            self.budget.work(1)?;
+                            self.effects.origins.insert_in(
+                                self.budget,
+                                CaptureOrigin {
+                                    effect,
+                                    provenance: CaptureProvenance::Retained,
+                                },
+                            )?;
+                        }
                     }
                 }
             }
         }
         self.retire_effects(found)
+    }
+
+    /// Holds a function value's summary to the row of the position it flows
+    /// into: what it may exercise fits, it forwards nothing it cannot name,
+    /// and nothing about it is unknown.
+    fn hold_to_row(
+        &mut self,
+        expr: ExprId,
+        found: &FnEffects,
+        allowed: &EffectRow,
+    ) -> Result<(), CompilerError> {
+        if found.unknown {
+            self.erased = true;
+            return self.report_unknown_row(expr, allowed);
+        }
+        self.budget.work(2)?;
+        if !found.params.is_empty() || !found.cleanup_params.is_empty() {
+            self.erased = true;
+            return self.report_escape(expr, found);
+        }
+        let mut beyond = crate::check::effects::EffectSet::new_in(self.budget)?;
+        for effect in found.ground.iter() {
+            if !self.world.row_admits_in(self.budget, allowed, effect)? {
+                beyond.insert_in(self.budget, effect)?;
+            }
+        }
+        // A public function is held to its ceiling: its body may grow into it.
+        if let Some(id) = self.public_ceiling(expr)? {
+            for effect in self.world.fn_info(id).declared_effects.iter() {
+                if !self.world.row_admits_in(self.budget, allowed, effect)? {
+                    beyond.insert_in(self.budget, effect)?;
+                }
+            }
+        }
+        if !beyond.is_empty() {
+            self.erased = true;
+            self.report_beyond_row(expr, &beyond, allowed)?;
+        }
+        beyond.retire_in(self.budget)
+    }
+
+    /// The public function `expr` names, when it declares a ceiling.
+    fn public_ceiling(&self, expr: ExprId) -> Result<Option<FnId>, CompilerError> {
+        self.budget.lookup(4)?;
+        let Some(NameRes::Fn(id)) = self.tables.name_res.get(&expr).copied() else {
+            return Ok(None);
+        };
+        self.budget.work(1)?;
+        let info = self.world.fn_info(id);
+        Ok((info.is_pub && !info.declared_effects.is_empty()).then_some(id))
     }
 
     pub(super) fn place_structural_fn(
@@ -445,11 +636,11 @@ impl<'a> Walker<'a> {
         position: Position,
     ) -> Result<(), CompilerError> {
         self.budget.lookup(4)?;
-        if matches!(self.tables.expr_tys.get(&expr), Some(Ty::Fn(..))) {
-            let mut found = FnEffects::new_in(self.budget)?;
-            found.unknown = true;
-            self.place_fn_value(expr, position, found)?;
-        }
-        Ok(())
+        let row = match self.tables.expr_tys.get(&expr) {
+            Some(Ty::Fn(_, _, row)) => row.clone(),
+            _ => return Ok(()),
+        };
+        let found = self.row_summary(&row)?;
+        self.place_fn_value(expr, position, found)
     }
 }

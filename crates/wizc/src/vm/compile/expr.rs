@@ -418,10 +418,15 @@ impl<'a> Compiler<'a> {
                             failure_when_taken: false,
                         },
                     );
+                    let returned = if this.tables(module).call_res.contains_key(&expr) {
+                        this.convert_error(expr, inner, value, span)
+                    } else {
+                        value
+                    };
                     this.commit_active_inout(span);
                     this.abandon(span);
                     this.exit_scopes(0, span);
-                    let signal = this.emit(Op::Return(value), span);
+                    let signal = this.emit(Op::Return(returned), span);
                     this.failure_probe(signal, site, FailureProbePhase::Signal);
                     let ok_at = this.here();
                     this.patch(skip, ok_at);

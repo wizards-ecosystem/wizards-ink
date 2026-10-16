@@ -1214,6 +1214,7 @@ fn semantic_outlines_compare_nominal_identity_instead_of_dense_ids() {
     let mut left = Outline::new(&budget).unwrap();
     left.ty(
         &budget,
+        &crate::check::world::World::new(),
         &Ty::List(Box::new(Ty::Struct(StructId(0), vec![Ty::Int]))),
         &[left_key],
         &[],
@@ -1223,6 +1224,7 @@ fn semantic_outlines_compare_nominal_identity_instead_of_dense_ids() {
     right
         .ty(
             &budget,
+            &crate::check::world::World::new(),
             &Ty::List(Box::new(Ty::Struct(StructId(1), vec![Ty::Int]))),
             &[other_key, right_key],
             &[],
@@ -1231,6 +1233,35 @@ fn semantic_outlines_compare_nominal_identity_instead_of_dense_ids() {
     assert!(left.same(&budget, &right).unwrap());
     right.text(&budget, "added default").unwrap();
     assert!(!left.same(&budget, &right).unwrap());
+}
+
+/// A signature whose function type changes only its row changes its outline,
+/// so a body that relied on the old row is checked again.
+#[test]
+fn a_function_types_row_is_part_of_its_outline() {
+    use crate::check::types::{EffectRow, Row, Ty};
+    use outline::Outline;
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut world = crate::check::world::World::new();
+    let io = world.effects.declare("io");
+    let outline_of = |row: Row| {
+        let mut outline = Outline::new(&budget).unwrap();
+        outline
+            .ty(
+                &budget,
+                &world,
+                &Ty::Fn(Vec::new(), Box::new(Ty::unit()), row),
+                &[],
+                &[],
+            )
+            .unwrap();
+        outline
+    };
+    let free = outline_of(Row::free());
+    let uses = outline_of(Row::Uses(EffectRow::of(&[io])));
+    assert!(free.same(&budget, &outline_of(Row::free())).unwrap());
+    assert!(!free.same(&budget, &uses).unwrap());
+    assert!(!free.same(&budget, &outline_of(Row::Forwarded)).unwrap());
 }
 
 #[test]
@@ -1248,7 +1279,7 @@ fn semantic_outline_growth_stops_before_every_unadmitted_owner() {
     let exercise = |budget: &dyn Budget| {
         let mut outline = Outline::new(budget)?;
         let outcome = (|| {
-            outline.ty(budget, &ty, &keys, &[])?;
+            outline.ty(budget, &crate::check::world::World::new(), &ty, &keys, &[])?;
             outline.text(budget, "parameter default")?;
             outline.scalar(budget, 3)?;
             Ok(())

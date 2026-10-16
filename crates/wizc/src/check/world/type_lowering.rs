@@ -72,6 +72,54 @@ impl Step {
 }
 
 impl World {
+    /// A function type's written row, held to the one canonical spelling a
+    /// `uses` clause has.
+    fn lower_row_with<M: BootstrapProducer, D: TypeLoweringDiagnostics<M>>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        clause: &ast::UsesClause,
+        diagnostics: &mut D,
+    ) -> Result<EffectRow, M::Error> {
+        let set = self.resolve_uses_with(meter, module_id, Some(clause), diagnostics)?;
+        let canonical = self.effects.canonical_for(meter, &set)?;
+        let spelled = self.effects.render_for(meter, &canonical, false)?;
+        let mut written = String::new();
+        let mut capacity = 0;
+        for (index, path) in clause.effects.iter().enumerate() {
+            for (part, segment) in path.segments.iter().enumerate() {
+                meter.work(1)?;
+                if index != 0 && part == 0 {
+                    meter.append(&mut written, &mut capacity, ", ")?;
+                }
+                if part != 0 {
+                    meter.append(&mut written, &mut capacity, ".")?;
+                }
+                meter.append(&mut written, &mut capacity, &segment.text)?;
+            }
+        }
+        meter.work(written.len().max(spelled.len()))?;
+        if written != spelled && canonical.iter().len() != 0 {
+            let shown = if canonical.iter().len() > 1 {
+                format!("uses ({spelled})")
+            } else {
+                format!("uses {spelled}")
+            };
+            diagnostics.error(
+                meter,
+                "uncanonical-effects",
+                clause.span,
+                format_args!("a row has one spelling, sorted and rolled up: write `{shown}`"),
+            )?;
+        }
+        meter.nodes(1)?;
+        let ids: Vec<crate::check::effects::EffectId> = canonical.iter().collect();
+        meter.work(ids.len())?;
+        canonical.prepare_drop(meter)?;
+        set.prepare_drop(meter)?;
+        Ok(EffectRow::of(&ids))
+    }
+
     pub(super) fn lower_type_with<M: BootstrapProducer, D: TypeLoweringDiagnostics<M>>(
         &self,
         meter: &M,
@@ -79,6 +127,7 @@ impl World {
         ty: ast::TypeId,
         diagnostics: &mut D,
         checks: &mut TypeCheckMode<'_>,
+        bare_row: &mut dyn FnMut() -> Result<Row, M::Error>,
     ) -> Result<Ty, M::Error> {
         let mut lowering = Lowering::new(meter, ty)?;
         while !lowering.pending.is_empty() {
@@ -105,19 +154,7 @@ impl World {
                             lowering.step(meter, Step::Finish(id, start))?;
                             lowering.step(meter, Step::Enter(*inner))?;
                         }
-                        ast::TypeRefKind::Fn { params, ret, uses } => {
-                            if let Some(clause) = uses {
-                                diagnostics.error(
-                                    meter,
-                                    "effect-in-type",
-                                    clause.span,
-                                    format_args!(
-                                        "a function type cannot carry an effect row yet: \
-                                         effect-typed function values arrive with the capability \
-                                         runtime in v0.3"
-                                    ),
-                                )?;
-                            }
+                        ast::TypeRefKind::Fn { params, ret, .. } => {
                             let start = lowering.values.len();
                             lowering.step(meter, Step::Finish(id, start))?;
                             lowering.step(meter, ret.map_or(Step::Unit, Step::Enter))?;
@@ -142,9 +179,18 @@ impl World {
                             let inner = lowering.values.pop().expect("optional inner type");
                             nominal(meter, self.option, lowering.one(meter, inner)?, Ty::Enum)?
                         }
-                        ast::TypeRefKind::Fn { .. } => {
+                        ast::TypeRefKind::Fn { uses, .. } => {
                             let ret = lowering.values.pop().expect("function return type");
-                            function(meter, lowering.tail(meter, start)?, ret)?
+                            let row = match uses {
+                                None => bare_row()?,
+                                Some(clause) => Row::Uses(self.lower_row_with(
+                                    meter,
+                                    scope.module_id,
+                                    clause,
+                                    diagnostics,
+                                )?),
+                            };
+                            function(meter, lowering.tail(meter, start)?, ret, row)?
                         }
                         ast::TypeRefKind::Path { segments, .. } => self.lower_path_type_with(
                             meter,

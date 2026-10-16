@@ -377,10 +377,20 @@ pub(super) fn test(run: &TestRun) -> ExitCode {
             report.exercised_branch_outcomes,
             report.total_branch_outcomes
         );
+        println!("seed: {seed}");
         for summary in &report.failure_kinds {
             println!(
                 "failure {}: {} declared; {} consulted; {} failed",
                 summary.kind, summary.declared, summary.consulted, summary.failed
+            );
+        }
+        for summary in &report.failure_kinds {
+            unexercised_sites(report, &summary.kind);
+        }
+        if !report.cleanup_complete {
+            println!(
+                "coverage incomplete: cleanup did not complete; unfinished bodies {:?}",
+                report.unfinished_bodies
             );
         }
         for error in &report.origin_errors {
@@ -441,9 +451,15 @@ pub(super) fn test(run: &TestRun) -> ExitCode {
     }
     for entry in &matrices {
         println!(
-            "fault matrix {}: {} cases; {}",
+            "fault matrix {}: {} cases; {} uncovered; {}",
             entry.test,
             entry.matrix.cases.len(),
+            entry
+                .matrix
+                .cases
+                .iter()
+                .filter(|case| case.uncovered)
+                .count(),
             if entry.matrix.execution_replay_complete {
                 "execution and replay complete"
             } else {
@@ -465,6 +481,15 @@ pub(super) fn test(run: &TestRun) -> ExitCode {
                 for line in interp::render_panic(failure, &units).lines() {
                     println!("    {line}");
                 }
+            }
+            if case.uncovered {
+                println!("  uncovered: the test passed with the baseline output and exits");
+            }
+            if let Some(divergence) = &case.replay_divergence {
+                println!("  replay divergence: {divergence}");
+            }
+            if !case.complete {
+                println!("  incomplete: {}", case.incomplete_reasons.join(", "));
             }
             match &case.publication_assessment {
                 assessment if !assessment.assessed => {
@@ -515,4 +540,72 @@ pub(super) fn test(run: &TestRun) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Names the source lines of one kind's declared failure sites whose failure path never ran.
+fn unexercised_sites(report: &wizc::vm::coverage::Report, kind: &str) {
+    let mut lines = std::collections::BTreeSet::new();
+    let mut elsewhere = 0usize;
+    for site in report
+        .failures
+        .iter()
+        .filter(|site| site.kind == kind && !site.counts.failed())
+    {
+        let located = site.module.zip(site.span).and_then(|(module, span)| {
+            let index = report
+                .sources
+                .iter()
+                .position(|source| source.module == module && source.name != "<prelude>")?;
+            let text = &report.sources[index].source;
+            let head = text.get(..span.start as usize).unwrap_or(text);
+            Some((index, head.matches('\n').count() + 1))
+        });
+        match located {
+            Some(line) => {
+                lines.insert(line);
+            }
+            None => elsewhere += 1,
+        }
+    }
+    if lines.is_empty() && elsewhere == 0 {
+        return;
+    }
+    let mut ranges: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
+    for (source, line) in lines {
+        match ranges.last_mut() {
+            Some((last, spans)) if *last == source => match spans.last_mut() {
+                Some(span) if span.1 + 1 == line => span.1 = line,
+                _ => spans.push((line, line)),
+            },
+            _ => ranges.push((source, vec![(line, line)])),
+        }
+    }
+    let mut parts: Vec<String> = ranges
+        .iter()
+        .map(|(source, spans)| {
+            let single = spans.len() == 1 && spans[0].0 == spans[0].1;
+            let listed: Vec<String> = spans
+                .iter()
+                .map(|&(start, end)| {
+                    if start == end {
+                        start.to_string()
+                    } else {
+                        format!("{start}-{end}")
+                    }
+                })
+                .collect();
+            format!(
+                "{} line{} {}",
+                report.sources[*source].path,
+                if single { "" } else { "s" },
+                listed.join(", ")
+            )
+        })
+        .collect();
+    if elsewhere > 0 {
+        parts.push(format!(
+            "{elsewhere} in the prelude or without a source span"
+        ));
+    }
+    println!("unexercised {kind}: {}", parts.join("; "));
 }

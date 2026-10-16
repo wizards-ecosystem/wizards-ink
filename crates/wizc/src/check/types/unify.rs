@@ -125,7 +125,10 @@ impl TyParts {
                 Ty::Set(inner) => Self::Set(ptr::read(inner)),
                 Ty::Deque(inner) => Self::Deque(ptr::read(inner)),
                 Ty::Heap(inner) => Self::Heap(ptr::read(inner)),
-                Ty::Fn(params, result) => Self::Fn(ptr::read(params), ptr::read(result)),
+                Ty::Fn(params, result, row) => {
+                    drop(ptr::read(row));
+                    Self::Fn(ptr::read(params), ptr::read(result))
+                }
                 Ty::Task(result) => Self::Task(ptr::read(result)),
                 Ty::Chan(inner) => Self::Chan(ptr::read(inner)),
                 Ty::Struct(_, args) => Self::Struct(ptr::read(args)),
@@ -312,9 +315,14 @@ impl Unifier {
                             right: *right_key,
                         })?;
                     }
-                    (Ty::Fn(left_params, _), Ty::Fn(right_params, _))
+                    (Ty::Fn(left_params, _, left_row), Ty::Fn(right_params, _, right_row))
                         if left_params.len() == right_params.len() =>
                     {
+                        let (left_row, right_row) = (left_row.clone(), right_row.clone());
+                        if !self.unify_rows_with(&left_row, &right_row, materializer, storage)? {
+                            retire_whole_pair(materializer, left, right)?;
+                            return Ok(false);
+                        }
                         retire_shells(materializer, 6)?;
                         let (
                             TyParts::Fn(left_params, left_result),

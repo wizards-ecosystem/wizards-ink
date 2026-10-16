@@ -260,18 +260,19 @@ conform Pair<T: Describe> to Describe { ... }
 
 ### Where a conformance may be declared
 
-A conformance is declared with the type or with the interface: in the package that owns
-one of them. Every module of one program is one package until packages land (G-073), so
-a program may conform any of its own types to any interface, and any type to an interface
-it declares. A conformance between a standard type and a standard interface is
+A conformance is declared with the type, with the interface, or with a nominal type
+written directly as one of the interface's arguments: in the package that owns one of
+them ([ADR-0158](../decisions/0158-a-local-interface-argument-owns-its-conformance.md)).
+Every module of one program is one package until packages land (G-073), so a program may
+conform any of its own types to any interface, any type to an interface it declares, and
+any type to an interface instance that names one of its types as an argument, such as a
+standard error's `conform ParseError to ConvertsTo<AppError>` where the program declares
+`AppError`. An import alias names a type without owning it, and a type parameter or a
+standard container around a program's type, as in `ConvertsTo<List<AppError>>`, owns
+nothing. A conformance between standard types and a standard interface is
 `foreign-conformance`; the program wraps the type in a struct it declares and conforms
-that.
-
-The accepted G-057 extension permits a conformance owned by a local nominal interface
-argument, such as a standard error's `ConvertsTo<AppError>` where `AppError` is local.
-Aliases do not manufacture ownership and overlap is still rejected. This extension is
-specified by [ADR-0158](../decisions/0158-a-local-interface-argument-owns-its-conformance.md)
-and is not yet implemented; the current rule above continues to apply.
+that. The added owner grants permission to declare and never chooses between
+conformances: overlap is refused as below.
 
 ### One conformance per type and interface
 
@@ -306,11 +307,9 @@ A call through a bound carries its requirement's ceiling as authority, supplied 
 caller's type argument, and every behavior facet, because the implementation it reaches is
 chosen by that argument.
 
-```wzi
-interface Iterator<Item> {
-    fn next(items: inout Self) -> Item?
-}
+The prelude's `Iterator<Item>` is such an interface:
 
+```wzi
 struct Countdown {
     from: Int
 }
@@ -328,12 +327,8 @@ conform Countdown to Iterator<Int> {
 fn total<I: Iterator<Int>>(items: inout I) -> Int {
     var sum = 0
     loop {
-        match items.next() {
-            Some(n) => {
-                sum += n
-            }
-            None => break
-        }
+        let n = items.next() ?? break
+        sum += n
     }
     sum
 }
@@ -364,11 +359,21 @@ No default implementations, no interfaces extending interfaces, no interface val
 existential types, no requirement-level type parameters, and no associated types or
 constants. Each is outside ADR-0133 and waits for a program that needs it.
 
-The prelude declares one interface, `ConvertsTo<Target>`, whose one requirement,
-`fn convert(error: Self) -> Target`, has no `uses` clause, so a conversion exercises no
-authority. An error type conforms to it for each error type it converts into. `try`
-converts through it under G-057 ([chapter 7](07-errors.md)); until then a conversion is
-an ordinary call through a bound.
+The prelude declares two interfaces. `ConvertsTo<Target>` has one requirement,
+`fn convert(error: Self) -> Target`, with no `uses` clause, so a conversion exercises no
+authority. An error type conforms to it for each error type it converts into, and `try`
+converts a propagated error through that one conformance, on the `Err` path only
+([chapter 7](07-errors.md#try)). A conversion is also an ordinary function, callable by
+name, by dot, and through a bound.
+
+`Iterator<Item>` has one requirement, `fn next(items: inout Self) -> Item?`, also with no
+`uses` clause: `next` advances the value it is given and answers `None` once it is
+exhausted. A type becomes an iterator by conforming to it, and generic code consumes one
+through a bound, `<I: Iterator<T>>`, with `let item = items.next() ?? break` inside a
+`loop`. `for` does not consume an iterator: its iterable set stays `List`, `Map`, `Set`,
+`Deque`, and `Range` ([chapter 4](04-expressions-and-control-flow.md)), and no prelude
+collection conforms to `Iterator`. A program that declares its own `Iterator` uses its own,
+because a module's declaration shadows the prelude's.
 
 ### Planned derived JSON
 

@@ -180,6 +180,7 @@ const excludedPrefixes = [
 
 const auditSkippedPrefixes = [
   ".git/",
+  "build/",
   "target/",
   "site/.astro/",
   "site/dist/",

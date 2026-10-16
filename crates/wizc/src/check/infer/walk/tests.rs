@@ -460,7 +460,11 @@ fn deep_function_value_and_method_calls_use_one_driver_on_a_default_thread() {
                 "stored",
                 false,
                 false,
-                Ty::Fn(vec![Ty::Int], Box::new(Ty::Int)),
+                Ty::Fn(
+                    vec![Ty::Int],
+                    Box::new(Ty::Int),
+                    crate::check::types::Row::free(),
+                ),
                 Span::new(0, 1),
             )
             .unwrap();

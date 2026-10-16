@@ -93,7 +93,14 @@ fn argument_substitution_and_widening_keep_formula_semantics() {
     same(
         &budget,
         table
-            .of(&budget, &Ty::Fn(vec![Ty::Never], Box::new(Ty::Never)))
+            .of(
+                &budget,
+                &Ty::Fn(
+                    vec![Ty::Never],
+                    Box::new(Ty::Never),
+                    crate::check::types::Row::free(),
+                ),
+            )
             .unwrap(),
         Formula::always(&budget).unwrap(),
     );

@@ -63,7 +63,7 @@ impl<'a> Walk<'a> {
                         let value_ty = walk.take()?;
                         let bind_ty = match annotation {
                             Some(ty) => ty,
-                            None => checker.copy_ty(&value_ty)?,
+                            None => checker.binding_type(value, &value_ty, stmt.span)?,
                         };
                         let bind_ty = checker.bounded_binding_type(bind_ty, stmt.span)?;
                         checker.visible_from = Some(stmt.span.end);
@@ -410,7 +410,7 @@ impl<'a> Walk<'a> {
 
             let expected_sig = expected.as_ref().map(|e| checker.shallow(e)).transpose()?;
             let (expected_params, expected_ret) = match &expected_sig {
-                Some(Ty::Fn(ps, r)) => (Some(checker.copy_tys(ps)?), Some(checker.copy_ty(r)?)),
+                Some(Ty::Fn(ps, r, _)) => (Some(checker.copy_tys(ps)?), Some(checker.copy_ty(r)?)),
                 _ => (None, None),
             };
             if let Some(ps) = &expected_params
@@ -471,15 +471,12 @@ impl<'a> Walk<'a> {
                 let body_ty = walk.take()?;
                 checker.scope_depth = outer_scopes;
                 let body_span = checker.ast.expr(body).span;
-                checker.unify_at(
-                    &body_ty,
-                    &checker.copy_ty(&ret_ty)?,
-                    body_span,
-                    "this closure's body",
-                )?;
+                let expected = checker.copy_ty(&ret_ty)?;
+                checker.flow_into(body, &body_ty, &expected, body_span, "this closure's body")?;
                 checker.pop_body()?;
 
-                walk.result(checker.function_type(param_tys, ret_ty)?)?;
+                let row = checker.fresh_row()?;
+                walk.result(checker.function_type(param_tys, ret_ty, row)?)?;
 
                 Ok(())
             })?;

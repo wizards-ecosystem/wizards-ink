@@ -130,13 +130,86 @@ is `dead-effect`, because `run` does no `io`; its argument does, at each call si
 passes one.
 
 A bare `fn(A) -> B` in **data**, meaning a struct field or a return type, means authority-free. Storing
-or returning an effectful function is `escaping-effectful-fn`. This is the one place the
-promise "you never write effect syntax" draws a boundary in the current language.
-Explicit rows for stored function types remain later work.
+or returning an effectful function there is `escaping-effectful-fn`, and the function type
+that admits it writes a row. This is the one place the promise "you never write effect
+syntax" draws a boundary.
 
 Behavior facets remain exact while a concrete value is flow-sensitive. Erasing one behind
-a structural annotation makes its facets unknown; a deterministic or query-safe context
-then rejects the unknown rather than assuming the value cannot suspend or observe state.
+a structural annotation makes its facets unknown, which the summary of a call through the
+annotation records as every behavior facet; a deterministic or query-safe context then
+rejects it rather than assuming the value cannot suspend or observe state.
+
+## A function type carries a row
+
+A function type writes the authority a call of it may exercise after its result:
+`fn(Request) -> Response uses io`, or `uses (fs, io)` for more than one, its comma
+parenthesised so it cannot be read as a parameter separator. That **row** is the only
+effect syntax a program writes by hand, and it is held to the one canonical spelling a
+clause has (`uncanonical-effects`). What a bare `fn` type means depends on where it is
+written:
+
+| Where | Bare `fn(A) -> B` means |
+| --- | --- |
+| The top of a declared parameter's type | Whatever the argument does: the parameter is capture-polymorphic and forwards its argument's summary |
+| A struct field, an enum payload, a result, a type argument, anywhere nested | The empty row: authority-free |
+| An annotation inside a body | A row the compiler infers from the function values that reach it |
+
+Rows are ordered by inclusion, and that is the only subtyping in the language
+([ADR-0037](../decisions/0037-surface-forks.md) section 4). A function value whose
+authority fits a row flows where that row is expected: an authority-free function fits
+`fn() uses io`, and `fs.read` fits `uses fs`. The order applies wherever a function
+value flows, into a field, a list, an argument, a result or a generic type argument,
+and is covariant in a function type's result and contravariant in its parameters.
+Types inside other constructors are invariant: a `List<fn()>` is not a
+`List<fn() uses io>`.
+
+```wzi
+struct Route {
+    path: String
+    handler: fn(String) -> String uses io
+}
+
+fn logger(prefix: String) -> fn(String) -> String uses io {
+    fn(path) {
+        print("{prefix} {path}")
+        path
+    }
+}
+
+fn echo(path: String) -> String {
+    path
+}
+
+fn main() uses io {
+    let routes = [
+        Route(path: "/a", handler: logger("visit")),
+        Route(path: "/b", handler: echo),
+    ]
+    for route in routes {
+        print(route.handler(route.path))
+    }
+}
+```
+
+`logger` has no clause: calling it exercises nothing, and the closure it returns holds
+`io`, which its result type's row admits. `main` calls through the field, and a call
+of a value whose type has a row exercises that row's authority, supplied by the value,
+with every behavior facet, because which function the value holds is not known.
+
+Each function value is held to the row of the position it flows into
+(`escaping-effectful-fn`): its inferred authority must fit, it may not forward a bare
+parameter it cannot name, and a public function is held to its declared ceiling,
+because its body may grow into it. A value whose summary is unknown, from a `???`
+hole, an unparsed mark or a call nothing resolves, fits no row (`unknown-authority`),
+and a function type nested inside another whose row does not fit by the order above is
+`row-exceeded`.
+
+The compiler keeps the authority a function retains apart from the authority calling it
+exercises. A function that stores, returns or passes a function value records that
+value's authority with `retained` provenance; it is not part of the function's own
+`uses`. A function value is never serialized: function types meet no derived trait but
+`Copy`, so neither `Data`, which a channel, a task result or `Shared` requires, nor
+`Show` admits one.
 
 ## `pub` may reserve headroom
 
@@ -167,8 +240,10 @@ Recoverable failure is already visible in the type, as `Result`
 ([chapter 7](07-errors.md)).
 
 **Suspension is not a `uses` label.** The compiler tracks possible suspension as the
-`suspend` behavior fact in its full summary. Callable queries and editor text expose
-that fact; trace and profiler reports distinguish actual parking from scheduling at
+`suspend` behavior fact in its full summary. A function has it when it may park: it
+calls `join`, a channel's `send` or `receive`, a suspending builtin, or a function
+that has it, or it evaluates `spawn`, because the enclosing `scope` waits for the task
+before it exits. Callable queries and editor text expose that fact; trace and profiler reports distinguish actual parking from scheduling at
 fuel checkpoints. An absent `suspend` fact does not prevent a scheduling turn or bound
 the duration of a synchronous host callback
 ([tooling observations](../design/tooling.md#runtime-observations)).
@@ -210,10 +285,6 @@ without impersonating another module's authority or requiring a compiler change.
   [ADR-0039](../decisions/0039-ambient-boundary.md)'s obligation to promote a
   capability-passing program into the running corpus, and `examples/future/ai.wzi`,
   which declares `effect ai` and hands a capability to a client.
-- **Effect rows in function types.** `on_click: fn() uses net` parses and is refused with
-  a note. Until it lands, an effectful function value may be called, bound, or passed to
-  a parameter the callee only calls. It may not be stored, returned, or placed in a
-  container (`List<fn() -> Int>` is a data position).
 - **Capability-value mocking.** `with time = FakeClock(start: 0) { ... }` is specified in
   [design/effects.md](../design/effects.md) and needs the v0.3 capability runtime.
 - **`ambient`.** The convenience-mode authority effect ([design/authority.md](../design/authority.md),

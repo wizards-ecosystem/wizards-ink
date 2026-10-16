@@ -1,0 +1,15 @@
+import errors
+import errors.AppError
+
+// `errors` already declares this conversion.
+conform ParseError to ConvertsTo<AppError> {
+    fn convert(error: ParseError) -> AppError {
+        AppError.Usage("a count is a whole number")
+    }
+}
+
+fn count(text: String) -> Result<Int, AppError> {
+    Ok(try text.parse_int())
+}
+
+fn main() {}

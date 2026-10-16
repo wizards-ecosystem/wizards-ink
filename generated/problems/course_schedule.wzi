@@ -3,9 +3,8 @@ fn find_order(courses: Int, prerequisites: List<(Int, Int)>) -> List<Int>? {
     var blocking = Map<Int, Int>()
 
     for (course, needed) in prerequisites {
-        var after = unlocks[needed] ?? []
-        after.push(course)
-        unlocks[needed] = after
+        unlocks.insert_if_absent(needed, [])
+        unlocks[needed].push(course)
         blocking[course] = (blocking[course] ?? 0) + 1
     }
 

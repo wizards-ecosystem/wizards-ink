@@ -483,6 +483,8 @@ fn every_interface_code_is_explained() {
         "ceiling-exceeded",
         "duplicate-conformance",
         "foreign-conformance",
+        "missing-conversion",
+        "ambiguous-conversion",
         "interface-bound-place",
         "bounded-fn-value",
         "bounded-close",
@@ -730,20 +732,25 @@ fn a_database_driver_is_swapped_by_conformance() {
     );
 }
 
-/// An iterator is an interface like any other: a generic total and collect
-/// advance two kinds of iterator through their bound, and an iterator whose
-/// `next` cannot advance its caller's state is refused.
+/// The prelude's iterator is an interface like any other: a generic total and
+/// collect advance two kinds of iterator through their bound, a program that
+/// declares its own `Iterator` uses that one, and an iterator whose `next`
+/// cannot advance its caller's state is refused.
 #[test]
 fn an_iterator_is_a_conformance_not_a_privilege() {
-    assert_eq!(
-        run_everywhere(
-            include_str!(
-                "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-01.wzi"
-            ),
-            &[]
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-01.wzi"
         ),
-        "10 0\niterators are conformances 0\n"
-    );
+        include_str!(
+            "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-03.wzi"
+        ),
+    ] {
+        assert_eq!(
+            run_everywhere(source, &[]),
+            "10 0\niterators are conformances 0\n"
+        );
+    }
     refused_once(
         include_str!(
             "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-02.wzi"
@@ -754,9 +761,12 @@ fn an_iterator_is_a_conformance_not_a_privilege() {
     );
 }
 
-/// Two error types convert into the program's own through the prelude's
-/// interface, called through a bound; a conversion that exercises authority
-/// is refused, because the requirement has no `uses` clause.
+/// `try` converts a propagated error into the enclosing function's through
+/// the prelude's interface: two local errors, the prelude's `ParseError`, and
+/// a type parameter through its bound. A conversion that exercises authority
+/// is refused, because the requirement has no `uses` clause. An `Ok` never
+/// reaches the conversion, and a `try` whose error is the function's own
+/// propagates it unchanged.
 #[test]
 fn an_error_converts_through_the_prelude_interface() {
     assert_eq!(
@@ -766,7 +776,8 @@ fn an_error_converts_through_the_prelude_interface() {
             ),
             &[]
         ),
-        "started 8084\nmissing setting `host`\n`four` is not a number\n"
+        "started 8084\nmissing setting `host`\n`four` is not a number\n\
+         a count must be a whole number\nstarted 8080\n`x` is not a number\n"
     );
     refused_once(
         include_str!(
@@ -775,6 +786,81 @@ fn an_error_converts_through_the_prelude_interface() {
         &[],
         "ceiling-exceeded",
         "`ConvertsTo.convert` has no `uses` clause, so it admits none",
+    );
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-03.wzi"
+            ),
+            &[]
+        ),
+        "Ok(3) Ok(3) Err(Bad)\n"
+    );
+}
+
+const ERRORS: &str = include_str!("fixtures/embedded/programs/interfaces/errors-01.wzi");
+
+/// A module's error converts where another module propagates it, and a
+/// standard error converts into a program's own wherever the program declares
+/// that conversion. An import alias names a standard type without making it
+/// the program's, and a standard container around the program's type owns
+/// nothing. Without a conformance `try` is `missing-conversion`, naming both
+/// types; with two, it is `ambiguous-conversion`, naming both conformances.
+#[test]
+fn a_try_converts_across_modules_and_import_aliases() {
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_try_converts_across_modules_and_import_aliases-01.wzi"
+            ),
+            &[("errors", ERRORS)]
+        ),
+        "the settings file cannot be read\nline 1 is never closed\n6 characters\n"
+    );
+    let found = refusals(
+        include_str!(
+            "fixtures/embedded/programs/interfaces/a_try_converts_across_modules_and_import_aliases-02.wzi"
+        ),
+        &[("errors", ERRORS)],
+    );
+    let codes: Vec<_> = found.iter().map(|(code, _)| *code).collect();
+    assert_eq!(
+        codes,
+        [
+            "foreign-conformance",
+            "foreign-conformance",
+            "missing-conversion"
+        ]
+    );
+    assert!(
+        found[0]
+            .1
+            .contains("neither `Error` nor `ConvertsTo<String>`")
+    );
+    assert!(found[1].1.contains("`ConvertsTo<List<AppError>>`"));
+    assert_eq!(
+        found[2].1,
+        "`try` propagates a `ParseError` out of a function whose error type is `AppError`, and \
+         `ParseError` does not conform to `ConvertsTo<AppError>`: declare `conform ParseError \
+         to ConvertsTo<AppError>`, or handle the error here"
+    );
+    let found = refusals(
+        include_str!(
+            "fixtures/embedded/programs/interfaces/a_try_converts_across_modules_and_import_aliases-03.wzi"
+        ),
+        &[(
+            "errors",
+            include_str!("fixtures/embedded/programs/interfaces/errors-02.wzi"),
+        )],
+    );
+    let codes: Vec<_> = found.iter().map(|(code, _)| *code).collect();
+    assert_eq!(codes, ["duplicate-conformance", "ambiguous-conversion"]);
+    assert_eq!(
+        found[1].1,
+        "`try` could convert this error through two conformances, `ParseError` to \
+         `ConvertsTo<AppError>` in module `main` and `ParseError` to `ConvertsTo<AppError>` in \
+         module `errors`: a type converts into another through one conformance, so remove one \
+         of them"
     );
 }
 
@@ -1074,6 +1160,94 @@ fn requirement_resource_cancellation_closes_the_suspended_receiver_once() {
         if let Some(native) = native {
             eprintln!("requirement_resource_cancellation native tier: {native:?}");
         }
+    }
+}
+
+/// The checks shared by the converting-`try` resource programs, whose
+/// cleanup records into a channel, which the tree walker refuses to run.
+fn conversion_outcomes(source: &'static str, code: u8, stdout: &str) -> Vec<BackendOutcome> {
+    let outcomes = outcomes_everywhere(source, wizc::execution::ExecutionProfile::default());
+    for outcome in &outcomes {
+        let backend = outcome.backend;
+        if backend == "tree walker" {
+            assert_eq!(
+                (outcome.code, outcome.stdout.as_str()),
+                (1, ""),
+                "{backend}"
+            );
+            assert!(
+                outcome
+                    .failure
+                    .as_deref()
+                    .unwrap()
+                    .starts_with(&format!("panic: {}\n", wizc::interp::VM_ONLY)),
+                "{backend}: {:?}",
+                outcome.failure
+            );
+            continue;
+        }
+        assert_eq!(outcome.code, code, "{backend}: {:?}", outcome.failure);
+        assert_eq!(outcome.stdout, stdout, "{backend}");
+        if let Some(native) = &outcome.native {
+            eprintln!("{backend}: {native:?}");
+        }
+    }
+    outcomes
+}
+
+/// A resource-bearing error moves through its conversion once: the converted
+/// error carries the resource out, and the frame `try` leaves closes its own.
+#[test]
+fn a_converting_try_moves_its_error_once() {
+    let outcomes = conversion_outcomes(
+        include_str!("fixtures/embedded/programs/interfaces/conversion_resource_success.wzi"),
+        0,
+        "closed guard-kept\nok 1\nclosed guard-lost\nconverted\nclosed lost\n",
+    );
+    assert_eq!(outcomes[1].failure, None);
+}
+
+/// A conversion that panics owns the error it was given: unwinding closes it
+/// once, in the conversion's frame, before the frame `try` was leaving.
+#[test]
+fn a_panicking_conversion_closes_its_error_once() {
+    let outcomes = conversion_outcomes(
+        include_str!("fixtures/embedded/programs/interfaces/conversion_resource_panic.wzi"),
+        1,
+        "closed lost\nclosed guard\n",
+    );
+    for outcome in &outcomes[1..] {
+        let failure = outcome.failure.as_deref().expect("the conversion panics");
+        assert!(
+            failure.starts_with("panic: conversion failed\n"),
+            "{}: {failure}",
+            outcome.backend
+        );
+        let frames: Vec<_> = failure
+            .lines()
+            .filter_map(|line| line.strip_prefix("  in "))
+            .map(|frame| frame.split(" at ").next().unwrap_or(frame))
+            .collect();
+        assert_eq!(frames, ["convert", "step", "main"], "{}", outcome.backend);
+    }
+}
+
+/// A conversion cancelled where it waits closes the error it owns once, and
+/// the frame `try` was leaving closes its own after it.
+#[test]
+fn a_cancelled_conversion_closes_its_error_once() {
+    let outcomes = conversion_outcomes(
+        include_str!("fixtures/embedded/programs/interfaces/conversion_resource_cancellation.wzi"),
+        1,
+        "closed waiting\nclosed guard\n",
+    );
+    for outcome in &outcomes[1..] {
+        let failure = outcome.failure.as_deref().expect("the sibling panics");
+        assert!(
+            failure.starts_with("panic: sibling failed\n"),
+            "{}: {failure}",
+            outcome.backend
+        );
     }
 }
 

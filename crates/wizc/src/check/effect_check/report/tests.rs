@@ -300,50 +300,6 @@ fn report_text_scratch_has_exact_construction_and_retirement_bills() {
             ));
         }
     }
-
-    let descriptions = [
-        ("", "forwards a parameter's effects", 32, 30),
-        ("io", "uses io", 14, 10),
-    ];
-    for (clause, expected, work, storage) in descriptions {
-        let budget = limited(work + 1, storage);
-        let description = escape_description(&budget, clause).unwrap();
-        assert_eq!(description, expected);
-        assert_eq!(
-            budget.usage(),
-            CompilerUsage {
-                work,
-                storage,
-                ..CompilerUsage::default()
-            }
-        );
-        retire_text(&budget, description).unwrap();
-        assert_eq!(
-            budget.usage(),
-            CompilerUsage {
-                work: work + 1,
-                storage,
-                ..CompilerUsage::default()
-            }
-        );
-
-        let work_short = limited(work - 1, storage);
-        assert!(matches!(
-            escape_description(&work_short, clause),
-            Err(CompilerError::BudgetExceeded { .. })
-        ));
-        let storage_short = limited(work, storage - 1);
-        assert!(matches!(
-            escape_description(&storage_short, clause),
-            Err(CompilerError::BudgetExceeded { .. })
-        ));
-        let retirement_short = limited(work, storage);
-        let description = escape_description(&retirement_short, clause).unwrap();
-        assert!(matches!(
-            retire_text(&retirement_short, description),
-            Err(CompilerError::BudgetExceeded { .. })
-        ));
-    }
 }
 
 #[test]
@@ -367,14 +323,6 @@ fn every_report_scratch_owner_is_admitted_before_construction() {
     assert!(joined_budget.admitted.borrow().is_empty());
     assert_eq!(joined_budget.polls.get(), 2);
     retire_text(&joined_budget, joined).unwrap();
-
-    for (clause, expected_polls) in [("", 1), ("io", 4)] {
-        let description_budget = FaultBudget::new();
-        let description = escape_description(&description_budget, clause).unwrap();
-        assert!(description_budget.admitted.borrow().is_empty());
-        assert_eq!(description_budget.polls.get(), expected_polls);
-        retire_text(&description_budget, description).unwrap();
-    }
 
     let world = world_with(&[Builtin::TimeNowMs, Builtin::RandomInt]);
     for (paths, expected, expected_polls) in [
@@ -419,12 +367,6 @@ fn report_scratch_final_polls_discard_prepaid_owners_without_more_work() {
             join_names(&budget, &["fs.read", "io", "net"], " or ")
         });
 
-        for (clause, final_poll) in [("", 1), ("io", 4)] {
-            let budget = FaultBudget::new();
-            budget.stop_at_poll(final_poll, stop);
-            assert_stopped_call(&budget, stop, || escape_description(&budget, clause));
-        }
-
         let world = world_with(&[Builtin::TimeNowMs, Builtin::RandomInt]);
         let found = found_with(&world, &["random", "time"]);
         let budget = FaultBudget::new();
@@ -458,18 +400,15 @@ fn escape_reporting_publishes_only_after_its_last_owner_and_final_poll() {
         let diagnostics = outcome.diagnostics.as_ref();
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0].code, "escaping-effectful-fn");
-        let description = if clause.is_empty() {
-            "forwards a parameter's effects"
+        let message = if clause.is_empty() {
+            "this function value forwards a parameter's effects, so it cannot be stored or \
+             returned: a bare `fn` parameter is capture-polymorphic, so write the authority it \
+             may have into the parameter's type, as `fn() uses io`"
         } else {
-            "uses io"
+            "this function value uses io, so it cannot be stored or returned as an \
+             authority-free function: write `uses io` into the function type"
         };
-        assert_eq!(
-            diagnostics[0].message,
-            format!(
-                "this function value {description}, so it cannot be stored or returned: a bare \
-                 `fn` type in data means authority-free, and effect rows in types arrive in v0.3"
-            )
-        );
+        assert_eq!(diagnostics[0].message, message);
         success.control.cancel_handle().cancel();
         drop(outcome);
 

@@ -26,9 +26,9 @@ The specification wins if the two disagree.
 clause checking, machine-applicable fixes behind `wzi fix`, sorted-and-rolled-up
 canonical rendering in `wzi fmt`, and `wzi effects` over the same analysis. Nominal
 module identity, visibility, provenance, forwarding/cleanup positions, behavior facets,
-and unknown/top share one capture-summary spine. The later pieces are effect *rows in
-stored function types* (§Function types) and capability-value mocking (§Effects power
-determinism).
+and unknown/top share one capture-summary spine, and stored and returned function types
+carry effect rows (§Function types). The later piece is capability-value mocking
+(§Effects power determinism).
 
 ## The model
 
@@ -143,8 +143,10 @@ the ceiling used to admit a candidate distinct from its current body's exercise:
 public `io` headroom still excludes the function from an authority-free typed hole.
 Growing or decreasing inference within that ceiling changes callable facts without
 changing admission. LSP hover and completion display these facts and uncertainty beside
-the signature. Inferred suspension describes parking; fuel scheduling can still occur,
-and the absence of `suspend` does not bound synchronous host-callback duration.
+the signature. Inferred suspension describes parking, where pending cancellation is
+also delivered. Fuel checks at call entries and loop back-edges can yield or deliver
+cancellation without it, and the absence of `suspend` does not bound synchronous
+host-callback duration.
 
 ## Effect namespacing and extensibility
 
@@ -185,11 +187,12 @@ data**. The rule (Flix's, proven livable):
   Storing or returning an authority-using function writes the authority row into the type:
   `on_click: fn() -> Unit uses net` (parenthesised when there is more than one:
   `uses (net, fs.write)`, so its comma cannot be read as a parameter separator).
-  This is the only place effect syntax is ever hand-adjacent, and `wzi fix` writes
-  these too. **Not yet implemented**: the row parses and is refused with a note; until
-  it lands, an effectful function value may be called, bound, or passed as an argument,
-  but not stored or returned. Behavior facets remain exact for a concrete value and become
-  unknown when a structural annotation erases them.
+  This is the only place effect syntax is hand-adjacent. `wzi fix` does not write rows
+  yet; the diagnostic names the row to write.
+  Rows are ordered by inclusion, covariantly in a result and contravariantly in a
+  parameter, and the order is applied where a function value flows, never inside other
+  type constructors. Behavior facets remain exact for a concrete value and become unknown,
+  recorded as every facet, when a structural annotation erases them.
 - Interface requirements may carry `uses` ceilings that every conformance must fit
   ([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md)): an
   implementation is held under its requirement's ceiling where its conformance is declared
@@ -200,17 +203,26 @@ The two rules answer two different questions, and both stay. A parameter callbac
 polymorphic because its supplier is the call site, where the concrete summary is known
 and flows through the forwarded position. A stored or returned bare `fn` is a promise
 about a value whose supplier the consumer may never see, so authority-free is the only
-default that cannot lie, and a row is how a wider promise is written. Until G-047 lands,
-the boundary is kept sound by refusal (`escaping-effectful-fn`), not by precision: a
-function type carries no row today, and that is a precision boundary, not a hole. The
-bounded rank-1 model that row delivers keeps two facts distinct that a row alone would
-blur: the authority an invocation may exercise, which the row bounds, and the authority a
-callable retains by capture, which provenance records and which does not disappear when
-the value is stored, aliased, returned, or passed across a module boundary. Its
-acceptance is paired programs: the same operation stays rejected through two layers of
-generic storage, an alias, a returned closure and a module boundary, and the safe version
-passes through the same layers without spreading unrelated authority into any signature
-([G-047](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)).
+default that cannot lie, and a row is how a wider promise is written.
+
+The mechanism is bounded and rank-1. Inference copies a function value's type where it
+flows into a typed position, with a fresh row variable in place of each of its rows, and
+records the position's row for the value; the effect checker then holds the value's own
+summary to that row, or, where no annotation fixed it, adds the summary to the row
+variable, which a later call through the position reads. A call through a value whose
+type has a row exercises the row with `supplied` provenance and every behavior facet.
+Rows written in signatures, fields and type arguments are concrete, so a generic
+container carries its row in the type argument and generic code never names authority.
+Two facts stay distinct that a row alone would blur: the authority an invocation may
+exercise, which the row bounds, and the authority a callable holds by capture, which the
+function storing, returning or passing it records with `retained` provenance and which
+does not disappear when the value is stored, aliased, returned, or passed across a module
+boundary. Unknown summaries fit no row. The acceptance is paired programs: the same
+operation stays rejected through two layers of generic storage, an alias, a returned
+closure and a module boundary, and the safe version passes through the same layers
+without spreading unrelated authority into any signature
+([G-047](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)), as
+`tested` by the paired programs in `crates/wizc/tests/effects.rs`.
 
 ## Machine-maintenance hygiene
 
