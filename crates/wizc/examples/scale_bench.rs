@@ -638,6 +638,88 @@ fn concurrent(session: &Session, file: &str, offset: u32, clients: usize, repeat
     json!({"ownership":"Concurrent client threads; one published Session owner; bounded channel; serialized compiler queries because Session is !Sync","clients":clients,"repeats":repeats,"channel_capacity":clients,"wall_ns":started.elapsed().as_nanos(),"samples":results,"query_counts":counts!(before,session.query_counts())})
 }
 
+/// The prefix-typability answer beside `expectedType` at one between-token value
+/// position of the last function of a module, sampled alternately.
+fn prefix_pairing(session: &Session, options: &Options) -> Value {
+    let (ending, needle) = if options.shape == "selfhost" {
+        ("/src/pipeline.wzi", "Ok(answer) => lines.push(".to_string())
+    } else {
+        (
+            "/src/lib0.wzi",
+            format!("    step{}(", GROUPS_PER_MODULE - 1),
+        )
+    };
+    let Some(file) = session
+        .files()
+        .unwrap()
+        .into_iter()
+        .find(|file| file.replace('\\', "/").ends_with(ending))
+    else {
+        return json!({"status":"no-file","file":ending});
+    };
+    let source = session.source(&file).unwrap().unwrap().to_string();
+    let Some(found) = source.rfind(&needle) else {
+        return json!({"status":"no-position","needle":needle});
+    };
+    let offset = (found + needle.len()) as u32;
+    let revision = session.revision(&file).unwrap().unwrap();
+    let mut expected = Vec::new();
+    let mut prefix = Vec::new();
+    let mut expected_answer = Value::Null;
+    let mut prefix_answer = Value::Null;
+    for _ in 0..options.repeats.max(1) {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let (answer, ns) = timed(|| {
+            session
+                .expected_type_with_request(&request, &file, offset)
+                .and_then(|value| request.try_publish().map(|_| value))
+        });
+        match answer {
+            Ok(value) => {
+                expected.push(ns);
+                expected_answer = json!({"status":"completed","expected_type":value,"compiler_usage":usage(&request)});
+            }
+            Err(error) => expected_answer = failure(&error),
+        }
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let (answer, ns) = timed(|| {
+            session
+                .prefix_typability_with_request(&request, &file, offset, revision)
+                .and_then(|value| request.try_publish().map(|_| value))
+        });
+        match answer {
+            Ok(Some(value)) => {
+                prefix.push(ns);
+                prefix_answer =
+                    json!({"status":"completed","answer":value,"compiler_usage":usage(&request)});
+            }
+            Ok(None) => prefix_answer = json!({"status":"no-answer"}),
+            Err(error) => prefix_answer = failure(&error),
+        }
+    }
+    let expected_latency = distribution(&expected);
+    let prefix_latency = distribution(&prefix);
+    let ratio = match (
+        expected_latency["p50_ns"].as_u64(),
+        prefix_latency["p50_ns"].as_u64(),
+    ) {
+        (Some(expected), Some(prefix)) if expected > 0 => json!(prefix as f64 / expected as f64),
+        _ => Value::Null,
+    };
+    let within = ratio.as_f64().map(|ratio| ratio <= 2.0);
+    json!({
+        "status": if expected.len() == prefix.len() && !prefix.is_empty() { "completed" } else { "incomplete" },
+        "file": file,
+        "offset": offset,
+        "revision": revision,
+        "sample_order": "expectedType then prefixTypability, alternating, fresh request each",
+        "expected_type": {"latency": expected_latency, "last": expected_answer},
+        "prefix_typability": {"latency": prefix_latency, "last": prefix_answer},
+        "p50_ratio": ratio,
+        "within_twice_expected_type": within,
+    })
+}
+
 fn run(options: &Options) -> Value {
     let project = match write_project(options) {
         Ok(value) => value,
@@ -771,6 +853,7 @@ fn run(options: &Options) -> Value {
         Err(error) => failure(&error),
     };
     report["completion"]["compiler_usage"] = usage(&request);
+    report["prefix_pairing"] = prefix_pairing(&session, options);
     let request = CompilerRequest::new(CompilerProfile::default());
     let (holes, ns) = timed(|| {
         session
