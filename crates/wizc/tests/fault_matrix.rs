@@ -182,6 +182,7 @@ fn every_reachable_host_occurrence_gets_one_fresh_fault_and_independent_replay()
         assert_eq!(case.facts.files["a"], "one");
         assert_eq!(case.facts, case.replay);
         assert!(!case.publication_assessment.assessed);
+        assert!(case.uncovered);
     }
 }
 
@@ -539,7 +540,31 @@ fn cleanup_failures_and_case_limits_report_actual_lifecycle_and_quiescence() {
             assert!(cleanup.entered && !cleanup.completed);
             assert_eq!(cleanup.failed.as_deref(), Some("cleanup failed"));
             assert_eq!(cleanup.mode, vm::coverage::CleanupMode::Unwind);
+            assert!(facts.coverage.observations.iter().any(|observation| {
+                observation.phase == "cleanupFailed" && observation.outcome == "failed"
+            }));
+            let failed_site = facts
+                .coverage
+                .failures
+                .iter()
+                .find(|site| site.kind == "cleanup" && site.counts.failed())
+                .expect("the failed cleanup site");
+            assert!(failed_site.counts.failed_boundaries > 0);
+            let summary = facts
+                .coverage
+                .failure_kinds
+                .iter()
+                .find(|summary| summary.kind == "cleanup")
+                .unwrap();
+            assert!(summary.failed >= 1);
         } else {
+            assert!(
+                report
+                    .baseline
+                    .incomplete_reasons
+                    .iter()
+                    .any(|reason| reason == "cleanup-incomplete")
+            );
             assert!(!facts.coverage.cleanup_complete);
             assert!(!facts.coverage.unfinished_bodies.is_empty());
             assert!(
@@ -1092,6 +1117,7 @@ fn inventory_case(case: &vm::fault_matrix::CaseReport) -> usize {
         replay_divergence,
         publication_assessment,
         execution_replay_complete: _,
+        uncovered: _,
         complete: _,
         incomplete_reasons,
     } = case;

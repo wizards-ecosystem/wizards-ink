@@ -368,7 +368,12 @@ eight declared failure kinds: `tryPropagation`, `panic`, `assertion`, `hostError
 `cleanup`, `cancellation`, `resourceLimit`, and `childTaskFailure`. Each summary separates
 declared, consulted, and failed sites. Actual host requests and outcomes, cleanup entry and
 completion, unfinished bodies, and failures whose compiler-declared origin could not be
-matched remain explicit. Coverage does not use line visitation.
+matched remain explicit. Coverage does not use line visitation. A cleanup failure is
+not a ninth kind: it is the `cleanupFailed` observation that fails its `cleanup` site,
+and the cleanup record keeps the failure message. JSON names every declared site with
+its span and counts. Human output prints the seed and, for each kind, the source lines
+of declared sites whose failure path never ran; sites in the prelude or without a source
+span are counted rather than listed. Incomplete cleanup is printed as a coverage failure.
 
 `wzi test --fault-matrix` first runs each selected test through `ProductionDriver`, so the
 ordinary run can perform its authorized host effects. It then runs a separate simulated
@@ -377,7 +382,13 @@ for every fallible host occurrence recorded in that baseline. Every case is repl
 independently with the recorded seed and compares the complete guest facts: test failure,
 output streams, host
 occurrences, files, input, time, scheduling decisions, effect trace, requested exits,
-quota, refusal, and coverage. `--simulation <path>` supplies the matrix's initial JSON
+quota, refusal, and coverage. The injected failure is a `PermissionDenied` host error.
+A case is `uncovered` when the injected failure left the test passing with the
+baseline's stdout, stderr and requested exits, so no assertion, panic or output
+distinguishes it. Uncovered cases are reported for review, in JSON and in the human
+case list and per-test count, and do not fail the command. Human output also prints each
+incomplete case's reasons and any replay divergence. `--simulation <path>` supplies the
+matrix's initial JSON
 world; it does not configure the ordinary run. Its supported fields are `files`,
 `directories`, `stdin`, `env`, `args`, and `nowMs`. Unknown or duplicate fields are
 refused. `--matrix-steps-per-phase N` sets separate ordinary-execution and

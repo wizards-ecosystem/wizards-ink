@@ -160,6 +160,80 @@ fn matrix_cli_replays_fresh_cases_and_marks_publication_unassessed() {
 }
 
 #[test]
+fn matrix_names_uncovered_failures_unexercised_sites_and_a_reproducible_seed() {
+    let fixture = Fixture::new(include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/coverage/uncovered_host_failures.wzi"
+    ));
+    let report = json(&fixture.run(&[
+        "test",
+        "main.wzi",
+        "--fault-matrix",
+        "--seed",
+        "5",
+        "--json",
+    ]));
+    let uncovered: Vec<_> = report["matrices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["matrix"]["cases"][0]["uncovered"].clone())
+        .collect();
+    assert_eq!(uncovered, [true, false, false]);
+    let unexercised = report["coverage"]["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|site| {
+            site["kind"] == "hostError"
+                && site["module"].is_u64()
+                && site["counts"]["failedBoundaries"] == 0
+        })
+        .expect("a host error site the ordinary run never failed");
+    assert!(unexercised["span"]["start"].is_u64());
+
+    let first = fixture.run(&["test", "main.wzi", "--fault-matrix"]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stdout)
+    );
+    let text = String::from_utf8_lossy(&first.stdout).into_owned();
+    assert!(
+        text.contains("fault matrix a swallowed write failure is uncovered: 1 cases; 1 uncovered;")
+    );
+    assert!(
+        text.contains("fault matrix a reported write failure is covered: 1 cases; 0 uncovered;")
+    );
+    assert_eq!(
+        text.matches("uncovered: the test passed with the baseline output and exits")
+            .count(),
+        1
+    );
+    assert!(
+        text.contains("unexercised hostError: main.wzi lines "),
+        "{text}"
+    );
+    assert!(text.contains("unexercised cancellation: main.wzi lines 3-6, 10-13, 17-20;"));
+    let seed = text
+        .lines()
+        .find_map(|line| line.strip_prefix("seed: "))
+        .expect("the reported seed");
+    let again = fixture.run(&["test", "main.wzi", "--fault-matrix", "--seed", seed]);
+    assert_eq!(first.stdout, again.stdout);
+
+    for flag in ["--coverage", "--fault-matrix"] {
+        let refused = fixture.run(&["test", "main.wzi", "--tree-walk", flag, "--json"]);
+        assert!(!refused.status.success());
+        assert!(refused.stdout.is_empty());
+        let message = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            message.contains("--tree-walk") && message.contains(flag),
+            "{message}"
+        );
+    }
+}
+
+#[test]
 fn matrix_human_report_renders_publication_assertion_origin_without_claiming_assessment() {
     let source = include_str!(
         "../../wizc/tests/fixtures/embedded/programs/coverage/fault_publication_assertions.wzi"
@@ -307,6 +381,22 @@ fn bounded_cli_returns_typed_incomplete_cleanup_and_consumes_phase_quota() {
     assert_eq!(
         matrix["baseline"]["facts"]["quota"]["maximumTotalSteps"],
         200
+    );
+    let text = fixture.run(&[
+        "test",
+        "main.wzi",
+        "--fault-matrix",
+        "--filter",
+        "retry",
+        "--matrix-steps-per-phase",
+        "100",
+        "--seed",
+        "47",
+    ]);
+    assert!(!text.status.success());
+    assert!(
+        String::from_utf8_lossy(&text.stdout)
+            .contains("  incomplete: baseline-guest-failure, matrix-execution-limit\n")
     );
 }
 

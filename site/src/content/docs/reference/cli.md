@@ -126,15 +126,19 @@ wzi test --fault-matrix --seed 47 --simulation world.json --json
 
 `--coverage` counts bytecode instructions and branch outcomes at source-mapped sites. It
 also reports declared and observed `try` propagation, panic, assertion, host error,
-cleanup, cancellation, resource-limit, and child-task failure paths. It fails the command
-when cleanup is incomplete or an observed failure cannot be tied back to its compiler
-origin.
+cleanup, cancellation, resource-limit, and child-task failure paths. Human output
+prints the seed and, for each kind, the source lines whose declared failure path never
+ran; `--json` names every site with its span and counts. It fails the command when
+cleanup is incomplete or an observed failure cannot be tied back to its compiler origin.
 
 `--fault-matrix` first runs ordinary tests through the production host, where they can
 perform their authorized effects. It then runs a separate simulated matrix with one
 fresh baseline followed, if it succeeds and its replay completes, by one case per
 fallible host occurrence recorded there, and independently replays every case under the
-reported seed. The optional
+reported seed. Each case injects a `PermissionDenied` host error. A case is marked
+uncovered when the test still passes with the baseline's output and exits, so nothing in
+the test distinguishes the failure; uncovered cases are reported and do not fail the
+command. The optional
 simulation JSON configures only the matrix and accepts `files`, `directories`, `stdin`,
 `env`, `args`, and `nowMs`; unknown or duplicate fields fail before guest code runs. Use
 `--matrix-steps-per-phase N` to bound ordinary execution and shielded cleanup separately;
