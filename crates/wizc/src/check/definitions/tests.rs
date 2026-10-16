@@ -1235,6 +1235,35 @@ fn semantic_outlines_compare_nominal_identity_instead_of_dense_ids() {
     assert!(!left.same(&budget, &right).unwrap());
 }
 
+/// A signature whose function type changes only its row changes its outline,
+/// so a body that relied on the old row is checked again.
+#[test]
+fn a_function_types_row_is_part_of_its_outline() {
+    use crate::check::types::{EffectRow, Row, Ty};
+    use outline::Outline;
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut world = crate::check::world::World::new();
+    let io = world.effects.declare("io");
+    let outline_of = |row: Row| {
+        let mut outline = Outline::new(&budget).unwrap();
+        outline
+            .ty(
+                &budget,
+                &world,
+                &Ty::Fn(Vec::new(), Box::new(Ty::unit()), row),
+                &[],
+                &[],
+            )
+            .unwrap();
+        outline
+    };
+    let free = outline_of(Row::free());
+    let uses = outline_of(Row::Uses(EffectRow::of(&[io])));
+    assert!(free.same(&budget, &outline_of(Row::free())).unwrap());
+    assert!(!free.same(&budget, &uses).unwrap());
+    assert!(!free.same(&budget, &outline_of(Row::Forwarded)).unwrap());
+}
+
 #[test]
 fn semantic_outline_growth_stops_before_every_unadmitted_owner() {
     use crate::check::transaction::retire;
