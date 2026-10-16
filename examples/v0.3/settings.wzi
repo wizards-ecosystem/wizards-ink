@@ -1,0 +1,51 @@
+// Settings: labeled enum payloads name what went wrong, a struct update changes one
+// field of a value, and an argument may read the list the call is about to push to.
+
+struct Settings {
+    name: String
+    port: Int
+    retries: Int
+}
+
+enum Problem {
+    OutOfRange(field: String, value: Int)
+    Missing(field: String)
+}
+
+fn check(settings: Settings) -> List<Problem> {
+    var problems = []
+    if settings.name == "" {
+        problems.push(Missing(field: "name"))
+    }
+    if settings.port < 1 || settings.port > 65535 {
+        problems.push(OutOfRange(field: "port", value: settings.port))
+    }
+    problems
+}
+
+fn describe(problem: Problem) -> String {
+    match problem {
+        OutOfRange(field, value) => "{field} is out of range: {value}"
+        Missing(field) => "{field} is missing"
+    }
+}
+
+fn main() uses io {
+    let defaults = Settings(name: "service", port: 8080, retries: 3)
+    let broken = Settings(..defaults, name: "", port: 70000)
+    let fixed = Settings(..broken, name: defaults.name, port: 9090)
+
+    for settings in [defaults, broken, fixed] {
+        let problems = check(settings)
+        print("{settings.name} on {settings.port}: {problems.len()} problem(s)")
+        for problem in problems {
+            print("  {describe(problem)}")
+        }
+    }
+
+    var attempts = [1]
+    while attempts.len() < fixed.retries {
+        attempts.push(attempts[attempts.len() - 1] * 2)
+    }
+    print("backoff {attempts}")
+}

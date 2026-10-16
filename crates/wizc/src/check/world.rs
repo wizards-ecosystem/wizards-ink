@@ -362,6 +362,9 @@ pub struct EnumInfo {
     pub generic_names: Vec<String>,
     pub bounds: Vec<TraitSet>,
     pub variants: Vec<(String, Vec<Ty>)>,
+    /// Each variant's payload labels, in variant order; empty when no variant
+    /// of the enum is labeled.
+    pub labels: Vec<Vec<String>>,
     pub is_pub: bool,
     pub is_opaque: bool,
     pub span: Span,
@@ -373,6 +376,11 @@ impl EnumInfo {
             .iter()
             .position(|(v, _)| v == name)
             .map(|i| i as u32)
+    }
+
+    /// The labels of a labeled variant, or nothing for a positional one.
+    pub fn variant_labels(&self, variant: u32) -> &[String] {
+        self.labels.get(variant as usize).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -477,7 +485,7 @@ struct FunctionSignatureUpdate {
     effect_params: Vec<u32>,
 }
 
-type EnumSignatureUpdate = (EnumId, Vec<(String, Vec<Ty>)>);
+type EnumSignatureUpdate = (EnumId, Vec<(String, Vec<Ty>)>, Vec<Vec<String>>);
 type BareVariantEntry = (String, EnumId, u32);
 type BareVariantMap = HashMap<String, Vec<(EnumId, u32)>>;
 type PreparedBareVariants = (BareVariantMap, MapStorage);
@@ -695,6 +703,9 @@ impl EnumInfo {
             for ty in payload {
                 prepare_ty_drop(ty, meter)?;
             }
+        }
+        for labels in &self.labels {
+            prepare_texts_drop(labels, meter)?;
         }
         Ok(())
     }
@@ -2438,6 +2449,12 @@ impl World {
                     drop(refused);
                     let mut variants = bootstrap::materialize::vector(meter)?;
                     let mut capacity = 0;
+                    let mut labels: Vec<Vec<String>> = bootstrap::materialize::vector(meter)?;
+                    let mut labels_capacity = 0;
+                    let labeled = def
+                        .variants
+                        .iter()
+                        .any(|variant| !variant.labels.is_empty());
                     for variant in &def.variants {
                         meter.work(1)?;
                         if variants
@@ -2466,6 +2483,30 @@ impl World {
                             meter.grow(&mut payload, &mut payload_capacity, 1)?;
                             payload.push(ty);
                         }
+                        if labeled {
+                            let mut names: Vec<String> = bootstrap::materialize::vector(meter)?;
+                            let mut names_capacity = 0;
+                            for label in &variant.labels {
+                                meter.work(1)?;
+                                if names.iter().any(|name| name == &label.text) {
+                                    diagnostics.error(
+                                        meter,
+                                        "duplicate-field",
+                                        label.span,
+                                        format_args!("field `{}` appears twice", label.text),
+                                    )?;
+                                    continue;
+                                }
+                                let name = bootstrap::materialize::text(meter, &label.text)?;
+                                meter.grow(&mut names, &mut names_capacity, 1)?;
+                                names.push(name);
+                            }
+                            if names.len() != payload.len() {
+                                names.clear();
+                            }
+                            meter.grow(&mut labels, &mut labels_capacity, 1)?;
+                            labels.push(names);
+                        }
                         let index = meter.index(variants.len())?;
                         let value = bootstrap::materialize::record(meter, || {
                             Ok((
@@ -2485,7 +2526,8 @@ impl World {
                         meter.grow(&mut bare_variants, &mut bare_capacity, 1)?;
                         bare_variants.push(bare);
                     }
-                    let update = bootstrap::materialize::record(meter, || Ok((id, variants)))?;
+                    let update =
+                        bootstrap::materialize::record(meter, || Ok((id, variants, labels)))?;
                     meter.grow(&mut enums, &mut enums_capacity, 1)?;
                     enums.push(update);
                 }
@@ -2717,8 +2759,12 @@ impl World {
         for (id, _) in &structs {
             prepare_field_vector_drop(&self.structs[id.0 as usize].fields, meter)?;
         }
-        for (id, _) in &enums {
-            prepare_variant_vector_drop(&self.enums[id.0 as usize].variants, meter)?;
+        for (id, _, _) in &enums {
+            let info = &self.enums[id.0 as usize];
+            prepare_variant_vector_drop(&info.variants, meter)?;
+            for labels in &info.labels {
+                prepare_texts_drop(labels, meter)?;
+            }
         }
         for update in &functions {
             let info = &self.fns[update.id.0 as usize];
@@ -2796,8 +2842,10 @@ impl World {
         for (id, fields) in structs {
             self.structs[id.0 as usize].fields = fields;
         }
-        for (id, variants) in enums {
-            self.enums[id.0 as usize].variants = variants;
+        for (id, variants, labels) in enums {
+            let info = &mut self.enums[id.0 as usize];
+            info.variants = variants;
+            info.labels = labels;
         }
         for update in interfaces {
             let info = &mut self.interfaces[update.id.0 as usize];

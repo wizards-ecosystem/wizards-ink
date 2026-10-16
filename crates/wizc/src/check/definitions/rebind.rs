@@ -692,6 +692,11 @@ impl Rebinding<'_> {
             CallTarget::StructCtor(id) => {
                 CallTarget::StructCtor(self.semantic(Kind::Struct, &self.bindings.structs, id.0)?)
             }
+            CallTarget::StructUpdate(id) => CallTarget::StructUpdate(self.semantic(
+                Kind::Struct,
+                &self.bindings.structs,
+                id.0,
+            )?),
             CallTarget::Variant(id, variant) => CallTarget::Variant(
                 self.semantic(Kind::Enum, &self.bindings.enums, id.0)?,
                 variant,
@@ -740,31 +745,42 @@ impl Rebinding<'_> {
         })
     }
 
+    fn pattern_fields(&self, fields: &[(u32, PatId)]) -> Result<Vec<(u32, PatId)>, CompilerError> {
+        self.budget.nodes(1)?;
+        let mut rebound = retire::admit(self.budget, 1, Vec::new)?;
+        reserve_vec(self.budget, &mut rebound, &mut 0, fields.len())?;
+        for (field, pat) in fields {
+            self.budget.work(1)?;
+            let pat = self.pat(*pat)?;
+            self.budget.nodes(1)?;
+            rebound.push(retire::admit(self.budget, 3, || (*field, pat))?);
+        }
+        Ok(rebound)
+    }
+
     pub(in crate::check) fn pattern(&self, pattern: &PatRes) -> Result<PatRes, CompilerError> {
         self.budget.nodes(1)?;
         let owner = RetirementPermit::new(self.budget, 1)?;
         match pattern {
             PatRes::Binding(slot) => Ok(owner.create(|| PatRes::Binding(*slot)).into_inner()),
-            PatRes::Variant { enm, variant } => {
+            PatRes::Variant {
+                enm,
+                variant,
+                fields,
+            } => {
                 let enm = self.semantic(Kind::Enum, &self.bindings.enums, enm.0)?;
+                let rebound = self.pattern_fields(fields)?;
                 Ok(owner
                     .create(|| PatRes::Variant {
                         enm,
                         variant: *variant,
+                        fields: rebound,
                     })
                     .into_inner())
             }
             PatRes::Struct { id, fields } => {
                 let id = self.semantic(Kind::Struct, &self.bindings.structs, id.0)?;
-                self.budget.nodes(1)?;
-                let mut rebound = retire::admit(self.budget, 1, Vec::new)?;
-                reserve_vec(self.budget, &mut rebound, &mut 0, fields.len())?;
-                for (field, pat) in fields {
-                    self.budget.work(1)?;
-                    let pat = self.pat(*pat)?;
-                    self.budget.nodes(1)?;
-                    rebound.push(retire::admit(self.budget, 3, || (*field, pat))?);
-                }
+                let rebound = self.pattern_fields(fields)?;
                 Ok(owner
                     .create(|| PatRes::Struct {
                         id,

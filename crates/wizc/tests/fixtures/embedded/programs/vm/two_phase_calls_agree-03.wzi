@@ -1,0 +1,15 @@
+fn shrink(xs: inout List<Int>) -> Int {
+    let _ = xs.pop()
+    0
+}
+
+fn bump(a: inout Int, b: Int) {
+    a += b
+}
+
+fn main() uses io {
+    var xs = [1, 2]
+    print("before")
+    bump(&xs[1], shrink(&xs))
+    print("unreachable")
+}

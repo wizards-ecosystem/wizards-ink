@@ -340,6 +340,7 @@ fn the_loop_and_call_population_reaches_each_transition() {
     let total = |field: fn(&Taken) -> usize| taken.iter().map(field).sum::<usize>();
     let calls = total(|taken| taken.calls);
     let writebacks = total(|taken| taken.writebacks);
+    let place_reads = total(|taken| taken.place_reads);
     let passes = total(|taken| taken.passes);
     let empty = total(|taken| taken.empty_loops);
     let breaks = total(|taken| taken.breaks);
@@ -350,13 +351,14 @@ fn the_loop_and_call_population_reaches_each_transition() {
     assert!(
         calls >= 849
             && writebacks >= 68
+            && place_reads >= 9
             && passes >= 190
             && empty >= 36
             && breaks >= 14
             && continues >= 16
             && returns >= 22
             && deepest >= 4,
-        "{calls} calls, {writebacks} writebacks, {passes} passes, {empty} empty loops, \
+        "{calls} calls, {writebacks} writebacks, {place_reads} place reads, {passes} passes, {empty} empty loops, \
          {breaks} breaks, {continues} continues, {returns} returns from a loop, \
          {deepest} calls deep"
     );

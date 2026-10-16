@@ -1,0 +1,3 @@
+enum Twice {
+    Same(path: String, path: String)
+}

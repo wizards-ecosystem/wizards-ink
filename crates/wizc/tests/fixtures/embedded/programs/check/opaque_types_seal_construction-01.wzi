@@ -43,3 +43,7 @@ pub fn amount(decision: Decision) -> Int {
 pub fn permit() -> Permit {
     Permit(id: 1)
 }
+
+pub fn rekey(token: Token, raw: Int) -> Token {
+    Token(..token, secret: Secret(raw: raw))
+}

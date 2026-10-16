@@ -72,9 +72,16 @@ impl Mode {
     }
 }
 
+/// What a labeled pattern destructures: a struct or a labeled variant.
+#[derive(Clone, Copy)]
+enum FieldOwner {
+    Struct(StructId),
+    Variant(EnumId, u32),
+}
+
 struct StructPattern {
     pat: PatId,
-    id: StructId,
+    owner: FieldOwner,
     name: String,
     fields: Vec<(String, Ty)>,
     args: ast::PatArgs,
@@ -593,13 +600,18 @@ impl<'c, 'a> Patterns<'c, 'a> {
                 )?;
             }
         }
-        self.checker.insert_pat_res(
-            input.pat,
-            PatRes::Struct {
-                id: input.id,
+        let resolution = match input.owner {
+            FieldOwner::Struct(id) => PatRes::Struct {
+                id,
                 fields: mapping,
             },
-        )?;
+            FieldOwner::Variant(enm, variant) => PatRes::Variant {
+                enm,
+                variant,
+                fields: mapping,
+            },
+        };
+        self.checker.insert_pat_res(input.pat, resolution)?;
         Ok(())
     }
 }

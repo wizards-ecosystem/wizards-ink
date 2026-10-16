@@ -251,30 +251,31 @@ See docs/spec/05-functions.md.",
     (
         "exclusivity",
         "\
-Two parts of one call reach the same storage, and one of them is mutating it.
+Something reaches storage while a call holds it exclusively.
 
-`f(&x)` *moves* `x` out of its place for the duration of the call and writes the result
-back when it returns ([ADR-0003](../../../docs/decisions/0003-value-semantics-inout.md)), so
-while the call runs there is nothing there to read. The rule that keeps that invisible is
-that nothing else in the same call may touch it:
+A call evaluates its callee and every ordinary argument first, left to right. Only then
+does `f(&x)` *move* `x` out of its place, for the duration of the call, and write the
+result back when it returns ([ADR-0003](../../../docs/decisions/0003-value-semantics-inout.md)).
+An argument therefore may read the place the call is about to take:
 
-    take(&xs, xs.len())          // exclusivity: xs is read here too
+    xs.push(xs.len())            // fine: `xs.len()` is evaluated first
 
-Bind the read first, so it happens before the call rather than during it:
-
-    let n = xs.len()
-    take(&xs, n)
-
-The same rule stops two `inout` arguments overlapping. Disjoint paths are fine, because
-they are different storage:
+Two `inout` arguments are both held at once, so they must not overlap. Disjoint fields
+are different storage; two indices into one list might be the same element:
 
     both(&p.a, &p.b)             // fine
     both(&xs, &xs)               // exclusivity
+    both(&xs[0], &xs[1])         // exclusivity
 
-It applies to *every* part of the call, including places that do not look like arguments:
-a match guard, an `assert` message, and the body of a closure passed alongside.
+A closure written in the arguments may run while the call holds its places, so it cannot
+touch one of them:
 
-See docs/spec/02-bindings-and-mutation.md.",
+    call_it(&x, fn() { x + 1 })  // exclusivity
+
+Bind what the closure needs before the call and capture that instead. A mutating `for`
+holds its collection the same way for the whole loop body.
+
+See docs/spec/05-functions.md.",
     ),
     (
         "inout-for-list",
@@ -1852,7 +1853,7 @@ See docs/spec/05-functions.md.",
     (
         "unknown-field",
         "\
-This struct has no field by that name.
+This struct, or this labeled enum variant, has no field by that name.
 
 Field names are fixed at the declaration (there is no dynamic access and no
 way to add one later) so the set this could be is written down in one place.
@@ -1869,6 +1870,31 @@ optional at the call and never rename anything. Built-in functions take
 positional arguments only.
 
 See docs/spec/05-functions.md.",
+    ),
+    (
+        "update-base",
+        "\
+A struct update's base is not its first argument, or appears twice.
+
+`Type(..base, field: value)` evaluates the base first and once, then the
+replacements left to right, so the base is written first and only once:
+
+    let moved = Point(..start, x: 10)
+
+See docs/spec/03-types.md.",
+    ),
+    (
+        "update-target",
+        "\
+`..base` was written in a call that does not construct a struct.
+
+Only a struct has a compiler-defined update. A function, an enum variant, or a
+function value takes ordinary arguments:
+
+    let moved = Point(..start, x: 10)   // a struct: fine
+    let shifted = shift(..start)        // update-target
+
+See docs/spec/03-types.md.",
     ),
     (
         "duplicate-arg",
@@ -2086,7 +2112,7 @@ See docs/spec/03-types.md.",
     (
         "duplicate-field",
         "\
-A struct declares one field name twice.
+A struct, or a labeled enum variant, declares one field name twice.
 
 Fields are matched by name (at construction, in patterns, and in `.` access)
 so two with one name would make every mention ambiguous.
@@ -2102,6 +2128,24 @@ The body could not say which it meant, and a labelled argument at the call
 could not either.
 
 See docs/spec/05-functions.md.",
+    ),
+    (
+        "mixed-payload-labels",
+        "\
+A variant labels some of its payload values and not others.
+
+A variant carries positional values or labeled fields, never both, so its
+construction and its patterns have one shape:
+
+    enum AppError {
+        NotFound(path: String)                      // labeled
+        Retry(Int)                                  // positional
+        InvalidConfig(path: String, reason: String) // labeled
+    }
+
+Label every value or none.
+
+See docs/spec/03-types.md.",
     ),
     (
         "duplicate-variant",

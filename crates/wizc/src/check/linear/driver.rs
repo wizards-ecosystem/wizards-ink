@@ -7,6 +7,9 @@ use crate::compiler_control::materialize::reserve_vec;
 pub(super) enum Use {
     Value,
     Borrow,
+    /// An `inout` place: its storage is checked when exclusive access begins,
+    /// after every argument, so evaluation only walks its operands.
+    Place,
     Walk,
 }
 
@@ -230,6 +233,8 @@ impl<'a> Walk<'a> {
                 }
                 Frame::Rejoin(entry) => self.rejoin(entry)?,
                 Frame::PreCall(expr) => {
+                    self.check_access(expr)?;
+                    self.check_update(expr)?;
                     let drops = self.live_drops(&[])?;
                     self.pre_call_drops.set(self.budget, expr, drops)?;
                 }
@@ -248,10 +253,7 @@ impl<'a> Walk<'a> {
                             self.check_comparison_mutation(arg.value)?;
                         }
                         work.push(|| {
-                            Frame::Expr(
-                                arg.value,
-                                if arg.is_ref { Use::Borrow } else { Use::Value },
-                            )
+                            Frame::Expr(arg.value, if arg.is_ref { Use::Place } else { Use::Value })
                         })?;
                     }
                 }

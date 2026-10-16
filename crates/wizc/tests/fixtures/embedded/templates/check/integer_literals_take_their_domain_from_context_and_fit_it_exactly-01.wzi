@@ -1,5 +1,10 @@
 struct Holder {{
     value: {name}
+    other: Int
+}}
+
+enum Boxed {{
+    Held(value: {name})
 }}
 
 fn take(value: {name}) -> {name} {{
@@ -12,7 +17,9 @@ fn give() -> {name} {{
 
 fn main() {{
     let bound: {name} = {value}
-    let _held = Holder(value: {value})
+    let held = Holder(value: {value}, other: 0)
+    let _updated = Holder(..held, value: {value})
+    let _labeled = Held(value: {value})
     let _taken = take({value})
     let _given = give()
     let _same = bound == {value}

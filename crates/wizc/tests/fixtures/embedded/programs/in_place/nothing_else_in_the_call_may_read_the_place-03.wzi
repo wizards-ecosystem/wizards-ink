@@ -1,8 +1,0 @@
-fn take(xs: inout List<Int>, n: Int) {
-    xs.push(n)
-}
-
-fn main() uses io {
-    var xs = [1, 2, 3]
-    take(&xs, xs.len())
-}

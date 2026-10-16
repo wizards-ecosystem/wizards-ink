@@ -78,6 +78,31 @@ fn the_page_documents_what_is_public() {
     assert!(!page.contains("<script"), "no scripts, no assets");
 }
 
+/// A labeled variant is published with its labels, and hovering its
+/// constructor or its pattern names them beside the positional value type.
+#[test]
+fn a_labeled_variant_documents_its_fields() {
+    let source = include_str!(
+        "fixtures/embedded/programs/docs/a_labeled_variant_documents_its_fields-01.wzi"
+    );
+    let session = session(source);
+    let page = wizc::docgen::render(&session, false);
+    assert!(page.contains("NotFound(path: String)"), "{page}");
+    assert!(
+        page.contains("InvalidConfig(path: String, reason: String)"),
+        "{page}"
+    );
+    for needle in ["NotFound(path: \"a.txt\")", "NotFound(path) =>"] {
+        let offset = source.find(needle).expect("the use") as u32;
+        let hover = session
+            .hover("main.wzi", offset + 1)
+            .unwrap()
+            .expect("a hover");
+        assert_eq!(hover.what, "AppError.NotFound(path: String)", "{needle}");
+        assert_eq!(hover.docs, "Why loading the configuration failed.");
+    }
+}
+
 #[test]
 fn public_docs_separate_inferred_behavior_from_reserved_authority() {
     let session = session(include_str!(

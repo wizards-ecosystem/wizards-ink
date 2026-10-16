@@ -18,6 +18,21 @@ fn generic_builtin_masks_preserve_unconstrained_and_fixed_resource_leaves() {
     );
 }
 
+/// A terminal `..` abandons the resources in the fields it omits when the
+/// pattern binds, in a match arm (guarded or not), a `let`, a parameter, a
+/// loop binder, and a closure parameter, on both backends.
+#[test]
+fn a_rest_pattern_abandons_the_resources_it_omits() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/a_rest_pattern_abandons_the_resources_it_omits-01.wzi"
+        )),
+        "closed match\nann matched\nclosed variant\nbob guarded\nclosed let\ncy bound\n\
+         closed param\nin owner_of\ndee\nclosed second\nclosed first\neve bound twice\n\
+         closed loop\nfay iterated\nclosed closure\ngus\n"
+    );
+}
+
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }

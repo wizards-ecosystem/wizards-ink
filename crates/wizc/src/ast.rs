@@ -294,6 +294,8 @@ pub struct EnumDef {
 pub struct Variant {
     pub name: Name,
     pub payload: Vec<TypeId>,
+    /// One label per payload entry for a labeled variant; empty when positional.
+    pub labels: Vec<Name>,
 }
 
 #[derive(Clone, Debug)]
@@ -469,6 +471,8 @@ pub struct Arg {
     pub label: Option<Name>,
     pub value: ExprId,
     pub is_ref: bool,
+    /// `..base`: the value a struct update copies its other fields from.
+    pub is_base: bool,
 }
 
 /// The surface form a `match` was written as. `if let` and `while let` lower

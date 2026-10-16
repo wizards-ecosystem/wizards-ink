@@ -19,9 +19,20 @@ impl<'a> Walk<'a> {
         expected: Option<Ty>,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
+            let update = args.first().is_some_and(|arg| arg.is_base);
             if let ExprKind::Name(name) =
                 materialize::copy_expr_kind(checker.budget, &checker.ast.expr(callee).kind)?
             {
+                if update {
+                    match checker.resolve_call_name(&name)? {
+                        Resolved::StructType(id) => walk.struct_call(expr, id, args, span)?,
+                        Resolved::StructVariants(structure, _) => {
+                            walk.struct_call(expr, structure, args, span)?
+                        }
+                        _ => walk.refuse_update(checker, args, span)?,
+                    }
+                    return Ok(());
+                }
                 // A requirement of a bound in scope is a candidate for a call
                 // with an argument it could dispatch on, nearest when that
                 // argument is the bounded parameter: the overload path asks
@@ -107,6 +118,9 @@ impl<'a> Walk<'a> {
                     }
                     _ => {}
                 }
+            }
+            if update {
+                return walk.refuse_update(checker, args, span);
             }
             if checker.const_mode
                 && !matches!(

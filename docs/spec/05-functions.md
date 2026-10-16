@@ -192,15 +192,19 @@ The call site says so, and the place has to be one:
 - **A place, and a mutable one.** `&` takes a `var`, a field path, or an index:
   `&xs`, `&p.x`, `&xs[i]`, and paths through them. A `let` is `immutable`; anything that
   is not a place at all, like `&f()` or `&1`, is `invalid-place`.
-- **Exclusivity.** Nothing else in the same call may touch a place passed `inout`:
-  `f(&n, n)` is `exclusivity`, and so is passing two paths that might be the same place.
-  Two paths are disjoint only when *statically distinct fields* tell them apart,
-  `both(&p.a, &p.b)` is fine, `both(&xs[0], &xs[1])` is not, because an index is a value
-  and the rule does not evaluate one to decide whether a program is legal. The check
-  currently begins during argument evaluation, so `xs.push(xs.len())` is refused;
-  [ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) accepts
-  two-phase evaluation for M1, under which exclusive access begins only after every
-  argument is evaluated.
+- **Two phases.** A call evaluates the callee and every ordinary argument left to right,
+  then takes exclusive access to each place passed `inout`, then runs the callee
+  ([ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)). An
+  argument may read the place: `xs.push(xs.len())` and `f(&n, n)` are fine. A place an
+  argument moved is gone by the time access begins (`use-after-move`), and an index an
+  argument made invalid fails when the access begins. A panic or cancellation during
+  argument evaluation happens before any access, so nothing is written back.
+- **Exclusivity.** Nothing else may touch a place while the call holds it: passing two
+  paths that might be the same place is `exclusivity`, and so is a closure, written in the
+  arguments, that captures the place. Two paths are disjoint only when *statically
+  distinct fields* tell them apart, `both(&p.a, &p.b)` is fine, `both(&xs[0], &xs[1])` is
+  not, because an index is a value and the rule does not evaluate one to decide whether a
+  program is legal.
 - **Only called, never passed.** A function with an `inout` parameter is not a value:
   `let f = bump` is `inout-fn-value`. A `fn(Int)` type has nowhere to say that its
   argument is written back. A function with an interface bound is not one either

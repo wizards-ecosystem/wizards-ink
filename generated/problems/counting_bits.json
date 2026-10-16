@@ -26,14 +26,14 @@
     "machinery": [
       "`&` on Int",
       "List<Int> table",
-      "A temporary binding to satisfy exclusivity"
+      "A self-referential append, evaluated before the push takes the list"
     ]
   },
   "bound": "meets",
   "reading": {
     "python": {
-      "grade": "worse",
-      "note": "The recurrence is `counts[n & (n - 1)] + 1` in both, but Wizzy cannot push it directly because the list is being read while it is passed inout."
+      "grade": "comparable",
+      "note": "The recurrence is `counts[n & (n - 1)] + 1` in both, pushed straight onto the table it reads."
     },
     "rust": {
       "grade": "worse",
@@ -42,14 +42,14 @@
   },
   "bucket_three": [
     {
-      "kind": "syntax",
-      "summary": "A self-referential append is rejected by the exclusivity rule.",
-      "evidence": "`counts.push(counts[n & (n - 1)] + 1)` is `error[exclusivity]`, so the value is lifted into a temporary binding first.",
+      "kind": "standard_library",
+      "summary": "Integers have no population count, so checking the table needs a hand-written loop.",
+      "evidence": "`popcount` clears the lowest set bit until none remain, where Rust calls `n.count_ones()`.",
       "checks": {
-        "rejects": [
+        "absent": [
           {
-            "source": "fn f() {\n    var xs = [1, 2, 3]\n    xs.push(xs.len())\n}",
-            "codes": ["exclusivity"]
+            "scope": "prelude",
+            "name": "count_ones"
           }
         ]
       }

@@ -325,32 +325,35 @@ impl<'a> Compiler<'a> {
                             .map(|(index, &elem)| Step::Project(elem, value, index as u32)),
                     );
                 }
-                ast::PatKind::Path { args, .. } => match self.tables(module).pat_res.get(&pat) {
+                ast::PatKind::Path { .. } => match self.tables(module).pat_res.get(&pat) {
                     Some(PatRes::Binding(_)) => self.store_pattern_binding(pat, value, span, mode),
-                    Some(PatRes::Variant { enm, variant }) => {
+                    Some(PatRes::Variant {
+                        enm,
+                        variant,
+                        fields,
+                    }) => {
+                        let fields = fields.clone();
                         pending.push(Step::Release(self.mark()));
                         if matches!(mode, Mode::Test { .. }) {
                             let test = self.temp();
                             self.emit(Op::IsVariant(test, value, *enm, *variant), span);
                             fails.push(self.emit(Op::JumpIfFalse(test, 0), span));
                         } else if self.tables(module).linear_pats.contains_key(&pat) {
-                            let moved = args
+                            let moved = fields
                                 .iter()
-                                .flat_map(|args| args.args.iter().enumerate())
-                                .filter(|(_, arg)| {
-                                    self.tables(module).linear_pats.contains_key(&arg.pat)
+                                .filter(|(_, sub)| {
+                                    self.tables(module).linear_pats.contains_key(sub)
                                 })
-                                .map(|(index, _)| vec![index as u32])
+                                .map(|(index, _)| vec![*index])
                                 .collect();
                             pending.push(Step::Dispose(value, moved));
                         }
-                        if let Some(args) = args {
-                            pending.extend(
-                                args.args.iter().enumerate().rev().map(|(index, arg)| {
-                                    Step::Project(arg.pat, value, index as u32)
-                                }),
-                            );
-                        }
+                        pending.extend(
+                            fields
+                                .iter()
+                                .rev()
+                                .map(|&(index, sub)| Step::Project(sub, value, index)),
+                        );
                     }
                     Some(PatRes::Struct { id, fields }) => {
                         let id = *id;

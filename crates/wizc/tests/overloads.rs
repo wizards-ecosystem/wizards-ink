@@ -816,16 +816,18 @@ fn an_inout_ufcs_receiver_must_be_a_mutable_exclusive_place() {
     assert_eq!(run(&immutable), "4\n");
     assert_eq!(run_tree(&immutable), "4\n");
 
-    let overlapping = session(include_str!(
-        "fixtures/embedded/programs/overloads/an_exclusive_receiver_rejects_a_ufcs_candidate_that_reads_it_again-01.wzi"
+    // Arguments are evaluated before exclusive access begins, so an argument
+    // that reads the receiver no longer rules the `inout` candidate out.
+    let both = session(include_str!(
+        "fixtures/embedded/programs/overloads/an_argument_that_reads_the_receiver_leaves_both_candidates_viable-01.wzi"
     ));
-    assert!(
-        overlapping.diagnostics().unwrap().is_empty(),
-        "{:?}",
-        overlapping.diagnostics().unwrap()
-    );
-    assert_eq!(run(&overlapping), "5\n");
-    assert_eq!(run_tree(&overlapping), "5\n");
+    let codes: Vec<_> = both
+        .diagnostics()
+        .unwrap()
+        .into_iter()
+        .map(|found| found.diagnostic.code)
+        .collect();
+    assert_eq!(codes, ["ambiguous-call"]);
 }
 
 #[test]

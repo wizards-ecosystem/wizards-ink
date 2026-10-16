@@ -583,7 +583,6 @@ impl<'a> Compiler<'a> {
                     base,
                     Box::new(move |this, (root, path)| {
                         let (_, param) = seat.expect("an inout receiver is a parameter");
-                        this.emit(Op::CheckPlace(root, path), at);
                         state.filled[param as usize] = true;
                         let fact = state
                             .res
@@ -664,7 +663,6 @@ impl<'a> Compiler<'a> {
                         let (slot, param) = state
                             .seat(&|source| matches!(source, ArgSource::Given(i) if *i == index))
                             .expect("a ref argument is a parameter");
-                        this.emit(Op::CheckPlace(root, path), at);
                         state.filled[param as usize] = true;
                         let fact = state
                             .res
@@ -702,6 +700,58 @@ impl<'a> Compiler<'a> {
         self.finish_call(state);
     }
 
+    /// The base value becomes the result, and each replacement is written into
+    /// it: storage nothing else holds is reused in place.
+    fn struct_update(
+        &mut self,
+        expr: ExprId,
+        sources: &[ArgSource],
+        given: &[Reg],
+        dst: Reg,
+        pending: &mut [CleanupDrop],
+        span: Span,
+    ) {
+        let module = self.module();
+        let args = match &self.ast(module).expr(expr).kind {
+            ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. } => args.clone(),
+            _ => unreachable!("an update is a call"),
+        };
+        self.seat_call_arg(pending, dst, given[0], false, span);
+        for (field, source) in sources.iter().enumerate() {
+            let ArgSource::Given(index) = *source else {
+                unreachable!("an update field is given or kept")
+            };
+            if index == 0 {
+                continue;
+            }
+            let src = given[index as usize];
+            let mode = if pending.iter().any(|drop| drop.slot == src) {
+                OperandMode::Move
+            } else {
+                OperandMode::Copy
+            };
+            let arg = &args[index as usize];
+            let end = self.ast(module).expr(arg.value).span;
+            let at = Span::new(
+                arg.label
+                    .as_ref()
+                    .map_or(end.start, |label| label.span.start),
+                end.end,
+            );
+            let path = self.intern_path(vec![Proj::Field(field as u32)]);
+            self.emit(
+                Op::WritePath(
+                    Place {
+                        root: Root::Local(dst),
+                        path,
+                    },
+                    Operand::local(src, mode),
+                ),
+                at,
+            );
+        }
+    }
+
     fn finish_call(&mut self, state: CallState) {
         let CallState {
             expr,
@@ -719,6 +769,11 @@ impl<'a> Compiler<'a> {
             ..
         } = state;
         let mut pending = self.call_plan(expr);
+        if let CallTarget::StructUpdate(_) = res.target {
+            self.struct_update(expr, &res.args, &given, dst, &mut pending, span);
+            self.release(mark);
+            return;
+        }
         for (param, source) in res.args.iter().enumerate() {
             let slot = window + param as u32;
             if filled[param] {
@@ -775,6 +830,12 @@ impl<'a> Compiler<'a> {
         }
 
         writebacks.sort_by_key(|entry| entry.param);
+        for entry in &writebacks {
+            let Place { root, path } = entry.source.place;
+            if !self.program.paths[path as usize].is_empty() {
+                self.emit_pending(Op::CheckPlace(root, path), entry.span, &pending);
+            }
+        }
         for (ordinal, entry) in writebacks.iter_mut().enumerate() {
             entry.return_plan = self.writeback_plan(expr, ordinal as u32);
             let fact = res
@@ -793,6 +854,7 @@ impl<'a> Compiler<'a> {
             CallTarget::Fn(id) => Some(Callee::Fn(id)),
             CallTarget::Builtin(id) => Some(Callee::Builtin(id)),
             CallTarget::StructCtor(id) => Some(Callee::Struct(id)),
+            CallTarget::StructUpdate(_) => unreachable!("an update writes into its base"),
             CallTarget::Variant(enm, index) => Some(Callee::Variant(enm, index)),
             CallTarget::Value => unreachable!("value calls are compiled separately"),
             CallTarget::Requirement {

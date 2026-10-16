@@ -10,6 +10,23 @@ pub(super) fn evaluate(interp: &mut Interp<'_>, frame: &mut Frame, expr: ExprId)
     result
 }
 
+/// Abandons what the parameter patterns left unbound, then evaluates the body.
+pub(super) fn evaluate_after(
+    interp: &mut Interp<'_>,
+    frame: &mut Frame,
+    leaves: VecDeque<(FnId, Value)>,
+    expr: ExprId,
+) -> Flow<Value> {
+    let placeholder = interp.const_frame(frame.module);
+    let root = std::mem::replace(frame, placeholder);
+    let mut machine = Machine::new(interp, root);
+    let span = machine.interp.ast(machine.module()).expr(expr).span;
+    let action = machine.close_leaves(leaves, Resume::Scoped(expr), span);
+    let (result, root) = machine.run_action(action);
+    *frame = root;
+    result
+}
+
 pub(super) fn refuse(interp: &mut Interp<'_>, frame: &mut Frame, panic: Panic) -> Flow<Value> {
     let placeholder = interp.const_frame(frame.module);
     let root = std::mem::replace(frame, placeholder);
@@ -205,6 +222,12 @@ enum AfterCleanup {
     Value(Value),
 }
 
+/// What runs once a pattern's omitted resources are closed.
+enum Resume {
+    Scoped(ExprId),
+    Cleanup(Span),
+}
+
 struct CallBoundary {
     expr: Option<ExprId>,
     writebacks: Vec<(usize, Place)>,
@@ -271,6 +294,7 @@ enum Cont {
         no: Option<ExprId>,
     },
     Match(Vec<ast::MatchArm>),
+    Resume(Resume),
     MatchGuard {
         value: Value,
         arms: Vec<ast::MatchArm>,
@@ -1164,6 +1188,10 @@ impl Machine<'_, '_> {
                 }
             }
             Cont::Match(arms) => self.next_match(value, arms, 0),
+            Cont::Resume(Resume::Scoped(expr)) => self.scoped_expr(expr),
+            Cont::Resume(Resume::Cleanup(span)) => {
+                self.start_cleanup(span, AfterCleanup::Value(Value::unit()))
+            }
             Cont::MatchGuard {
                 value: matched,
                 arms,
@@ -1171,7 +1199,13 @@ impl Machine<'_, '_> {
                 body,
             } => {
                 if matches!(value, Value::Bool(true)) {
-                    self.scoped_expr(body)
+                    let pat = arms[next - 1].pat;
+                    let span = self.interp.ast(self.module()).pat(pat).span;
+                    let leaves = {
+                        let frame = self.frames.last_mut().expect("active frame");
+                        self.interp.pattern_leaves(frame, pat, &matched)
+                    };
+                    self.close_leaves(leaves, Resume::Scoped(body), span)
                 } else {
                     self.next_match(matched, arms, next)
                 }
@@ -1279,9 +1313,10 @@ impl Machine<'_, '_> {
                 span,
             } => {
                 let frame = self.frames.last_mut().expect("active frame");
+                let leaves = self.interp.pattern_leaves(frame, pattern, &value);
                 self.interp.bind_irrefutable(frame, pattern, value);
                 self.forget_expr(initializer);
-                self.start_cleanup(span, AfterCleanup::Value(Value::unit()))
+                self.close_leaves(leaves, Resume::Cleanup(span), span)
             }
             Cont::Discard(span) => self.start_cleanup(span, AfterCleanup::Value(Value::unit())),
             Cont::AssignValue {
@@ -1948,9 +1983,37 @@ impl Machine<'_, '_> {
                 });
                 return Action::Eval(guard);
             }
-            return self.scoped_expr(arm.body);
+            let span = self.interp.ast(self.module()).pat(arm.pat).span;
+            let leaves = {
+                let frame = self.frames.last_mut().expect("active frame");
+                self.interp.pattern_leaves(frame, arm.pat, &value)
+            };
+            return self.close_leaves(leaves, Resume::Scoped(arm.body), span);
         }
         unreachable!("exhaustiveness was proven at check time")
+    }
+
+    fn close_leaves(
+        &mut self,
+        leaves: VecDeque<(FnId, Value)>,
+        then: Resume,
+        span: Span,
+    ) -> Action {
+        if leaves.is_empty() {
+            return self.resume(Cont::Resume(then), Value::unit());
+        }
+        self.conts.push(Cont::Resume(then));
+        let module = self.module();
+        self.next_abandon(Abandon {
+            drops: Vec::new(),
+            next: 0,
+            leaves,
+            tail: VecDeque::new(),
+            module,
+            span,
+            after: AfterCleanup::Value(Value::unit()),
+            retire: None,
+        })
     }
 
     fn scoped_expr(&mut self, expr: ExprId) -> Action {
@@ -2231,6 +2294,9 @@ impl Machine<'_, '_> {
                         .params
                         .push(state.receiver_value.clone().expect("receiver evaluated")),
                 },
+                ArgSource::Given(0) if matches!(state.res.target, CallTarget::StructUpdate(_)) => {
+                    state.params.push(Value::unit());
+                }
                 ArgSource::Given(index) => {
                     let index = index as usize;
                     match state.given_places[index].take() {
@@ -2335,6 +2401,20 @@ impl Machine<'_, '_> {
                 id,
                 fields: Heap::new(state.params),
             }),
+            CallTarget::StructUpdate(_) => {
+                let mut state = state;
+                let Some(Value::Struct { id, mut fields }) = state.given_values[0].take() else {
+                    unreachable!("a checked update base is a struct")
+                };
+                let slots = fields.make_mut();
+                for (field, (source, value)) in state.res.args.iter().zip(state.params).enumerate()
+                {
+                    if !matches!(source, ArgSource::Given(0)) {
+                        slots[field] = value;
+                    }
+                }
+                Action::Value(Value::Struct { id, fields })
+            }
             CallTarget::Variant(id, variant) => Action::Value(Value::Enum {
                 id,
                 variant,
@@ -2524,6 +2604,7 @@ impl Machine<'_, '_> {
         for (index, value) in args.into_iter().enumerate() {
             self.interp.write_slot(&mut frame, index as u32, value);
         }
+        let mut leaves = VecDeque::new();
         let (ownership, refusal) = match self.interp.depth.enter(admission) {
             Ok(ownership) => (ownership, None),
             Err(refusal) => (CallOwnership::Refused, Some(refusal)),
@@ -2533,6 +2614,7 @@ impl Machine<'_, '_> {
         } else {
             for (index, pattern) in patterns.into_iter().enumerate() {
                 let value = self.interp.read_slot(&frame, index as u32);
+                leaves.extend(self.interp.pattern_leaves(&mut frame, pattern, &value));
                 self.interp.bind_irrefutable(&mut frame, pattern, value);
             }
         }
@@ -2562,7 +2644,8 @@ impl Machine<'_, '_> {
             panic.unwind_span = self.interp.ast(module).expr(body).span;
             return Action::Signal(Signal::Panic(panic));
         }
-        self.scoped_expr(body)
+        let span = self.interp.ast(self.module()).expr(body).span;
+        self.close_leaves(leaves, Resume::Scoped(body), span)
     }
 
     fn enter_closure(
@@ -2589,6 +2672,7 @@ impl Machine<'_, '_> {
         else {
             unreachable!("closure value points at a closure expression")
         };
+        let mut leaves = VecDeque::new();
         let (ownership, refusal) = match self.interp.depth.enter(CallAdmission::Guest) {
             Ok(ownership) => (ownership, None),
             Err(refusal) => (CallOwnership::Refused, Some(refusal)),
@@ -2598,6 +2682,10 @@ impl Machine<'_, '_> {
         } else {
             for (index, param) in params.into_iter().enumerate() {
                 let value = self.interp.read_slot(&frame, index as u32);
+                leaves.extend(
+                    self.interp
+                        .pattern_leaves(&mut frame, param.pattern, &value),
+                );
                 self.interp
                     .bind_irrefutable(&mut frame, param.pattern, value);
             }
@@ -2632,7 +2720,8 @@ impl Machine<'_, '_> {
             panic.unwind_span = self.interp.ast(closure.module).expr(body).span;
             return Action::Signal(Signal::Panic(panic));
         }
-        self.scoped_expr(body)
+        let span = self.interp.ast(self.module()).expr(body).span;
+        self.close_leaves(leaves, Resume::Scoped(body), span)
     }
 
     fn delivery_drops(&mut self, call: ExprId, ordinal: u32) {
@@ -2865,9 +2954,11 @@ impl Machine<'_, '_> {
                     Slot::Cell(cell) => iter_element(&cell.borrow(), at),
                     Slot::Uninit => unreachable!("the iterator binding is initialized"),
                 };
+                let leaves = self.interp.pattern_leaves(frame, pat, &value);
                 self.interp.bind_irrefutable(frame, pat, value);
                 self.conts.push(Cont::LoopBody(state));
-                self.scoped_expr(body)
+                let span = self.interp.ast(self.module()).pat(pat).span;
+                self.close_leaves(leaves, Resume::Scoped(body), span)
             }
             LoopState::Range {
                 pat,

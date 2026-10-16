@@ -33,6 +33,7 @@ match found {
 | Binding | `n` | anything; binds it (immutably) |
 | Wildcard | `_` | anything; binds nothing |
 | Variant | `Some(x)`, `Shape.Rect(w, h)`, `None` | that variant, destructuring payloads |
+| Labeled variant | `NotFound(path)`, `InvalidConfig(reason: r, ..)` | that variant, destructuring fields as a struct pattern does |
 | Struct | `User(id, name)`, `User(id: n, ..)` | destructures fields: `field: pattern`, bare `field` is shorthand for `field: field`, `..` ignores the rest |
 | Tuple | `(a, b)` | destructures a tuple |
 | Or | `0 \| 1 \| 2` | any alternative (alternatives must bind identical names) |
@@ -60,6 +61,10 @@ match u {
     User(name: n, ..) => ...         // pattern: one field by label, rest ignored
 }
 ```
+
+A labeled variant's pattern takes the same labels, shorthand, and terminal `..` as a
+struct pattern. A positional variant's pattern lists every payload in order and takes no
+labels (`label-in-variant`) and no `..` (`rest-in-variant`).
 
 ## Guards
 

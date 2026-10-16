@@ -102,11 +102,13 @@ impl Lowerer<'_, '_, '_> {
                     None
                 };
                 let is_ref = self.node_of(node, N::RefExpr)?.is_some();
+                let is_base = self.has(node, T::DotDot)?;
                 self.meter.nodes(1)?;
                 Built::Arg(Arg {
                     label,
                     value,
                     is_ref,
+                    is_base,
                 })
             }
             Role::ClosureParams => Built::Params(collect(
@@ -259,6 +261,33 @@ impl Lowerer<'_, '_, '_> {
                     }
                 };
                 let target = children.next().expect("the callee or its receiver").expr();
+                let mut args = args;
+                let mut misplaced = None;
+                for (index, arg) in args.iter_mut().enumerate() {
+                    self.meter.work(1)?;
+                    if arg.is_base && index != 0 {
+                        misplaced.get_or_insert(index);
+                        let span = self.module.expr(arg.value).span;
+                        self.error(
+                            "update-base",
+                            span,
+                            format_args!(
+                                "the base of a struct update comes first, once: `Type(..base, field: value)`"
+                            ),
+                        )?;
+                        arg.is_base = false;
+                    }
+                }
+                if !args.first().is_some_and(|arg| arg.is_base)
+                    && let Some(misplaced) = misplaced
+                {
+                    self.meter.work(
+                        u64::try_from(args.len()).map_err(|_| self.meter.overflow_error())?,
+                    )?;
+                    let mut base = args.remove(misplaced);
+                    base.is_base = true;
+                    args.insert(0, base);
+                }
                 let callee_node = self.expr_children(node)?.first().copied();
                 match callee_node {
                     Some(callee) if self.kind(callee)? == N::FieldExpr => {

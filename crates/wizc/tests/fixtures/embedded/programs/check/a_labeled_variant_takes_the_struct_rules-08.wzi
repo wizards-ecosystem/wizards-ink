@@ -1,0 +1,13 @@
+enum AppError {
+    NotFound(path: String)
+    InvalidConfig(path: String, reason: String)
+    Retry(Int)
+    Cancelled
+}
+
+fn f(path: String, error: AppError) -> Int {
+    match error {
+        InvalidConfig(path) => 0
+        _ => 1
+    }
+}

@@ -1,0 +1,35 @@
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name) => print("closed {name}")
+    }
+}
+
+fn forever() -> String {
+    loop {
+        let _ = 1
+    }
+    "never"
+}
+
+fn worker() -> Int uses io {
+    let ledger = Ledger(name: "task")
+    let renamed = Ledger(..ledger, name: forever())
+    close(renamed)
+    0
+}
+
+fn boom() -> Int {
+    panic("stop")
+}
+
+fn main() uses io {
+    scope {
+        let a = spawn worker()
+        let _ = spawn boom()
+        let _ = a.join()
+    }
+}

@@ -1,0 +1,14 @@
+enum Event {
+    Opened(path:String,   mode :Int)
+    Moved(from_directory: String, to_directory: String, preserving_attributes: Bool, attempts: Int)
+    Closed
+}
+
+fn main() uses io {
+    let e = Opened(mode: 1,path: "a")
+    let m = Event.Moved(from_directory: "a", to_directory: "b", preserving_attributes: true, attempts: 3)
+    match m {
+        Moved(from_directory, to_directory, ..) => print("{from_directory} {to_directory}")
+        _ => print("{e}")
+    }
+}

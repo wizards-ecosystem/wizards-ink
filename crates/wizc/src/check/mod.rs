@@ -279,6 +279,9 @@ pub enum CallTarget {
     Fn(FnId),
     Builtin(types::BuiltinId),
     StructCtor(StructId),
+    /// `Type(..base, field: value)`: the fields sourced `Given(0)` come from
+    /// the base, and the base value is the one the update writes into.
+    StructUpdate(StructId),
     Variant(EnumId, u32),
     /// The callee expression evaluates to a function value.
     Value,
@@ -340,9 +343,12 @@ fn index_projection_target(base: &Ty, kind: Option<IndexKind>) -> Option<(&Ty, b
 #[derive(Clone, Debug, PartialEq)]
 pub enum PatRes {
     Binding(u32),
+    /// `fields` pairs each payload index with the pattern that matches it,
+    /// for positional and labeled variants alike.
     Variant {
         enm: EnumId,
         variant: u32,
+        fields: Vec<(u32, ast::PatId)>,
     },
     Struct {
         id: StructId,

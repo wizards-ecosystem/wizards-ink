@@ -228,7 +228,7 @@ impl<'a> Cx<'a> {
                 }
                 Ok(())
             }
-            PatKind::Path { args, .. } => {
+            PatKind::Path { .. } => {
                 budget.lookup(4)?;
                 budget.poll()?;
                 match self.pat_res.get(&pat) {
@@ -239,20 +239,19 @@ impl<'a> Cx<'a> {
                             .push_shallow(budget, || pattern)?;
                         Ok(())
                     }
-                    Some(PatRes::Variant { enm, variant }) => {
+                    Some(PatRes::Variant {
+                        enm,
+                        variant,
+                        fields,
+                    }) => {
                         let arity = self.world.enum_info(*enm).variants[*variant as usize]
                             .1
                             .len();
                         let start = workspace.normalize_fields.values.len();
-                        if let Some(args) = args {
-                            for (index, argument) in args.args.iter().take(arity).enumerate() {
-                                let index =
-                                    u32::try_from(index).map_err(|_| budget.overflow_error())?;
-                                let child = argument.pat;
-                                workspace
-                                    .normalize_fields
-                                    .push_shallow(budget, || (index, child))?;
-                            }
+                        for &(index, child) in fields {
+                            workspace
+                                .normalize_fields
+                                .push_shallow(budget, || (index, child))?;
                         }
                         let fields = workspace.normalize_fields.segment_from(budget, start)?;
                         self.schedule_ctor(
@@ -365,6 +364,7 @@ mod tests {
                         }),
                     },
                 };
+                let inner = pat;
                 pat = push(&mut ast, kind);
                 if index % 3 == 2 {
                     pat_res.insert(
@@ -372,6 +372,7 @@ mod tests {
                         PatRes::Variant {
                             enm: world.option,
                             variant: 0,
+                            fields: vec![(0, inner)],
                         },
                     );
                 }
@@ -432,6 +433,7 @@ mod tests {
         );
         let mut patterns = Vec::new();
         for fields in [vec![], vec![yes], vec![yes, ignored]] {
+            let resolved = fields.iter().take(1).map(|pat| (0, *pat)).collect();
             let pat = push(
                 &mut ast,
                 PatKind::Path {
@@ -450,6 +452,7 @@ mod tests {
                 PatRes::Variant {
                     enm: world.option,
                     variant: 0,
+                    fields: resolved,
                 },
             );
             patterns.push(pat);

@@ -132,6 +132,23 @@ fn a_path_reports_the_hops_it_uniquifies() {
     assert_eq!(bump.decisions[0].hops, 1);
 }
 
+/// `wzi explain-memory` shows an update writing each replacement into its
+/// base, the reuse that is free when nothing else holds the base.
+#[test]
+fn an_update_writes_into_its_base() {
+    let report = wizc::memory::explain(&session(include_str!(
+        "fixtures/embedded/programs/memory/an_update_writes_into_its_base-01.wzi"
+    )))
+    .expect("program is executable");
+    let main = report.iter().find(|e| e.function == "main").expect("main");
+    let written: Vec<(&str, &str, usize)> = main
+        .decisions
+        .iter()
+        .map(|d| (d.kind, d.place.as_str(), d.hops))
+        .collect();
+    assert_eq!(written, vec![("written", "x: 10", 1), ("written", "y", 1)]);
+}
+
 #[test]
 fn the_prelude_is_not_a_decision_anyone_asked_about() {
     let report = wizc::memory::explain(&session(include_str!(

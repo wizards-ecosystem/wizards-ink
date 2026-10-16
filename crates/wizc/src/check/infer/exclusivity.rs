@@ -106,12 +106,12 @@ impl<'a> Exclusivity<'a> {
     fn take_path(
         &self,
         place: ExprId,
-        taken: &mut Vec<(ExprId, AccessPath)>,
+        taken: &mut Vec<AccessPath>,
         capacity: &mut u64,
     ) -> CheckResult<()> {
         if let Some(path) = self.path(place)? {
             self.budget.nodes(1)?;
-            self.push(taken, capacity, (place, path))?;
+            self.push(taken, capacity, path)?;
         }
         Ok(())
     }
@@ -135,7 +135,7 @@ impl<'a> Exclusivity<'a> {
         }
         let mut held = Vec::new();
         reserve_vec(self.budget, &mut held, &mut 0, taken.len())?;
-        for (_, path) in &taken {
+        for path in &taken {
             self.budget.work(1)?;
             held.push(path);
         }
@@ -166,14 +166,11 @@ impl<'a> Exclusivity<'a> {
         for arg in args {
             self.budget.work(1)?;
             if !arg.is_ref {
-                let diagnostics = self.reads(arg.value, &held, None, span, Context::Call)?;
-                output.extend(self.budget, diagnostics)?;
+                for closure in self.closures(arg.value)? {
+                    let diagnostics = self.reads(closure, &held, span, Context::Call)?;
+                    output.extend(self.budget, diagnostics)?;
+                }
             }
-        }
-        for (place, own) in &taken {
-            self.budget.work(1)?;
-            let diagnostics = self.reads(*place, &held, Some(own), span, Context::Call)?;
-            output.extend(self.budget, diagnostics)?;
         }
         self.budget.poll()?;
         Ok(output.finish())
@@ -185,14 +182,13 @@ impl<'a> Exclusivity<'a> {
         held: &AccessPath,
     ) -> CheckResult<Transferred<Vec<Diagnostic>>> {
         self.budget.work(1)?;
-        self.reads(body, &[held], None, self.ast.expr(body).span, Context::Loop)
+        self.reads(body, &[held], self.ast.expr(body).span, Context::Loop)
     }
 
     fn reads(
         &self,
         expr: ExprId,
         held: &[&AccessPath],
-        own: Option<&AccessPath>,
         span: Span,
         context: Context,
     ) -> CheckResult<Transferred<Vec<Diagnostic>>> {
@@ -202,12 +198,6 @@ impl<'a> Exclusivity<'a> {
             let mut matching = None;
             for taken in held {
                 self.budget.work(1)?;
-                if let Some(mine) = own
-                    && mine.storage == taken.storage
-                    && segments_eq(self.budget, &mine.segs, &taken.segs)?
-                {
-                    continue;
-                }
                 if taken.storage == root && !disjoint(self.budget, &taken.segs, segs)? {
                     matching = Some(taken);
                     break;
@@ -236,7 +226,7 @@ impl<'a> Exclusivity<'a> {
                     "exclusivity",
                     span,
                     format_args!(
-                        "`{name}` is passed inout in this call, so it cannot also be read here"
+                        "`{name}` is passed inout in this call, so a closure in its arguments cannot access it"
                     ),
                 )?,
                 Context::Loop => retire::diagnostic(
@@ -253,6 +243,36 @@ impl<'a> Exclusivity<'a> {
         }
         self.budget.poll()?;
         Ok(output.finish())
+    }
+
+    /// Closures written in an ordinary argument: the only argument code that
+    /// can run after exclusive access begins.
+    fn closures(&self, expr: ExprId) -> CheckResult<Vec<ExprId>> {
+        let mut found = Vec::new();
+        let mut found_capacity = 0;
+        let mut pending = Vec::new();
+        let mut capacity = 0;
+        self.budget.nodes(1)?;
+        self.push(&mut pending, &mut capacity, expr)?;
+        while let Some(expr) = pending.pop() {
+            self.budget.work(1)?;
+            if matches!(self.ast.expr(expr).kind, ExprKind::Closure { .. }) {
+                self.budget.nodes(1)?;
+                self.push(&mut found, &mut found_capacity, expr)?;
+                continue;
+            }
+            for child in self
+                .ast
+                .expression_children_in(self.budget, expr)?
+                .into_iter()
+                .rev()
+            {
+                self.budget.nodes(1)?;
+                self.push(&mut pending, &mut capacity, child)?;
+            }
+        }
+        self.budget.poll()?;
+        Ok(found)
     }
 
     fn step(&self, pending: &mut Vec<Access>, capacity: &mut u64, step: Access) -> CheckResult<()> {
@@ -337,20 +357,4 @@ fn disjoint(budget: &dyn Budget, a: &[Seg], b: &[Seg]) -> CheckResult<bool> {
     }
     budget.poll()?;
     Ok(false)
-}
-
-fn segments_eq(budget: &dyn Budget, a: &[Seg], b: &[Seg]) -> CheckResult<bool> {
-    budget.work(1)?;
-    if a.len() != b.len() {
-        return Ok(false);
-    }
-    for (a, b) in a.iter().zip(b) {
-        budget.work(1)?;
-        match (a, b) {
-            (Seg::Field(a), Seg::Field(b)) if text_eq(budget, a, b)? => (),
-            (Seg::Index, Seg::Index) => (),
-            _ => return Ok(false),
-        }
-    }
-    Ok(true)
 }

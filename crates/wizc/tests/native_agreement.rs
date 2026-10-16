@@ -264,6 +264,17 @@ fn a_projected_field_the_vm_consumes_keeps_its_representation() {
 }
 
 #[test]
+fn two_phase_arguments_read_the_place_natively() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/two_phase_arguments_read_the_place_natively-01.wzi"
+        ),
+        "fill",
+        "[6, 2, 2, 4]\n",
+    );
+}
+
+#[test]
 fn a_variant_with_many_payload_schemas_projects_like_the_vm() {
     agree(
         include_str!(

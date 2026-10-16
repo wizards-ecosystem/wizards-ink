@@ -234,6 +234,17 @@ impl Fixture {
         append_expr(&mut self.ast, ExprKind::Index { base, index })
     }
 
+    fn closure(&mut self, body: ExprId) -> ExprId {
+        append_expr(
+            &mut self.ast,
+            ExprKind::Closure {
+                params: Vec::new(),
+                ret: None,
+                body,
+            },
+        )
+    }
+
     fn owner(&self) -> Exclusivity<'_> {
         Exclusivity::new(&self.budget, &self.ast, &self.tables)
     }
@@ -244,6 +255,7 @@ fn arg(value: ExprId, is_ref: bool) -> ast::Arg {
         label: None,
         value,
         is_ref,
+        is_base: false,
     }
 }
 
@@ -251,7 +263,9 @@ fn call_read(name: &str, span: Span) -> Diagnostic {
     Diagnostic::error(
         "exclusivity",
         span,
-        format!("`{name}` is passed inout in this call, so it cannot also be read here"),
+        format!(
+            "`{name}` is passed inout in this call, so a closure in its arguments cannot access it"
+        ),
     )
 }
 
@@ -381,7 +395,7 @@ fn access_order_is_maximal_path_then_indices_from_the_base_outward() {
 }
 
 #[test]
-fn calls_preserve_pair_order_read_order_and_per_expression_storage_deduplication() {
+fn calls_preserve_pair_order_and_report_closure_reads_once_per_storage() {
     let mut fixture = Fixture::default();
     let receiver = fixture.name("receiver", 0, 0);
     let alias = fixture.name("alias", 0, 0);
@@ -391,6 +405,7 @@ fn calls_preserve_pair_order_read_order_and_per_expression_storage_deduplication
         &mut fixture.ast,
         ExprKind::Tuple(vec![other, alias, other, third]),
     );
+    let deferred = fixture.closure(reads);
     let span = Span::new(50, 70);
     let diagnostics = fixture
         .owner()
@@ -399,6 +414,7 @@ fn calls_preserve_pair_order_read_order_and_per_expression_storage_deduplication
                 arg(alias, true),
                 arg(third, true),
                 arg(other, true),
+                arg(deferred, false),
                 arg(reads, false),
                 arg(alias, false),
             ],
@@ -415,27 +431,32 @@ fn calls_preserve_pair_order_read_order_and_per_expression_storage_deduplication
             overlap("alias", span),
             call_read("other", span),
             call_read("receiver", span),
-            call_read("receiver", span),
         ],
     );
 }
 
 #[test]
-fn own_path_exemption_does_not_exempt_another_arguments_index_read() {
+fn arguments_and_place_indices_read_before_exclusive_access_begins() {
     let mut fixture = Fixture::default();
     let xs = fixture.name("xs", 0, 0);
     let ys = fixture.name("ys", 0, 1);
     let self_index = fixture.index(xs, xs);
     let foreign_index = fixture.index(ys, xs);
+    let read = fixture.field(xs, "len");
     let span = Span::new(50, 70);
+    for args in [
+        vec![arg(self_index, true)],
+        vec![arg(xs, true), arg(foreign_index, true)],
+        vec![arg(xs, true), arg(read, false), arg(xs, false)],
+    ] {
+        let diagnostics = fixture.owner().call(&args, None, span).unwrap();
+        assert_diagnostics(&fixture.budget, diagnostics, &[]);
+    }
+    let nested = fixture.closure(read);
+    let applied = append_expr(&mut fixture.ast, ExprKind::Tuple(vec![nested]));
     let diagnostics = fixture
         .owner()
-        .call(&[arg(self_index, true)], None, span)
-        .unwrap();
-    assert_diagnostics(&fixture.budget, diagnostics, &[]);
-    let diagnostics = fixture
-        .owner()
-        .call(&[arg(xs, true), arg(foreign_index, true)], None, span)
+        .call(&[arg(xs, true), arg(applied, false)], None, span)
         .unwrap();
     assert_diagnostics(&fixture.budget, diagnostics, &[call_read("xs", span)]);
 }
@@ -522,6 +543,7 @@ fn exclusivity_diagnostics_rollback_with_candidates_and_nested_transactions() {
     let world = World::new();
     let mut fixture = Fixture::default();
     let name = fixture.name("held", 0, 0);
+    let deferred = fixture.closure(name);
     let body = append_expr(&mut fixture.ast, ExprKind::Tuple(Vec::new()));
     let fresh_tables = ModuleTables {
         storage_roots: fixture.tables.storage_roots.clone(),
@@ -557,7 +579,7 @@ fn exclusivity_diagnostics_rollback_with_candidates_and_nested_transactions() {
     .unwrap();
     checker.push_body(body, Ty::unit(), false).unwrap();
     fresh.push_body(body, Ty::unit(), false).unwrap();
-    let args = [arg(name, true), arg(name, false)];
+    let args = [arg(name, true), arg(deferred, false)];
     let span = Span::new(50, 70);
     let held = Exclusivity::new(&budget, &fixture.ast, &checker.tables)
         .path(name)

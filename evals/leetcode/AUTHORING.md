@@ -151,7 +151,7 @@ when reporting an incomplete result; the old symptom is not a current run.
 | Symptom | Cause | What to do |
 | --- | --- | --- |
 | `unparsed-hole` then three more errors on a `"{"` | every `{` in a string, including a test title, opens a hole (spec/08) | write `"{{"` and `"}}"`; the cascade is WZA-005 |
-| `exclusivity` on `xs.swap(0, xs.len() - 1)` or `xs.push(xs.len())` | the current spec/05 rule; accepted two-phase evaluation is scheduled by ADR-0136/G-040 | bind an ordinary argument before the call under the present rule; retain WZA-003 as historical friction |
+| `exclusivity` on `xs.swap(0, xs.len() - 1)` or `xs.push(xs.len())` | historical WZA-003; two-phase calls (ADR-0136 item 1, G-040) now evaluate every ordinary argument before exclusive access begins | write the argument in place; `exclusivity` now means two overlapping `inout` places or a closure argument that touches one |
 | `escaping-capture` on `let add = fn(y) { total += y }` | a closure bound to a local is treated as escaping | inline the closure into the call, or thread state through `inout` parameters of a top-level fn; WZA-004 |
 | six errors starting `unused-result: this fn({error})` on `fn` inside `fn` | nested function declarations do not exist | make it a top-level fn; WZA-006 |
 | `call depth limit reached` around 4,000 frames | historical fixed-limit panic; [spec/07](../../docs/spec/07-errors.md#guest-call-depth-budget) now specifies the declared guest-call budget, with current G-027 evidence in [STATUS.md](../../STATUS.md) | retain the original depth and report any budget-limited result; an iterative algorithm must still meet every original requirement, including any recursive follow-up; WZA-002 |

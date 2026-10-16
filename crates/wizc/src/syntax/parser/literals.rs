@@ -191,6 +191,14 @@ impl Parser<'_, '_, '_> {
                     return Ok(());
                 }
                 let argument = self.open()?;
+                if self.eat(T::DotDot)? {
+                    work.schedule([
+                        Step::Close(argument, Arg),
+                        Step::Literal(Frame::ArgumentAfter { mark, saved }),
+                    ])?;
+                    work.push(Step::Parse(Rule::Expression(0)))?;
+                    return Ok(());
+                }
                 if matches!(
                     self.nth(0)?,
                     T::Ident | T::Reserved | T::Opaque | T::Interface | T::Conform

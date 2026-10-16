@@ -1,4 +1,0 @@
-fn f() {
-    var xs = [1, 2, 3]
-    xs.push(xs.len())
-}

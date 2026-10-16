@@ -1,0 +1,18 @@
+/// Why loading the configuration failed.
+pub enum AppError {
+    NotFound(path: String)
+    InvalidConfig(path: String, reason: String)
+    Cancelled
+}
+
+fn describe(error: AppError) -> String {
+    match error {
+        NotFound(path) => path
+        InvalidConfig(reason, ..) => reason
+        Cancelled => "cancelled"
+    }
+}
+
+fn main() uses io {
+    print(describe(NotFound(path: "a.txt")))
+}

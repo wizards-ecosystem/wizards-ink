@@ -120,6 +120,7 @@ fn program_enum(world: &mut World, name: &str) -> EnumId {
         generic_names: Vec::new(),
         bounds: Vec::new(),
         variants: Vec::new(),
+        labels: Vec::new(),
         is_pub: true,
         is_opaque: false,
         span: Span::new(0, 0),

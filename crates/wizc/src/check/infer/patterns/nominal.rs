@@ -380,8 +380,51 @@ impl Patterns<'_, '_> {
         let payload =
             materialize::instantiate_tys(self.checker.budget, &info.variants[idx].1, enum_args)?;
         let idx = u32::try_from(idx).map_err(|_| self.checker.budget.overflow_error())?;
-        self.checker
-            .insert_pat_res(pat, PatRes::Variant { enm, variant: idx })?;
+        let labels = info.variant_labels(idx);
+        if let Some(pat_args) = args
+            && !labels.is_empty()
+        {
+            let name = copy_text(self.checker.budget, &variant_name.text)?;
+            let mut fields = Vec::new();
+            let mut capacity = 0;
+            for (label, ty) in labels.iter().zip(payload) {
+                let label = copy_text(self.checker.budget, label)?;
+                push(self.checker.budget, &mut fields, &mut capacity, (label, ty))?;
+            }
+            self.checker.budget.nodes(1)?;
+            self.struct_pattern(StructPattern {
+                pat,
+                owner: FieldOwner::Variant(enm, idx),
+                name,
+                fields,
+                args: materialize::copy_pat_args(self.checker.budget, pat_args)?,
+                shared,
+                span,
+            })?;
+            return Ok(());
+        }
+        let mut fields = Vec::new();
+        let mut capacity = 0;
+        if let Some(pat_args) = args {
+            for (index, arg) in pat_args.args.iter().take(payload.len()).enumerate() {
+                let index =
+                    u32::try_from(index).map_err(|_| self.checker.budget.overflow_error())?;
+                push(
+                    self.checker.budget,
+                    &mut fields,
+                    &mut capacity,
+                    (index, arg.pat),
+                )?;
+            }
+        }
+        self.checker.insert_pat_res(
+            pat,
+            PatRes::Variant {
+                enm,
+                variant: idx,
+                fields,
+            },
+        )?;
 
         let Some(pat_args) = args else {
             if !payload.is_empty() {
@@ -419,7 +462,7 @@ impl Patterns<'_, '_> {
             self.checker.error(
                 "rest-in-variant",
                 span,
-                "`..` is for struct patterns: variant payloads are positional",
+                "`..` is for struct patterns and labeled variants: this variant's payload is positional",
             )?;
         }
         let mut labeled = false;
@@ -434,7 +477,7 @@ impl Patterns<'_, '_> {
             self.checker.error(
                 "label-in-variant",
                 span,
-                "variant payloads are positional: labels are for struct patterns",
+                "this variant's payload is positional: labels are for struct patterns and labeled variants",
             )?;
         }
         if pat_args.args.len() != payload.len() {
@@ -615,7 +658,7 @@ impl Patterns<'_, '_> {
         self.checker.budget.nodes(1)?;
         self.struct_pattern(StructPattern {
             pat,
-            id,
+            owner: FieldOwner::Struct(id),
             name: struct_name,
             fields,
             args: materialize::copy_pat_args(self.checker.budget, pat_args)?,
