@@ -1,0 +1,21 @@
+fn add(a: $TYPE, b: $TYPE) -> $TYPE {
+    a + b
+}
+
+fn subtract(a: $TYPE, b: $TYPE) -> $TYPE {
+    a - b
+}
+
+fn multiply(a: $TYPE, b: $TYPE) -> $TYPE {
+    a * b
+}
+
+fn divide(a: $TYPE, b: $TYPE) -> $TYPE {
+    a / b
+}
+
+fn negate(a: $TYPE, b: $TYPE) -> $TYPE {
+    -a
+}
+
+fn main() {}

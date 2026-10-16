@@ -22,7 +22,7 @@ use std::sync::Arc;
 use crate::ast::{ClosureId, FormatSpec};
 use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
 use crate::check::world::Builtin;
-use crate::numeric::{FixedInt, NumKind, NumOp, RawFloat};
+use crate::numeric::{FixedInt, FloatKind, IntKind, NumKind, NumOp, RawFloat};
 use crate::span::Span;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -35,8 +35,33 @@ pub type Reg = u32;
 pub enum ScalarType {
     Int,
     Float,
+    /// An integer domain of at most 64 bits other than `Int`; a 128-bit value
+    /// is not a scalar slot.
+    Fixed(IntKind),
+    Raw(FloatKind),
     Bool,
     Unit,
+}
+
+impl ScalarType {
+    /// The slot representation of a numeric domain, when it has one.
+    pub fn of(kind: NumKind) -> Option<ScalarType> {
+        match kind {
+            NumKind::Int(IntKind::I64) => Some(ScalarType::Int),
+            NumKind::Int(kind) if kind.bits() <= 64 => Some(ScalarType::Fixed(kind)),
+            NumKind::Int(_) => None,
+            NumKind::Raw(kind) => Some(ScalarType::Raw(kind)),
+        }
+    }
+}
+
+impl Number {
+    pub fn kind(self) -> NumKind {
+        match self {
+            Number::Fixed(value) => NumKind::Int(value.kind()),
+            Number::Raw(value) => NumKind::Raw(value.kind()),
+        }
+    }
 }
 
 /// Where a place is rooted. Every assignable path starts at a binding.
@@ -180,13 +205,6 @@ pub enum Number {
 pub struct Numeric {
     pub op: NumOp,
     pub kind: NumKind,
-}
-
-impl Numeric {
-    /// A bit operator on `Int`, whose operands and result are `Int` slots.
-    pub(crate) fn on_int(self) -> bool {
-        self.kind == NumKind::Int(crate::numeric::IntKind::I64)
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

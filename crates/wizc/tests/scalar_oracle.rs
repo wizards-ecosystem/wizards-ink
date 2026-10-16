@@ -200,6 +200,10 @@ trait Domain: Copy + fmt::Display + PartialOrd + Ord + 'static {
     fn plain(self, other: Self) -> [Option<Self>; 5];
     fn shifted(self, count: i64) -> (Option<Self>, Option<Self>);
     fn conversions(self) -> String;
+    /// `&`, `|`, `^` and `~`.
+    fn bits(self, other: Self) -> [Self; 4];
+    fn negative(self) -> bool;
+    fn magnitude(self) -> u128;
 }
 
 macro_rules! conversions {
@@ -315,6 +319,22 @@ macro_rules! domain {
                 match u32::try_from(count).ok().filter(|count| *count < <$t>::BITS) {
                     Some(count) => (Some(self << count), Some(self >> count)),
                     None => (None, None),
+                }
+            }
+
+            fn bits(self, other: Self) -> [Self; 4] {
+                [self & other, self | other, self ^ other, !self]
+            }
+
+            fn negative(self) -> bool {
+                self < (0 as $t)
+            }
+
+            fn magnitude(self) -> u128 {
+                if self.negative() {
+                    (self as i128).unsigned_abs()
+                } else {
+                    self as u128
                 }
             }
 
@@ -656,4 +676,110 @@ fn module_values_compute_in_their_domain_on_every_backend() {
         "Uint8 overflow in `+`",
         1,
     );
+}
+
+/// Fixed widths of at most 64 bits are complete native functions; a result
+/// outside the domain, a zero divisor or a count outside the width returns the
+/// instruction to the VM rather than an answer.
+#[cfg(not(target_family = "wasm"))]
+fn native_fixed<T: Domain>() {
+    use wizc::native::{NativeOutcome, NativeProgram, NativeValue};
+    use wizc::numeric::{Exact, FixedInt, IntKind};
+
+    let source = include_str!("fixtures/embedded/templates/scalar_oracle/native_fixed-01.wzi")
+        .replace("$TYPE", T::NAME);
+    let (modules, checked) = checked(&source);
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = vm::compile(&checked, &units).expect("executable fixed-width functions");
+    let native = NativeProgram::compile(&program).expect("native fixed-width functions");
+    let kind = IntKind::named(T::NAME).expect("a fixed-width domain");
+    let value = |value: T| {
+        NativeValue::Fixed(
+            FixedInt::from_exact(kind, Exact::new(value.negative(), value.magnitude()))
+                .expect("a value of the domain"),
+        )
+    };
+    let body = |name: &str| {
+        let index = program
+            .bodies()
+            .iter()
+            .position(|body| body.name == name)
+            .expect("a probe body");
+        let body = vm::code::BodyId(index as u32);
+        assert!(native.supports(body), "complete native lowering: {name}");
+        body
+    };
+    let run = |name: &str, arguments: &[NativeValue]| native.run_scalar(body(name), arguments);
+    let samples = T::samples();
+    for &a in &samples {
+        for &b in &samples {
+            let plain = a.plain(b);
+            for (index, name) in ["add", "subtract", "multiply", "divide", "remainder"]
+                .into_iter()
+                .enumerate()
+            {
+                let outcome = run(name, &[value(a), value(b)]);
+                match plain[index] {
+                    Some(answer) => assert_eq!(
+                        outcome,
+                        Ok(NativeOutcome::Returned(value(answer))),
+                        "{name}({a}, {b})"
+                    ),
+                    None => assert!(outcome.is_err(), "{name}({a}, {b}) returns to the VM"),
+                }
+            }
+            for (answer, name) in a
+                .bits(b)
+                .into_iter()
+                .zip(["and_bits", "or_bits", "xor_bits", "not_bits"])
+            {
+                assert_eq!(
+                    run(name, &[value(a), value(b)]),
+                    Ok(NativeOutcome::Returned(value(answer))),
+                    "{name}({a}, {b})"
+                );
+            }
+            assert_eq!(
+                run("less", &[value(a), value(b)]),
+                Ok(NativeOutcome::Returned(NativeValue::Bool(a < b))),
+                "{a} < {b}"
+            );
+        }
+        for count in [-1, 0, 1, i64::from(T::BITS) - 1, i64::from(T::BITS)] {
+            let (left, right) = a.shifted(count);
+            for (answer, name) in [(left, "left"), (right, "right")] {
+                let outcome = run(name, &[value(a), NativeValue::Int(count)]);
+                match answer {
+                    Some(answer) => assert_eq!(
+                        outcome,
+                        Ok(NativeOutcome::Returned(value(answer))),
+                        "{name}({a}, {count})"
+                    ),
+                    None => assert!(outcome.is_err(), "{name}({a}, {count}) returns to the VM"),
+                }
+            }
+        }
+    }
+}
+
+macro_rules! native_fixed_tests {
+    ($($test:ident: $t:ty),* $(,)?) => {
+        $(
+            #[cfg(not(target_family = "wasm"))]
+            #[test]
+            fn $test() {
+                native_fixed::<$t>();
+            }
+        )*
+    };
+}
+
+native_fixed_tests! {
+    int8_is_a_complete_native_domain: i8,
+    int16_is_a_complete_native_domain: i16,
+    int32_is_a_complete_native_domain: i32,
+    uint8_is_a_complete_native_domain: u8,
+    uint16_is_a_complete_native_domain: u16,
+    uint32_is_a_complete_native_domain: u32,
+    uint64_is_a_complete_native_domain: u64,
 }

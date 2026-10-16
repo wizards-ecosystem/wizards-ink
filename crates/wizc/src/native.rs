@@ -23,7 +23,7 @@ use crate::interp::value::{
     Capture, ClosureValue, Heap, MapKey, NativeIntList, TaskResult, Value as GuestValue, WzList,
     WzMap, take_field,
 };
-use crate::numeric::NumOp;
+use crate::numeric::{FixedInt, FloatKind, IntKind, NumKind, NumOp, RawFloat};
 use crate::vm::Program;
 use crate::vm::code::{Body, BodyId, Callee, CaptureSrc, Op, Proj, Reg, Root, ScalarType};
 
@@ -150,6 +150,10 @@ const SLOT_PACKED_BORROWED: i64 = 17;
 const SLOT_SHARED_PACKED_BORROWED: i64 = 18;
 const SLOT_TREE_OBJECT: i64 = 19;
 const SLOT_TREE_BORROWED: i64 = 20;
+/// `SLOT_FIXED + IntKind as i64` for an integer domain of at most 64 bits
+/// other than `Int`, and `SLOT_RAW + FloatKind as i64` for a raw float.
+const SLOT_FIXED: i64 = 21;
+const SLOT_RAW: i64 = 31;
 const SLOT_OPAQUE: i64 = 255;
 const HELPER_SUCCESS: i32 = 0;
 const HELPER_FALLBACK: i32 = 1;
@@ -227,7 +231,7 @@ const OWNED_TAGS: [i64; 8] = [
 /// The owned tags whose storage the arena does not keep.
 const HEAP_OWNED_TAGS: &[i64] = OWNED_TAGS.split_last().expect("owned tags").1;
 /// The tags whose value a release only clears: nothing, a scalar or a tree.
-const CLEARED_TAGS: [i64; 7] = [
+const CLEARED_TAGS: [i64; 16] = [
     SLOT_UNINIT,
     SLOT_INT,
     SLOT_FLOAT,
@@ -235,6 +239,15 @@ const CLEARED_TAGS: [i64; 7] = [
     SLOT_UNIT,
     SLOT_TREE_OBJECT,
     SLOT_TREE_BORROWED,
+    SLOT_FIXED + IntKind::I8 as i64,
+    SLOT_FIXED + IntKind::I16 as i64,
+    SLOT_FIXED + IntKind::I32 as i64,
+    SLOT_FIXED + IntKind::U8 as i64,
+    SLOT_FIXED + IntKind::U16 as i64,
+    SLOT_FIXED + IntKind::U32 as i64,
+    SLOT_FIXED + IntKind::U64 as i64,
+    SLOT_RAW + FloatKind::F32 as i64,
+    SLOT_RAW + FloatKind::F64 as i64,
 ];
 const BORROWED_TAGS: [i64; 7] = [
     SLOT_BORROWED,
@@ -329,6 +342,9 @@ pub enum NativeOutcome {
 pub enum NativeValue {
     Int(i64),
     Float(f64),
+    /// A fixed-width integer of at most 64 bits.
+    Fixed(FixedInt),
+    Raw(RawFloat),
     Bool(bool),
     Unit,
 }
@@ -338,6 +354,8 @@ impl NativeValue {
         match self {
             NativeValue::Int(_) => ScalarKind::Int,
             NativeValue::Float(_) => ScalarKind::Float,
+            NativeValue::Fixed(value) => ScalarKind::Fixed(value.kind()),
+            NativeValue::Raw(value) => ScalarKind::Raw(value.kind()),
             NativeValue::Bool(_) => ScalarKind::Bool,
             NativeValue::Unit => ScalarKind::Unit,
         }
@@ -347,6 +365,8 @@ impl NativeValue {
         match self {
             NativeValue::Int(value) => value,
             NativeValue::Float(value) => value.to_bits() as i64,
+            NativeValue::Fixed(value) => value.word(),
+            NativeValue::Raw(value) => value.bits() as i64,
             NativeValue::Bool(value) => i64::from(value),
             NativeValue::Unit => 0,
         }
@@ -3884,10 +3904,13 @@ unsafe extern "C" fn task_join(state: *mut NativeState, dst: u32, src: u32) -> i
     HELPER_SUCCESS
 }
 
-fn scalar_ref(value: &GuestValue) -> Option<NativeValue> {
+/// The native scalar a guest value is, if it is one.
+pub(crate) fn scalar_ref(value: &GuestValue) -> Option<NativeValue> {
     Some(match value {
         GuestValue::Int(value) => NativeValue::Int(*value),
         GuestValue::Float(value) => NativeValue::Float(*value),
+        GuestValue::Fixed(value) if value.kind().bits() <= 64 => NativeValue::Fixed(*value),
+        GuestValue::Raw(value) => NativeValue::Raw(*value),
         GuestValue::Bool(value) => NativeValue::Bool(*value),
         GuestValue::Unit => NativeValue::Unit,
         _ => return None,
@@ -3927,10 +3950,12 @@ fn guest_scalar(value: &GuestValue) -> bool {
     scalar_ref(value).is_some()
 }
 
-fn native_value(value: NativeValue) -> GuestValue {
+pub(crate) fn native_value(value: NativeValue) -> GuestValue {
     match value {
         NativeValue::Int(value) => GuestValue::Int(value),
         NativeValue::Float(value) => GuestValue::Float(value),
+        NativeValue::Fixed(value) => GuestValue::Fixed(value),
+        NativeValue::Raw(value) => GuestValue::Raw(value),
         NativeValue::Bool(value) => GuestValue::Bool(value),
         NativeValue::Unit => GuestValue::Unit,
     }
@@ -5145,6 +5170,8 @@ impl NativeProgram {
 enum ScalarKind {
     Int,
     Float,
+    Fixed(IntKind),
+    Raw(FloatKind),
     Bool,
     Unit,
 }
@@ -5154,6 +5181,8 @@ impl From<ScalarType> for ScalarKind {
         match value {
             ScalarType::Int => ScalarKind::Int,
             ScalarType::Float => ScalarKind::Float,
+            ScalarType::Fixed(kind) => ScalarKind::Fixed(kind),
+            ScalarType::Raw(kind) => ScalarKind::Raw(kind),
             ScalarType::Bool => ScalarKind::Bool,
             ScalarType::Unit => ScalarKind::Unit,
         }
@@ -5165,6 +5194,8 @@ impl ScalarKind {
         match self {
             ScalarKind::Int => SLOT_INT,
             ScalarKind::Float => SLOT_FLOAT,
+            ScalarKind::Fixed(kind) => SLOT_FIXED + kind as i64,
+            ScalarKind::Raw(kind) => SLOT_RAW + kind as i64,
             ScalarKind::Bool => SLOT_BOOL,
             ScalarKind::Unit => SLOT_UNIT,
         }
@@ -5176,7 +5207,19 @@ impl ScalarKind {
             SLOT_FLOAT => ScalarKind::Float,
             SLOT_BOOL => ScalarKind::Bool,
             SLOT_UNIT => ScalarKind::Unit,
-            _ => return None,
+            _ => {
+                if let Some(kind) = IntKind::ALL.into_iter().find(|kind| {
+                    kind.bits() <= 64 && *kind != IntKind::I64 && tag == SLOT_FIXED + *kind as i64
+                }) {
+                    ScalarKind::Fixed(kind)
+                } else if tag == SLOT_RAW {
+                    ScalarKind::Raw(FloatKind::F32)
+                } else if tag == SLOT_RAW + 1 {
+                    ScalarKind::Raw(FloatKind::F64)
+                } else {
+                    return None;
+                }
+            }
         })
     }
 
@@ -5184,6 +5227,8 @@ impl ScalarKind {
         match self {
             ScalarKind::Int => "Int",
             ScalarKind::Float => "Float",
+            ScalarKind::Fixed(kind) => kind.name(),
+            ScalarKind::Raw(kind) => kind.name(),
             ScalarKind::Bool => "Bool",
             ScalarKind::Unit => "Unit",
         }
@@ -5193,6 +5238,8 @@ impl ScalarKind {
         match self {
             ScalarKind::Int => NativeValue::Int(value),
             ScalarKind::Float => NativeValue::Float(f64::from_bits(value as u64)),
+            ScalarKind::Fixed(kind) => NativeValue::Fixed(FixedInt::from_word(kind, value)),
+            ScalarKind::Raw(kind) => NativeValue::Raw(RawFloat::from_bits(kind, value as u64)),
             ScalarKind::Bool => NativeValue::Bool(value != 0),
             ScalarKind::Unit => NativeValue::Unit,
         }
@@ -5395,7 +5442,8 @@ fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
     fn shape(op: Op, body: &Body, program: &Program) -> bool {
         let local = |reg: Reg| !body.cells.contains(&reg);
         match op {
-            Op::Numeric(.., numeric) | Op::NumericUnary(.., numeric) => numeric.on_int(),
+            Op::Number(_, index) => native_number(program, index).is_some(),
+            Op::Numeric(.., numeric) | Op::NumericUnary(.., numeric) => native_numeric(numeric),
             Op::Int(..)
             | Op::Float(..)
             | Op::Bool(..)
@@ -6030,7 +6078,8 @@ fn op_is_native(
     }
     let local = |reg: Reg| !body.cells.contains(&reg);
     match op {
-        Op::Numeric(.., numeric) | Op::NumericUnary(.., numeric) => numeric.on_int(),
+        Op::Number(_, index) => native_number(program, index).is_some(),
+        Op::Numeric(.., numeric) | Op::NumericUnary(.., numeric) => native_numeric(numeric),
         Op::Cleanup(dst, plan) => {
             local(dst)
                 && program.cleanups[plan as usize].vacancies.is_empty()
@@ -9900,36 +9949,19 @@ fn emit_op(
             store_float(builder, regs, dst, value);
             next(builder)?;
         }
-        Op::Numeric(dst, a, b, numeric) if numeric.on_int() => {
-            let a = load_reg(builder, regs, a);
-            let b = load_reg(builder, regs, b);
-            let value = match numeric.op {
-                NumOp::BitAnd => builder.ins().band(a, b),
-                NumOp::BitOr => builder.ins().bor(a, b),
-                NumOp::BitXor => builder.ins().bxor(a, b),
-                NumOp::Shl | NumOp::Shr => {
-                    // A count outside 0..63 is the VM's to report, with its
-                    // count in the message.
-                    let outside =
-                        builder
-                            .ins()
-                            .icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, b, 64);
-                    fallback_if(builder, regs, outside, exit, pc);
-                    if numeric.op == NumOp::Shl {
-                        builder.ins().ishl(a, b)
-                    } else {
-                        builder.ins().sshr(a, b)
-                    }
-                }
-                _ => unreachable!("only bit operators reach `Int` numerics"),
-            };
-            store_reg(builder, regs, dst, value, ScalarKind::Int);
+        Op::Number(dst, index) => {
+            let number = native_number(program, index)
+                .ok_or_else(|| format!("native Number {index} is not a machine word"))?;
+            let value = builder.ins().iconst(types::I64, number.bits());
+            store_reg(builder, regs, dst, value, number.kind());
             next(builder)?;
         }
-        Op::NumericUnary(dst, src, numeric) if numeric.on_int() => {
-            let value = load_reg(builder, regs, src);
-            let value = builder.ins().bnot(value);
-            store_reg(builder, regs, dst, value, ScalarKind::Int);
+        Op::Numeric(dst, a, b, numeric) => {
+            emit_numeric(builder, context, pc, dst, (a, Some(b)), numeric);
+            next(builder)?;
+        }
+        Op::NumericUnary(dst, src, numeric) => {
+            emit_numeric(builder, context, pc, dst, (src, None), numeric);
             next(builder)?;
         }
         Op::Not(dst, src) => {
@@ -11616,6 +11648,16 @@ fn emit_ordering(
             let b = load_float(builder, regs, b);
             return builder.ins().fcmp(float, a, b);
         }
+        Some(ScalarKind::Fixed(kind)) => {
+            let a = load_reg(builder, regs, a);
+            let b = load_reg(builder, regs, b);
+            let condition = if kind.signed() {
+                integer
+            } else {
+                integer.unsigned()
+            };
+            return builder.ins().icmp(condition, a, b);
+        }
         _ => {}
     }
     let a_tag = load_tag(builder, regs, a);
@@ -11790,6 +11832,201 @@ fn emit_div_imm(
     }
     let rhs = builder.ins().iconst(types::I64, immediate);
     emit_checked_div(builder, context, pc, dst, (lhs, rhs), remainder);
+}
+
+/// A pooled constant as the native scalar it is, when it fits a machine word.
+fn native_number(program: &Program, index: u32) -> Option<NativeValue> {
+    let number = program.numbers.get(index as usize)?;
+    let value = match *number {
+        crate::vm::code::Number::Fixed(value) => crate::interp::value::Value::Fixed(value),
+        crate::vm::code::Number::Raw(value) => crate::interp::value::Value::Raw(value),
+    };
+    scalar_ref(&value)
+}
+
+/// Whether a numeric instruction lowers: its domain fits a machine word, and
+/// a raw float remainder, which Cranelift has no instruction for, stays on
+/// the VM.
+fn native_numeric(numeric: crate::vm::code::Numeric) -> bool {
+    match numeric.kind {
+        NumKind::Raw(_) => numeric.op != NumOp::Rem,
+        kind => ScalarType::of(kind).is_some(),
+    }
+}
+
+/// An integer word brought back to its domain's canonical form: the low
+/// `bits` sign- or zero-extended.
+fn canonical_word(builder: &mut FunctionBuilder<'_>, kind: IntKind, value: Value) -> Value {
+    let narrow = match kind.bits() {
+        8 => types::I8,
+        16 => types::I16,
+        32 => types::I32,
+        _ => return value,
+    };
+    let low = builder.ins().ireduce(narrow, value);
+    if kind.signed() {
+        builder.ins().sextend(types::I64, low)
+    } else {
+        builder.ins().uextend(types::I64, low)
+    }
+}
+
+/// Fixed-width and raw float arithmetic and bits. A result outside the
+/// domain, a zero divisor or a shift count outside the width hands the
+/// instruction back to the VM, which reports the panic with its domain.
+fn emit_numeric(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    (a, b): (Reg, Option<Reg>),
+    numeric: crate::vm::code::Numeric,
+) {
+    let EmitContext { regs, exit, .. } = context;
+    let kind = match numeric.kind {
+        NumKind::Raw(kind) => {
+            emit_raw(builder, regs, dst, (a, b), numeric.op, kind);
+            return;
+        }
+        NumKind::Int(kind) => kind,
+    };
+    let lhs = load_reg(builder, regs, a);
+    let rhs = b.map(|b| load_reg(builder, regs, b));
+    let rhs = || rhs.expect("a binary operand");
+    let wide = kind.bits() == 64;
+    let mut outside = None;
+    let value = match numeric.op {
+        NumOp::Add | NumOp::Sub | NumOp::Mul if wide && kind.signed() => {
+            let (value, overflow) = match numeric.op {
+                NumOp::Add => builder.ins().sadd_overflow(lhs, rhs()),
+                NumOp::Sub => builder.ins().ssub_overflow(lhs, rhs()),
+                _ => builder.ins().smul_overflow(lhs, rhs()),
+            };
+            outside = Some(overflow);
+            value
+        }
+        NumOp::Add | NumOp::Sub | NumOp::Mul if wide => {
+            let (value, overflow) = match numeric.op {
+                NumOp::Add => builder.ins().uadd_overflow(lhs, rhs()),
+                NumOp::Sub => builder.ins().usub_overflow(lhs, rhs()),
+                _ => builder.ins().umul_overflow(lhs, rhs()),
+            };
+            outside = Some(overflow);
+            value
+        }
+        NumOp::Add | NumOp::Sub | NumOp::Mul | NumOp::Neg => {
+            let value = match numeric.op {
+                NumOp::Add => builder.ins().iadd(lhs, rhs()),
+                NumOp::Sub => builder.ins().isub(lhs, rhs()),
+                NumOp::Mul => builder.ins().imul(lhs, rhs()),
+                _ => builder.ins().ineg(lhs),
+            };
+            let canonical = canonical_word(builder, kind, value);
+            outside = Some(builder.ins().icmp(IntCC::NotEqual, canonical, value));
+            value
+        }
+        NumOp::Div | NumOp::Rem => {
+            let zero = builder.ins().icmp_imm_s(IntCC::Equal, rhs(), 0);
+            fallback_if(builder, regs, zero, exit, pc);
+            if kind.signed() {
+                let value = if numeric.op == NumOp::Div {
+                    builder.ins().sdiv(lhs, rhs())
+                } else {
+                    builder.ins().srem(lhs, rhs())
+                };
+                let canonical = canonical_word(builder, kind, value);
+                outside = Some(builder.ins().icmp(IntCC::NotEqual, canonical, value));
+                value
+            } else if numeric.op == NumOp::Div {
+                builder.ins().udiv(lhs, rhs())
+            } else {
+                builder.ins().urem(lhs, rhs())
+            }
+        }
+        NumOp::BitAnd => builder.ins().band(lhs, rhs()),
+        NumOp::BitOr => builder.ins().bor(lhs, rhs()),
+        NumOp::BitXor => builder.ins().bxor(lhs, rhs()),
+        NumOp::BitNot => {
+            let value = builder.ins().bnot(lhs);
+            canonical_word(builder, kind, value)
+        }
+        NumOp::Shl | NumOp::Shr => {
+            let count = rhs();
+            let invalid = builder.ins().icmp_imm_u(
+                IntCC::UnsignedGreaterThanOrEqual,
+                count,
+                i64::from(kind.bits()),
+            );
+            fallback_if(builder, regs, invalid, exit, pc);
+            match (numeric.op, kind.signed()) {
+                (NumOp::Shl, _) => {
+                    let value = builder.ins().ishl(lhs, count);
+                    canonical_word(builder, kind, value)
+                }
+                (_, true) => builder.ins().sshr(lhs, count),
+                (_, false) => builder.ins().ushr(lhs, count),
+            }
+        }
+    };
+    if let Some(outside) = outside {
+        fallback_if(builder, regs, outside, exit, pc);
+    }
+    let stored = match kind {
+        IntKind::I64 => ScalarKind::Int,
+        kind => ScalarKind::Fixed(kind),
+    };
+    store_reg(builder, regs, dst, value, stored);
+}
+
+/// IEEE 754 arithmetic in the value's width; a NaN result becomes the
+/// canonical quiet NaN ([ADR-0157]).
+fn emit_raw(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    dst: Reg,
+    (a, b): (Reg, Option<Reg>),
+    op: NumOp,
+    kind: FloatKind,
+) {
+    let (float, word) = match kind {
+        FloatKind::F32 => (types::F32, types::I32),
+        FloatKind::F64 => (types::F64, types::I64),
+    };
+    let load = |builder: &mut FunctionBuilder<'_>, reg: Reg| {
+        let bits = load_reg(builder, regs, reg);
+        let bits = if word == types::I64 {
+            bits
+        } else {
+            builder.ins().ireduce(word, bits)
+        };
+        builder.ins().bitcast(float, MemFlagsData::new(), bits)
+    };
+    let lhs = load(builder, a);
+    let value = match op {
+        NumOp::Neg => builder.ins().fneg(lhs),
+        _ => {
+            let rhs = load(builder, b.expect("a binary operand"));
+            match op {
+                NumOp::Add => builder.ins().fadd(lhs, rhs),
+                NumOp::Sub => builder.ins().fsub(lhs, rhs),
+                NumOp::Mul => builder.ins().fmul(lhs, rhs),
+                NumOp::Div => builder.ins().fdiv(lhs, rhs),
+                _ => unreachable!("only arithmetic lowers on a raw float"),
+            }
+        }
+    };
+    let nan = builder.ins().fcmp(FloatCC::Unordered, value, value);
+    let bits = builder.ins().bitcast(word, MemFlagsData::new(), value);
+    let bits = if word == types::I64 {
+        bits
+    } else {
+        builder.ins().uextend(types::I64, bits)
+    };
+    let canonical = builder
+        .ins()
+        .iconst(types::I64, kind.canonical_nan() as i64);
+    let bits = builder.ins().select(nan, canonical, bits);
+    store_reg(builder, regs, dst, bits, ScalarKind::Raw(kind));
 }
 
 fn emit_checked_div(
@@ -15430,6 +15667,9 @@ mod tests {
                                 ScalarType::Float => NativeValue::Float(2.5),
                                 ScalarType::Bool => NativeValue::Bool(true),
                                 ScalarType::Unit => NativeValue::Unit,
+                                ScalarType::Fixed(_) | ScalarType::Raw(_) => {
+                                    unreachable!("the fixture spawns only the four primitives")
+                                }
                             };
                             task.set_done(value);
                             assert!(

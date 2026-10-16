@@ -1,31 +1,40 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{Body, ExecutionError, Op, Program, Reg, Root, Site};
-use crate::numeric::NumOp;
+use crate::numeric::{IntKind, NumKind, NumOp};
 use crate::vm::code::{Operand, ScalarType};
 
-const INT: u8 = 1;
-const FLOAT: u8 = 2;
-const BOOL: u8 = 4;
-const UNIT: u8 = 8;
-const NONSCALAR: u8 = 16;
-const UNKNOWN: u8 = 32;
-type State = BTreeMap<Reg, u8>;
+const INT: u32 = 1;
+const FLOAT: u32 = 2;
+const BOOL: u32 = 4;
+const UNIT: u32 = 8;
+const NONSCALAR: u32 = 16;
+const UNKNOWN: u32 = 32;
+/// One bit per fixed-width integer and raw float slot representation above it.
+const NUMERIC_BASE: u32 = 64;
+type State = BTreeMap<Reg, u32>;
 
-fn scalar(kind: ScalarType) -> u8 {
+fn scalar(kind: ScalarType) -> u32 {
     match kind {
         ScalarType::Int => INT,
         ScalarType::Float => FLOAT,
         ScalarType::Bool => BOOL,
         ScalarType::Unit => UNIT,
+        ScalarType::Fixed(kind) => NUMERIC_BASE << kind as u32,
+        ScalarType::Raw(kind) => NUMERIC_BASE << (IntKind::ALL.len() as u32 + kind as u32),
     }
 }
 
-fn value(state: &State, reg: Reg) -> u8 {
+/// The representation a numeric instruction's operands and result have.
+fn numeric_mask(kind: NumKind) -> u32 {
+    ScalarType::of(kind).map_or(NONSCALAR, scalar)
+}
+
+fn value(state: &State, reg: Reg) -> u32 {
     state.get(&reg).copied().unwrap_or(UNKNOWN)
 }
 
-fn operand(state: &State, source: Operand) -> u8 {
+fn operand(state: &State, source: Operand) -> u32 {
     match (source.place.root, source.place.path) {
         (Root::Local(reg), 0) => value(state, reg),
         _ => UNKNOWN,
@@ -65,7 +74,7 @@ fn successors(body: &Body, pc: usize) -> Vec<usize> {
     }
 }
 
-fn result(program: &Program, body: &Body, state: &State, pc: usize) -> u8 {
+fn result(program: &Program, body: &Body, state: &State, pc: usize) -> u32 {
     match body.code[pc] {
         Op::Int(..)
         | Op::AddInt(..)
@@ -82,7 +91,8 @@ fn result(program: &Program, body: &Body, state: &State, pc: usize) -> u8 {
         | Op::IncrementInt(..)
         | Op::IterLen(..)
         | Op::IterAdvance(..) => INT,
-        Op::Numeric(.., numeric) | Op::NumericUnary(.., numeric) if numeric.on_int() => INT,
+        Op::Number(_, index) => numeric_mask(program.numbers[index as usize].kind()),
+        Op::Numeric(.., numeric) | Op::NumericUnary(.., numeric) => numeric_mask(numeric.kind),
         Op::Float(..)
         | Op::AddFloat(..)
         | Op::SubFloat(..)
@@ -113,10 +123,7 @@ fn result(program: &Program, body: &Body, state: &State, pc: usize) -> u8 {
             .body(program.consts[target.0 as usize])
             .result_scalar
             .map_or(UNKNOWN, scalar),
-        Op::Number(..)
-        | Op::Numeric(..)
-        | Op::NumericUnary(..)
-        | Op::Str(..)
+        Op::Str(..)
         | Op::FnRef(..)
         | Op::BuiltinRef(..)
         | Op::StructCtorRef(..)
@@ -150,7 +157,7 @@ fn result(program: &Program, body: &Body, state: &State, pc: usize) -> u8 {
     }
 }
 
-fn compatible(actual: u8, expected: u8) -> bool {
+fn compatible(actual: u32, expected: u32) -> bool {
     actual & !(expected | UNKNOWN) == 0
 }
 
@@ -196,14 +203,15 @@ fn instruction(
         }
         Op::NegFloat(_, src) => require(src, FLOAT)?,
         Op::Numeric(_, a, b, numeric) => {
-            if numeric.on_int() {
-                require(a, INT)?;
-            }
-            if numeric.on_int() || matches!(numeric.op, NumOp::Shl | NumOp::Shr) {
+            let operands = numeric_mask(numeric.kind);
+            require(a, operands)?;
+            if matches!(numeric.op, NumOp::Shl | NumOp::Shr) {
                 require(b, INT)?;
+            } else {
+                require(b, operands)?;
             }
         }
-        Op::NumericUnary(_, src, numeric) if numeric.on_int() => require(src, INT)?,
+        Op::NumericUnary(_, src, numeric) => require(src, numeric_mask(numeric.kind))?,
         Op::Not(_, src) | Op::JumpIfFalse(src, _) | Op::JumpIfTrue(src, _) => require(src, BOOL)?,
         Op::Return(src) => {
             if let Some(kind) = body.result_scalar {

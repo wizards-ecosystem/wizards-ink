@@ -187,7 +187,13 @@ Backend specifics decided by the research pass ([research/runtime.md](../researc
   across backends.
 - **Native facts are pointwise.** WIR-M carries an optional scalar representation for
   each instruction result, kept aligned through memory rewrites; a reused register's
-  later type never proves an earlier producer. Direct tree-field caching requires a
+  later type never proves an earlier producer. The scalar representations are `Int`,
+  `Float`, `Bool`, unit, each fixed-width integer of at most 64 bits as one sign- or
+  zero-extended word, and the raw floats as their bits; a 128-bit integer is an object,
+  so its arithmetic runs on the VM. A fixed-width result outside its domain, a zero
+  divisor, or a shift count outside the width returns that instruction to the VM, which
+  reports the panic with its domain, and a raw float `%` stays on the VM because
+  Cranelift has no remainder instruction ([ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)). Direct tree-field caching requires a
   transitive read-only proof. Tree aggregates use state-local append-only arenas, while a
   compiled program may retain one cleared high-water buffer only after the last handle to
   its former storage dies. Native return exports parameter state before `inout` delivery,

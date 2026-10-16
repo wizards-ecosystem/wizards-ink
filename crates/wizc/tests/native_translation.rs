@@ -49,6 +49,9 @@ fn value(value: NativeValue) -> Value {
         NativeValue::Float(n) => Value::Float(n.to_bits()),
         NativeValue::Bool(b) => Value::Bool(b),
         NativeValue::Unit => Value::Unit,
+        NativeValue::Fixed(_) | NativeValue::Raw(_) => {
+            unreachable!("the translated scalar subset is Int, Float, Bool and unit")
+        }
     }
 }
 

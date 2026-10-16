@@ -422,13 +422,10 @@ impl SchedulerTaskHandle {
         match self {
             Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Done(value),
             #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => handle.set_done(match value {
-                Value::Int(value) => crate::native::NativeValue::Int(value),
-                Value::Float(value) => crate::native::NativeValue::Float(value),
-                Value::Bool(value) => crate::native::NativeValue::Bool(value),
-                Value::Unit => crate::native::NativeValue::Unit,
-                value => unreachable!("a compact scalar task returned {value:?}"),
-            }),
+            Self::Compact(handle) => handle.set_done(
+                crate::native::scalar_ref(&value)
+                    .unwrap_or_else(|| unreachable!("a compact scalar task returned {value:?}")),
+            ),
         }
     }
 
@@ -3440,6 +3437,9 @@ impl<'a> Vm<'a> {
                 Slot::Float(value) => Some(NativeValue::Float(*value)),
                 Slot::Bool(value) => Some(NativeValue::Bool(*value)),
                 Slot::Unit => Some(NativeValue::Unit),
+                Slot::Direct(value) if crate::native::scalar_ref(value).is_some() => {
+                    crate::native::scalar_ref(value)
+                }
                 Slot::Native(_) => unreachable!("native slots were imported first"),
                 Slot::BorrowedPlace { .. } => {
                     state.mark_opaque(reg as Reg);
@@ -3468,22 +3468,10 @@ impl<'a> Vm<'a> {
                 } else {
                     state
                         .read(owner_reg)
-                        .or_else(|| match self.read_absolute(owner) {
-                            Value::Int(value) => Some(NativeValue::Int(value)),
-                            Value::Float(value) => Some(NativeValue::Float(value)),
-                            Value::Bool(value) => Some(NativeValue::Bool(value)),
-                            Value::Unit => Some(NativeValue::Unit),
-                            _ => None,
-                        })
+                        .or_else(|| crate::native::scalar_ref(&self.read_absolute(owner)))
                 }
             } else {
-                match self.read_absolute(owner) {
-                    Value::Int(value) => Some(NativeValue::Int(value)),
-                    Value::Float(value) => Some(NativeValue::Float(value)),
-                    Value::Bool(value) => Some(NativeValue::Bool(value)),
-                    Value::Unit => Some(NativeValue::Unit),
-                    _ => None,
-                }
+                crate::native::scalar_ref(&self.read_absolute(owner))
             };
             match value {
                 Some(value) => state.write(reg as Reg, value),
@@ -3641,6 +3629,7 @@ impl<'a> Vm<'a> {
                     NativeSlot::Scalar(NativeValue::Float(value)) => Slot::Float(value),
                     NativeSlot::Scalar(NativeValue::Bool(value)) => Slot::Bool(value),
                     NativeSlot::Scalar(NativeValue::Unit) => Slot::Unit,
+                    NativeSlot::Scalar(value) => Slot::Direct(crate::native::native_value(value)),
                     NativeSlot::Owned(value) => Slot::Native(value),
                     NativeSlot::Borrowed { frame, reg } => {
                         Slot::Borrowed(bases[frame] + reg as usize)
@@ -6502,12 +6491,7 @@ fn blocking(kind: world::Builtin) -> bool {
 
 #[cfg(not(target_family = "wasm"))]
 fn native_value(value: crate::native::NativeValue) -> Value {
-    match value {
-        crate::native::NativeValue::Int(value) => Value::Int(value),
-        crate::native::NativeValue::Float(value) => Value::Float(value),
-        crate::native::NativeValue::Bool(value) => Value::Bool(value),
-        crate::native::NativeValue::Unit => Value::Unit,
-    }
+    crate::native::native_value(value)
 }
 
 #[cfg(test)]

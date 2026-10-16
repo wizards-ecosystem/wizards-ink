@@ -42,6 +42,8 @@ fn scalar_type(ty: &Ty) -> Option<ScalarType> {
     match ty {
         Ty::Int => Some(ScalarType::Int),
         Ty::Float => Some(ScalarType::Float),
+        Ty::Fixed(kind) => ScalarType::of(NumKind::Int(*kind)),
+        Ty::Raw(kind) => Some(ScalarType::Raw(*kind)),
         Ty::Bool => Some(ScalarType::Bool),
         ty if ty.is_unit() => Some(ScalarType::Unit),
         _ => None,
@@ -419,8 +421,9 @@ impl<'a> Compiler<'a> {
             | Op::IterLen(..)
             | Op::IterAdvance(..)
             | Op::IncrementInt(..) => Some(ScalarType::Int),
-            Op::Numeric(.., numeric) | Op::NumericUnary(.., numeric) if numeric.on_int() => {
-                Some(ScalarType::Int)
+            Op::Number(_, index) => ScalarType::of(self.program.numbers[index as usize].kind()),
+            Op::Numeric(.., numeric) | Op::NumericUnary(.., numeric) => {
+                ScalarType::of(numeric.kind)
             }
             Op::Float(..)
             | Op::AddFloat(..)
@@ -439,10 +442,7 @@ impl<'a> Compiler<'a> {
             | Op::Ge(..)
             | Op::IsVariant(..) => Some(ScalarType::Bool),
             Op::Unit(..) => Some(ScalarType::Unit),
-            Op::Number(..)
-            | Op::Numeric(..)
-            | Op::NumericUnary(..)
-            | Op::Str(..)
+            Op::Str(..)
             | Op::FnRef(..)
             | Op::BuiltinRef(..)
             | Op::StructCtorRef(..)
@@ -507,10 +507,12 @@ impl<'a> Compiler<'a> {
             | Op::DivIntImm(dst, _, _)
             | Op::RemIntImm(dst, _, _)
             | Op::NegInt(dst, _) => self.note_scalar_type(dst, Some(ScalarType::Int)),
-            Op::Numeric(dst, _, _, numeric) | Op::NumericUnary(dst, _, numeric)
-                if numeric.on_int() =>
-            {
-                self.note_scalar_type(dst, Some(ScalarType::Int))
+            Op::Number(dst, index) => {
+                let scalar = ScalarType::of(self.program.numbers[index as usize].kind());
+                self.note_scalar_type(dst, scalar)
+            }
+            Op::Numeric(dst, _, _, numeric) | Op::NumericUnary(dst, _, numeric) => {
+                self.note_scalar_type(dst, ScalarType::of(numeric.kind))
             }
             Op::Float(dst, _)
             | Op::AddFloat(dst, _, _)
@@ -600,10 +602,7 @@ impl<'a> Compiler<'a> {
             Op::IncrementInt(reg, _) => {
                 self.note_scalar_type(reg, Some(ScalarType::Int));
             }
-            Op::Number(dst, _)
-            | Op::Numeric(dst, _, _, _)
-            | Op::NumericUnary(dst, _, _)
-            | Op::Str(dst, _)
+            Op::Str(dst, _)
             | Op::FnRef(dst, _)
             | Op::BuiltinRef(dst, _)
             | Op::StructCtorRef(dst, _)

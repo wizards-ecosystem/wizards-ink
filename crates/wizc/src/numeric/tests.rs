@@ -357,3 +357,15 @@ fn total_keys_follow_ieee_total_order() {
     assert_eq!(wide.kind(), IntKind::I64);
     assert!(wide.is_negative());
 }
+
+#[test]
+fn a_narrow_domain_round_trips_through_one_machine_word() {
+    for kind in IntKind::ALL.into_iter().filter(|kind| kind.bits() <= 64) {
+        for value in [kind.min(), int(kind, 0), int(kind, 1), kind.max()] {
+            assert_eq!(FixedInt::from_word(kind, value.word()), value, "{kind:?}");
+        }
+    }
+    assert_eq!(IntKind::I8.min().word(), -128);
+    assert_eq!(IntKind::U8.max().word(), 255);
+    assert_eq!(IntKind::U64.max().word(), -1);
+}

@@ -284,3 +284,59 @@ fn total_keys_sort_raw_floats_in_ieee_total_order() {
         None,
     );
 }
+
+/// Raw float arithmetic is complete native code whose bits are the host's,
+/// with the canonical NaN on every NaN result.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn raw_float_arithmetic_is_native_with_the_hosts_bits() {
+    use wizc::native::{NativeOutcome, NativeProgram, NativeValue};
+    use wizc::numeric::{FloatKind, RawFloat};
+
+    for (name, kind) in [("Float32", FloatKind::F32), ("Float64", FloatKind::F64)] {
+        let source = include_str!("fixtures/embedded/templates/float/native_raw-01.wzi")
+            .replace("$TYPE", name);
+        let (modules, checked) = backends::checked(&source);
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let program = vm::compile(&checked, &units).expect("executable raw float functions");
+        let native = NativeProgram::compile(&program).expect("native raw float functions");
+        let run = |probe: &str, a: u32, b: u32| {
+            let index = program
+                .bodies()
+                .iter()
+                .position(|body| body.name == probe)
+                .expect("a probe body");
+            let body = wizc::vm::code::BodyId(index as u32);
+            assert!(native.supports(body), "complete native lowering: {probe}");
+            let raw = |bits: u32| match kind {
+                FloatKind::F32 => RawFloat::from_bits(kind, u64::from(bits)),
+                FloatKind::F64 => RawFloat::from_bits(kind, u64::from(bits) << 32),
+            };
+            match native.run_scalar(body, &[NativeValue::Raw(raw(a)), NativeValue::Raw(raw(b))]) {
+                Ok(NativeOutcome::Returned(NativeValue::Raw(value))) => value.bits(),
+                other => panic!("{probe}: {other:?}"),
+            }
+        };
+        for a in SINGLES {
+            for b in SINGLES {
+                let expected: [u64; 5] = match kind {
+                    FloatKind::F32 => {
+                        let (x, y) = (f32::from_bits(a), f32::from_bits(b));
+                        [x + y, x - y, x * y, x / y, -x].map(|v| u64::from(canonical32(v)))
+                    }
+                    FloatKind::F64 => {
+                        let x = f64::from_bits(u64::from(a) << 32);
+                        let y = f64::from_bits(u64::from(b) << 32);
+                        [x + y, x - y, x * y, x / y, -x].map(canonical64)
+                    }
+                };
+                for (probe, expected) in ["add", "subtract", "multiply", "divide", "negate"]
+                    .into_iter()
+                    .zip(expected)
+                {
+                    assert_eq!(run(probe, a, b), expected, "{name} {probe}({a:x}, {b:x})");
+                }
+            }
+        }
+    }
+}

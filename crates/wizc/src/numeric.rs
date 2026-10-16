@@ -548,6 +548,21 @@ impl FixedInt {
         }
     }
 
+    /// The value as one machine word, sign-extended on a signed domain and
+    /// zero-extended on an unsigned one; only domains of at most 64 bits fit.
+    pub fn word(self) -> i64 {
+        debug_assert!(self.kind.bits() <= 64);
+        if self.kind.signed() {
+            self.signed_value() as i64
+        } else {
+            self.low as i64
+        }
+    }
+
+    pub fn from_word(kind: IntKind, word: i64) -> FixedInt {
+        FixedInt::wrap(kind, word as u128)
+    }
+
     /// The value of an `Int`; panics on any other domain.
     pub fn as_i64(self) -> i64 {
         assert_eq!(self.kind, IntKind::I64, "an Int value");
