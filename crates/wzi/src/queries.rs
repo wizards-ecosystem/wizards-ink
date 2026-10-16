@@ -61,6 +61,7 @@ pub(crate) enum QueryAnswer<'request> {
     ContextFor(Option<HoleContext>),
     PrefixTypability(Option<PrefixTypability>),
     Effects(Vec<FnEffects>),
+    Capabilities(wizc::authority::Manifest),
     AuthorityTransition(Box<AuthorityTransition>),
     Formatted(String),
     FormatDiagnostics(Vec<Diagnostic>),
@@ -99,6 +100,7 @@ impl Serialize for QueryAnswer<'_> {
             Self::ContextFor(context) => context.serialize(serializer),
             Self::PrefixTypability(answer) => answer.serialize(serializer),
             Self::Effects(effects) => effects.serialize(serializer),
+            Self::Capabilities(manifest) => manifest.serialize(serializer),
             Self::AuthorityTransition(transition) => transition.serialize(serializer),
             Self::Formatted(text) => FormattedAnswer { text }.serialize(serializer),
             Self::FormatDiagnostics(diagnostics) => {
@@ -142,6 +144,7 @@ impl QueryAnswer<'_> {
             Self::ContextFor(context) => context.retire_with_request(request),
             Self::PrefixTypability(answer) => answer.retire_with_request(request),
             Self::Effects(effects) => effects.retire_with_request(request),
+            Self::Capabilities(manifest) => manifest.retire_with_request(request),
             Self::AuthorityTransition(transition) => transition.retire_with_request(request),
             Self::Formatted(text) => text.retire_with_request(request),
             Self::FormatDiagnostics(diagnostics) => diagnostics.retire_with_request(request),
@@ -773,6 +776,7 @@ enum QueryKind {
     ContextFor,
     PrefixTypability,
     Effects,
+    Capabilities,
     AuthorityTransition,
     Format,
     Explain,
@@ -975,6 +979,18 @@ pub const QUERIES: &[Query] = &[
         name: "effects",
         summary: "What every function in the program can do.",
         params: &[],
+    },
+    Query {
+        kind: QueryKind::Capabilities,
+        name: "capabilities",
+        summary: "The derived authority manifest of the program containing a file: inferred \
+                  requirements and each declaration's inferred authority beside its declared \
+                  ceiling.",
+        params: &[text(
+            "file",
+            ParamRule::Required,
+            "path of a file in the program",
+        )],
     },
     Query {
         kind: QueryKind::AuthorityTransition,
@@ -1692,6 +1708,19 @@ impl Service {
                     append_transferred_values(request, &mut all, &mut capacity, effects)?;
                 }
                 Ok(QueryAnswer::Effects(all))
+            }
+            QueryKind::Capabilities => {
+                let file = value_text(
+                    request,
+                    params.get("file").ok_or_else(|| {
+                        request_error(request, format_args!("capabilities needs `file`"))
+                    })?,
+                    "file",
+                )?;
+                let session = self.for_file_with_request(request, file)?;
+                Ok(QueryAnswer::Capabilities(
+                    wizc::authority::manifest_with_request(session, request)?,
+                ))
             }
             QueryKind::Format => {
                 let file = value_text(
