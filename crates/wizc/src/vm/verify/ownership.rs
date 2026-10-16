@@ -909,6 +909,7 @@ fn step(
         Op::Format(_, reg, _)
         | Op::NegInt(_, reg)
         | Op::NegFloat(_, reg)
+        | Op::NumericUnary(_, reg, _)
         | Op::Not(_, reg)
         | Op::AddIntImm(_, reg, _)
         | Op::SubIntImm(_, reg, _)
@@ -927,6 +928,7 @@ fn step(
         | Op::MulFloat(_, a, b)
         | Op::DivFloat(_, a, b)
         | Op::RemFloat(_, a, b)
+        | Op::Numeric(_, a, b, _)
         | Op::Eq(_, a, b)
         | Op::Ne(_, a, b)
         | Op::Lt(_, a, b)
@@ -942,6 +944,7 @@ fn step(
         }
         Op::Int(..)
         | Op::Float(..)
+        | Op::Number(..)
         | Op::Bool(..)
         | Op::Str(..)
         | Op::Unit(..)
@@ -1055,6 +1058,7 @@ fn entry_instruction(op: Op) -> bool {
         op,
         Op::Int(..)
             | Op::Float(..)
+            | Op::Number(..)
             | Op::Bool(..)
             | Op::Str(..)
             | Op::Unit(..)

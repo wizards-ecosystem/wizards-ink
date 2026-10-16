@@ -10,7 +10,10 @@ use crate::check::world::{Builtin, World};
 use crate::interp::Panic;
 use crate::interp::value::{
     Heap, MapKey, Value, WzList, byte_slice_string, checked_float, compare_values, float_binary,
-    float_to_int, render_debug, slice_string,
+    render_debug, slice_string,
+};
+use crate::numeric::{
+    Family, FixedInt, FloatKind, IntFault, IntKind, IntOp, RawFloat, Target, overflow_message,
 };
 use crate::span::Span;
 
@@ -208,12 +211,10 @@ impl dyn Host + '_ {
                 plain(Value::Float(value))
             }
             B::AbsInt => {
-                let Value::Int(n) = args[0] else {
-                    unreachable!()
-                };
+                let n = args[0].as_integer().expect("an integer argument");
                 match n.checked_abs() {
-                    Some(v) => plain(Value::Int(v)),
-                    None => Err(self.panic_at(module, span, "Int overflow in `abs`")),
+                    Some(v) => plain(Value::integer(v)),
+                    None => Err(self.panic_at(module, span, overflow_message(n.kind(), "`abs`"))),
                 }
             }
             B::AbsFloat => {
@@ -225,15 +226,14 @@ impl dyn Host + '_ {
                 ))
             }
             B::MinInt | B::MaxInt => {
-                let (Value::Int(a), Value::Int(b)) = (&args[0], &args[1]) else {
-                    unreachable!()
+                let a = args[0].as_integer().expect("an integer argument");
+                let b = args[1].as_integer().expect("an integer argument");
+                let first = match a.compare(b) {
+                    std::cmp::Ordering::Greater => kind == B::MaxInt,
+                    std::cmp::Ordering::Less => kind == B::MinInt,
+                    std::cmp::Ordering::Equal => true,
                 };
-                let v = if kind == B::MinInt {
-                    *a.min(b)
-                } else {
-                    *a.max(b)
-                };
-                plain(Value::Int(v))
+                plain(Value::integer(if first { a } else { b }))
             }
             B::MinFloat | B::MaxFloat => {
                 // Select only on a strict difference, so an equal first
@@ -250,22 +250,48 @@ impl dyn Host + '_ {
                     checked_float(v).expect("min and max return one finite operand"),
                 ))
             }
-            B::FloatOf => {
-                let Value::Int(n) = args[0] else {
-                    unreachable!()
+            B::Convert { to, checked } => {
+                let source = &args[0];
+                let answer = match (to, source) {
+                    (Target::Int(kind), Value::Float(f)) => {
+                        FixedInt::from_float(kind, *f).map(Value::integer)
+                    }
+                    (Target::Int(kind), _) => source
+                        .as_integer()
+                        .expect("an integer source")
+                        .convert(kind)
+                        .map(Value::integer),
+                    (Target::Float, Value::Raw(raw)) => raw.finite().map(Value::Float),
+                    (Target::Float, _) => Some(Value::Float(
+                        checked_float(source.as_integer().expect("an integer source").to_f64())
+                            .expect("every integer converts to a finite Float"),
+                    )),
+                    (Target::Raw(kind), Value::Float(f)) => {
+                        Some(Value::Raw(RawFloat::from_finite(kind, *f)))
+                    }
+                    (Target::Raw(kind), Value::Raw(raw)) => Some(Value::Raw(raw.convert(kind))),
+                    (Target::Raw(_), _) => unreachable!("only a float converts into a raw float"),
                 };
-                plain(Value::Float(
-                    checked_float(n as f64).expect("every Int converts to a finite Float"),
-                ))
-            }
-            B::IntOf => {
-                let Value::Float(f) = args[0] else {
-                    unreachable!()
-                };
-                let value = float_to_int(f).ok_or_else(|| {
-                    self.panic_at(module, span, format!("Float value {f} does not fit in Int"))
-                })?;
-                plain(Value::Int(value))
+                match (answer, checked) {
+                    (Some(value), false) => plain(value),
+                    (Some(value), true) => plain(self.some_value(value)),
+                    (None, true) => plain(self.builtin_none()),
+                    (None, false) => {
+                        let shown = match source {
+                            Value::Float(f) => format!("Float value {f}"),
+                            Value::Raw(raw) => format!("{} value {raw}", raw.kind().name()),
+                            _ => {
+                                let value = source.as_integer().expect("an integer source");
+                                format!("{} value {value}", value.kind().name())
+                            }
+                        };
+                        Err(self.panic_at(
+                            module,
+                            span,
+                            format!("{shown} does not fit in {}", to.name()),
+                        ))
+                    }
+                }
             }
             B::BitAnd | B::BitOr | B::BitXor => {
                 let (Value::Int(left), Value::Int(right)) = (&args[0], &args[1]) else {
@@ -307,25 +333,55 @@ impl dyn Host + '_ {
                 plain(Value::Int(shifted))
             }
 
-            B::CheckedAddInt
-            | B::CheckedSubInt
-            | B::CheckedMulInt
-            | B::CheckedDivInt
-            | B::CheckedRemInt => {
-                let (Value::Int(a), Value::Int(b)) = (&args[0], &args[1]) else {
+            B::Integer(family, op) => {
+                let left = args[0].as_integer().expect("an integer argument");
+                let (right, count) = match op {
+                    IntOp::Neg | IntOp::Abs => (None, None),
+                    IntOp::Shl | IntOp::Shr => {
+                        let Value::Int(count) = args[1] else {
+                            unreachable!("a shift count is an Int")
+                        };
+                        (None, Some(count))
+                    }
+                    _ => (
+                        Some(args[1].as_integer().expect("an integer argument")),
+                        None,
+                    ),
+                };
+                match op.apply(family, left, right, count) {
+                    Ok(Some(value)) if family == Family::Checked => {
+                        plain(self.some_value(Value::integer(value)))
+                    }
+                    Ok(Some(value)) => plain(Value::integer(value)),
+                    Ok(None) => plain(self.builtin_none()),
+                    Err(IntFault::DivideByZero) => {
+                        Err(self.panic_at(module, span, "division by zero"))
+                    }
+                    Err(IntFault::Overflow) => {
+                        unreachable!("only `/` can overflow, and it answers")
+                    }
+                }
+            }
+            B::ToBits => {
+                let Value::Raw(raw) = args[0] else {
                     unreachable!()
                 };
-                let (a, b) = (*a, *b);
-                let answer = match kind {
-                    B::CheckedAddInt => a.checked_add(b),
-                    B::CheckedSubInt => a.checked_sub(b),
-                    B::CheckedMulInt => a.checked_mul(b),
-                    B::CheckedDivInt => a.checked_div(b),
-                    // `MIN % -1` is 0, which fits, so only a zero divisor has
-                    // no answer. This is the pairing `a % b` already makes.
-                    _ => (b != 0).then(|| a.wrapping_rem(b)),
+                plain(Value::integer(raw.bits_value()))
+            }
+            B::FromBits => {
+                let bits = args[0].as_integer().expect("an unsigned argument");
+                let kind = if bits.kind() == IntKind::U32 {
+                    FloatKind::F32
+                } else {
+                    FloatKind::F64
                 };
-                plain(self.checked_int(answer))
+                plain(Value::Raw(RawFloat::from_bits(kind, bits.bits() as u64)))
+            }
+            B::TotalKey => {
+                let Value::Raw(raw) = args[0] else {
+                    unreachable!()
+                };
+                plain(Value::integer(raw.total_key()))
             }
             B::CheckedAddFloat
             | B::CheckedSubFloat
@@ -344,44 +400,11 @@ impl dyn Host + '_ {
                 };
                 plain(self.checked_float_value(float_binary(op, *a, *b).ok()))
             }
-            B::CheckedNegInt | B::CheckedAbsInt => {
-                let Value::Int(n) = args[0] else {
-                    unreachable!()
-                };
-                let answer = if kind == B::CheckedNegInt {
-                    n.checked_neg()
-                } else {
-                    n.checked_abs()
-                };
-                plain(self.checked_int(answer))
-            }
-            B::CheckedShl | B::CheckedShr => {
-                let (Value::Int(value), Value::Int(count)) = (&args[0], &args[1]) else {
-                    unreachable!()
-                };
-                let answer = u32::try_from(*count)
-                    .ok()
-                    .filter(|count| *count < i64::BITS)
-                    .map(|shift| {
-                        if kind == B::CheckedShl {
-                            (*value as u64).wrapping_shl(shift) as i64
-                        } else {
-                            *value >> shift
-                        }
-                    });
-                plain(self.checked_int(answer))
-            }
             B::CheckedSqrt => {
                 let Value::Float(f) = args[0] else {
                     unreachable!()
                 };
                 plain(self.checked_float_value(checked_float(f.sqrt()).ok()))
-            }
-            B::CheckedIntOf => {
-                let Value::Float(f) = args[0] else {
-                    unreachable!()
-                };
-                plain(self.checked_int(float_to_int(f)))
             }
 
             B::ListPush => {

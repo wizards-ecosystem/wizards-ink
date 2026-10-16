@@ -44,8 +44,9 @@ impl<'a> Compiler<'a> {
             _ => {
                 let mark = self.mark();
                 self.after_read(lhs, move |this, a| {
-                    if !this.is_float(lhs)
+                    if matches!(this.expr_ty(lhs), Some(Ty::Int))
                         && let ExprKind::Int(value) = this.ast(this.module()).expr(rhs).kind
+                        && let Some(value) = value.as_i64()
                     {
                         let immediate = match op {
                             BinOp::Add => Some(Op::AddIntImm(dst, a, value)),
@@ -63,7 +64,14 @@ impl<'a> Compiler<'a> {
                     }
                     this.after_read(rhs, move |this, b| {
                         let float = this.is_float(lhs);
+                        let numeric = op.numeric().and_then(|numeric| {
+                            Some(Numeric {
+                                op: numeric,
+                                kind: this.numeric_kind(lhs, numeric)?,
+                            })
+                        });
                         let op = match (op, float) {
+                            _ if let Some(numeric) = numeric => Op::Numeric(dst, a, b, numeric),
                             (BinOp::Add, false) => Op::AddInt(dst, a, b),
                             (BinOp::Sub, false) => Op::SubInt(dst, a, b),
                             (BinOp::Mul, false) => Op::MulInt(dst, a, b),
@@ -83,6 +91,14 @@ impl<'a> Compiler<'a> {
                             (BinOp::And | BinOp::Or | BinOp::OrElse, _) => {
                                 unreachable!("handled above")
                             }
+                            (
+                                BinOp::BitAnd
+                                | BinOp::BitOr
+                                | BinOp::BitXor
+                                | BinOp::Shl
+                                | BinOp::Shr,
+                                _,
+                            ) => unreachable!("bit operators are numeric"),
                         };
                         this.emit(op, span);
                         this.release(mark);

@@ -152,6 +152,8 @@ impl Outline {
                     Ty::Enum(_, _) => 16,
                     Ty::Param(_) => 17,
                     Ty::Var(_) => 18,
+                    Ty::Fixed(_) => 19,
+                    Ty::Raw(_) => 20,
                 };
                 self.scalar(budget, tag)?;
                 match ty {
@@ -170,6 +172,8 @@ impl Outline {
                         self.definition(budget, key)?;
                     }
                     Ty::Param(index) | Ty::Var(index) => self.scalar(budget, u64::from(*index))?,
+                    Ty::Fixed(kind) => self.scalar(budget, *kind as u64)?,
+                    Ty::Raw(kind) => self.scalar(budget, *kind as u64)?,
                     _ => {}
                 }
                 let mut count = 0_u64;

@@ -13,6 +13,7 @@ mod unifier_tests;
 
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::numeric::{FloatKind, IntKind};
 
 pub(in crate::check) use materialize::PrepaidText;
 use materialize::{Controlled, Ordinary, Producer, ordinary};
@@ -44,8 +45,14 @@ pub struct InterfaceId(pub u32);
 pub struct ConformanceId(pub u32);
 
 pub enum Ty {
+    /// `Int`, which is also `Int64`.
     Int,
     Float,
+    /// Every other fixed-width integer domain; never `IntKind::I64`, so
+    /// `Int64` keeps one representation ([ADR-0134]).
+    Fixed(IntKind),
+    /// `Float32` or `Float64`: raw IEEE 754 values beside finite `Float`.
+    Raw(FloatKind),
     Bool,
     Str,
     /// Diverging expressions (`return`, `panic`, `break`); unifies with everything.
@@ -71,6 +78,23 @@ pub enum Ty {
 }
 
 impl Ty {
+    /// The type of an integer domain.
+    pub fn integer(kind: IntKind) -> Ty {
+        match kind {
+            IntKind::I64 => Ty::Int,
+            kind => Ty::Fixed(kind),
+        }
+    }
+
+    /// The integer domain this type is, if it is one.
+    pub fn int_kind(&self) -> Option<IntKind> {
+        match self {
+            Ty::Int => Some(IntKind::I64),
+            Ty::Fixed(kind) => Some(*kind),
+            _ => None,
+        }
+    }
+
     pub(crate) fn take(&mut self) -> Ty {
         std::mem::replace(self, Ty::Error)
     }

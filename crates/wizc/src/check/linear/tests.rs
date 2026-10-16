@@ -211,8 +211,8 @@ fn consuming_slice_fixture(budget: &dyn Budget) -> Result<()> {
     let mut ast = ast::Module::default();
     let mut tables = ModuleTables::default();
     let base = push(&mut ast, ExprKind::Name("items".into()));
-    let start = push(&mut ast, ExprKind::Int(1));
-    let end = push(&mut ast, ExprKind::Int(2));
+    let start = push(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
+    let end = push(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(2)));
     let index = push(
         &mut ast,
         ExprKind::Range {
@@ -594,7 +594,7 @@ fn tuple_delivery_fixture(budget: &dyn Budget) -> Result<()> {
     let second = push(&mut ast, ExprKind::Name("second".into()));
     let value = push(&mut ast, ExprKind::Name("rhs".into()));
     let values = push(&mut ast, ExprKind::Name("values".into()));
-    let index = push(&mut ast, ExprKind::Int(4));
+    let index = push(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(4)));
     let indexed = push(
         &mut ast,
         ExprKind::Index {

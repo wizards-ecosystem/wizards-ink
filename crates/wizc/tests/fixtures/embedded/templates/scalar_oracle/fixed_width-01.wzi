@@ -1,0 +1,40 @@
+fn arithmetic(a: $TYPE, b: $TYPE) uses io {
+    print("{a.checked_add(b)} {a.checked_sub(b)} {a.checked_mul(b)} {a.checked_div(b)} {a.checked_rem(b)} {a.wrapping_add(b)} {a.wrapping_sub(b)} {a.wrapping_mul(b)} {a.saturating_add(b)} {a.saturating_sub(b)} {a.saturating_mul(b)} {a & b} {a | b} {a ^ b} {~a} {a < b} {a == b} {a.min(b)} {a.max(b)}")
+}
+
+fn plus(a: $TYPE, b: $TYPE) uses io {
+    print("{a + b}")
+}
+
+fn minus(a: $TYPE, b: $TYPE) uses io {
+    print("{a - b}")
+}
+
+fn times(a: $TYPE, b: $TYPE) uses io {
+    print("{a * b}")
+}
+
+fn over(a: $TYPE, b: $TYPE) uses io {
+    print("{a / b}")
+}
+
+fn modulo(a: $TYPE, b: $TYPE) uses io {
+    print("{a % b}")
+}
+
+fn shift(a: $TYPE, k: Int) uses io {
+    print("{a.checked_shl(k)} {a.checked_shr(k)}")
+}
+
+fn shift_ops(a: $TYPE, k: Int) uses io {
+    print("{a << k} {a >> k}")
+}
+
+fn convert(a: $TYPE) uses io {
+    print("$CONVERSIONS {Float(a)}")
+}
+
+$SIGNED
+fn main() uses io {
+$CALLS
+}

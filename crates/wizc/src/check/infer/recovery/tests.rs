@@ -34,7 +34,7 @@ fn finite_recovery_marks_keep_holes_separate_from_missing_nodes() {
     let control = CompilerControl::new(CompilerProfile::default());
     let mut ast = ast::Module::default();
     let hole = append_expr(&mut ast, ExprKind::Hole);
-    let value = append_expr(&mut ast, ExprKind::Int(1));
+    let value = append_expr(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
     let missing = append_expr(&mut ast, ExprKind::Missing);
     let root = append_expr(&mut ast, ExprKind::Tuple(vec![hole, value, missing]));
     let mut holes = Vec::new();
@@ -107,7 +107,7 @@ fn descendant_call_summaries_keep_receiver_and_argument_marks_distinct() {
     let missing_receiver = append_expr(&mut ast, ExprKind::Missing);
     let ordinary_receiver = append_expr(&mut ast, ExprKind::Name("receiver".to_owned()));
     let missing_argument = append_expr(&mut ast, ExprKind::Missing);
-    let value = append_expr(&mut ast, ExprKind::Int(1));
+    let value = append_expr(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
     let first = method(&mut ast, missing_receiver, vec![value]);
     let inner = method(&mut ast, ordinary_receiver, vec![missing_argument]);
     let second = method(&mut ast, ordinary_receiver, vec![inner]);

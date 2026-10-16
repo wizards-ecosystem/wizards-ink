@@ -1,0 +1,5 @@
+fn main() uses io {
+    let a: Float32 = 1.0
+    let b = a
+    print("{a} {b} {a.to_bits() == b.to_bits()} {a.total_key() < b.total_key()}")
+}

@@ -24,7 +24,7 @@
     "time": "O(n)",
     "space": "O(n)",
     "machinery": [
-      "bit_and as a named function",
+      "`&` on Int",
       "List<Int> table",
       "A temporary binding to satisfy exclusivity"
     ]
@@ -33,31 +33,18 @@
   "reading": {
     "python": {
       "grade": "worse",
-      "note": "The recurrence is `counts[n & (n - 1)] + 1` in Python and `counts[n.bit_and(n - 1)] + 1` in Wizzy, and it cannot even be pushed directly because the list is being read while it is passed inout."
+      "note": "The recurrence is `counts[n & (n - 1)] + 1` in both, but Wizzy cannot push it directly because the list is being read while it is passed inout."
     },
     "rust": {
       "grade": "worse",
-      "note": "Rust writes `n & (n - 1)` too, and `count_ones` makes the checking pop count a single call rather than a loop."
+      "note": "Rust writes the same `n & (n - 1)`, and `count_ones` makes the checking pop count a single call rather than a loop."
     }
   },
   "bucket_three": [
     {
       "kind": "syntax",
-      "summary": "Bitwise operations are named functions rather than operators.",
-      "evidence": "The masking reads as `rest.bit_and(rest - 1)` against `rest & (rest - 1)` in both references.",
-      "checks": {
-        "rejects": [
-          {
-            "source": "fn shift(n: Int) -> Int { n >> 2 }",
-            "codes": ["no-bitwise-operators"]
-          }
-        ]
-      }
-    },
-    {
-      "kind": "syntax",
       "summary": "A self-referential append is rejected by the exclusivity rule.",
-      "evidence": "`counts.push(counts[n.bit_and(n - 1)] + 1)` is `error[exclusivity]`, so the value is lifted into a temporary binding first.",
+      "evidence": "`counts.push(counts[n & (n - 1)] + 1)` is `error[exclusivity]`, so the value is lifted into a temporary binding first.",
       "checks": {
         "rejects": [
           {

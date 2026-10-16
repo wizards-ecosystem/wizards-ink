@@ -1,6 +1,7 @@
 use std::fmt::{self, Write};
 
 use crate::check::types::{EnumId, StructId, Ty};
+use crate::numeric::{FloatKind, IntKind};
 
 #[derive(Debug)]
 #[expect(
@@ -10,6 +11,8 @@ use crate::check::types::{EnumId, StructId, Ty};
 enum Derived {
     Int,
     Float,
+    Fixed(IntKind),
+    Raw(FloatKind),
     Bool,
     Str,
     Never,
@@ -34,6 +37,8 @@ impl From<&Ty> for Derived {
         match ty {
             Ty::Int => Self::Int,
             Ty::Float => Self::Float,
+            Ty::Fixed(kind) => Self::Fixed(*kind),
+            Ty::Raw(kind) => Self::Raw(*kind),
             Ty::Bool => Self::Bool,
             Ty::Str => Self::Str,
             Ty::Never => Self::Never,

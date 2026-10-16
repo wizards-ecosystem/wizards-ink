@@ -260,8 +260,9 @@ paths. Strings take the same value through the unit-explicit `slice(selected)` a
 Iteration stays lazy. A literal loop such as `for i in 0..1_000_000` does not allocate a
 Range value merely to take it apart again.
 
-In pattern position, `1..=5` is always an `Int` range pattern, never a literal Range to
-compare. Match a Range value with a binding or structural pattern.
+In pattern position, `1..=5` is always an integer range pattern in the scrutinee's integer
+type, never a literal Range to compare. Match a Range value with a binding or structural
+pattern.
 
 A range whose start is past its end is **empty**, and iterating it is not an error: `1..0`,
 `5..5`, and `1..=0` all run their body zero times, and `5..=5` runs it once. `for i in
@@ -295,9 +296,13 @@ then targets are assigned left-to-right.
 
 ```
 .  ?.  ()  []             access, optional chaining, call, index
-!  -                      unary
+!  -  ~                   unary
 *  /  %
 +  -
+<<  >>                    shifts
+&                         bitwise and
+^                         bitwise xor
+|                         bitwise or
 == != < <= > >=
 &&
 ||
@@ -310,10 +315,10 @@ chains (`a < b <= c`, with `b` evaluated once) are accepted for M1 under
 [ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) and stay
 refused until that lands.
 
-The accepted M1 bit operators are also unimplemented. Their specified order is addition,
-shifts, `&`, `^`, `|`, comparisons, from tighter to looser; other precedence relationships
-above stay unchanged. Prefix `~` is unary, and nested generic closers keep their type
-context ([ADR-0157](../decisions/0157-numeric-domains-preserve-their-values.md)).
+The bit operators bind tighter than comparison, so `flags & mask != 0` is
+`(flags & mask) != 0`, and looser than arithmetic, so `1 << n - 1` is `1 << (n - 1)`
+([ADR-0157](../decisions/0157-numeric-domains-preserve-their-values.md)). They work on
+integer types only ([chapter 3](03-types.md#integer-arithmetic-and-bits)).
 
 **Operators never run user-written code**
 ([ADR-0021](../decisions/0021-calls-and-constants.md)): arithmetic operators are

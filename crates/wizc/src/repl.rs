@@ -2534,7 +2534,7 @@ mod tests {
             };
             main.body = body;
             assert!(returns_from_main(&module));
-            module.exprs[leaf.0 as usize].kind = ExprKind::Int(0);
+            module.exprs[leaf.0 as usize].kind = ExprKind::Int(crate::numeric::Exact::from_i64(0));
             assert!(!returns_from_main(&module));
 
             for source in [

@@ -8,6 +8,7 @@ change until this file is regenerated and reviewed.
 | Scope | Name | Signature | Implementation | Authority | Behavior | `scope deterministic` |
 | --- | --- | --- | --- | --- | --- | --- |
 | `prelude` | `Bool` | `type Bool` | type | none | none | allowed |
+| `prelude` | `Byte` | `type Byte = Uint8` | type | none | none | allowed |
 | `prelude` | `Caps` | `pub opaque type Caps` | type | none | none | allowed |
 | `prelude` | `Channel` | `type Channel<T: Data>` | type | none | none | allowed |
 | `prelude` | `ConvertsTo` | `interface ConvertsTo<Target> { fn convert(Self) -> Target }` | interface | none | none | allowed |
@@ -16,12 +17,83 @@ change until this file is regenerated and reviewed.
 | `prelude` | `Desc` | `fn Desc<T>(T) -> Desc<T>` | variant | none | none | allowed |
 | `prelude` | `Desc` | `type Desc<T>` | type | none | none | allowed |
 | `prelude` | `Err` | `fn Err<T, U>(U) -> Result<T, U>` | variant | none | none | allowed |
+| `prelude` | `Float` | `fn Float(Float32) -> Float` | primitive | none | none | allowed |
+| `prelude` | `Float` | `fn Float(Float64) -> Float` | primitive | none | none | allowed |
 | `prelude` | `Float` | `fn Float(Int) -> Float` | primitive | none | none | allowed |
+| `prelude` | `Float` | `fn Float(Int128) -> Float` | primitive | none | none | allowed |
+| `prelude` | `Float` | `fn Float(Int16) -> Float` | primitive | none | none | allowed |
+| `prelude` | `Float` | `fn Float(Int32) -> Float` | primitive | none | none | allowed |
+| `prelude` | `Float` | `fn Float(Int8) -> Float` | primitive | none | none | allowed |
+| `prelude` | `Float` | `fn Float(Uint128) -> Float` | primitive | none | none | allowed |
+| `prelude` | `Float` | `fn Float(Uint16) -> Float` | primitive | none | none | allowed |
+| `prelude` | `Float` | `fn Float(Uint32) -> Float` | primitive | none | none | allowed |
+| `prelude` | `Float` | `fn Float(Uint64) -> Float` | primitive | none | none | allowed |
+| `prelude` | `Float` | `fn Float(Uint8) -> Float` | primitive | none | none | allowed |
 | `prelude` | `Float` | `type Float` | type | none | none | allowed |
+| `prelude` | `Float32` | `fn Float32(Float) -> Float32` | primitive | none | none | allowed |
+| `prelude` | `Float32` | `fn Float32(Float64) -> Float32` | primitive | none | none | allowed |
+| `prelude` | `Float32` | `type Float32` | type | none | none | allowed |
+| `prelude` | `Float64` | `fn Float64(Float) -> Float64` | primitive | none | none | allowed |
+| `prelude` | `Float64` | `fn Float64(Float32) -> Float64` | primitive | none | none | allowed |
+| `prelude` | `Float64` | `type Float64` | type | none | none | allowed |
 | `prelude` | `Heap` | `fn Heap<T: Ord>() -> Heap<T>` | primitive | none | none | allowed |
 | `prelude` | `Heap` | `type Heap<T: Ord>` | type | none | none | allowed |
 | `prelude` | `Int` | `fn Int(Float) -> Int` | primitive | none | none | allowed |
+| `prelude` | `Int` | `fn Int(Int128) -> Int` | primitive | none | none | allowed |
+| `prelude` | `Int` | `fn Int(Int16) -> Int` | primitive | none | none | allowed |
+| `prelude` | `Int` | `fn Int(Int32) -> Int` | primitive | none | none | allowed |
+| `prelude` | `Int` | `fn Int(Int8) -> Int` | primitive | none | none | allowed |
+| `prelude` | `Int` | `fn Int(Uint128) -> Int` | primitive | none | none | allowed |
+| `prelude` | `Int` | `fn Int(Uint16) -> Int` | primitive | none | none | allowed |
+| `prelude` | `Int` | `fn Int(Uint32) -> Int` | primitive | none | none | allowed |
+| `prelude` | `Int` | `fn Int(Uint64) -> Int` | primitive | none | none | allowed |
+| `prelude` | `Int` | `fn Int(Uint8) -> Int` | primitive | none | none | allowed |
 | `prelude` | `Int` | `type Int` | type | none | none | allowed |
+| `prelude` | `Int128` | `fn Int128(Float) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `Int128` | `fn Int128(Int) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `Int128` | `fn Int128(Int16) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `Int128` | `fn Int128(Int32) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `Int128` | `fn Int128(Int8) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `Int128` | `fn Int128(Uint128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `Int128` | `fn Int128(Uint16) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `Int128` | `fn Int128(Uint32) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `Int128` | `fn Int128(Uint64) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `Int128` | `fn Int128(Uint8) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `Int128` | `type Int128` | type | none | none | allowed |
+| `prelude` | `Int16` | `fn Int16(Float) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `Int16` | `fn Int16(Int) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `Int16` | `fn Int16(Int128) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `Int16` | `fn Int16(Int32) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `Int16` | `fn Int16(Int8) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `Int16` | `fn Int16(Uint128) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `Int16` | `fn Int16(Uint16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `Int16` | `fn Int16(Uint32) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `Int16` | `fn Int16(Uint64) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `Int16` | `fn Int16(Uint8) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `Int16` | `type Int16` | type | none | none | allowed |
+| `prelude` | `Int32` | `fn Int32(Float) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `Int32` | `fn Int32(Int) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `Int32` | `fn Int32(Int128) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `Int32` | `fn Int32(Int16) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `Int32` | `fn Int32(Int8) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `Int32` | `fn Int32(Uint128) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `Int32` | `fn Int32(Uint16) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `Int32` | `fn Int32(Uint32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `Int32` | `fn Int32(Uint64) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `Int32` | `fn Int32(Uint8) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `Int32` | `type Int32` | type | none | none | allowed |
+| `prelude` | `Int64` | `type Int64 = Int` | type | none | none | allowed |
+| `prelude` | `Int8` | `fn Int8(Float) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `Int8` | `fn Int8(Int) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `Int8` | `fn Int8(Int128) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `Int8` | `fn Int8(Int16) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `Int8` | `fn Int8(Int32) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `Int8` | `fn Int8(Uint128) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `Int8` | `fn Int8(Uint16) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `Int8` | `fn Int8(Uint32) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `Int8` | `fn Int8(Uint64) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `Int8` | `fn Int8(Uint8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `Int8` | `type Int8` | type | none | none | allowed |
 | `prelude` | `List` | `fn List<T>() -> List<T>` | primitive | none | none | allowed |
 | `prelude` | `List` | `type List<T>` | type | none | none | allowed |
 | `prelude` | `Map` | `fn Map<T: Hash + Copy, U>() -> Map<T, U>` | primitive | none | none | allowed |
@@ -37,8 +109,67 @@ change until this file is regenerated and reviewed.
 | `prelude` | `Some` | `fn Some<T>(T) -> Option<T>` | variant | none | none | allowed |
 | `prelude` | `String` | `type String` | type | none | none | allowed |
 | `prelude` | `Task` | `type Task<T: Data>` | type | none | none | allowed |
+| `prelude` | `Uint128` | `fn Uint128(Float) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `Uint128` | `fn Uint128(Int) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `Uint128` | `fn Uint128(Int128) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `Uint128` | `fn Uint128(Int16) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `Uint128` | `fn Uint128(Int32) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `Uint128` | `fn Uint128(Int8) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `Uint128` | `fn Uint128(Uint16) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `Uint128` | `fn Uint128(Uint32) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `Uint128` | `fn Uint128(Uint64) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `Uint128` | `fn Uint128(Uint8) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `Uint128` | `type Uint128` | type | none | none | allowed |
+| `prelude` | `Uint16` | `fn Uint16(Float) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `Uint16` | `fn Uint16(Int) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `Uint16` | `fn Uint16(Int128) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `Uint16` | `fn Uint16(Int16) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `Uint16` | `fn Uint16(Int32) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `Uint16` | `fn Uint16(Int8) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `Uint16` | `fn Uint16(Uint128) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `Uint16` | `fn Uint16(Uint32) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `Uint16` | `fn Uint16(Uint64) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `Uint16` | `fn Uint16(Uint8) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `Uint16` | `type Uint16` | type | none | none | allowed |
+| `prelude` | `Uint32` | `fn Uint32(Float) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `Uint32` | `fn Uint32(Int) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `Uint32` | `fn Uint32(Int128) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `Uint32` | `fn Uint32(Int16) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `Uint32` | `fn Uint32(Int32) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `Uint32` | `fn Uint32(Int8) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `Uint32` | `fn Uint32(Uint128) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `Uint32` | `fn Uint32(Uint16) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `Uint32` | `fn Uint32(Uint64) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `Uint32` | `fn Uint32(Uint8) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `Uint32` | `type Uint32` | type | none | none | allowed |
+| `prelude` | `Uint64` | `fn Uint64(Float) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `Uint64` | `fn Uint64(Int) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `Uint64` | `fn Uint64(Int128) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `Uint64` | `fn Uint64(Int16) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `Uint64` | `fn Uint64(Int32) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `Uint64` | `fn Uint64(Int8) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `Uint64` | `fn Uint64(Uint128) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `Uint64` | `fn Uint64(Uint16) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `Uint64` | `fn Uint64(Uint32) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `Uint64` | `fn Uint64(Uint8) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `Uint64` | `type Uint64` | type | none | none | allowed |
+| `prelude` | `Uint8` | `fn Uint8(Float) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `Uint8` | `fn Uint8(Int) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `Uint8` | `fn Uint8(Int128) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `Uint8` | `fn Uint8(Int16) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `Uint8` | `fn Uint8(Int32) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `Uint8` | `fn Uint8(Int8) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `Uint8` | `fn Uint8(Uint128) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `Uint8` | `fn Uint8(Uint16) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `Uint8` | `fn Uint8(Uint32) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `Uint8` | `fn Uint8(Uint64) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `Uint8` | `type Uint8` | type | none | none | allowed |
 | `prelude` | `abs` | `fn abs(Float) -> Float` | primitive | none | none | allowed |
 | `prelude` | `abs` | `fn abs(Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `abs` | `fn abs(Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `abs` | `fn abs(Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `abs` | `fn abs(Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `abs` | `fn abs(Int8) -> Int8` | primitive | none | none | allowed |
 | `prelude` | `add` | `fn add<T: Hash + Copy>(inout Set<T>, T) -> ()` | primitive | none | none | allowed |
 | `prelude` | `back` | `fn back<T: Copy>(Deque<T>) -> Option<T>` | primitive | none | none | allowed |
 | `prelude` | `bit_and` | `fn bit_and(Int, Int) -> Int` | primitive | none | none | allowed |
@@ -51,21 +182,193 @@ change until this file is regenerated and reviewed.
 | `prelude` | `character` | `fn character(Int) -> Option<String>` | primitive | none | none | allowed |
 | `prelude` | `chars` | `fn chars(String) -> List<String>` | primitive | none | none | allowed |
 | `prelude` | `checked_abs` | `fn checked_abs(Int) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_abs` | `fn checked_abs(Int128) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_abs` | `fn checked_abs(Int16) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_abs` | `fn checked_abs(Int32) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_abs` | `fn checked_abs(Int8) -> Option<Int8>` | primitive | none | none | allowed |
 | `prelude` | `checked_add` | `fn checked_add(Float, Float) -> Option<Float>` | primitive | none | none | allowed |
 | `prelude` | `checked_add` | `fn checked_add(Int, Int) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_add` | `fn checked_add(Int128, Int128) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_add` | `fn checked_add(Int16, Int16) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_add` | `fn checked_add(Int32, Int32) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_add` | `fn checked_add(Int8, Int8) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_add` | `fn checked_add(Uint128, Uint128) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_add` | `fn checked_add(Uint16, Uint16) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_add` | `fn checked_add(Uint32, Uint32) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_add` | `fn checked_add(Uint64, Uint64) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_add` | `fn checked_add(Uint8, Uint8) -> Option<Uint8>` | primitive | none | none | allowed |
 | `prelude` | `checked_div` | `fn checked_div(Float, Float) -> Option<Float>` | primitive | none | none | allowed |
 | `prelude` | `checked_div` | `fn checked_div(Int, Int) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_div` | `fn checked_div(Int128, Int128) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_div` | `fn checked_div(Int16, Int16) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_div` | `fn checked_div(Int32, Int32) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_div` | `fn checked_div(Int8, Int8) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_div` | `fn checked_div(Uint128, Uint128) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_div` | `fn checked_div(Uint16, Uint16) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_div` | `fn checked_div(Uint32, Uint32) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_div` | `fn checked_div(Uint64, Uint64) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_div` | `fn checked_div(Uint8, Uint8) -> Option<Uint8>` | primitive | none | none | allowed |
+| `prelude` | `checked_float` | `fn checked_float(Float32) -> Option<Float>` | primitive | none | none | allowed |
+| `prelude` | `checked_float` | `fn checked_float(Float64) -> Option<Float>` | primitive | none | none | allowed |
 | `prelude` | `checked_int` | `fn checked_int(Float) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_int` | `fn checked_int(Int128) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_int` | `fn checked_int(Int16) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_int` | `fn checked_int(Int32) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_int` | `fn checked_int(Int8) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_int` | `fn checked_int(Uint128) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_int` | `fn checked_int(Uint16) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_int` | `fn checked_int(Uint32) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_int` | `fn checked_int(Uint64) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_int` | `fn checked_int(Uint8) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_int128` | `fn checked_int128(Float) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_int128` | `fn checked_int128(Int) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_int128` | `fn checked_int128(Int16) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_int128` | `fn checked_int128(Int32) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_int128` | `fn checked_int128(Int8) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_int128` | `fn checked_int128(Uint128) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_int128` | `fn checked_int128(Uint16) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_int128` | `fn checked_int128(Uint32) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_int128` | `fn checked_int128(Uint64) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_int128` | `fn checked_int128(Uint8) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_int16` | `fn checked_int16(Float) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_int16` | `fn checked_int16(Int) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_int16` | `fn checked_int16(Int128) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_int16` | `fn checked_int16(Int32) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_int16` | `fn checked_int16(Int8) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_int16` | `fn checked_int16(Uint128) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_int16` | `fn checked_int16(Uint16) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_int16` | `fn checked_int16(Uint32) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_int16` | `fn checked_int16(Uint64) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_int16` | `fn checked_int16(Uint8) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_int32` | `fn checked_int32(Float) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_int32` | `fn checked_int32(Int) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_int32` | `fn checked_int32(Int128) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_int32` | `fn checked_int32(Int16) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_int32` | `fn checked_int32(Int8) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_int32` | `fn checked_int32(Uint128) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_int32` | `fn checked_int32(Uint16) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_int32` | `fn checked_int32(Uint32) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_int32` | `fn checked_int32(Uint64) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_int32` | `fn checked_int32(Uint8) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_int8` | `fn checked_int8(Float) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_int8` | `fn checked_int8(Int) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_int8` | `fn checked_int8(Int128) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_int8` | `fn checked_int8(Int16) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_int8` | `fn checked_int8(Int32) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_int8` | `fn checked_int8(Uint128) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_int8` | `fn checked_int8(Uint16) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_int8` | `fn checked_int8(Uint32) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_int8` | `fn checked_int8(Uint64) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_int8` | `fn checked_int8(Uint8) -> Option<Int8>` | primitive | none | none | allowed |
 | `prelude` | `checked_mul` | `fn checked_mul(Float, Float) -> Option<Float>` | primitive | none | none | allowed |
 | `prelude` | `checked_mul` | `fn checked_mul(Int, Int) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_mul` | `fn checked_mul(Int128, Int128) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_mul` | `fn checked_mul(Int16, Int16) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_mul` | `fn checked_mul(Int32, Int32) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_mul` | `fn checked_mul(Int8, Int8) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_mul` | `fn checked_mul(Uint128, Uint128) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_mul` | `fn checked_mul(Uint16, Uint16) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_mul` | `fn checked_mul(Uint32, Uint32) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_mul` | `fn checked_mul(Uint64, Uint64) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_mul` | `fn checked_mul(Uint8, Uint8) -> Option<Uint8>` | primitive | none | none | allowed |
 | `prelude` | `checked_neg` | `fn checked_neg(Int) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_neg` | `fn checked_neg(Int128) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_neg` | `fn checked_neg(Int16) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_neg` | `fn checked_neg(Int32) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_neg` | `fn checked_neg(Int8) -> Option<Int8>` | primitive | none | none | allowed |
 | `prelude` | `checked_rem` | `fn checked_rem(Float, Float) -> Option<Float>` | primitive | none | none | allowed |
 | `prelude` | `checked_rem` | `fn checked_rem(Int, Int) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_rem` | `fn checked_rem(Int128, Int128) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_rem` | `fn checked_rem(Int16, Int16) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_rem` | `fn checked_rem(Int32, Int32) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_rem` | `fn checked_rem(Int8, Int8) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_rem` | `fn checked_rem(Uint128, Uint128) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_rem` | `fn checked_rem(Uint16, Uint16) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_rem` | `fn checked_rem(Uint32, Uint32) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_rem` | `fn checked_rem(Uint64, Uint64) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_rem` | `fn checked_rem(Uint8, Uint8) -> Option<Uint8>` | primitive | none | none | allowed |
 | `prelude` | `checked_shl` | `fn checked_shl(Int, Int) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_shl` | `fn checked_shl(Int128, Int) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_shl` | `fn checked_shl(Int16, Int) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_shl` | `fn checked_shl(Int32, Int) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_shl` | `fn checked_shl(Int8, Int) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_shl` | `fn checked_shl(Uint128, Int) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_shl` | `fn checked_shl(Uint16, Int) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_shl` | `fn checked_shl(Uint32, Int) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_shl` | `fn checked_shl(Uint64, Int) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_shl` | `fn checked_shl(Uint8, Int) -> Option<Uint8>` | primitive | none | none | allowed |
 | `prelude` | `checked_shr` | `fn checked_shr(Int, Int) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_shr` | `fn checked_shr(Int128, Int) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_shr` | `fn checked_shr(Int16, Int) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_shr` | `fn checked_shr(Int32, Int) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_shr` | `fn checked_shr(Int8, Int) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_shr` | `fn checked_shr(Uint128, Int) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_shr` | `fn checked_shr(Uint16, Int) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_shr` | `fn checked_shr(Uint32, Int) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_shr` | `fn checked_shr(Uint64, Int) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_shr` | `fn checked_shr(Uint8, Int) -> Option<Uint8>` | primitive | none | none | allowed |
 | `prelude` | `checked_sqrt` | `fn checked_sqrt(Float) -> Option<Float>` | primitive | none | none | allowed |
 | `prelude` | `checked_sub` | `fn checked_sub(Float, Float) -> Option<Float>` | primitive | none | none | allowed |
 | `prelude` | `checked_sub` | `fn checked_sub(Int, Int) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `checked_sub` | `fn checked_sub(Int128, Int128) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `checked_sub` | `fn checked_sub(Int16, Int16) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `checked_sub` | `fn checked_sub(Int32, Int32) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `checked_sub` | `fn checked_sub(Int8, Int8) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `checked_sub` | `fn checked_sub(Uint128, Uint128) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_sub` | `fn checked_sub(Uint16, Uint16) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_sub` | `fn checked_sub(Uint32, Uint32) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_sub` | `fn checked_sub(Uint64, Uint64) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_sub` | `fn checked_sub(Uint8, Uint8) -> Option<Uint8>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint128` | `fn checked_uint128(Float) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint128` | `fn checked_uint128(Int) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint128` | `fn checked_uint128(Int128) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint128` | `fn checked_uint128(Int16) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint128` | `fn checked_uint128(Int32) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint128` | `fn checked_uint128(Int8) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint128` | `fn checked_uint128(Uint16) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint128` | `fn checked_uint128(Uint32) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint128` | `fn checked_uint128(Uint64) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint128` | `fn checked_uint128(Uint8) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint16` | `fn checked_uint16(Float) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint16` | `fn checked_uint16(Int) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint16` | `fn checked_uint16(Int128) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint16` | `fn checked_uint16(Int16) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint16` | `fn checked_uint16(Int32) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint16` | `fn checked_uint16(Int8) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint16` | `fn checked_uint16(Uint128) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint16` | `fn checked_uint16(Uint32) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint16` | `fn checked_uint16(Uint64) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint16` | `fn checked_uint16(Uint8) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint32` | `fn checked_uint32(Float) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint32` | `fn checked_uint32(Int) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint32` | `fn checked_uint32(Int128) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint32` | `fn checked_uint32(Int16) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint32` | `fn checked_uint32(Int32) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint32` | `fn checked_uint32(Int8) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint32` | `fn checked_uint32(Uint128) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint32` | `fn checked_uint32(Uint16) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint32` | `fn checked_uint32(Uint64) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint32` | `fn checked_uint32(Uint8) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint64` | `fn checked_uint64(Float) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint64` | `fn checked_uint64(Int) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint64` | `fn checked_uint64(Int128) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint64` | `fn checked_uint64(Int16) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint64` | `fn checked_uint64(Int32) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint64` | `fn checked_uint64(Int8) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint64` | `fn checked_uint64(Uint128) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint64` | `fn checked_uint64(Uint16) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint64` | `fn checked_uint64(Uint32) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint64` | `fn checked_uint64(Uint8) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint8` | `fn checked_uint8(Float) -> Option<Uint8>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint8` | `fn checked_uint8(Int) -> Option<Uint8>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint8` | `fn checked_uint8(Int128) -> Option<Uint8>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint8` | `fn checked_uint8(Int16) -> Option<Uint8>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint8` | `fn checked_uint8(Int32) -> Option<Uint8>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint8` | `fn checked_uint8(Int8) -> Option<Uint8>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint8` | `fn checked_uint8(Uint128) -> Option<Uint8>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint8` | `fn checked_uint8(Uint16) -> Option<Uint8>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint8` | `fn checked_uint8(Uint32) -> Option<Uint8>` | primitive | none | none | allowed |
+| `prelude` | `checked_uint8` | `fn checked_uint8(Uint64) -> Option<Uint8>` | primitive | none | none | allowed |
 | `prelude` | `close` | `fn close<T>(Channel<T>) -> ()` | primitive | none | state | one sender/close owner per channel |
 | `prelude` | `code_point` | `fn code_point(String) -> Int` | primitive | none | none | allowed |
 | `prelude` | `concat` | `fn concat<T>(List<T>, List<T>) -> List<T>` | primitive | none | none | allowed |
@@ -79,6 +382,8 @@ change until this file is regenerated and reviewed.
 | `prelude` | `filled` | `fn filled<T: Copy>(Int, T) -> List<T>` | Wizzy | none | none | allowed |
 | `prelude` | `filter` | `fn filter<T: Copy>(List<T>, fn(T) -> Bool) -> List<T>` | Wizzy | none | forwards callback | checked with the concrete callback |
 | `prelude` | `first_entry` | `fn first_entry<T: Hash + Copy, U: Copy>(Map<T, U>) -> Option<(T, U)>` | primitive | none | none | allowed |
+| `prelude` | `from_bits` | `fn from_bits(Uint32) -> Float32` | primitive | none | none | allowed |
+| `prelude` | `from_bits` | `fn from_bits(Uint64) -> Float64` | primitive | none | none | allowed |
 | `prelude` | `front` | `fn front<T: Copy>(Deque<T>) -> Option<T>` | primitive | none | none | allowed |
 | `prelude` | `get` | `fn get<T: Copy>(List<T>, Int) -> Option<T>` | primitive | none | none | allowed |
 | `prelude` | `index_of` | `fn index_of<T: Eq>(List<T>, T) -> Option<Int>` | primitive | none | none | allowed |
@@ -106,9 +411,27 @@ change until this file is regenerated and reviewed.
 | `prelude` | `map` | `fn map<T, U>(Option<T>, fn(T) -> U) -> Option<U>` | Wizzy | none | forwards callback, forwards cleanup T | checked with the concrete callback and cleanup |
 | `prelude` | `max` | `fn max(Float, Float) -> Float` | primitive | none | none | allowed |
 | `prelude` | `max` | `fn max(Int, Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `max` | `fn max(Int128, Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `max` | `fn max(Int16, Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `max` | `fn max(Int32, Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `max` | `fn max(Int8, Int8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `max` | `fn max(Uint128, Uint128) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `max` | `fn max(Uint16, Uint16) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `max` | `fn max(Uint32, Uint32) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `max` | `fn max(Uint64, Uint64) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `max` | `fn max(Uint8, Uint8) -> Uint8` | primitive | none | none | allowed |
 | `prelude` | `max` | `fn max<T: Ord + Copy>(List<T>) -> Option<T>` | primitive | none | none | allowed |
 | `prelude` | `min` | `fn min(Float, Float) -> Float` | primitive | none | none | allowed |
 | `prelude` | `min` | `fn min(Int, Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `min` | `fn min(Int128, Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `min` | `fn min(Int16, Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `min` | `fn min(Int32, Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `min` | `fn min(Int8, Int8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `min` | `fn min(Uint128, Uint128) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `min` | `fn min(Uint16, Uint16) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `min` | `fn min(Uint32, Uint32) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `min` | `fn min(Uint64, Uint64) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `min` | `fn min(Uint8, Uint8) -> Uint8` | primitive | none | none | allowed |
 | `prelude` | `min` | `fn min<T: Ord + Copy>(List<T>) -> Option<T>` | primitive | none | none | allowed |
 | `prelude` | `panic` | `fn panic(String) -> Never` | primitive | none | none | allowed |
 | `prelude` | `parse_float` | `fn parse_float(String) -> Result<Float, ParseError>` | primitive | none | none | allowed |
@@ -128,6 +451,51 @@ change until this file is regenerated and reviewed.
 | `prelude` | `remove` | `fn remove<T: Hash + Copy>(inout Set<T>, T) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `repeat` | `fn repeat(String, Int) -> String` | primitive | none | none | allowed |
 | `prelude` | `replace` | `fn replace(String, String, String) -> String` | primitive | none | none | allowed |
+| `prelude` | `saturating_abs` | `fn saturating_abs(Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `saturating_abs` | `fn saturating_abs(Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `saturating_abs` | `fn saturating_abs(Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `saturating_abs` | `fn saturating_abs(Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `saturating_abs` | `fn saturating_abs(Int8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `saturating_add` | `fn saturating_add(Int, Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `saturating_add` | `fn saturating_add(Int128, Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `saturating_add` | `fn saturating_add(Int16, Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `saturating_add` | `fn saturating_add(Int32, Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `saturating_add` | `fn saturating_add(Int8, Int8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `saturating_add` | `fn saturating_add(Uint128, Uint128) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `saturating_add` | `fn saturating_add(Uint16, Uint16) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `saturating_add` | `fn saturating_add(Uint32, Uint32) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `saturating_add` | `fn saturating_add(Uint64, Uint64) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `saturating_add` | `fn saturating_add(Uint8, Uint8) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `saturating_div` | `fn saturating_div(Int, Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `saturating_div` | `fn saturating_div(Int128, Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `saturating_div` | `fn saturating_div(Int16, Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `saturating_div` | `fn saturating_div(Int32, Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `saturating_div` | `fn saturating_div(Int8, Int8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `saturating_mul` | `fn saturating_mul(Int, Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `saturating_mul` | `fn saturating_mul(Int128, Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `saturating_mul` | `fn saturating_mul(Int16, Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `saturating_mul` | `fn saturating_mul(Int32, Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `saturating_mul` | `fn saturating_mul(Int8, Int8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `saturating_mul` | `fn saturating_mul(Uint128, Uint128) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `saturating_mul` | `fn saturating_mul(Uint16, Uint16) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `saturating_mul` | `fn saturating_mul(Uint32, Uint32) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `saturating_mul` | `fn saturating_mul(Uint64, Uint64) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `saturating_mul` | `fn saturating_mul(Uint8, Uint8) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `saturating_neg` | `fn saturating_neg(Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `saturating_neg` | `fn saturating_neg(Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `saturating_neg` | `fn saturating_neg(Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `saturating_neg` | `fn saturating_neg(Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `saturating_neg` | `fn saturating_neg(Int8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `saturating_sub` | `fn saturating_sub(Int, Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `saturating_sub` | `fn saturating_sub(Int128, Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `saturating_sub` | `fn saturating_sub(Int16, Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `saturating_sub` | `fn saturating_sub(Int32, Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `saturating_sub` | `fn saturating_sub(Int8, Int8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `saturating_sub` | `fn saturating_sub(Uint128, Uint128) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `saturating_sub` | `fn saturating_sub(Uint16, Uint16) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `saturating_sub` | `fn saturating_sub(Uint32, Uint32) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `saturating_sub` | `fn saturating_sub(Uint64, Uint64) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `saturating_sub` | `fn saturating_sub(Uint8, Uint8) -> Uint8` | primitive | none | none | allowed |
 | `prelude` | `send` | `fn send<T>(Channel<T>, T) -> ()` | primitive | none | state, suspend | one sender/close owner per channel |
 | `prelude` | `shl` | `fn shl(Int, Int) -> Int` | primitive | none | none | allowed |
 | `prelude` | `shr` | `fn shr(Int, Int) -> Int` | primitive | none | none | allowed |
@@ -140,8 +508,12 @@ change until this file is regenerated and reviewed.
 | `prelude` | `sqrt` | `fn sqrt(Float) -> Float` | primitive | none | none | allowed |
 | `prelude` | `starts_with` | `fn starts_with(String, String) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `swap` | `fn swap<T>(inout List<T>, Int, Int) -> ()` | primitive | none | none | allowed |
+| `prelude` | `to_bits` | `fn to_bits(Float32) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `to_bits` | `fn to_bits(Float64) -> Uint64` | primitive | none | none | allowed |
 | `prelude` | `to_lower` | `fn to_lower(String) -> String` | primitive | none | none | allowed |
 | `prelude` | `to_upper` | `fn to_upper(String) -> String` | primitive | none | none | allowed |
+| `prelude` | `total_key` | `fn total_key(Float32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `total_key` | `fn total_key(Float64) -> Int` | primitive | none | none | allowed |
 | `prelude` | `trim` | `fn trim(String) -> String` | primitive | none | none | allowed |
 | `prelude` | `union` | `fn union<T: Hash + Copy>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none | allowed |
 | `prelude` | `unwrap` | `fn unwrap<T, U>(Result<T, U>) -> T` | primitive | none | forwards cleanup on panic U | allowed |
@@ -149,6 +521,51 @@ change until this file is regenerated and reviewed.
 | `prelude` | `unwrap_or` | `fn unwrap_or<T, U>(Result<T, U>, T) -> T` | primitive | none | forwards cleanup T + U | checked with the concrete cleanup |
 | `prelude` | `unwrap_or` | `fn unwrap_or<T>(Option<T>, T) -> T` | primitive | none | forwards cleanup T | checked with the concrete cleanup |
 | `prelude` | `values` | `fn values<T: Hash + Copy, U: Copy>(Map<T, U>) -> List<U>` | primitive | none | none | allowed |
+| `prelude` | `wrapping_abs` | `fn wrapping_abs(Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `wrapping_abs` | `fn wrapping_abs(Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `wrapping_abs` | `fn wrapping_abs(Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `wrapping_abs` | `fn wrapping_abs(Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `wrapping_abs` | `fn wrapping_abs(Int8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `wrapping_add` | `fn wrapping_add(Int, Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `wrapping_add` | `fn wrapping_add(Int128, Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `wrapping_add` | `fn wrapping_add(Int16, Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `wrapping_add` | `fn wrapping_add(Int32, Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `wrapping_add` | `fn wrapping_add(Int8, Int8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `wrapping_add` | `fn wrapping_add(Uint128, Uint128) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `wrapping_add` | `fn wrapping_add(Uint16, Uint16) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `wrapping_add` | `fn wrapping_add(Uint32, Uint32) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `wrapping_add` | `fn wrapping_add(Uint64, Uint64) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `wrapping_add` | `fn wrapping_add(Uint8, Uint8) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `wrapping_div` | `fn wrapping_div(Int, Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `wrapping_div` | `fn wrapping_div(Int128, Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `wrapping_div` | `fn wrapping_div(Int16, Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `wrapping_div` | `fn wrapping_div(Int32, Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `wrapping_div` | `fn wrapping_div(Int8, Int8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `wrapping_mul` | `fn wrapping_mul(Int, Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `wrapping_mul` | `fn wrapping_mul(Int128, Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `wrapping_mul` | `fn wrapping_mul(Int16, Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `wrapping_mul` | `fn wrapping_mul(Int32, Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `wrapping_mul` | `fn wrapping_mul(Int8, Int8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `wrapping_mul` | `fn wrapping_mul(Uint128, Uint128) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `wrapping_mul` | `fn wrapping_mul(Uint16, Uint16) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `wrapping_mul` | `fn wrapping_mul(Uint32, Uint32) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `wrapping_mul` | `fn wrapping_mul(Uint64, Uint64) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `wrapping_mul` | `fn wrapping_mul(Uint8, Uint8) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `wrapping_neg` | `fn wrapping_neg(Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `wrapping_neg` | `fn wrapping_neg(Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `wrapping_neg` | `fn wrapping_neg(Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `wrapping_neg` | `fn wrapping_neg(Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `wrapping_neg` | `fn wrapping_neg(Int8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `wrapping_sub` | `fn wrapping_sub(Int, Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `wrapping_sub` | `fn wrapping_sub(Int128, Int128) -> Int128` | primitive | none | none | allowed |
+| `prelude` | `wrapping_sub` | `fn wrapping_sub(Int16, Int16) -> Int16` | primitive | none | none | allowed |
+| `prelude` | `wrapping_sub` | `fn wrapping_sub(Int32, Int32) -> Int32` | primitive | none | none | allowed |
+| `prelude` | `wrapping_sub` | `fn wrapping_sub(Int8, Int8) -> Int8` | primitive | none | none | allowed |
+| `prelude` | `wrapping_sub` | `fn wrapping_sub(Uint128, Uint128) -> Uint128` | primitive | none | none | allowed |
+| `prelude` | `wrapping_sub` | `fn wrapping_sub(Uint16, Uint16) -> Uint16` | primitive | none | none | allowed |
+| `prelude` | `wrapping_sub` | `fn wrapping_sub(Uint32, Uint32) -> Uint32` | primitive | none | none | allowed |
+| `prelude` | `wrapping_sub` | `fn wrapping_sub(Uint64, Uint64) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `wrapping_sub` | `fn wrapping_sub(Uint8, Uint8) -> Uint8` | primitive | none | none | allowed |
 | `std.env` | `args` | `fn args() -> List<String>` | primitive | env | state, nonportable | one runtime-driver owner |
 | `std.env` | `var` | `fn var(String) -> Option<String>` | primitive | env | state, nonportable | one runtime-driver owner |
 | `std.fs` | `Error` | `type Error` | type | none | none | allowed |

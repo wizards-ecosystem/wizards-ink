@@ -1,8 +1,91 @@
 use super::*;
 use crate::check::transaction::retire;
 use crate::compiler_control::materialize::{append_text, text_eq};
+use crate::numeric::{Exact, FloatKind, IntKind};
 
 impl Checker<'_> {
+    /// An integer literal takes the integer domain its context names, and is
+    /// `Int` otherwise ([ADR-0157]).
+    pub(super) fn int_literal(
+        &mut self,
+        value: Exact,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> CheckResult<Ty> {
+        let kind = match expected {
+            Some(ty) => self.shallow(ty)?.int_kind(),
+            None => None,
+        }
+        .unwrap_or(IntKind::I64);
+        if !value.fits(kind) {
+            self.error(
+                "int-literal-range",
+                span,
+                format_args!(
+                    "`{value}` does not fit in {}, which holds {} to {}",
+                    kind.name(),
+                    kind.min(),
+                    kind.max()
+                ),
+            )?;
+        }
+        materialize::integer_type(self.budget, kind)
+    }
+
+    /// A float literal is `Float` unless its context is a raw IEEE domain.
+    pub(super) fn float_literal(
+        &mut self,
+        value: ast::FloatLit,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> CheckResult<Ty> {
+        let raw = match expected {
+            Some(ty) => match self.shallow(ty)? {
+                Ty::Raw(kind) => Some(kind),
+                _ => None,
+            },
+            None => None,
+        };
+        match raw {
+            Some(FloatKind::F32) if value.single.is_none() => self.error(
+                "float-literal-range",
+                span,
+                "this literal is outside what Float32 can hold (32-bit IEEE 754)",
+            )?,
+            _ => {}
+        }
+        match raw {
+            Some(kind) => materialize::raw_type(self.budget, kind),
+            None => materialize::float_type(self.budget),
+        }
+    }
+
+    /// The type a numeric literal operand should take from its context: a
+    /// fixed-width or raw domain. `Int` and `Float` are already the defaults.
+    pub(super) fn literal_hint(&mut self, expected: Option<&Ty>) -> CheckResult<Option<Ty>> {
+        let Some(ty) = expected else {
+            return Ok(None);
+        };
+        match self.shallow(ty)? {
+            Ty::Fixed(_) | Ty::Raw(_) => Ok(Some(self.copy_ty(ty)?)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Whether a type mentions a fixed-width or raw domain, whose literals
+    /// need it as context.
+    pub(super) fn names_numeric_domain(&self, ty: &Ty) -> CheckResult<bool> {
+        let mut pending = vec![ty];
+        while let Some(ty) = pending.pop() {
+            self.budget.work(1)?;
+            match ty {
+                Ty::Fixed(_) | Ty::Raw(_) => return Ok(true),
+                _ => pending.extend(ty.children()),
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn binary_result(&mut self, op: BinOp, lhs_ty: &Ty, span: Span) -> CheckResult<Ty> {
         use BinOp::*;
         self.budget.work(1)?;
@@ -11,6 +94,8 @@ impl Checker<'_> {
                 match self.shallow(lhs_ty)? {
                     Ty::Int => materialize::int_type,
                     Ty::Float => materialize::float_type,
+                    Ty::Fixed(kind) => return materialize::integer_type(self.budget, kind),
+                    Ty::Raw(kind) => return materialize::raw_type(self.budget, kind),
                     Ty::Str if op == Add => {
                         self.error(
                             "no-string-plus",
@@ -46,7 +131,7 @@ impl Checker<'_> {
                                 format_text(
                                     self.budget,
                                     format_args!(
-                                        "arithmetic works on Int or Float, not {shown}{aside}"
+                                        "arithmetic works on numeric types, not {shown}{aside}"
                                     ),
                                 )?,
                             )
@@ -55,6 +140,37 @@ impl Checker<'_> {
                     }
                 }
             }
+            BitAnd | BitOr | BitXor | Shl | Shr => match self.shallow(lhs_ty)? {
+                Ty::Int => materialize::int_type,
+                Ty::Fixed(kind) => return materialize::integer_type(self.budget, kind),
+                Ty::Error | Ty::Never => materialize::error_type,
+                Ty::Var(_) => {
+                    self.error(
+                        "cannot-infer",
+                        span,
+                        "the operand types aren't known yet: add an annotation",
+                    )?;
+                    materialize::error_type
+                }
+                other => {
+                    let shown =
+                        display_prepaid_in(&self.resolve(&other)?, self.world, self.budget)?;
+                    shown.retire_in(self.budget, |shown| {
+                        self.error(
+                            "numeric-op",
+                            span,
+                            format_text(
+                                self.budget,
+                                format_args!(
+                                    "`{}` works on integer types, not {shown}",
+                                    op.spelling()
+                                ),
+                            )?,
+                        )
+                    })?;
+                    materialize::error_type
+                }
+            },
             Eq | Ne => {
                 self.require(lhs_ty, Trait::Eq, span, "`==` is structural equality")?;
                 materialize::bool_type

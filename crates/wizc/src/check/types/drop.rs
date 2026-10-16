@@ -15,6 +15,8 @@ fn empty(ty: &Ty) -> bool {
         Ty::Fn(params, result) => params.is_empty() && matches!(**result, Ty::Error),
         Ty::Int
         | Ty::Float
+        | Ty::Fixed(_)
+        | Ty::Raw(_)
         | Ty::Bool
         | Ty::Str
         | Ty::Never

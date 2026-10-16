@@ -256,3 +256,36 @@ fn compiler_and_runtime_cover_every_portable_scalar_operation() {
     assert_eq!(actual.0.as_bytes(), expected);
     assert_eq!(actual.0, "portable operations\n");
 }
+
+/// Portable v1's scalar contract is closed: a domain it does not carry is
+/// refused by name, and a bit operator on `Int` by its instruction.
+#[test]
+fn fixed_width_and_raw_domains_are_refused_by_name_in_version_one() {
+    assert_eq!(
+        build(include_str!(
+            "fixtures/embedded/programs/artifact/a_fixed_width_domain_is_refused_by_name-01.wzi"
+        )),
+        Err(BuildError::UnsupportedDomain {
+            body: "checksum".to_string(),
+            domain: "Uint8",
+        })
+    );
+    assert_eq!(
+        build(include_str!(
+            "fixtures/embedded/programs/artifact/a_fixed_width_domain_is_refused_by_name-02.wzi"
+        )),
+        Err(BuildError::UnsupportedDomain {
+            body: "main".to_string(),
+            domain: "Float32",
+        })
+    );
+    assert!(matches!(
+        build(include_str!(
+            "fixtures/embedded/programs/artifact/a_fixed_width_domain_is_refused_by_name-03.wzi"
+        )),
+        Err(BuildError::UnsupportedInstruction {
+            instruction: "fixed-width, raw float, or bit operator",
+            ..
+        })
+    ));
+}

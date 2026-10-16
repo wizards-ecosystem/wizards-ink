@@ -134,13 +134,21 @@ fn update_slice_place(budget: &dyn Budget, fixture: &Fixture) -> Result<(), Comp
         .value_created(&setup, Site::new(info.module, Span::new(0, 1)), None)
         .unwrap();
     let original = workspace
-        .value_prefixed(&setup, original, Projection::Element(IndexKey::Int(3)))
+        .value_prefixed(
+            &setup,
+            original,
+            Projection::Element(IndexKey::Int(crate::numeric::Exact::from_i64(3))),
+        )
         .unwrap();
     let replacement = workspace
         .value_created(&setup, Site::new(info.module, Span::new(2, 3)), None)
         .unwrap();
     let replacement = workspace
-        .value_prefixed(&setup, replacement, Projection::Element(IndexKey::Int(0)))
+        .value_prefixed(
+            &setup,
+            replacement,
+            Projection::Element(IndexKey::Int(crate::numeric::Exact::from_i64(0))),
+        )
         .unwrap();
     let original_env = workspace
         .env_bind_local(&setup, None, slot, original, 0)
@@ -181,7 +189,7 @@ fn update_slice_place(budget: &dyn Budget, fixture: &Fixture) -> Result<(), Comp
         )));
         assert!(entries.iter().any(|(path, _)| matches!(
             workspace.path_first(*path),
-            Some(Projection::Element(IndexKey::Int(3)))
+            Some(Projection::Element(IndexKey::Int(value))) if value == crate::numeric::Exact::from_i64(3)
         )));
     } else {
         assert_eq!(env, original_env);

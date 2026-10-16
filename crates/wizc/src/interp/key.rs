@@ -5,12 +5,14 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use crate::check::types::{EnumId, StructId};
+use crate::numeric::FixedInt;
 
 use super::value::{Heap, Value, WzList, WzMap, WzSet, WzString};
 
 #[derive(Debug)]
 enum KeyNode {
     Int(i64),
+    Fixed(FixedInt),
     Str(WzString),
     Bool(bool),
     Tuple(Vec<usize>),
@@ -82,6 +84,7 @@ impl MapKey {
             match step {
                 Step::Visit(Source::Value(value)) => match value {
                     Value::Int(value) => add(&mut nodes, &mut roots, KeyNode::Int(*value)),
+                    Value::Fixed(value) => add(&mut nodes, &mut roots, KeyNode::Fixed(*value)),
                     Value::Str(value) => add(&mut nodes, &mut roots, KeyNode::Str(value.clone())),
                     Value::Bool(value) => add(&mut nodes, &mut roots, KeyNode::Bool(*value)),
                     Value::Unit => add(&mut nodes, &mut roots, KeyNode::Tuple(Vec::new())),
@@ -135,6 +138,7 @@ impl MapKey {
                         }
                     }
                     Value::Float(_)
+                    | Value::Raw(_)
                     | Value::Fn(_)
                     | Value::Builtin(_)
                     | Value::StructCtor(_)
@@ -145,6 +149,7 @@ impl MapKey {
                 },
                 Step::Visit(Source::Node(arena, root)) => match &arena.nodes[root] {
                     KeyNode::Int(value) => add(&mut nodes, &mut roots, KeyNode::Int(*value)),
+                    KeyNode::Fixed(value) => add(&mut nodes, &mut roots, KeyNode::Fixed(*value)),
                     KeyNode::Str(value) => add(&mut nodes, &mut roots, KeyNode::Str(value.clone())),
                     KeyNode::Bool(value) => add(&mut nodes, &mut roots, KeyNode::Bool(*value)),
                     KeyNode::Tuple(values) => {
@@ -258,6 +263,7 @@ impl MapKey {
             match step {
                 Step::Visit(root) => match &self.arena.nodes[root] {
                     KeyNode::Int(value) => values.push(Value::Int(*value)),
+                    KeyNode::Fixed(value) => values.push(Value::Fixed(*value)),
                     KeyNode::Str(value) => values.push(Value::Str(value.clone())),
                     KeyNode::Bool(value) => values.push(Value::Bool(*value)),
                     KeyNode::Tuple(items)
@@ -320,7 +326,11 @@ impl MapKey {
                         }
                         values.push(Value::Map(Heap::new(map)));
                     }
-                    KeyNode::Int(_) | KeyNode::Str(_) | KeyNode::Bool(_) | KeyNode::Set { .. } => {
+                    KeyNode::Int(_)
+                    | KeyNode::Fixed(_)
+                    | KeyNode::Str(_)
+                    | KeyNode::Bool(_)
+                    | KeyNode::Set { .. } => {
                         unreachable!("only composites are finished")
                     }
                 },
@@ -377,7 +387,7 @@ fn push_children(node: &KeyNode, work: &mut Vec<usize>) {
             }
         }
         KeyNode::Set { inserted, .. } => work.extend(inserted),
-        KeyNode::Int(_) | KeyNode::Str(_) | KeyNode::Bool(_) => {}
+        KeyNode::Int(_) | KeyNode::Fixed(_) | KeyNode::Str(_) | KeyNode::Bool(_) => {}
     }
 }
 
@@ -389,6 +399,7 @@ fn remap_node(node: &KeyNode, remap: &HashMap<usize, usize>) -> KeyNode {
     };
     match node {
         KeyNode::Int(value) => KeyNode::Int(*value),
+        KeyNode::Fixed(value) => KeyNode::Fixed(*value),
         KeyNode::Str(value) => KeyNode::Str(value.clone()),
         KeyNode::Bool(value) => KeyNode::Bool(*value),
         KeyNode::Tuple(items) => KeyNode::Tuple(items.iter().map(at).collect()),
@@ -443,6 +454,10 @@ impl Hash for MapKey {
             match &self.arena.nodes[root] {
                 KeyNode::Int(value) => {
                     0_u8.hash(state);
+                    value.hash(state);
+                }
+                KeyNode::Fixed(value) => {
+                    10_u8.hash(state);
                     value.hash(state);
                 }
                 KeyNode::Str(value) => {
@@ -535,6 +550,7 @@ fn compare_nodes(
                 } else {
                     match (left_node, right_node) {
                         (KeyNode::Int(left), KeyNode::Int(right)) => left.cmp(right),
+                        (KeyNode::Fixed(left), KeyNode::Fixed(right)) => left.compare(*right),
                         (KeyNode::Str(left), KeyNode::Str(right)) => left.cmp(right),
                         (KeyNode::Bool(left), KeyNode::Bool(right)) => left.cmp(right),
                         (KeyNode::Tuple(left_items), KeyNode::Tuple(right_items))
@@ -615,6 +631,7 @@ fn kind(node: &KeyNode) -> u8 {
         KeyNode::Enum(..) => 7,
         KeyNode::Map { .. } => 8,
         KeyNode::Set { .. } => 9,
+        KeyNode::Fixed(_) => 10,
     }
 }
 
@@ -626,6 +643,7 @@ pub(crate) struct KeyRef<'a> {
 
 pub(crate) enum KeyView<'a> {
     Int(i64),
+    Fixed(FixedInt),
     Str(&'a str),
     Bool(bool),
     Tuple(&'a [usize]),
@@ -641,6 +659,7 @@ impl<'a> KeyRef<'a> {
     pub(crate) fn view(self) -> KeyView<'a> {
         match &self.arena.nodes[self.root] {
             KeyNode::Int(value) => KeyView::Int(*value),
+            KeyNode::Fixed(value) => KeyView::Fixed(*value),
             KeyNode::Str(value) => KeyView::Str(value),
             KeyNode::Bool(value) => KeyView::Bool(*value),
             KeyNode::Tuple(items) => KeyView::Tuple(items),

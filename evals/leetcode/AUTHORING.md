@@ -132,7 +132,7 @@ Their signatures remain governed by the current spec and prelude inventory.
 | Build a string | push pieces to a `List<String>` and `join`; there is no string `+` |
 | Char arithmetic | `c.code_point() - "a".code_point()` |
 | ASCII classes | `c.is_ascii_digit()`, `c.is_ascii_alpha()`, `c.is_ascii_alphanumeric()`, `c.is_ascii_space()` |
-| Integers | 64-bit, overflow traps; `a.checked_add(b)` answers `Option`; `-7 / 2 == -3`; `-7 % 2 == -1`; `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, `shr` are functions, also dot-callable |
+| Integers | `Int` is 64-bit, overflow traps; `a.checked_add(b)` answers `Option`; `-7 / 2 == -3`; `-7 % 2 == -1`; `&`, `\|`, `^`, `~`, `<<` and `>>` are the bit operators, and a shift count outside `0..63` traps; `Int8` to `Int128` and `Uint8` to `Uint128` exist, converted explicitly as `Uint8(n)` |
 | Floats | `Float(n)`, `Int(x)` truncates, `sqrt(x)`; `Int` and `Float` never mix silently |
 | Recursion | ordinary; recursive `struct` through `List<Node>` or `Node?`; recursive `enum` directly |
 | Closures | `xs.filter(fn(x) { x > 1 }).map(fn(x) { x * 10 })`; a callback passed straight to `map`, `filter`, `sort_by_key` may mutate captured `var`s |

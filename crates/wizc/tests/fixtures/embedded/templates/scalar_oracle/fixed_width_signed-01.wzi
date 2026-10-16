@@ -1,0 +1,7 @@
+fn signed(a: $TYPE) uses io {
+    print("{a.checked_neg()} {a.wrapping_neg()} {a.saturating_neg()} {a.checked_abs()} {a.wrapping_abs()} {a.saturating_abs()}")
+}
+
+fn division(a: $TYPE, b: $TYPE) uses io {
+    print("{a.wrapping_div(b)} {a.saturating_div(b)}")
+}

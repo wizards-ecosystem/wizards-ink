@@ -35,7 +35,7 @@ fn no_diagnostics() -> CompilerControl {
 fn map_place_shape_charges_each_spine_read_and_preserves_typed_stops() {
     let mut ast = ast::Module::default();
     let local = append_expr(&mut ast, ExprKind::Name("map".to_owned()));
-    let literal = append_expr(&mut ast, ExprKind::Int(1));
+    let literal = append_expr(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
     let direct = append_expr(
         &mut ast,
         ExprKind::Index {
@@ -133,7 +133,7 @@ fn ordinary_method_receivers_need_no_speculative_diagnostics() {
     let target = checked.world.module(checked.entry).values["identity"].fns()[0];
     let mut ast = module.lowered.module.clone();
     let function = append_expr(&mut ast, ExprKind::Name("identity".to_owned()));
-    let literal = append_expr(&mut ast, ExprKind::Int(1));
+    let literal = append_expr(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
     let call = append_expr(
         &mut ast,
         ExprKind::Call {
@@ -283,7 +283,7 @@ fn admitted_map_receivers_preserve_direct_and_derived_place_results() {
 fn invalid_assignment_still_requires_diagnostic_admission() {
     let world = World::new();
     let mut ast = ast::Module::default();
-    let target = append_expr(&mut ast, ExprKind::Int(1));
+    let target = append_expr(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
     for diagnostics in [0, 1] {
         let budget = CompilerControl::new(
             CompilerLimits {

@@ -3,7 +3,7 @@ fn count_bits(limit: Int) -> List<Int> {
 
     for n in 1..=limit {
         // n with its lowest set bit cleared is a value already counted.
-        let fewer = counts[n.bit_and(n - 1)]
+        let fewer = counts[n & (n - 1)]
         counts.push(fewer + 1)
     }
 
@@ -14,7 +14,7 @@ fn popcount(n: Int) -> Int {
     var rest = n
     var set = 0
     while rest != 0 {
-        rest = rest.bit_and(rest - 1)
+        rest = rest & (rest - 1)
         set += 1
     }
     set

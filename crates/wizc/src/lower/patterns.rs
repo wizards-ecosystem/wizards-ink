@@ -42,20 +42,30 @@ impl Lowerer<'_, '_, '_> {
         if token.kind != T::Int {
             return Ok(None);
         }
-        let digits = text::digits(self.meter, token.span.text(self.source), true)?;
-        self.meter.work(digits.len() as u64)?;
-        self.meter.work(1)?;
-        Ok(Some(match digits.parse::<i64>() {
-            Ok(value) => ExprKind::Int(value),
-            Err(_) => {
-                self.error(
-                    "int-literal-range",
-                    token.span,
-                    format_args!("integer literal does not fit in Int (64-bit signed)"),
-                )?;
-                ExprKind::Missing
-            }
+        Ok(Some(match self.exact_int(token)? {
+            Some(value) => ExprKind::Int(value.negated()),
+            None => ExprKind::Missing,
         }))
+    }
+
+    /// The exact magnitude of an integer token. The checker decides whether
+    /// its domain holds it; only a magnitude past every domain stops here.
+    fn exact_int(&mut self, token: Token) -> Result<Option<Exact>, CompilerError> {
+        let source = token.span.text(self.source);
+        self.meter.work(source.len() as u64)?;
+        self.meter.work(1)?;
+        match Exact::parse(source) {
+            Ok(value) => return Ok(Some(value)),
+            Err(LiteralFault::Malformed) => {}
+            Err(LiteralFault::TooLarge) => self.error(
+                "int-literal-range",
+                token.span,
+                format_args!(
+                    "this integer literal is larger than every integer type: the widest, Uint128, holds at most 340282366920938463463374607431768211455"
+                ),
+            )?,
+        }
+        Ok(None)
     }
 
     pub(super) fn literal(&mut self, node: NodeId) -> Result<ExprKind, CompilerError> {
@@ -64,32 +74,25 @@ impl Lowerer<'_, '_, '_> {
         };
         let source = token.span.text(self.source);
         Ok(match token.kind {
-            T::Int => {
-                let digits = text::digits(self.meter, source, false)?;
-                self.meter.work(digits.len() as u64)?;
-                self.meter.work(1)?;
-                match digits.parse::<i64>() {
-                    Ok(value) => ExprKind::Int(value),
-                    Err(_) => {
-                        self.error(
-                            "int-literal-range",
-                            token.span,
-                            format_args!("integer literal does not fit in Int (64-bit signed)"),
-                        )?;
-                        ExprKind::Missing
-                    }
-                }
-            }
+            T::Int => match self.exact_int(token)? {
+                Some(value) => ExprKind::Int(value),
+                None => ExprKind::Missing,
+            },
             T::Float => {
                 let digits = text::digits(self.meter, source, false)?;
                 self.meter.work(digits.len() as u64)?;
                 self.meter.work(1)?;
+                let nonzero = text::nonzero_mantissa(self.meter, &digits)?;
                 match digits.parse::<f64>() {
-                    Ok(value)
-                        if value.is_finite()
-                            && !(value == 0.0 && text::nonzero_mantissa(self.meter, &digits)?) =>
-                    {
-                        ExprKind::Float(value)
+                    Ok(value) if value.is_finite() && !(value == 0.0 && nonzero) => {
+                        let single = digits
+                            .parse::<f32>()
+                            .ok()
+                            .filter(|single| single.is_finite() && !(*single == 0.0 && nonzero));
+                        ExprKind::Float(FloatLit {
+                            double: value,
+                            single,
+                        })
                     }
                     _ => {
                         self.error(
@@ -163,17 +166,8 @@ impl Lowerer<'_, '_, '_> {
                 None => PatKind::Missing,
                 Some(ints) => {
                     let inclusive = self.has(node, T::DotDotEq)?;
-                    let lo = ints.first().copied().unwrap_or(0);
+                    let lo = ints.first().copied().unwrap_or(Exact::new(false, 0));
                     let hi = ints.get(1).copied().unwrap_or(lo);
-                    self.meter.work(1)?;
-                    let empty = if inclusive { lo > hi } else { lo >= hi };
-                    if empty {
-                        self.error(
-                            "empty-range-pattern",
-                            span,
-                            format_args!("this range matches nothing"),
-                        )?;
-                    }
                     PatKind::Range { lo, hi, inclusive }
                 }
             },
@@ -182,7 +176,7 @@ impl Lowerer<'_, '_, '_> {
         })
     }
 
-    fn pattern_ints(&mut self, node: NodeId) -> Result<Option<Vec<i64>>, CompilerError> {
+    fn pattern_ints(&mut self, node: NodeId) -> Result<Option<Vec<Exact>>, CompilerError> {
         let mut cursor = self.children(node)?;
         let mut tokens = Vec::new();
         let mut token_capacity = 0;
@@ -199,19 +193,12 @@ impl Lowerer<'_, '_, '_> {
             match token.kind {
                 T::Minus => negative = true,
                 T::Int => {
-                    let digits = text::digits(self.meter, token.span.text(self.source), negative)?;
-                    self.meter.work(digits.len() as u64)?;
-                    self.meter.work(1)?;
-                    match digits.parse::<i64>() {
-                        Ok(value) => push(self.meter, &mut output, &mut capacity, value)?,
-                        Err(_) => {
-                            self.error(
-                                "int-literal-range",
-                                token.span,
-                                format_args!("integer literal does not fit in Int (64-bit signed)"),
-                            )?;
-                            whole = false;
+                    match self.exact_int(token)? {
+                        Some(value) => {
+                            let value = if negative { value.negated() } else { value };
+                            push(self.meter, &mut output, &mut capacity, value)?
                         }
+                        None => whole = false,
                     }
                     negative = false;
                 }

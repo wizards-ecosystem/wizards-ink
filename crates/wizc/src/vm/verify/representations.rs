@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{Body, ExecutionError, Op, Program, Reg, Root, Site};
+use crate::numeric::NumOp;
 use crate::vm::code::{Operand, ScalarType};
 
 const INT: u8 = 1;
@@ -81,6 +82,7 @@ fn result(program: &Program, body: &Body, state: &State, pc: usize) -> u8 {
         | Op::IncrementInt(..)
         | Op::IterLen(..)
         | Op::IterAdvance(..) => INT,
+        Op::Numeric(.., numeric) | Op::NumericUnary(.., numeric) if numeric.on_int() => INT,
         Op::Float(..)
         | Op::AddFloat(..)
         | Op::SubFloat(..)
@@ -111,7 +113,10 @@ fn result(program: &Program, body: &Body, state: &State, pc: usize) -> u8 {
             .body(program.consts[target.0 as usize])
             .result_scalar
             .map_or(UNKNOWN, scalar),
-        Op::Str(..)
+        Op::Number(..)
+        | Op::Numeric(..)
+        | Op::NumericUnary(..)
+        | Op::Str(..)
         | Op::FnRef(..)
         | Op::BuiltinRef(..)
         | Op::StructCtorRef(..)
@@ -190,6 +195,15 @@ fn instruction(
             require(b, FLOAT)?;
         }
         Op::NegFloat(_, src) => require(src, FLOAT)?,
+        Op::Numeric(_, a, b, numeric) => {
+            if numeric.on_int() {
+                require(a, INT)?;
+            }
+            if numeric.on_int() || matches!(numeric.op, NumOp::Shl | NumOp::Shr) {
+                require(b, INT)?;
+            }
+        }
+        Op::NumericUnary(_, src, numeric) if numeric.on_int() => require(src, INT)?,
         Op::Not(_, src) | Op::JumpIfFalse(src, _) | Op::JumpIfTrue(src, _) => require(src, BOOL)?,
         Op::Return(src) => {
             if let Some(kind) = body.result_scalar {
@@ -327,8 +341,12 @@ fn body(program: &Program, body: &Body, id: u32) -> Result<(), ExecutionError> {
             | Op::SubFloat(_, a, b)
             | Op::MulFloat(_, a, b)
             | Op::DivFloat(_, a, b)
-            | Op::RemFloat(_, a, b) => {
+            | Op::RemFloat(_, a, b)
+            | Op::Numeric(_, a, b, _) => {
                 watched.extend([a, b]);
+            }
+            Op::NumericUnary(_, src, _) => {
+                watched.insert(src);
             }
             Op::AddIntImm(_, src, _)
             | Op::SubIntImm(_, src, _)

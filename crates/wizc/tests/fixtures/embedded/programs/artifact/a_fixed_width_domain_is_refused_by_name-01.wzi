@@ -1,0 +1,11 @@
+fn checksum(bytes: List<Byte>) -> Int {
+    var sum = 0
+    for byte in bytes {
+        sum += Int(byte)
+    }
+    sum
+}
+
+fn main() uses io {
+    print("{checksum([1, 2, 3])}")
+}

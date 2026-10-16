@@ -564,3 +564,21 @@ fn every_line_ending_is_written_back_as_lf() {
         canonical
     );
 }
+
+/// Bit operators are spaced like the other binary operators, `>>` keeps its
+/// two closers together, prefix `~` stays flush, and a long chain breaks
+/// before its loosest operator ([ADR-0157]).
+#[test]
+fn bit_operators_format_flush_and_spaced() {
+    let canonical =
+        include_str!("fixtures/embedded/programs/fmt/bit_operators_format_flush_and_spaced-01.wzi");
+    let flush = include_str!(
+        "fixtures/embedded/layout-inputs/fmt/bit_operators_format_flush_and_spaced-01.wzi"
+    );
+    assert_eq!(assert_safe("bit operators", flush), canonical);
+    assert_eq!(assert_safe("canonical bit operators", canonical), canonical);
+    assert_eq!(
+        fmt::format(&noisy(canonical)).expect("noisy layout formats"),
+        canonical
+    );
+}

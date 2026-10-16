@@ -16,10 +16,11 @@ use crate::execution::{
 use crate::interp::value::{
     Capture, ClosureValue, Heap, MapKey, Value, ValueProjection, WzList, WzMap, checked_float,
     cleanup_plan, cleanup_values, compare_values, float_binary, format_value, iter_advance,
-    iter_element, iter_len, range_slice_bounds, render_display, slice_list, take_iter_element,
-    take_list_slice, values_equal,
+    iter_element, iter_len, numeric_binary, numeric_unary, range_slice_bounds, render_display,
+    slice_list, take_iter_element, take_list_slice, values_equal,
 };
 use crate::interp::{CallAdmission, ModuleUnit, Panic, StackEntry};
+use crate::numeric::NumOp;
 use crate::span::Span;
 
 mod machine;
@@ -130,6 +131,11 @@ impl<'a> Interp<'a> {
 
     fn ast(&self, module: ModuleId) -> &'a ast::Module {
         self.units[module.0 as usize - crate::check::world::STD_MODULES].ast
+    }
+
+    /// The domain the checker gave a numeric literal.
+    pub(crate) fn literal_type(&self, module: ModuleId, expr: ExprId) -> Option<&'a Ty> {
+        self.tables(module).expr_tys.get(&expr)
     }
 
     fn tables(&self, module: ModuleId) -> &'a ModuleTables {
@@ -582,6 +588,12 @@ impl<'a> Interp<'a> {
         Ok(match (op, &l, &r) {
             (Eq, ..) => Value::Bool(values_equal(&l, &r)),
             (Ne, ..) => Value::Bool(!values_equal(&l, &r)),
+            (BitAnd | BitOr | BitXor | Shl | Shr, ..)
+            | (Add | Sub | Mul | Div | Rem, Value::Fixed(_) | Value::Raw(_), _) => {
+                let op = op.numeric().expect("an arithmetic or bit operator");
+                numeric_binary(op, &l, &r)
+                    .map_err(|message| self.panic_at(module, span, message))?
+            }
             (op, Value::Int(a), Value::Int(b)) => {
                 let (a, b) = (*a, *b);
                 match op {
@@ -695,12 +707,15 @@ impl<'a> Interp<'a> {
                 }
                 true
             }
-            ast::PatKind::LitInt(n) => matches!(value, Value::Int(v) if *v == n),
+            ast::PatKind::LitInt(n) => value.as_integer().is_some_and(|v| v.exact() == n),
             ast::PatKind::LitBool(b) => matches!(value, Value::Bool(v) if *v == b),
             ast::PatKind::LitStr(s) => matches!(value, Value::Str(v) if v.as_ref() == s),
-            ast::PatKind::Range { lo, hi, inclusive } => match value {
-                Value::Int(v) => *v >= lo && if inclusive { *v <= hi } else { *v < hi },
-                _ => false,
+            ast::PatKind::Range { lo, hi, inclusive } => match value.as_integer() {
+                Some(v) => {
+                    let v = v.exact();
+                    v >= lo && if inclusive { v <= hi } else { v < hi }
+                }
+                None => false,
             },
             ast::PatKind::Tuple(elems) => match value {
                 Value::Tuple(values) => elems

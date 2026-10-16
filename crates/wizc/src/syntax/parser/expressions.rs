@@ -158,25 +158,21 @@ impl Parser<'_, '_, '_> {
             }
             _ => {
                 if token == T::Gt && self.nth(1)? == T::Gt && self.flush_right()? {
-                    let span = Span::new(self.cur_span()?.start, self.nth_span(1)?.end);
-                    self.push_diagnostic(self.meter.diagnostic(
-                        "no-bitwise-operators",
-                        span,
-                        format_args!(
-                            "{}",
-                            "`>>` is permanently unavailable; use the named `Int.shr` function"
-                        ),
-                    )?)?;
-                    let mark = self.chain_mark(&chain, false)?;
+                    let (left, right) = SHIFT_BP;
+                    if left < chain.min_bp {
+                        self.finish_chain(chain, work)?;
+                        return Ok(());
+                    }
+                    let mark = self.chain_mark(&chain, true)?;
                     self.advance()?;
                     self.advance()?;
                     self.skip_newlines()?;
                     work.schedule([
-                        Step::Parse(Rule::Expression(8)),
+                        Step::Parse(Rule::Expression(right)),
                         Step::Expression(Frame::AfterSuffix {
                             chain,
                             mark,
-                            kind: ErrorTree,
+                            kind: BinaryExpr,
                             comparison: false,
                         }),
                     ])?;
@@ -302,7 +298,7 @@ impl Parser<'_, '_, '_> {
                 }
                 work.schedule([Step::Parse(Rule::Block), Step::Close(mark, ScopeExpr)])?;
             }
-            T::Minus | T::Bang => {
+            T::Minus | T::Bang | T::Tilde => {
                 let mark = self.open()?;
                 if !self.flush_right()? {
                     let op = self.cur_text()?;

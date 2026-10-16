@@ -23,6 +23,7 @@ use crate::interp::value::{
     Capture, ClosureValue, Heap, MapKey, NativeIntList, TaskResult, Value as GuestValue, WzList,
     WzMap, take_field,
 };
+use crate::numeric::NumOp;
 use crate::vm::Program;
 use crate::vm::code::{Body, BodyId, Callee, CaptureSrc, Op, Proj, Reg, Root, ScalarType};
 
@@ -5394,6 +5395,7 @@ fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
     fn shape(op: Op, body: &Body, program: &Program) -> bool {
         let local = |reg: Reg| !body.cells.contains(&reg);
         match op {
+            Op::Numeric(.., numeric) | Op::NumericUnary(.., numeric) => numeric.on_int(),
             Op::Int(..)
             | Op::Float(..)
             | Op::Bool(..)
@@ -6028,6 +6030,7 @@ fn op_is_native(
     }
     let local = |reg: Reg| !body.cells.contains(&reg);
     match op {
+        Op::Numeric(.., numeric) | Op::NumericUnary(.., numeric) => numeric.on_int(),
         Op::Cleanup(dst, plan) => {
             local(dst)
                 && program.cleanups[plan as usize].vacancies.is_empty()
@@ -6348,6 +6351,7 @@ fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         | Op::RemIntImm(dst, src, _)
         | Op::NegInt(dst, src)
         | Op::NegFloat(dst, src)
+        | Op::NumericUnary(dst, src, _)
         | Op::Not(dst, src) => vec![dst, src],
         Op::Release(reg) => vec![reg],
         Op::Load(
@@ -6496,6 +6500,7 @@ fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         | Op::SubFloat(dst, a, b)
         | Op::MulFloat(dst, a, b)
         | Op::DivFloat(dst, a, b)
+        | Op::Numeric(dst, a, b, _)
         | Op::Eq(dst, a, b)
         | Op::Ne(dst, a, b)
         | Op::Lt(dst, a, b)
@@ -6795,6 +6800,8 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
                 | Op::DivFloat(..)
                 | Op::RemFloat(..)
                 | Op::NegFloat(..)
+                | Op::Numeric(..)
+                | Op::NumericUnary(..)
                 | Op::Not(..)
                 | Op::Eq(..)
                 | Op::Ne(..)
@@ -9891,6 +9898,38 @@ fn emit_op(
             let value = load_float(builder, regs, src);
             let value = builder.ins().fneg(value);
             store_float(builder, regs, dst, value);
+            next(builder)?;
+        }
+        Op::Numeric(dst, a, b, numeric) if numeric.on_int() => {
+            let a = load_reg(builder, regs, a);
+            let b = load_reg(builder, regs, b);
+            let value = match numeric.op {
+                NumOp::BitAnd => builder.ins().band(a, b),
+                NumOp::BitOr => builder.ins().bor(a, b),
+                NumOp::BitXor => builder.ins().bxor(a, b),
+                NumOp::Shl | NumOp::Shr => {
+                    // A count outside 0..63 is the VM's to report, with its
+                    // count in the message.
+                    let outside =
+                        builder
+                            .ins()
+                            .icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, b, 64);
+                    fallback_if(builder, regs, outside, exit, pc);
+                    if numeric.op == NumOp::Shl {
+                        builder.ins().ishl(a, b)
+                    } else {
+                        builder.ins().sshr(a, b)
+                    }
+                }
+                _ => unreachable!("only bit operators reach `Int` numerics"),
+            };
+            store_reg(builder, regs, dst, value, ScalarKind::Int);
+            next(builder)?;
+        }
+        Op::NumericUnary(dst, src, numeric) if numeric.on_int() => {
+            let value = load_reg(builder, regs, src);
+            let value = builder.ins().bnot(value);
+            store_reg(builder, regs, dst, value, ScalarKind::Int);
             next(builder)?;
         }
         Op::Not(dst, src) => {

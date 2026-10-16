@@ -84,7 +84,12 @@ impl<'a> Walk<'a> {
                         let target_ty = walk.take()?;
                         if op.is_some() {
                             match checker.shallow(&target_ty)? {
-                                Ty::Int | Ty::Float | Ty::Error | Ty::Never => {}
+                                Ty::Int
+                                | Ty::Float
+                                | Ty::Fixed(_)
+                                | Ty::Raw(_)
+                                | Ty::Error
+                                | Ty::Never => {}
                                 other => {
                                     let shown = checker.show(&other)?;
                                     shown.retire_in(checker.budget, |shown| {

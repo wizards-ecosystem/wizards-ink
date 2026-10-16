@@ -11,6 +11,7 @@ use crate::check::world::World;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{self, Budget};
 use crate::diagnostics::{Diagnostic, Severity};
+use crate::numeric::{Exact, IntKind};
 use crate::span::Span;
 
 mod patterns;
@@ -25,8 +26,8 @@ type UsefulResult = Option<WitnessId>;
 enum DCtor<'a> {
     Variant(u32),
     Bool(bool),
-    /// Inclusive on both ends; i128 so `i64::MAX + 1` arithmetic is safe.
-    Range(i128, i128),
+    /// Inclusive on both ends, in exact values so every domain fits.
+    Range(Exact, Exact),
     Str(&'a str),
     Product,
 }
@@ -192,7 +193,7 @@ struct Cx<'a> {
 #[derive(Clone, Copy)]
 enum Render<'a> {
     Static(&'static str),
-    Int(i128),
+    Int(Exact),
     Ctor { ty: TypeRef<'a>, ctor: DCtor<'a> },
 }
 
@@ -223,7 +224,7 @@ impl FiniteDomain {
 #[derive(Clone, Copy)]
 enum Domain {
     Finite(FiniteDomain),
-    Int,
+    Int(IntKind),
     Single,
     Opaque,
 }
@@ -292,8 +293,8 @@ struct Workspace<'a> {
     pending_types: Arena<Ty>,
     type_sequences: Arena<TypeSeq<'a>>,
     useful_pending: Arena<UsefulTask<'a>>,
-    range_values: Arena<(i128, i128)>,
-    bound_values: Arena<i128>,
+    range_values: Arena<(Exact, Exact)>,
+    bound_values: Arena<Exact>,
     texts: Arena<String>,
     witnesses: Arena<Witness>,
     wild: Option<PatternId>,
@@ -465,7 +466,7 @@ impl<'a> Workspace<'a> {
     fn push_range(
         &mut self,
         budget: &dyn Budget,
-        range: (i128, i128),
+        range: (Exact, Exact),
     ) -> Result<(), CompilerError> {
         self.range_values.push_shallow(budget, || range)?;
         Ok(())
@@ -1083,9 +1084,9 @@ impl<'a> Cx<'a> {
                     })
                 }
             }
-            Domain::Int => {
+            Domain::Int(kind) => {
                 let ranges = self.head_ranges(workspace, rows, budget)?;
-                let full = (i64::MIN as i128, i64::MAX as i128);
+                let full = (kind.min().exact(), kind.max().exact());
                 if let Some(gap) = self.first_gap(workspace, ranges, full, budget)? {
                     let default = self.default_matrix(workspace, rows, budget)?;
                     workspace.push_task(budget, || UsefulTask::Prefix(Render::Int(gap)))?;
@@ -1147,7 +1148,8 @@ impl<'a> Cx<'a> {
             Ty::Enum(id, _) => {
                 Domain::Finite(FiniteDomain::Enum(self.world.enum_info(*id).variants.len()))
             }
-            Ty::Int => Domain::Int,
+            Ty::Int => Domain::Int(IntKind::I64),
+            Ty::Fixed(kind) => Domain::Int(*kind),
             Ty::Struct(id, _)
                 if self.world.struct_info(*id).is_opaque
                     && self.world.struct_info(*id).module != self.module =>
@@ -1375,9 +1377,9 @@ impl<'a> Cx<'a> {
         &self,
         workspace: &mut Workspace<'a>,
         ranges: Segment,
-        full: (i128, i128),
+        full: (Exact, Exact),
         budget: &dyn Budget,
-    ) -> Result<Option<i128>, CompilerError> {
+    ) -> Result<Option<Exact>, CompilerError> {
         let start = workspace.range_values.values.len();
         for index in 0..ranges.len {
             budget.work(1)?;
@@ -1402,7 +1404,13 @@ impl<'a> Cx<'a> {
                 budget.poll()?;
                 return Ok(Some(next));
             }
-            next = next.max(hi + 1);
+            match hi.succ() {
+                Some(after) => next = next.max(after),
+                None => {
+                    budget.poll()?;
+                    return Ok(None);
+                }
+            }
             if next > full.1 {
                 budget.poll()?;
                 return Ok(None);
@@ -1416,20 +1424,22 @@ impl<'a> Cx<'a> {
         &self,
         workspace: &mut Workspace<'a>,
         ranges: Segment,
-        full: (i128, i128),
+        full: (Exact, Exact),
         budget: &dyn Budget,
     ) -> Result<Segment, CompilerError> {
         let bounds_start = workspace.bound_values.values.len();
         workspace.bound_values.push_shallow(budget, || full.0)?;
-        workspace.bound_values.push_shallow(budget, || full.1 + 1)?;
         for index in 0..ranges.len {
             budget.work(1)?;
             let (lo, hi) = workspace.range_values.values[ranges.start + index];
             if lo >= full.0 && lo <= full.1 {
                 workspace.bound_values.push_shallow(budget, || lo)?;
             }
-            if hi >= full.0 - 1 && hi <= full.1 {
-                workspace.bound_values.push_shallow(budget, || hi + 1)?;
+            if hi >= full.0 && hi < full.1 {
+                let after = hi
+                    .succ()
+                    .expect("a bound below the domain maximum has a successor");
+                workspace.bound_values.push_shallow(budget, || after)?;
             }
         }
         let bounds = workspace.bound_values.segment_from(budget, bounds_start)?;
@@ -1441,7 +1451,7 @@ impl<'a> Cx<'a> {
         let end = bounds.end(budget)?;
         workspace.bound_values.values[bounds.start..end].sort_unstable();
         let atoms_start = workspace.range_values.values.len();
-        let mut previous = None;
+        let mut previous: Option<Exact> = None;
         for index in 0..bounds.len {
             budget.work(1)?;
             let bound = workspace.bound_values.values[bounds.start + index];
@@ -1451,9 +1461,15 @@ impl<'a> Cx<'a> {
             if let Some(previous) = previous
                 && previous < bound
             {
-                workspace.push_range(budget, (previous, bound - 1))?;
+                let last = bound
+                    .pred()
+                    .expect("a bound above another has a predecessor");
+                workspace.push_range(budget, (previous, last))?;
             }
             previous = Some(bound);
+        }
+        if let Some(previous) = previous {
+            workspace.push_range(budget, (previous, full.1))?;
         }
         workspace.range_values.segment_from(budget, atoms_start)
     }
@@ -1577,8 +1593,8 @@ mod tests {
         let range = push_pattern(
             &mut ast,
             ast::PatKind::Range {
-                lo: -5,
-                hi: 5,
+                lo: crate::numeric::Exact::from_i64(-5),
+                hi: crate::numeric::Exact::from_i64(5),
                 inclusive: true,
             },
         );

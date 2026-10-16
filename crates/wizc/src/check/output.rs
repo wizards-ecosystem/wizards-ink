@@ -1377,7 +1377,7 @@ mod tests {
             .publish()
     }
 
-    const WORLD_PREPARATION_WORK: u64 = 1_619 + 98;
+    const WORLD_PREPARATION_WORK: u64 = 4_278 + 98;
     const WORLD_PREPARATION_STORAGE: u64 = 928;
     const MODULE_TABLES_FORMULA: (u64, u64, u64) = (1 + 26, 1 + 26, 0);
     const CONST_TYS_FORMULA: (u64, u64, u64) = (2, 2, 0);
@@ -1460,7 +1460,7 @@ mod tests {
         assert_retirement_formula(&checked.execution_identity, EXECUTION_IDENTITY_FORMULA);
         assert_eq!(FIELD_RETIREMENT_WORK, 48);
         assert_eq!(FIELD_FORMULA_WORK, 48);
-        assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 1_715 + 2 + 98 + 2);
+        assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 4_374 + 2 + 98 + 2);
         assert_eq!(CHECKED_RETIREMENT_FIXTURE_STORAGE, 928);
 
         let cleanup = CompilerControl::new(CompilerProfile::default());

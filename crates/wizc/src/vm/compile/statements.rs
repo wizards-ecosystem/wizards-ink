@@ -144,7 +144,16 @@ impl<'a> Compiler<'a> {
                     this.after_temp(value, move |this, rhs| {
                         let dst = this.temp();
                         let float = this.is_float(value);
+                        let numeric = op.numeric().and_then(|numeric| {
+                            Some(Numeric {
+                                op: numeric,
+                                kind: this.numeric_kind(value, numeric)?,
+                            })
+                        });
                         let compound = match (op, float) {
+                            _ if let Some(numeric) = numeric => {
+                                Op::Numeric(dst, current, rhs, numeric)
+                            }
                             (BinOp::Add, false) => Op::AddInt(dst, current, rhs),
                             (BinOp::Sub, false) => Op::SubInt(dst, current, rhs),
                             (BinOp::Mul, false) => Op::MulInt(dst, current, rhs),

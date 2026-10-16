@@ -146,6 +146,13 @@ impl Table {
                         Ty::Float => {
                             walk.value(Formula::new(self.wanted == Trait::Hash, meter)?, meter)?;
                         }
+                        Ty::Fixed(_) => walk.value(Formula::new(false, meter)?, meter)?,
+                        // IEEE comparison is not an equivalence or a total order
+                        // ([ADR-0134]).
+                        Ty::Raw(_) => {
+                            let lacks = matches!(self.wanted, Trait::Eq | Trait::Ord | Trait::Hash);
+                            walk.value(Formula::new(lacks, meter)?, meter)?;
+                        }
                         Ty::Fn(..) | Ty::Task(_) | Ty::Chan(_) => {
                             walk.value(Formula::new(self.wanted != Trait::Copy, meter)?, meter)?;
                         }

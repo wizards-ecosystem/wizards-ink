@@ -2167,6 +2167,8 @@ impl<'session, 'request> Projection<'session, 'request> {
                 | Ty::Never
                 | Ty::Int
                 | Ty::Float
+                | Ty::Fixed(_)
+                | Ty::Raw(_)
                 | Ty::Bool
                 | Ty::Str
                 | Ty::Param(_)
@@ -3658,6 +3660,8 @@ fn type_retirement_work(
             | Ty::Never
             | Ty::Int
             | Ty::Float
+            | Ty::Fixed(_)
+            | Ty::Raw(_)
             | Ty::Bool
             | Ty::Str
             | Ty::Param(_)
@@ -3716,6 +3720,8 @@ fn type_retirement_work(
             | Ty::Never
             | Ty::Int
             | Ty::Float
+            | Ty::Fixed(_)
+            | Ty::Raw(_)
             | Ty::Bool
             | Ty::Str
             | Ty::Param(_)

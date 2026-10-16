@@ -2353,6 +2353,13 @@ impl<'a> Vm<'a> {
                 dst,
                 checked_float(f).expect("lowering admits only finite Float literals"),
             ),
+            Op::Number(dst, index) => {
+                let value = match self.program.numbers[index as usize] {
+                    super::code::Number::Fixed(value) => Value::Fixed(value),
+                    super::code::Number::Raw(value) => Value::Raw(value),
+                };
+                self.set_reg(base, dst, value);
+            }
             Op::Bool(dst, b) => self.set_bool(base, dst, b),
             Op::Str(dst, index) => {
                 let text = crate::interp::value::load_literal(
@@ -2700,6 +2707,21 @@ impl<'a> Vm<'a> {
             Op::NegFloat(dst, src) => {
                 let f = self.read_float(base, src);
                 self.set_float(base, dst, checked_float(-f).expect("negation stays finite"));
+            }
+            Op::Numeric(dst, a, b, numeric) => {
+                let value = crate::interp::value::numeric_binary(
+                    numeric.op,
+                    &self.read_reg(base, a),
+                    &self.read_reg(base, b),
+                )
+                .map_err(|message| self.raise_boxed(module, span, message))?;
+                self.set_reg(base, dst, value);
+            }
+            Op::NumericUnary(dst, src, numeric) => {
+                let value =
+                    crate::interp::value::numeric_unary(numeric.op, &self.read_reg(base, src))
+                        .map_err(|message| self.raise_boxed(module, span, message))?;
+                self.set_reg(base, dst, value);
             }
             Op::Not(dst, src) => {
                 let b = self.read_bool(base, src);

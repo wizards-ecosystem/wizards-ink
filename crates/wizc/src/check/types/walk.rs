@@ -63,6 +63,8 @@ fn prepaid_leaf<M: Producer>(ty: &Ty, materializer: &M) -> Result<Option<Prepaid
     let make = || match ty {
         Ty::Int => Ty::Int,
         Ty::Float => Ty::Float,
+        Ty::Fixed(kind) => Ty::Fixed(*kind),
+        Ty::Raw(kind) => Ty::Raw(*kind),
         Ty::Bool => Ty::Bool,
         Ty::Str => Ty::Str,
         Ty::Never => Ty::Never,
@@ -102,7 +104,7 @@ fn prepaid_leaf<M: Producer>(ty: &Ty, materializer: &M) -> Result<Option<Prepaid
 }
 
 impl Ty {
-    pub(in crate::check) fn children(&self) -> impl DoubleEndedIterator<Item = &Ty> {
+    pub(crate) fn children(&self) -> impl DoubleEndedIterator<Item = &Ty> {
         let (items, first, last): (&[Ty], Option<&Ty>, Option<&Ty>) = match self {
             Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => (items, None, None),
             Ty::List(inner)
@@ -115,6 +117,8 @@ impl Ty {
             Ty::Fn(params, ret) => (params, Some(ret), None),
             Ty::Int
             | Ty::Float
+            | Ty::Fixed(_)
+            | Ty::Raw(_)
             | Ty::Bool
             | Ty::Str
             | Ty::Never
@@ -351,6 +355,8 @@ pub(super) fn rebuild_nominals<'a, M: Producer>(
                             ),
                             Ty::Int
                             | Ty::Float
+                            | Ty::Fixed(_)
+                            | Ty::Raw(_)
                             | Ty::Bool
                             | Ty::Str
                             | Ty::Never
@@ -446,6 +452,8 @@ fn compare<M: Producer>(
             let (left, right) = pending.pop(materializer)?.expect("a pending type pair");
             materializer.work(2)?;
             match (left, right) {
+                (Ty::Fixed(left), Ty::Fixed(right)) if left == right => {}
+                (Ty::Raw(left), Ty::Raw(right)) if left == right => {}
                 (Ty::Int, Ty::Int)
                 | (Ty::Float, Ty::Float)
                 | (Ty::Bool, Ty::Bool)
@@ -558,6 +566,12 @@ pub(super) fn write_to<M: Producer>(
             match ty {
                 Ty::Int => materializer.append(out.as_mut(), &mut text_capacity, "Int")?,
                 Ty::Float => materializer.append(out.as_mut(), &mut text_capacity, "Float")?,
+                Ty::Fixed(kind) => {
+                    materializer.append(out.as_mut(), &mut text_capacity, kind.name())?
+                }
+                Ty::Raw(kind) => {
+                    materializer.append(out.as_mut(), &mut text_capacity, kind.name())?
+                }
                 Ty::Bool => materializer.append(out.as_mut(), &mut text_capacity, "Bool")?,
                 Ty::Str => materializer.append(out.as_mut(), &mut text_capacity, "String")?,
                 Ty::Never => materializer.append(out.as_mut(), &mut text_capacity, "Never")?,

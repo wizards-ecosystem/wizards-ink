@@ -155,10 +155,13 @@ Two rules the grammar alone does not give, both `bad-format-for-type`:
 - **A spec that is wrong for its type draws one diagnostic**, not one per rule it breaks.
   `{n:.1%}` on an `Int` is one mistake.
 
-`x`, `X` and `b` on a negative `Int` are **sign-magnitude**: `{-255:x}` is `-ff`, not the
-two's-complement `ffffffffffffff01`. `Int` is one 64-bit type here rather than a family of
-widths, so a two's-complement rendering would be a fact about the representation rather
-than about the number, and the width it implies is not one the author wrote down.
+`x`, `X` and `b` apply to every integer type, and on a negative value they are
+**sign-magnitude**: `{-255:x}` is `-ff`, not the two's-complement `ffffffffffffff01`, and
+an `Int8` holding `-1` formats as `-1`. A format spec renders the number, so it is the same
+text at every width; the pattern of a negative value is a different number, written by
+converting it first, as in `{Uint8(Int(b) & 0xff):x}`. `.N`, `e` and `%` need a `Float`:
+a raw `Float32` or `Float64` may be an infinity or a NaN, so it formats only by `Show`,
+alignment, and width, and goes through `Float(x)` for anything else.
 
 ## Tagged strings (v0.2+ design, specified here for direction)
 

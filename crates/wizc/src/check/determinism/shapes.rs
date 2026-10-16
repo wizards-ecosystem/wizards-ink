@@ -116,7 +116,14 @@ fn formula_for<'a>(
                         }
                     }
                 }
-                Ty::Fn(..) | Ty::Never | Ty::Int | Ty::Float | Ty::Bool | Ty::Str => {}
+                Ty::Fn(..)
+                | Ty::Never
+                | Ty::Int
+                | Ty::Float
+                | Ty::Fixed(_)
+                | Ty::Raw(_)
+                | Ty::Bool
+                | Ty::Str => {}
             }
         }
         budget.poll()?;
@@ -521,7 +528,14 @@ fn type_kind(workspace: &Workspace<'_>, ty: TypeRef<'_>) -> TypeKind {
         Ty::Task(_) => TypeKind::Task,
         Ty::Struct(id, _) => TypeKind::Struct(*id),
         Ty::Enum(id, _) => TypeKind::Enum(*id),
-        Ty::Fn(..) | Ty::Never | Ty::Int | Ty::Float | Ty::Bool | Ty::Str => TypeKind::Other,
+        Ty::Fn(..)
+        | Ty::Never
+        | Ty::Int
+        | Ty::Float
+        | Ty::Fixed(_)
+        | Ty::Raw(_)
+        | Ty::Bool
+        | Ty::Str => TypeKind::Other,
     }
 }
 

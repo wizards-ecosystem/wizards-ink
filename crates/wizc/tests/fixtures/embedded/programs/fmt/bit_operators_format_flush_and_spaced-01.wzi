@@ -1,0 +1,17 @@
+fn checksum(bytes: List<Byte>, seed: Uint32) -> Uint32 {
+    var sum = seed
+    for byte in bytes {
+        sum = (sum << 5 | sum >> 27) ^ Uint32(byte) & 0xff
+    }
+    ~sum
+}
+
+fn wide(mask: Uint128, low_half: Uint128, high_half: Uint128) -> Uint128 {
+    mask & 0xffff_ffff_ffff_ffff_ffff_ffff_ffff_ffff | low_half << 64 ^ high_half >> 64
+        | 0b1010_1010
+}
+
+fn main() uses io {
+    let nested: List<List<Int>> = [[1 << 2]]
+    print("{checksum([1, 2], 0)} {wide(1, 2, 3)} {nested}")
+}

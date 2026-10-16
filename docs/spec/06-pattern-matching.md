@@ -29,7 +29,7 @@ match found {
 | Pattern | Example | Matches |
 | --- | --- | --- |
 | Literal | `0`, `-5`, `"yes"`, `true` | that exact value |
-| Range | `1..=9`, `-9..=-1` | an `Int` in the range |
+| Range | `1..=9`, `-9..=-1` | an integer in the range, of the scrutinee's integer type |
 | Binding | `n` | anything; binds it (immutably) |
 | Wildcard | `_` | anything; binds nothing |
 | Variant | `Some(x)`, `Shape.Rect(w, h)`, `None` | that variant, destructuring payloads |

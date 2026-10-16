@@ -2,10 +2,11 @@ use crate::ast::*;
 use crate::compiler_control::CompilerError;
 use crate::db::phase::{PhaseMeter, scan};
 use crate::diagnostics::{Applicability, Diagnostic};
+use crate::numeric::{Exact, LiteralFault};
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
-use crate::syntax::token::TokenKind;
+use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::{Child, NodeId, SyntaxTree};
 
 mod build;
@@ -417,6 +418,10 @@ fn binop(kind: TokenKind) -> Option<BinOp> {
         T::Star => BinOp::Mul,
         T::Slash => BinOp::Div,
         T::Percent => BinOp::Rem,
+        T::Amp => BinOp::BitAnd,
+        T::Pipe => BinOp::BitOr,
+        T::Caret => BinOp::BitXor,
+        T::LtLt => BinOp::Shl,
         T::EqEq => BinOp::Eq,
         T::BangEq => BinOp::Ne,
         T::Lt => BinOp::Lt,
@@ -568,7 +573,9 @@ mod tests {
             with_lowerer("", &lexed, &tree, |lowerer| {
                 let first = Span { start: 1, end: 2 };
                 let second = Span { start: 3, end: 4 };
-                let bad = lowerer.alloc_expr(ExprKind::Int(1), first).unwrap();
+                let bad = lowerer
+                    .alloc_expr(ExprKind::Int(crate::numeric::Exact::from_i64(1)), first)
+                    .unwrap();
                 let mut path = bad;
                 for _ in 0..20_000 {
                     path = lowerer
@@ -585,7 +592,9 @@ mod tests {
                         )
                         .unwrap();
                 }
-                let other = lowerer.alloc_expr(ExprKind::Int(2), second).unwrap();
+                let other = lowerer
+                    .alloc_expr(ExprKind::Int(crate::numeric::Exact::from_i64(2)), second)
+                    .unwrap();
                 let tuple = lowerer
                     .alloc_expr(ExprKind::Tuple(vec![path, other]), first)
                     .unwrap();
@@ -1025,7 +1034,7 @@ mod tests {
             .exprs
             .iter()
             .filter_map(|expr| match expr.kind {
-                ExprKind::Int(value) => Some(value),
+                ExprKind::Int(value) => value.as_i64(),
                 _ => None,
             })
             .collect();
@@ -1097,7 +1106,7 @@ mod tests {
                     assert!(block.stmts.is_empty());
                     expr = block.tail.expect("the nested closure or literal");
                 }
-                assert!(matches!(lowerer.module.expr(expr).kind, ExprKind::Int(0)));
+                assert!(matches!(lowerer.module.expr(expr).kind, ExprKind::Int(value) if value == crate::numeric::Exact::from_i64(0)));
             });
         })
         .join()
@@ -1139,7 +1148,9 @@ mod tests {
     #[test]
     fn nested_lowering_diagnostics_keep_their_original_order() {
         assert_eq!(
-            lower_codes("fn main() {\n    match 0 { \"{999999999999999999999:q}\" => (0,) }\n}\n"),
+            lower_codes(
+                "fn main() {\n    match 0 { \"{9999999999999999999999999999999999999999:q}\" => (0,) }\n}\n"
+            ),
             [
                 "int-literal-range",
                 "bad-format-spec",

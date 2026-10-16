@@ -478,9 +478,13 @@ impl Machine<'_, '_> {
         let span = node.span;
         match node.kind {
             ast::ExprKind::Missing => unreachable!("missing expression survived checking"),
-            ast::ExprKind::Int(n) => Action::Value(Value::Int(n)),
-            ast::ExprKind::Float(n) => Action::Value(Value::Float(
-                checked_float(n).expect("lowering admits only finite Float literals"),
+            ast::ExprKind::Int(value) => Action::Value(Value::int_literal(
+                value,
+                self.interp.literal_type(module, expr),
+            )),
+            ast::ExprKind::Float(value) => Action::Value(Value::float_literal(
+                value,
+                self.interp.literal_type(module, expr),
             )),
             ast::ExprKind::Bool(value) => Action::Value(Value::Bool(value)),
             ast::ExprKind::Str(parts) => self.next_string(StringState {
@@ -1029,6 +1033,19 @@ impl Machine<'_, '_> {
                 (UnOp::Neg, Value::Float(value)) => Action::Value(Value::Float(
                     checked_float(-value).expect("negation stays finite"),
                 )),
+                (UnOp::Neg | UnOp::BitNot, value) => {
+                    let op = if op == UnOp::Neg {
+                        NumOp::Neg
+                    } else {
+                        NumOp::BitNot
+                    };
+                    match numeric_unary(op, &value) {
+                        Ok(value) => Action::Value(value),
+                        Err(message) => {
+                            Action::Signal(*self.interp.panic_at(module, span, message))
+                        }
+                    }
+                }
                 _ => unreachable!("unary operand type survived checking"),
             },
             Cont::BinaryLhs {

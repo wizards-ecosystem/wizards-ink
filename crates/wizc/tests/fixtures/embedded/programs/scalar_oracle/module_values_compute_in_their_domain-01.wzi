@@ -1,0 +1,7 @@
+let mask: Uint8 = 0xf0 | 0x0f
+
+let top: Int128 = -170141183460469231731687303715884105728
+
+fn main() uses io {
+    print("{mask} {top} {mask >> 4}")
+}

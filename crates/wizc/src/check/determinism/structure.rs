@@ -344,6 +344,8 @@ fn ty_equal(budget: &dyn Budget, left: &Ty, right: &Ty) -> Result<bool, Compiler
         while let Some((left, right)) = pending.pop(budget)? {
             budget.work(1)?;
             match (left, right) {
+                (Ty::Fixed(left), Ty::Fixed(right)) if left == right => {}
+                (Ty::Raw(left), Ty::Raw(right)) if left == right => {}
                 (Ty::Int, Ty::Int)
                 | (Ty::Float, Ty::Float)
                 | (Ty::Bool, Ty::Bool)

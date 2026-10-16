@@ -73,12 +73,17 @@ pub enum TokenKind {
     BangEq,
     Lt,
     LtEq,
+    /// `<<`. A right shift is two flush `>` tokens, so nested generic
+    /// closers stay two tokens ([ADR-0157]).
+    LtLt,
     Gt,
     GtEq,
     Bang,
     AmpAmp,
     PipePipe,
     Pipe,
+    Caret,
+    Tilde,
     PlusEq,
     MinusEq,
     StarEq,

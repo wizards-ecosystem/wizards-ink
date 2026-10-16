@@ -160,6 +160,24 @@ impl<'s, 'm, 'db> Lowerer<'s, 'm, 'db> {
         Ok(None)
     }
 
+    /// A binary expression's operator; `>>` is the one written as two tokens.
+    pub(super) fn binary_op(&self, node: NodeId) -> Result<Option<BinOp>, CompilerError> {
+        let mut children = self.children(node)?;
+        while let Some(token) = children.next_token()? {
+            let Some(op) = binop(token.kind) else {
+                continue;
+            };
+            if op == BinOp::Gt
+                && let Some(next) = children.next_token()?
+                && next.kind == T::Gt
+            {
+                return Ok(Some(BinOp::Shr));
+            }
+            return Ok(Some(op));
+        }
+        Ok(None)
+    }
+
     pub(super) fn error(
         &mut self,
         code: &'static str,

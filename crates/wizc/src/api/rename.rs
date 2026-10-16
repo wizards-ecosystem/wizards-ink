@@ -3321,6 +3321,8 @@ fn same_ty(meter: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, Compiler
                 .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
             meter.work(1)?;
             match (before, after) {
+                (Ty::Fixed(before), Ty::Fixed(after)) if before == after => {}
+                (Ty::Raw(before), Ty::Raw(after)) if before == after => {}
                 (Ty::Int, Ty::Int)
                 | (Ty::Float, Ty::Float)
                 | (Ty::Bool, Ty::Bool)

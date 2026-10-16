@@ -98,7 +98,8 @@ fn closure_indexes_are_bijective_and_source_owned() {
                 module.closure_exprs.insert(id, ExprId(u32::MAX));
             }
             2 => {
-                module.exprs[expr.0 as usize].kind = ExprKind::Int(0);
+                module.exprs[expr.0 as usize].kind =
+                    ExprKind::Int(crate::numeric::Exact::from_i64(0));
             }
             _ => {
                 let bad = ClosureId::new(ItemId::Item(u32::MAX), 0);

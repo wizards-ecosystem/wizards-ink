@@ -2,6 +2,7 @@
 pub(crate) mod invariants;
 mod walk;
 
+use crate::numeric::{Exact, NumOp};
 use crate::span::Span;
 
 use std::collections::HashMap;
@@ -366,8 +367,10 @@ pub enum ExprKind {
     Break,
     Continue,
     Return(Option<ExprId>),
-    Int(i64),
-    Float(f64),
+    /// An exact integer; its domain comes from context ([ADR-0157]). A `-`
+    /// written flush against the digits is part of the literal.
+    Int(Exact),
+    Float(FloatLit),
     Bool(bool),
     Str(Vec<StrPart>),
     Name(String),
@@ -437,6 +440,16 @@ pub enum ExprKind {
     Tuple(Vec<ExprId>),
 }
 
+/// A decimal literal rounded once into each binary width, so `Float32`
+/// context gets the nearest binary32 value rather than a rounded binary64.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct FloatLit {
+    pub double: f64,
+    /// `None` when binary32 cannot hold it: past its range, or a nonzero
+    /// value that rounds to zero.
+    pub single: Option<f32>,
+}
+
 #[derive(Clone, Debug)]
 pub enum StrPart {
     Text(String),
@@ -477,6 +490,7 @@ pub struct ClosureParam {
 pub enum UnOp {
     Neg,
     Not,
+    BitNot,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -486,6 +500,11 @@ pub enum BinOp {
     Mul,
     Div,
     Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
     Eq,
     Ne,
     Lt,
@@ -506,6 +525,11 @@ impl BinOp {
             BinOp::Mul => "*",
             BinOp::Div => "/",
             BinOp::Rem => "%",
+            BinOp::BitAnd => "&",
+            BinOp::BitOr => "|",
+            BinOp::BitXor => "^",
+            BinOp::Shl => "<<",
+            BinOp::Shr => ">>",
             BinOp::Eq => "==",
             BinOp::Ne => "!=",
             BinOp::Lt => "<",
@@ -516,6 +540,30 @@ impl BinOp {
             BinOp::Or => "||",
             BinOp::OrElse => "??",
         }
+    }
+
+    /// The operation an arithmetic or bit operator denotes.
+    pub fn numeric(self) -> Option<NumOp> {
+        Some(match self {
+            BinOp::Add => NumOp::Add,
+            BinOp::Sub => NumOp::Sub,
+            BinOp::Mul => NumOp::Mul,
+            BinOp::Div => NumOp::Div,
+            BinOp::Rem => NumOp::Rem,
+            BinOp::BitAnd => NumOp::BitAnd,
+            BinOp::BitOr => NumOp::BitOr,
+            BinOp::BitXor => NumOp::BitXor,
+            BinOp::Shl => NumOp::Shl,
+            BinOp::Shr => NumOp::Shr,
+            _ => return None,
+        })
+    }
+
+    pub fn is_bitwise(self) -> bool {
+        matches!(
+            self,
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr
+        )
     }
 
     /// Whether it compares two values, and so has two sides worth showing when
@@ -591,12 +639,12 @@ pub enum PatKind {
         args: Option<PatArgs>,
     },
     Tuple(Vec<PatId>),
-    LitInt(i64),
+    LitInt(Exact),
     LitBool(bool),
     LitStr(String),
     Range {
-        lo: i64,
-        hi: i64,
+        lo: Exact,
+        hi: Exact,
         inclusive: bool,
     },
     Or(Vec<PatId>),

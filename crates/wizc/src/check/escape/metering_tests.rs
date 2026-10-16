@@ -40,7 +40,10 @@ fn walk(budget: &dyn Budget, module: &ast::Module, body: ExprId) -> Result<bool,
 #[test]
 fn scalar_walk_exact_refusal_and_cancel_do_not_hide_a_typed_stop() {
     let mut module = ast::Module::default();
-    let body = expr(&mut module, ExprKind::Int(0));
+    let body = expr(
+        &mut module,
+        ExprKind::Int(crate::numeric::Exact::from_i64(0)),
+    );
     let exact = control(12, 96);
     assert!(!walk(&exact, &module, body).unwrap());
     assert_eq!(
@@ -142,7 +145,10 @@ fn early_shadowing_retires_pending_patterns_and_growth_retains_capacity() {
             ..CompilerUsage::default()
         }
     );
-    let child = expr(&mut module, ExprKind::Int(0));
+    let child = expr(
+        &mut module,
+        ExprKind::Int(crate::numeric::Exact::from_i64(0)),
+    );
     let list = expr(&mut module, ExprKind::List(vec![child; 5]));
     let exact = control(57, 448);
     assert!(!walk(&exact, &module, list).unwrap());
@@ -536,7 +542,10 @@ fn pending_owns_every_post_creation_poll_stop() {
 fn wide_pending_escape_frames_remain_iterative() {
     let budget = CompilerControl::new(Default::default());
     let mut module = ast::Module::default();
-    let child = expr(&mut module, ExprKind::Int(0));
+    let child = expr(
+        &mut module,
+        ExprKind::Int(crate::numeric::Exact::from_i64(0)),
+    );
     let body = expr(&mut module, ExprKind::List(vec![child; 4_096]));
     assert!(!walk(&budget, &module, body).unwrap());
 }

@@ -78,13 +78,11 @@ fn the_codes_that_matter_most_are_explained() {
 }
 
 #[test]
-fn bitwise_explanation_offers_the_named_api_as_the_replacement() {
-    let explanation = wizc::explain::explain("no-bitwise-operators")
-        .expect("bitwise diagnostics have an explanation");
+fn literal_range_explanation_names_the_domains_and_the_conversions() {
+    let explanation = wizc::explain::explain("int-literal-range")
+        .expect("literal range diagnostics have an explanation");
     let normalized = explanation.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(normalized.contains("permanently unavailable"));
-    assert!(normalized.contains("Use those functions directly or through UFCS"));
-    for name in ["bit_and", "bit_or", "bit_xor", "bit_not", "shl", "shr"] {
+    for name in ["Uint8", "Int8", "Uint128", "checked_uint8", "context"] {
         assert!(normalized.contains(name), "missing {name}: {normalized}");
     }
 }

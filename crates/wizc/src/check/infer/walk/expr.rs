@@ -64,8 +64,14 @@ impl<'a> Walk<'a> {
                 checker.push_hole(expr, checker.copy_ty(&ty)?)?;
                 self.result(ty)?;
             }
-            ExprKind::Int(_) => self.result(materialize::int_type(self.budget)?)?,
-            ExprKind::Float(_) => self.result(materialize::float_type(self.budget)?)?,
+            ExprKind::Int(value) => {
+                let ty = checker.int_literal(value, expected.as_ref(), span)?;
+                self.result(ty)?
+            }
+            ExprKind::Float(value) => {
+                let ty = checker.float_literal(value, expected.as_ref(), span)?;
+                self.result(ty)?
+            }
             ExprKind::Bool(_) => self.result(materialize::bool_type(self.budget)?)?,
             ExprKind::Name(name) => {
                 self.result(checker.infer_name(expr, &name, span, expected.as_ref())?)?
@@ -193,6 +199,10 @@ impl<'a> Walk<'a> {
                         UnOp::Neg => match checker.shallow(&ty)? {
                             Ty::Int => materialize::int_type(checker.budget)?,
                             Ty::Float => materialize::float_type(checker.budget)?,
+                            Ty::Fixed(kind) if kind.signed() => {
+                                materialize::integer_type(checker.budget, kind)?
+                            }
+                            Ty::Raw(kind) => materialize::raw_type(checker.budget, kind)?,
                             Ty::Error | Ty::Never => materialize::error_type(checker.budget)?,
                             other => {
                                 let shown = checker.show(&other)?;
@@ -200,7 +210,27 @@ impl<'a> Walk<'a> {
                                     checker.error(
                                         "numeric-op",
                                         span,
-                                        format_args!("`-` negates Int or Float, not {shown}"),
+                                        format_args!(
+                                            "`-` negates a signed integer or a float, not {shown}"
+                                        ),
+                                    )
+                                })?;
+                                materialize::error_type(checker.budget)?
+                            }
+                        },
+                        UnOp::BitNot => match checker.shallow(&ty)? {
+                            Ty::Int => materialize::int_type(checker.budget)?,
+                            Ty::Fixed(kind) => materialize::integer_type(checker.budget, kind)?,
+                            Ty::Error | Ty::Never => materialize::error_type(checker.budget)?,
+                            other => {
+                                let shown = checker.show(&other)?;
+                                shown.retire_in(checker.budget, |shown| {
+                                    checker.error(
+                                        "numeric-op",
+                                        span,
+                                        format_args!(
+                                            "`~` flips the bits of an integer, not {shown}"
+                                        ),
                                     )
                                 })?;
                                 materialize::error_type(checker.budget)?
@@ -211,9 +241,16 @@ impl<'a> Walk<'a> {
 
                     Ok(())
                 })?;
-                self.infer(operand, None)?;
+                let hint = if numeric_literal(&checker.ast.expr(operand).kind) {
+                    checker.literal_hint(expected.as_ref())?
+                } else {
+                    None
+                };
+                self.infer(operand, hint)?;
             }
-            ExprKind::Binary { op, lhs, rhs } => self.binary(checker, op, lhs, rhs, span)?,
+            ExprKind::Binary { op, lhs, rhs } => {
+                self.binary(checker, op, (lhs, rhs), span, expected)?
+            }
             ExprKind::If {
                 cond,
                 then_branch,
@@ -418,10 +455,26 @@ Ok(())
         &mut self,
         checker: &mut Checker<'a>,
         op: BinOp,
-        lhs: ExprId,
-        rhs: ExprId,
+        (lhs, rhs): (ExprId, ExprId),
         span: Span,
+        expected: Option<Ty>,
     ) -> CheckResult<()> {
+        let shift = matches!(op, BinOp::Shl | BinOp::Shr);
+        let symmetric = !shift && !matches!(op, BinOp::And | BinOp::Or | BinOp::OrElse);
+        let literal_lhs = numeric_literal(&checker.ast.expr(lhs).kind);
+        let lhs_hint = if literal_lhs && op.numeric().is_some() {
+            checker.literal_hint(expected.as_ref())?
+        } else {
+            None
+        };
+        if literal_lhs
+            && symmetric
+            && lhs_hint.is_none()
+            && !numeric_literal(&checker.ast.expr(rhs).kind)
+            && !matches!(checker.ast.expr(rhs).kind, ExprKind::Hole)
+        {
+            return self.literal_left(op, (lhs, rhs), span);
+        }
         let otherwise = if op == BinOp::OrElse {
             let inner = checker.fresh()?;
             let opt = checker.option_of(checker.copy_ty(&inner)?)?;
@@ -458,6 +511,7 @@ Ok(())
                     )?;
                     Some(checker.copy_ty(inner)?)
                 }
+                BinOp::Shl | BinOp::Shr => Some(materialize::int_type(checker.budget)?),
                 _ => Some(checker.copy_ty(left.as_ref().expect("a left operand"))?),
             };
             walk.next(move |checker, walk| {
@@ -493,8 +547,38 @@ Ok(())
 
             Ok(())
         })?;
-        self.infer(lhs, None)?;
+        self.infer(lhs, lhs_hint)?;
 
         Ok(())
     }
+
+    /// `0xFF & b`: a literal on the left takes the right operand's domain, so
+    /// the right is checked first. A mismatch is still reported on the right,
+    /// where checking left to right reports it.
+    fn literal_left(
+        &mut self,
+        op: BinOp,
+        (lhs, rhs): (ExprId, ExprId),
+        span: Span,
+    ) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let right = walk.take()?;
+            let hint = checker.literal_hint(Some(&right))?;
+            walk.next(move |checker, walk| {
+                let left = walk.take()?;
+                checker.unify_at(&right, &left, checker.ast.expr(rhs).span, "this expression")?;
+                let ty = checker.binary_result(op, &left, span)?;
+                walk.result(ty)?;
+                Ok(())
+            })?;
+            walk.infer(lhs, hint)?;
+            Ok(())
+        })?;
+        self.infer(rhs, None)?;
+        Ok(())
+    }
+}
+
+fn numeric_literal(kind: &ExprKind) -> bool {
+    matches!(kind, ExprKind::Int(_) | ExprKind::Float(_))
 }

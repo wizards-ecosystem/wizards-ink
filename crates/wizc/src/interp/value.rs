@@ -7,9 +7,13 @@ use std::ops::{Deref, Range};
 #[cfg(not(target_family = "wasm"))]
 use std::rc::Rc;
 
-use crate::ast::{Align, BinOp, ClosureId, FmtKind, FormatSpec, ItemId};
-use crate::check::types::{BuiltinId, EnumId, FnId, ModuleId, StructId};
+use crate::ast::{Align, BinOp, ClosureId, FloatLit, FmtKind, FormatSpec, ItemId};
+use crate::check::types::{BuiltinId, EnumId, FnId, ModuleId, StructId, Ty};
 use crate::check::world::World;
+use crate::numeric::{
+    Exact, FixedInt, FloatKind, FloatOp, IntFault, IntKind, NumOp, RawFloat, overflow_message,
+    shift_message,
+};
 
 pub use super::heap::Heap;
 pub use super::key::MapKey;
@@ -398,6 +402,9 @@ impl Hash for WzString {
 pub enum Value {
     Int(i64),
     Float(f64),
+    /// Any integer domain but `Int`, which keeps its own variant.
+    Fixed(FixedInt),
+    Raw(RawFloat),
     Bool(bool),
     Unit,
     Str(WzString),
@@ -436,12 +443,6 @@ pub(crate) fn checked_float(value: f64) -> Result<f64, ()> {
     value.is_finite().then_some(value).ok_or(())
 }
 
-pub(crate) fn float_to_int(value: f64) -> Option<i64> {
-    let truncated = value.trunc();
-    (truncated.is_finite() && truncated >= i64::MIN as f64 && truncated < i64::MAX as f64)
-        .then_some(truncated as i64)
-}
-
 pub(crate) fn float_binary(op: BinOp, a: f64, b: f64) -> Result<f64, &'static str> {
     use BinOp::*;
 
@@ -469,6 +470,81 @@ pub(crate) fn float_binary(op: BinOp, a: f64, b: f64) -> Result<f64, &'static st
     })
 }
 
+/// An arithmetic or bit operator on a fixed-width integer or raw float, or a
+/// bit operator on `Int`: the one implementation the tree walker and the VM
+/// share. `Err` is the panic message.
+pub(crate) fn numeric_binary(op: NumOp, a: &Value, b: &Value) -> Result<Value, String> {
+    if let (Value::Raw(a), Value::Raw(b)) = (a, b) {
+        let op = match op {
+            NumOp::Add => FloatOp::Add,
+            NumOp::Sub => FloatOp::Sub,
+            NumOp::Mul => FloatOp::Mul,
+            NumOp::Div => FloatOp::Div,
+            NumOp::Rem => FloatOp::Rem,
+            _ => unreachable!("only arithmetic reaches a raw float"),
+        };
+        return Ok(Value::Raw(a.binary(op, *b)));
+    }
+    let left = a
+        .as_integer()
+        .expect("an integer operand survived checking");
+    let kind = left.kind();
+    let answer = match op {
+        NumOp::Shl | NumOp::Shr => {
+            let Value::Int(count) = b else {
+                unreachable!("a shift count is an Int")
+            };
+            let shifted = if op == NumOp::Shl {
+                left.shift_left(*count)
+            } else {
+                left.shift_right(*count)
+            };
+            shifted.ok_or_else(|| shift_message(kind, *count))?
+        }
+        _ => {
+            let right = b
+                .as_integer()
+                .expect("an integer operand survived checking");
+            let overflow = || overflow_message(kind, &format!("`{}`", op.spelling()));
+            match op {
+                NumOp::Add => left.checked_add(right).ok_or_else(overflow)?,
+                NumOp::Sub => left.checked_sub(right).ok_or_else(overflow)?,
+                NumOp::Mul => left.checked_mul(right).ok_or_else(overflow)?,
+                NumOp::Div => left.divide(right).map_err(|fault| match fault {
+                    IntFault::DivideByZero => "division by zero".to_string(),
+                    IntFault::Overflow => overflow(),
+                })?,
+                NumOp::Rem => left
+                    .remainder(right)
+                    .map_err(|_| "modulo by zero".to_string())?,
+                NumOp::BitAnd => left.bit_and(right),
+                NumOp::BitOr => left.bit_or(right),
+                NumOp::BitXor => left.bit_xor(right),
+                _ => unreachable!("a binary operator"),
+            }
+        }
+    };
+    Ok(Value::integer(answer))
+}
+
+/// `-` on a fixed-width or raw value, and `~` on any integer.
+pub(crate) fn numeric_unary(op: NumOp, value: &Value) -> Result<Value, String> {
+    if let Value::Raw(value) = value {
+        debug_assert_eq!(op, NumOp::Neg);
+        return Ok(Value::Raw(value.negated()));
+    }
+    let value = value
+        .as_integer()
+        .expect("an integer operand survived checking");
+    Ok(Value::integer(match op {
+        NumOp::Neg => value
+            .checked_neg()
+            .ok_or_else(|| overflow_message(value.kind(), "negation"))?,
+        NumOp::BitNot => value.bit_not(),
+        _ => unreachable!("a unary operator"),
+    }))
+}
+
 #[derive(Clone)]
 pub(crate) enum ValueProjection {
     Field(usize),
@@ -478,6 +554,45 @@ pub(crate) enum ValueProjection {
 }
 
 impl Value {
+    /// The value of an integer domain; `Int` stays [`Value::Int`].
+    pub fn integer(value: FixedInt) -> Value {
+        match value.kind() {
+            IntKind::I64 => Value::Int(value.as_i64()),
+            _ => Value::Fixed(value),
+        }
+    }
+
+    /// The integer this value is, in its domain.
+    pub fn as_integer(&self) -> Option<FixedInt> {
+        match self {
+            Value::Int(value) => Some(FixedInt::from_i64(*value)),
+            Value::Fixed(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// An integer literal in the domain the checker selected for it.
+    pub(crate) fn int_literal(value: Exact, ty: Option<&Ty>) -> Value {
+        let kind = ty.and_then(Ty::int_kind).unwrap_or(IntKind::I64);
+        Value::integer(
+            FixedInt::from_exact(kind, value).expect("the checker admits only literals that fit"),
+        )
+    }
+
+    pub(crate) fn float_literal(value: FloatLit, ty: Option<&Ty>) -> Value {
+        match ty {
+            Some(Ty::Raw(FloatKind::F32)) => Value::Raw(RawFloat::from_f32(
+                value
+                    .single
+                    .expect("the checker admits only binary32 literals that fit"),
+            )),
+            Some(Ty::Raw(FloatKind::F64)) => Value::Raw(RawFloat::from_f64(value.double)),
+            _ => Value::Float(
+                checked_float(value.double).expect("lowering admits only finite Float literals"),
+            ),
+        }
+    }
+
     fn selected_ref(&self, path: &[ValueProjection]) -> Option<&Value> {
         let mut value = self;
         for projection in path {
@@ -751,6 +866,8 @@ pub(crate) fn cleanup_plan(
             Value::Enum { payload, .. } => push_children(&mut work, payload.iter(), &moved),
             Value::Int(_)
             | Value::Float(_)
+            | Value::Fixed(_)
+            | Value::Raw(_)
             | Value::Bool(_)
             | Value::Unit
             | Value::Str(_)
@@ -1018,6 +1135,8 @@ pub fn compare_values(desc: EnumId, a: &Value, b: &Value) -> Ordering {
                 (Value::Float(x), Value::Float(y)) => x
                     .partial_cmp(y)
                     .expect("non-finite Float reached derived order"),
+                (Value::Fixed(x), Value::Fixed(y)) => x.compare(*y),
+                (Value::Raw(x), Value::Raw(y)) => x.total_key().compare(y.total_key()),
                 (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
                 (Value::Unit, Value::Unit) => Ordering::Equal,
                 (Value::Str(x), Value::Str(y)) => x.as_ref().cmp(y.as_ref()),
@@ -1370,6 +1489,8 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
         match value {
             Value::Int(_)
             | Value::Float(_)
+            | Value::Fixed(_)
+            | Value::Raw(_)
             | Value::Bool(_)
             | Value::Unit
             | Value::Fn(_)
@@ -1397,6 +1518,8 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
                     Value::Chan(channel) => drain_heap(channel, work),
                     Value::Int(_)
                     | Value::Float(_)
+                    | Value::Fixed(_)
+                    | Value::Raw(_)
                     | Value::Bool(_)
                     | Value::Unit
                     | Value::Fn(_)
@@ -1552,6 +1675,8 @@ pub fn values_equal(a: &Value, b: &Value) -> bool {
         let same = match (a, b) {
             (Value::Int(x), Value::Int(y)) => x == y,
             (Value::Float(x), Value::Float(y)) => x == y,
+            (Value::Fixed(x), Value::Fixed(y)) => x == y,
+            (Value::Raw(x), Value::Raw(y)) => x == y,
             (Value::Bool(x), Value::Bool(y)) => x == y,
             (Value::Unit, Value::Unit) => true,
             (Value::Str(x), Value::Str(y)) => x == y,
@@ -1687,6 +1812,7 @@ pub fn render_debug(value: &Value, world: &World) -> String {
             Piece::Key(key) => {
                 match key.view() {
                     KeyView::Int(value) => out.push_str(&value.to_string()),
+                    KeyView::Fixed(value) => out.push_str(&value.to_string()),
                     KeyView::Str(value) => out.push_str(&format!("{value:?}")),
                     KeyView::Bool(value) => out.push_str(&value.to_string()),
                     KeyView::Tuple(items) => {
@@ -1764,6 +1890,8 @@ pub fn render_debug(value: &Value, world: &World) -> String {
         match value {
             Value::Int(n) => out.push_str(&n.to_string()),
             Value::Float(f) => out.push_str(&render_float(*f)),
+            Value::Fixed(n) => out.push_str(&n.to_string()),
+            Value::Raw(f) => out.push_str(&f.to_string()),
             Value::Bool(b) => out.push_str(&b.to_string()),
             Value::Unit => out.push_str("()"),
             Value::Str(s) => out.push_str(&format!("{:?}", s.as_ref())),
@@ -1948,15 +2076,16 @@ fn render_percent_shortest(magnitude: f64) -> String {
 /// Applies a `{expr:spec}` format spec: `[align][sign][0][width][,][.prec][type]`.
 pub(crate) fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
     let (mut core, suffix, negative, numeric) = match value {
-        Value::Int(n) => {
-            let magnitude = n.unsigned_abs();
+        Value::Int(_) | Value::Fixed(_) => {
+            let exact = value.as_integer().expect("an integer").exact();
+            let magnitude = exact.magnitude();
             let digits = match spec.kind {
                 Some(FmtKind::HexLower) => format!("{magnitude:x}"),
                 Some(FmtKind::HexUpper) => format!("{magnitude:X}"),
                 Some(FmtKind::Binary) => format!("{magnitude:b}"),
                 _ => magnitude.to_string(),
             };
-            (digits, "", *n < 0, true)
+            (digits, "", exact.is_negative(), true)
         }
         Value::Float(f) => {
             let magnitude = f.abs();
@@ -2912,22 +3041,6 @@ mod tests {
                 assert_eq!(order, compare_values(desc, &right, &left).reverse());
             }
         }
-    }
-
-    #[test]
-    fn float_to_int_respects_the_rounded_64_bit_boundary() {
-        assert_eq!(float_to_int(-9_223_372_036_854_777_856.0), None);
-        assert_eq!(float_to_int(-9_223_372_036_854_775_808.0), Some(i64::MIN));
-        assert_eq!(
-            float_to_int(9_223_372_036_854_774_784.0),
-            Some(9_223_372_036_854_774_784)
-        );
-        assert_eq!(float_to_int(9_223_372_036_854_775_808.0), None);
-        assert_eq!(float_to_int(-2.75), Some(-2));
-        assert_eq!(float_to_int(2.75), Some(2));
-        assert_eq!(float_to_int(-0.0), Some(0));
-        assert_eq!(float_to_int(f64::INFINITY), None);
-        assert_eq!(float_to_int(f64::NAN), None);
     }
 
     #[test]

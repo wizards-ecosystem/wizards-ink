@@ -33,6 +33,7 @@ pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, Bui
     }
 
     let reachable = reachable_bodies(&program, entry)?;
+    refuse_domains(checked, units, &program, &reachable)?;
     let signatures = portable_signatures(checked, &program, &reachable)?;
     build_program(&program, entry, reachable, signatures)
 }
@@ -165,6 +166,62 @@ fn portable_signatures(
         signatures[*body] = Some(PortableSignature { parameters, result });
     }
     Ok(signatures)
+}
+
+/// Portable v1 carries `Int`, `Bool`, `String` and unit only. A function that
+/// computes in a fixed-width integer or raw float domain is refused by name,
+/// before any instruction could be narrowed into one v1 does carry.
+fn refuse_domains(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+    program: &crate::vm::Program,
+    reachable: &[usize],
+) -> Result<(), BuildError> {
+    for (function, body) in program.fns.iter().enumerate() {
+        if !reachable.contains(&(body.0 as usize)) {
+            continue;
+        }
+        let Some(info) = checked.world().fns.get(function) else {
+            return Err(BuildError::InvalidCompilerProgram(
+                "function signature is out of bounds",
+            ));
+        };
+        let Some(unit) = (info.module.0 as usize)
+            .checked_sub(crate::check::world::STD_MODULES)
+            .and_then(|index| units.get(index))
+        else {
+            continue;
+        };
+        let inside =
+            |span: crate::span::Span| span.start >= info.span.start && span.end <= info.span.end;
+        let found = checked
+            .tables(info.module)
+            .expr_tys
+            .iter()
+            .filter(|(expr, _)| inside(unit.ast.expr(**expr).span))
+            .filter_map(|(expr, ty)| Some((unit.ast.expr(*expr).span.start, numeric_domain(ty)?)))
+            .min_by_key(|(start, _)| *start);
+        if let Some((_, domain)) = found {
+            let name = &program.bodies[body.0 as usize].name;
+            return Err(BuildError::UnsupportedDomain {
+                body: owned(name)?,
+                domain,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn numeric_domain(ty: &Ty) -> Option<&'static str> {
+    let mut pending = vec![ty];
+    while let Some(ty) = pending.pop() {
+        match ty {
+            Ty::Fixed(kind) => return Some(kind.name()),
+            Ty::Raw(kind) => return Some(kind.name()),
+            _ => pending.extend(ty.children()),
+        }
+    }
+    None
 }
 
 fn portable_value_type(ty: &Ty) -> Option<ValueType> {
@@ -531,6 +588,7 @@ fn instruction_name(instruction: Op) -> &'static str {
     match instruction {
         Op::Decompose(..) => "Decompose",
         Op::Float(..) => "floating-point literal",
+        Op::Number(..) => "fixed-width integer or raw float literal",
         Op::FnRef(..) | Op::BuiltinRef(..) | Op::StructCtorRef(..) | Op::VariantRef(..) => {
             "function or constructor value"
         }
@@ -566,6 +624,7 @@ fn instruction_name(instruction: Op) -> &'static str {
         | Op::DivFloat(..)
         | Op::RemFloat(..)
         | Op::NegFloat(..) => "floating-point operation",
+        Op::Numeric(..) | Op::NumericUnary(..) => "fixed-width, raw float, or bit operator",
         Op::JumpIfIntGe(..) | Op::IncrementInt(..) => "range-loop operation",
         Op::Cleanup(..) => "resource cleanup",
         Op::List(..) | Op::Tuple(..) | Op::Set(..) | Op::Deque(..) | Op::MapLit(..) => {
@@ -681,6 +740,10 @@ pub enum BuildError {
     UnsupportedSignature {
         body: String,
     },
+    UnsupportedDomain {
+        body: String,
+        domain: &'static str,
+    },
     UnsupportedInstruction {
         body: String,
         pc: usize,
@@ -713,6 +776,10 @@ impl std::fmt::Display for BuildError {
             Self::UnsupportedSignature { body } => write!(
                 formatter,
                 "body `{body}` does not have a monomorphic portable scalar signature"
+            ),
+            Self::UnsupportedDomain { body, domain } => write!(
+                formatter,
+                "body `{body}` computes in {domain}, which portable bytecode v1 does not carry"
             ),
             Self::UnsupportedInstruction {
                 body,

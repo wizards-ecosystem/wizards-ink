@@ -436,15 +436,7 @@ impl<'s> Lexer<'s, '_, '_> {
             '!' => self.maybe_eq(start, TokenKind::Bang, TokenKind::BangEq)?,
             '<' if self.peek()? == Some('<') => {
                 self.bump()?;
-                self.error_span(
-                    "no-bitwise-operators",
-                    Span::new(start, self.pos),
-                    format_args!(
-                        "{}",
-                        "`<<` is permanently unavailable; use the named `Int.shl` function"
-                    ),
-                )?;
-                self.emit(TokenKind::Error, start)?;
+                self.emit(TokenKind::LtLt, start)?;
             }
             '<' => self.maybe_eq(start, TokenKind::Lt, TokenKind::LtEq)?,
             '>' => self.maybe_eq(start, TokenKind::Gt, TokenKind::GtEq)?,
@@ -538,7 +530,9 @@ impl<'s> Lexer<'s, '_, '_> {
                     line_capacity: 0,
                 });
             }
-            '@' | '#' | '$' | '\'' | '`' | '~' | '^' | '\\' => {
+            '^' => self.emit(TokenKind::Caret, start)?,
+            '~' => self.emit(TokenKind::Tilde, start)?,
+            '@' | '#' | '$' | '\'' | '`' | '\\' => {
                 let message = match c {
                     '@' => {
                         "Wizzy has no attributes: diagnostics are answered in code, not suppressed with `@`"
@@ -549,19 +543,13 @@ impl<'s> Lexer<'s, '_, '_> {
                     '`' => {
                         "backticks quote neither strings nor identifiers: use `raw\"...\"` for a raw String or a canonical name"
                     }
-                    '~' => "`~` is permanently unavailable; use the named `Int.bit_not` function",
-                    '^' => "`^` is permanently unavailable; use the named `Int.bit_xor` function",
                     '\\' => {
                         "a backslash never continues a line; it is an escape only inside a String"
                     }
                     _ => unreachable!(),
                 };
                 self.error_span(
-                    if matches!(c, '~' | '^') {
-                        "no-bitwise-operators"
-                    } else {
-                        "closed-punctuation"
-                    },
+                    "closed-punctuation",
                     Span::new(start, self.pos),
                     format_args!("{}", message),
                 )?;
@@ -848,6 +836,11 @@ impl<'s> Lexer<'s, '_, '_> {
     // A dot joins the number only when a digit follows, so `1.5` is a Float
     // while `1..10` and `1.doubled()` lex as Int, then `..` / `.`.
     fn number(&mut self, start: u32) -> Result<(), CompilerError> {
+        if self.source.as_bytes()[start as usize] == b'0'
+            && let Some(prefix @ ('x' | 'b')) = self.peek()?
+        {
+            return self.radix_number(start, prefix);
+        }
         self.digits()?;
         let mut is_float = self.peek()? == Some('.') && matches!(self.peek2()?, Some('0'..='9'));
         if is_float {
@@ -870,6 +863,44 @@ impl<'s> Lexer<'s, '_, '_> {
             },
             start,
         )?;
+        Ok(())
+    }
+
+    /// `0x` hexadecimal and `0b` binary integers. Every letter and digit after
+    /// the prefix belongs to the literal, so a stray one is reported here
+    /// rather than read as a name glued to a number.
+    fn radix_number(&mut self, start: u32, prefix: char) -> Result<(), CompilerError> {
+        self.bump()?;
+        let (radix, what) = if prefix == 'x' {
+            (16, "hexadecimal")
+        } else {
+            (2, "binary")
+        };
+        let mut digits = 0usize;
+        while let Some(c @ ('a'..='z' | 'A'..='Z' | '0'..='9' | '_')) = self.peek()? {
+            let at = self.pos;
+            self.bump()?;
+            if c == '_' {
+                continue;
+            }
+            if c.is_digit(radix) {
+                digits += 1;
+            } else {
+                self.error_span(
+                    "malformed-int-literal",
+                    Span::new(at, self.pos),
+                    format_args!("`{c}` is not a {what} digit"),
+                )?;
+            }
+        }
+        if digits == 0 {
+            self.error_span(
+                "malformed-int-literal",
+                Span::new(start, self.pos),
+                format_args!("`0{prefix}` needs at least one {what} digit after it"),
+            )?;
+        }
+        self.emit(TokenKind::Int, start)?;
         Ok(())
     }
 
@@ -1484,27 +1515,31 @@ mod tests {
             lex("`").diagnostics[0].message,
             "backticks quote neither strings nor identifiers: use `raw\"...\"` for a raw String or a canonical name"
         );
-        for (source, message) in [
-            (
-                "~",
-                "`~` is permanently unavailable; use the named `Int.bit_not` function",
-            ),
-            (
-                "^",
-                "`^` is permanently unavailable; use the named `Int.bit_xor` function",
-            ),
-            (
-                "1 << 2",
-                "`<<` is permanently unavailable; use the named `Int.shl` function",
-            ),
-        ] {
-            let diagnostics = lex(source).diagnostics;
-            assert_eq!(diagnostics.len(), 1, "{source:?}");
-            assert_eq!(diagnostics[0].code, "no-bitwise-operators", "{source:?}");
-            assert_eq!(diagnostics[0].message, message, "{source:?}");
-            assert!(diagnostics[0].fixits.is_empty(), "{source:?}");
-        }
         assert_eq!(codes("*/"), vec!["no-block-comments"]);
+    }
+
+    #[test]
+    fn bit_operators_and_radix_literals_lex() {
+        assert_eq!(
+            kinds("a << 2 ^ ~b & c | d >> e"),
+            vec![
+                Ident, LtLt, Int, Caret, Tilde, Ident, Amp, Ident, Pipe, Ident, Gt, Gt, Ident
+            ]
+        );
+        assert_eq!(kinds("0xff_FF 0b1010 0 0.5"), vec![Int, Int, Int, Float]);
+        assert!(codes("0x7fff_ffff 0b0 0x0").is_empty());
+        assert_eq!(codes("0x"), vec!["malformed-int-literal"]);
+        assert_eq!(codes("0b102"), vec!["malformed-int-literal"]);
+        assert_eq!(codes("0xfg"), vec!["malformed-int-literal"]);
+        assert_eq!(codes("0b_"), vec!["malformed-int-literal"]);
+        assert_eq!(
+            lex("0xfz").diagnostics[0].message,
+            "`z` is not a hexadecimal digit"
+        );
+        assert_eq!(
+            lex("0b").diagnostics[0].message,
+            "`0b` needs at least one binary digit after it"
+        );
     }
 
     #[test]

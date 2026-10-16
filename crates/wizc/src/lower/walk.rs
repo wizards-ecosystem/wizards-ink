@@ -178,7 +178,7 @@ impl Lowerer<'_, '_, '_> {
         }
         if matches!(input.role, Role::Expr)
             && self.kind(node)? == N::UnaryExpr
-            && !self.has(node, T::Bang)?
+            && self.has(node, T::Minus)?
             && let Some(child) = self.expr_children(node)?.first().copied()
             && self.kind(child)? == N::LiteralExpr
             && let Some(kind) = self.negated_int(child)?

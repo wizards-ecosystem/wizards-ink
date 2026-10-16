@@ -1,0 +1,4 @@
+fn main() {
+    let a: Float32 = 1.0
+    let _b = a == a
+}

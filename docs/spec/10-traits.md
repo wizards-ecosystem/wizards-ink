@@ -5,8 +5,9 @@ Decisions: [ADR-0024](../decisions/0024-derived-traits.md),
 [ADR-0067](../decisions/0067-set-and-deque.md),
 [ADR-0069](../decisions/0069-float-order-agrees-with-equality.md),
 [ADR-0071](../decisions/0071-identity-payloads-require-data.md),
-[ADR-0077](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md), and
-[ADR-0082](../decisions/0082-linearity-is-structural.md).
+[ADR-0077](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md),
+[ADR-0082](../decisions/0082-linearity-is-structural.md), and
+[ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md).
 
 Wizzy has six traits. Nobody implements them, and there is no
 `trait` or `impl` keyword: they are **derived structurally** by the compiler, and their
@@ -28,8 +29,10 @@ A type has a trait exactly when everything it is built from has it.
 | Type | `Show` | `Eq` | `Ord` | `Hash` | `Data` | `Copy` |
 | --- | --- | --- | --- | --- | --- | --- |
 | `Int`, `String`, `Bool` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `Int8` to `Int128`, `Uint8` to `Uint128` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `Range` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `Float` | ✓ | ✓ | ✓ | **✗** | ✓ | ✓ |
+| `Float32`, `Float64` | ✓ | **✗** | **✗** | **✗** | ✓ | ✓ |
 | `fn(...) -> T` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | `Task<T>`, `Channel<T>` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | resource | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
@@ -46,6 +49,16 @@ sign; stable sorting therefore retains their input order. The no-`Hash` boundary
 ADR-0024 remains deliberately conservative: numerical equality is not an application's
 key identity, so code must choose and normalize an `Int` or `String` key explicitly. A
 `Float` anywhere inside a type rules that type out as a map key.
+
+Every integer type orders by value and hashes by value, so a `Uint8` key and a `Uint128`
+element work as an `Int` does. A raw float, `Float32` or `Float64`, has no `Eq`, no `Ord`,
+and no `Hash`: IEEE 754 comparison makes a NaN unequal to itself and unordered against
+everything, so a derived `==` would not be an equivalence and a derived order would not be
+total ([ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)).
+A raw float anywhere inside a type therefore rules out `==`, ordering, and keys for that
+type, while `Show`, `Data`, and `Copy` still hold. Code that needs identity compares
+`to_bits()`, and code that needs an order sorts by `total_key()`
+([chapter 3](03-types.md#raw-floats)).
 
 Enums order by **variant declaration order**, then by payload: in
 `enum Option<T> { Some(T) None }`, every `Some` sorts before `None`. Structs order field

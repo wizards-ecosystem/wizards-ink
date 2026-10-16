@@ -459,7 +459,7 @@ impl<'a> Compiler<'a> {
                     let mark = self.mark();
                     let expected = self.temp();
                     let same = self.temp();
-                    self.emit(Op::Int(expected, *n), span);
+                    self.emit_int(expected, *n, self.pat_ty(pat), span);
                     self.emit(Op::Eq(same, value, expected), span);
                     fails.push(self.emit(Op::JumpIfFalse(same, 0), span));
                     self.release(mark);
@@ -487,10 +487,10 @@ impl<'a> Compiler<'a> {
                     let mark = self.mark();
                     let bound = self.temp();
                     let test = self.temp();
-                    self.emit(Op::Int(bound, *lo), span);
+                    self.emit_int(bound, *lo, self.pat_ty(pat), span);
                     self.emit(Op::Ge(test, value, bound), span);
                     fails.push(self.emit(Op::JumpIfFalse(test, 0), span));
-                    self.emit(Op::Int(bound, *hi), span);
+                    self.emit_int(bound, *hi, self.pat_ty(pat), span);
                     let op = if *inclusive {
                         Op::Le(test, value, bound)
                     } else {

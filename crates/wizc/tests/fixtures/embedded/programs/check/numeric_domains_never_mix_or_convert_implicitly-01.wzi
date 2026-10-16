@@ -1,0 +1,4 @@
+fn main() {
+    let a: Uint8 = 1
+    let _b: Uint16 = a
+}

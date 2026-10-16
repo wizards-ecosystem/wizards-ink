@@ -347,13 +347,30 @@ impl<'c, 'a> Patterns<'c, 'a> {
                 let result = (|| {
                     self.refutable_binder(span)?;
                     let (found, what) = match &self.checker.ast.pat(pat).kind {
-                        ast::PatKind::LitInt(_) => (materialize::int_type(budget)?, "this pattern"),
+                        ast::PatKind::LitInt(value) => (
+                            self.checker.int_literal(*value, Some(&expected), span)?,
+                            "this pattern",
+                        ),
                         ast::PatKind::LitBool(_) => {
                             (materialize::bool_type(budget)?, "this pattern")
                         }
                         ast::PatKind::LitStr(_) => (materialize::str_type(budget)?, "this pattern"),
-                        ast::PatKind::Range { .. } => {
-                            (materialize::int_type(budget)?, "a range pattern")
+                        ast::PatKind::Range { lo, hi, inclusive } => {
+                            let (lo, hi, inclusive) = (*lo, *hi, *inclusive);
+                            let found = self.checker.int_literal(lo, Some(&expected), span)?;
+                            let _ = self.checker.int_literal(hi, Some(&expected), span)?;
+                            // An out-of-range bound is the mistake, not the
+                            // emptiness it may also cause.
+                            let kind = found.int_kind().expect("an integer pattern type");
+                            let empty = if inclusive { lo > hi } else { lo >= hi };
+                            if empty && lo.fits(kind) && hi.fits(kind) {
+                                self.checker.error(
+                                    "empty-range-pattern",
+                                    span,
+                                    "this range matches nothing",
+                                )?;
+                            }
+                            (found, "a range pattern")
                         }
                         _ => unreachable!("literal pattern"),
                     };

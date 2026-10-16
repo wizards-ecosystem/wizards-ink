@@ -2,6 +2,9 @@ use wizc::interp;
 use wizc::project;
 use wizc::vm;
 
+#[path = "support/backends.rs"]
+mod backends;
+
 type Run = (String, String);
 
 fn both(source: &str) -> (Run, Run) {
@@ -141,5 +144,143 @@ fn sqrt_of_a_negative_float_traps_on_both_backends() {
         include_str!("fixtures/float/sqrt_negative.wzi"),
         "sqrt has no real result for -1.0",
         2,
+    );
+}
+
+/// Bit patterns a format can carry: quiet and signalling NaNs with payloads
+/// and either sign, both infinities and zeros, a subnormal, and plain numbers.
+const SINGLES: [u32; 10] = [
+    0x7fc0_0001,
+    0xffc0_1234,
+    0x7f80_0001,
+    0x7f80_0000,
+    0xff80_0000,
+    0x8000_0000,
+    0x0000_0000,
+    0x0000_0001,
+    0x3f80_0000,
+    0xc049_0fdb,
+];
+
+fn singles_literal() -> String {
+    let values: Vec<_> = SINGLES.iter().map(|bits| format!("0x{bits:08x}")).collect();
+    values.join(", ")
+}
+
+/// Transport is not arithmetic: assignment, a list, a struct field, a map
+/// value, a parameter and a result keep every bit, NaN payloads included.
+#[test]
+fn raw_float_transport_keeps_every_bit_on_every_backend() {
+    let source = include_str!("fixtures/embedded/templates/float/raw_transport-01.wzi")
+        .replace("$PATTERNS", &singles_literal());
+    let expected: String = SINGLES
+        .iter()
+        .map(|bits| format!("{bits:x} {:x}\n", u64::from(*bits) << 32))
+        .collect();
+    backends::assert_everywhere(&source, &expected, None);
+}
+
+fn canonical32(value: f32) -> u32 {
+    if value.is_nan() {
+        0x7fc0_0000
+    } else {
+        value.to_bits()
+    }
+}
+
+fn canonical64(value: f64) -> u64 {
+    if value.is_nan() {
+        0x7ff8_0000_0000_0000
+    } else {
+        value.to_bits()
+    }
+}
+
+/// Arithmetic is IEEE 754 in the value's own width, and a NaN result is the
+/// positive quiet NaN whatever the operands carried ([ADR-0157]).
+#[test]
+fn raw_float_arithmetic_canonicalizes_nan_on_every_backend() {
+    let source = include_str!("fixtures/embedded/templates/float/raw_arithmetic-01.wzi")
+        .replace("$PATTERNS", &singles_literal());
+    let mut expected = String::new();
+    for a in SINGLES {
+        for b in SINGLES {
+            let (x, y) = (f32::from_bits(a), f32::from_bits(b));
+            expected.push_str(&format!(
+                "{:x} {:x} {:x} {:x} {:x} {:x} {:x}\n",
+                canonical32(x + y),
+                canonical32(x - y),
+                canonical32(x * y),
+                canonical32(x / y),
+                canonical32(x % y),
+                canonical32(-x),
+                canonical64(f64::from(x)),
+            ));
+            let (x, y) = (f64::from(x), f64::from_bits(u64::from(b) << 32));
+            let x = if x.is_nan() {
+                f64::from_bits(0x7ff8_0000_0000_0000)
+            } else {
+                x
+            };
+            expected.push_str(&format!(
+                "{:x} {:x} {:x} {:x} {:x} {:x} {:x}\n",
+                canonical64(x + y),
+                canonical64(x - y),
+                canonical64(x * y),
+                canonical64(x / y),
+                canonical64(x % y),
+                canonical64(-x),
+                canonical32(x as f32),
+            ));
+        }
+    }
+    backends::assert_everywhere(&source, &expected, None);
+}
+
+#[test]
+fn raw_floats_show_their_bits_and_convert_to_float_only_when_finite() {
+    backends::assert_everywhere(
+        include_str!("fixtures/float/raw_show.wzi"),
+        "0.1 1e30 1e-45 -0.0 inf -inf nan(0x7fc00000)\n\
+         0.1 nan(0x7fc00001) nan(0x7ff8000000000001)\n\
+         0.10000000149011612 0.1 inf 1e300\n\
+         0.10000000149011612 Some(0.10000000149011612) None\n\
+         None -0.0\n",
+        None,
+    );
+    backends::traps_everywhere(
+        include_str!("fixtures/float/raw_to_finite_nan.wzi"),
+        "Float32 value nan(0x7fc00000) does not fit in Float",
+        3,
+    );
+}
+
+/// `total_key` orders raw floats by IEEE 754 `totalOrder`, so a sort is
+/// defined even though the type has no `Ord`.
+#[test]
+fn total_keys_sort_raw_floats_in_ieee_total_order() {
+    let mut expected = String::new();
+    for (shown, bits) in [
+        ("nan(0xffc00000)", 0xffc0_0000u32),
+        ("-inf", 0xff80_0000),
+        ("-1.0", 0xbf80_0000),
+        ("-0.0", 0x8000_0000),
+        ("0.0", 0x0000_0000),
+        ("1.0", 0x3f80_0000),
+        ("inf", 0x7f80_0000),
+        ("nan(0x7fc00000)", 0x7fc0_0000),
+    ] {
+        let signed = bits as i32;
+        let key = if signed < 0 {
+            signed ^ i32::MAX
+        } else {
+            signed
+        };
+        expected.push_str(&format!("{shown} {key}\n"));
+    }
+    backends::assert_everywhere(
+        include_str!("fixtures/float/raw_total_order.wzi"),
+        &expected,
+        None,
     );
 }

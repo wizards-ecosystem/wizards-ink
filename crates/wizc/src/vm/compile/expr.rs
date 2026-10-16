@@ -19,12 +19,8 @@ impl<'a> Compiler<'a> {
         let kind = self.ast(module).expr(expr).kind.clone();
         match kind {
             ExprKind::Missing => unreachable!("missing expressions never survive checking"),
-            ExprKind::Int(n) => {
-                self.emit(Op::Int(dst, n), span);
-            }
-            ExprKind::Float(f) => {
-                self.emit(Op::Float(dst, f), span);
-            }
+            ExprKind::Int(value) => self.emit_int(dst, value, self.expr_ty(expr), span),
+            ExprKind::Float(value) => self.emit_float(dst, value, self.expr_ty(expr), span),
             ExprKind::Bool(b) => {
                 self.emit(Op::Bool(dst, b), span);
             }
@@ -188,10 +184,23 @@ impl<'a> Compiler<'a> {
             ExprKind::Unary { op, operand } => {
                 let mark = self.mark();
                 self.after_temp(operand, move |this, src| {
+                    let numeric = match op {
+                        UnOp::Neg => Some(NumOp::Neg),
+                        UnOp::BitNot => Some(NumOp::BitNot),
+                        UnOp::Not => None,
+                    }
+                    .and_then(|op| {
+                        Some(Numeric {
+                            op,
+                            kind: this.numeric_kind(operand, op)?,
+                        })
+                    });
                     let op = match (op, this.is_float(operand)) {
+                        _ if let Some(numeric) = numeric => Op::NumericUnary(dst, src, numeric),
                         (UnOp::Neg, true) => Op::NegFloat(dst, src),
                         (UnOp::Neg, false) => Op::NegInt(dst, src),
                         (UnOp::Not, _) => Op::Not(dst, src),
+                        (UnOp::BitNot, _) => unreachable!("`~` is a numeric operator"),
                     };
                     this.emit(op, span);
                     this.release(mark);

@@ -210,18 +210,6 @@ impl<'s> Parser<'s, '_, '_> {
             .map_or(T::Eof, |&i| self.lexed.tokens[i].kind))
     }
 
-    fn nth_span(&self, n: usize) -> Result<Span, CompilerError> {
-        self.meter.work(1)?;
-        let index = self
-            .pos
-            .checked_add(n)
-            .ok_or_else(|| self.meter.overflow_error())?;
-        match self.sig.get(index) {
-            Some(&i) => Ok(self.lexed.tokens[i].span),
-            None => self.cur_span(),
-        }
-    }
-
     fn at(&self, kind: TokenKind) -> Result<bool, CompilerError> {
         Ok(self.nth(0)? == kind)
     }
@@ -1065,8 +1053,10 @@ impl<'s> Parser<'s, '_, '_> {
     }
 }
 
-const PREFIX_BP: u8 = 13;
-const POSTFIX_BP: u8 = 15;
+const PREFIX_BP: u8 = 21;
+const POSTFIX_BP: u8 = 23;
+/// `<<`, and `>>` written as two flush `>` tokens.
+const SHIFT_BP: (u8, u8) = (15, 16);
 
 /// Whether a line ending in this token continues onto the next
 /// ([spec/01](../../../../docs/spec/01-lexical.md) rule 2: a binary operator,
@@ -1119,8 +1109,12 @@ fn infix_bp(kind: TokenKind) -> Option<(u8, u8)> {
         T::PipePipe => (3, 4),
         T::AmpAmp => (5, 6),
         T::EqEq | T::BangEq | T::Lt | T::LtEq | T::Gt | T::GtEq => (7, 8),
-        T::Plus | T::Minus => (9, 10),
-        T::Star | T::Slash | T::Percent => (11, 12),
+        T::Pipe => (9, 10),
+        T::Caret => (11, 12),
+        T::Amp => (13, 14),
+        T::LtLt => SHIFT_BP,
+        T::Plus | T::Minus => (17, 18),
+        T::Star | T::Slash | T::Percent => (19, 20),
         _ => return None,
     })
 }
@@ -1238,24 +1232,26 @@ mod tests {
     }
 
     #[test]
-    fn a_right_shift_is_refused_with_the_available_function() {
-        let source = "fn f(n: Int) -> Int {\n    n >> 2\n}\n";
-        let lexed = lex(source);
-        let parsed = parse(source, &lexed);
-        assert_eq!(
-            parsed.diagnostics.len(),
-            1,
-            "unexpected diagnostics: {:?}",
-            parsed.diagnostics
-        );
-        let diagnostic = &parsed.diagnostics[0];
-        assert_eq!(diagnostic.code, "no-bitwise-operators");
-        assert_eq!(
-            diagnostic.message,
-            "`>>` is permanently unavailable; use the named `Int.shr` function"
-        );
-        assert!(diagnostic.fixits.is_empty());
+    fn bit_operators_parse_beside_generic_closers_and_inout_markers() {
+        parse_ok("fn f(n: Int) -> Int {\n    n >> 2\n}\n");
+        parse_ok("fn f(n: Int) -> Int {\n    n << 2 | n & 1 ^ ~n\n}\n");
         parse_ok("fn f(xs: List<List<Int>>) -> List<List<Int>> {\n    xs\n}\n");
+        parse_ok(
+            "fn f(xs: Map<Int, List<Set<Int>>>) -> Int {\n    g<List<List<Int>>>(xs) >> 1\n}\n",
+        );
+        parse_ok("fn f(xs: List<Int>) {\n    sort(&xs)\n    let b = g(xs.len() & 1)\n}\n");
+        parse_ok(
+            "fn f(n: Int) -> Bool {\n    match n {\n        1 | 2 => n & 1 == 1\n        _ => false\n    }\n}\n",
+        );
+        parse_ok("fn f(n: Int) -> Int {\n    n\n        << 2\n        | 1\n}\n");
+        assert_eq!(
+            parse_codes("fn f(n: Int) -> Bool {\n    n > >2\n}\n").first(),
+            Some(&"expected-expression")
+        );
+        assert_eq!(
+            parse_codes("fn f(n: Int) -> Int {\n    ~ n\n}\n"),
+            ["prefix-spacing"]
+        );
     }
 
     #[test]

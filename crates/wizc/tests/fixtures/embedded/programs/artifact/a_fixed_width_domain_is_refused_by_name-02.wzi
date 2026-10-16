@@ -1,0 +1,4 @@
+fn main() uses io {
+    let half: Float32 = 0.5
+    print("{Float(half)}")
+}

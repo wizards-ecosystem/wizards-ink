@@ -81,6 +81,8 @@ impl fmt::Debug for Ty {
                     Value::Ty(ty) => match ty {
                         Ty::Int => f.write_str("Int")?,
                         Ty::Float => f.write_str("Float")?,
+                        Ty::Fixed(kind) => write!(f, "Fixed({kind:?})")?,
+                        Ty::Raw(kind) => write!(f, "Raw({kind:?})")?,
                         Ty::Bool => f.write_str("Bool")?,
                         Ty::Str => f.write_str("Str")?,
                         Ty::Never => f.write_str("Never")?,

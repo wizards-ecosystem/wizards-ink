@@ -1,0 +1,4 @@
+fn main() uses io {
+    $DECLARATIONS
+    print("{$EXPRESSION}")
+}

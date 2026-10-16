@@ -591,6 +591,8 @@ fn shape_matches_for<'a, M: Producer>(
                         pending.push(meter, candidate, expected)?;
                     }
                 }
+                (Ty::Fixed(candidate), Ty::Fixed(expected)) if candidate == expected => {}
+                (Ty::Raw(candidate), Ty::Raw(expected)) if candidate == expected => {}
                 (Ty::Int, Ty::Int)
                 | (Ty::Float, Ty::Float)
                 | (Ty::Bool, Ty::Bool)

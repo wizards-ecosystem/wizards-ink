@@ -30,6 +30,7 @@ use crate::check::types::{ConformanceId, ConstId, FnId, ModuleId, Ty};
 use crate::check::world::Evidence;
 use crate::check::{ArgSource, CallTarget, Checked, IndexKind, ModuleTables, NameRes, PatRes};
 use crate::interp::ModuleUnit;
+use crate::numeric::{Exact, FixedInt, FloatKind, IntKind, NumKind, NumOp, RawFloat};
 use crate::span::Span;
 use crate::vm::code::*;
 
@@ -418,6 +419,9 @@ impl<'a> Compiler<'a> {
             | Op::IterLen(..)
             | Op::IterAdvance(..)
             | Op::IncrementInt(..) => Some(ScalarType::Int),
+            Op::Numeric(.., numeric) | Op::NumericUnary(.., numeric) if numeric.on_int() => {
+                Some(ScalarType::Int)
+            }
             Op::Float(..)
             | Op::AddFloat(..)
             | Op::SubFloat(..)
@@ -435,7 +439,10 @@ impl<'a> Compiler<'a> {
             | Op::Ge(..)
             | Op::IsVariant(..) => Some(ScalarType::Bool),
             Op::Unit(..) => Some(ScalarType::Unit),
-            Op::Str(..)
+            Op::Number(..)
+            | Op::Numeric(..)
+            | Op::NumericUnary(..)
+            | Op::Str(..)
             | Op::FnRef(..)
             | Op::BuiltinRef(..)
             | Op::StructCtorRef(..)
@@ -500,6 +507,11 @@ impl<'a> Compiler<'a> {
             | Op::DivIntImm(dst, _, _)
             | Op::RemIntImm(dst, _, _)
             | Op::NegInt(dst, _) => self.note_scalar_type(dst, Some(ScalarType::Int)),
+            Op::Numeric(dst, _, _, numeric) | Op::NumericUnary(dst, _, numeric)
+                if numeric.on_int() =>
+            {
+                self.note_scalar_type(dst, Some(ScalarType::Int))
+            }
             Op::Float(dst, _)
             | Op::AddFloat(dst, _, _)
             | Op::SubFloat(dst, _, _)
@@ -588,7 +600,10 @@ impl<'a> Compiler<'a> {
             Op::IncrementInt(reg, _) => {
                 self.note_scalar_type(reg, Some(ScalarType::Int));
             }
-            Op::Str(dst, _)
+            Op::Number(dst, _)
+            | Op::Numeric(dst, _, _, _)
+            | Op::NumericUnary(dst, _, _)
+            | Op::Str(dst, _)
             | Op::FnRef(dst, _)
             | Op::BuiltinRef(dst, _)
             | Op::StructCtorRef(dst, _)
@@ -1283,6 +1298,64 @@ impl<'a> Compiler<'a> {
     fn is_float(&self, expr: ExprId) -> bool {
         let module = self.module();
         self.tables(module).float_exprs.contains(&expr)
+    }
+
+    fn expr_ty(&self, expr: ExprId) -> Option<&'a Ty> {
+        let module = self.module();
+        self.tables(module).expr_tys.get(&expr)
+    }
+
+    fn pat_ty(&self, pat: PatId) -> Option<&'a Ty> {
+        let module = self.module();
+        self.tables(module).pat_tys.get(&pat)
+    }
+
+    /// The domain a numeric operator on this operand computes in, when it is
+    /// not the dedicated `Int` and `Float` arithmetic.
+    fn numeric_kind(&self, operand: ExprId, op: NumOp) -> Option<NumKind> {
+        match self.expr_ty(operand)? {
+            Ty::Fixed(kind) => Some(NumKind::Int(*kind)),
+            Ty::Raw(kind) => Some(NumKind::Raw(*kind)),
+            Ty::Int
+                if !matches!(
+                    op,
+                    NumOp::Add | NumOp::Sub | NumOp::Mul | NumOp::Div | NumOp::Rem | NumOp::Neg
+                ) =>
+            {
+                Some(NumKind::Int(IntKind::I64))
+            }
+            _ => None,
+        }
+    }
+
+    /// An integer constant in the domain the checker gave it.
+    fn emit_int(&mut self, dst: Reg, value: Exact, ty: Option<&Ty>, span: Span) {
+        let kind = ty.and_then(Ty::int_kind).unwrap_or(IntKind::I64);
+        let value =
+            FixedInt::from_exact(kind, value).expect("the checker admits only literals that fit");
+        if kind == IntKind::I64 {
+            self.emit(Op::Int(dst, value.as_i64()), span);
+        } else {
+            let index = self.program.intern_number(Number::Fixed(value));
+            self.emit(Op::Number(dst, index), span);
+        }
+    }
+
+    fn emit_float(&mut self, dst: Reg, value: ast::FloatLit, ty: Option<&Ty>, span: Span) {
+        let raw = match ty {
+            Some(Ty::Raw(FloatKind::F32)) => RawFloat::from_f32(
+                value
+                    .single
+                    .expect("the checker admits only binary32 literals that fit"),
+            ),
+            Some(Ty::Raw(FloatKind::F64)) => RawFloat::from_f64(value.double),
+            _ => {
+                self.emit(Op::Float(dst, value.double), span);
+                return;
+            }
+        };
+        let index = self.program.intern_number(Number::Raw(raw));
+        self.emit(Op::Number(dst, index), span);
     }
 
     /// Closes the resources a path leaves behind, newest first. The checker

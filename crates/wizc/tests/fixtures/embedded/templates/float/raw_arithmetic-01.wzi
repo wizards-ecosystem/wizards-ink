@@ -1,0 +1,17 @@
+fn single(a: Float32, b: Float32) uses io {
+    print("{(a + b).to_bits():x} {(a - b).to_bits():x} {(a * b).to_bits():x} {(a / b).to_bits():x} {(a % b).to_bits():x} {(-a).to_bits():x} {Float64(a).to_bits():x}")
+}
+
+fn double(a: Float64, b: Float64) uses io {
+    print("{(a + b).to_bits():x} {(a - b).to_bits():x} {(a * b).to_bits():x} {(a / b).to_bits():x} {(a % b).to_bits():x} {(-a).to_bits():x} {Float32(a).to_bits():x}")
+}
+
+fn main() uses io {
+    let patterns: List<Uint32> = [$PATTERNS]
+    for a in patterns {
+        for b in patterns {
+            single(from_bits(a), from_bits(b))
+            double(Float64(from_bits(a)), from_bits(Uint64(b) << 32))
+        }
+    }
+}

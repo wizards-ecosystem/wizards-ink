@@ -284,6 +284,8 @@ fn referenced_types(ty: &Ty) -> Vec<crate::check::types::StructId> {
             | Ty::Never
             | Ty::Int
             | Ty::Float
+            | Ty::Fixed(_)
+            | Ty::Raw(_)
             | Ty::Bool
             | Ty::Str
             | Ty::Param(_)

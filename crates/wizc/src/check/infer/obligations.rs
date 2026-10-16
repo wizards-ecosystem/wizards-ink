@@ -622,7 +622,7 @@ impl Context<'_> {
         span: Span,
     ) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
         self.budget.work(1)?;
-        let is_int = matches!(ty, Ty::Int);
+        let is_int = matches!(ty, Ty::Int | Ty::Fixed(_));
         let is_float = matches!(ty, Ty::Float);
         let is_num = is_int || is_float;
         if matches!(ty, Ty::Error) {
@@ -637,7 +637,7 @@ impl Context<'_> {
                 {
                     format_text(
                         self.budget,
-                        format_args!("hex and binary formats need Int: this is {shown}"),
+                        format_args!("hex and binary formats need an integer: this is {shown}"),
                     )?
                 }
                 Some(ast::FmtKind::Scientific | ast::FmtKind::Percent) if !is_float => format_text(

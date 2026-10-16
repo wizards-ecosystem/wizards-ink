@@ -82,6 +82,8 @@ impl World {
                     }
                     Ty::Int
                     | Ty::Float
+                    | Ty::Fixed(_)
+                    | Ty::Raw(_)
                     | Ty::Bool
                     | Ty::Str
                     | Ty::Never

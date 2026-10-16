@@ -11,33 +11,29 @@ Decisions: [ADR-0012 (generics in v0.1)](../decisions/0012-generics-in-v01.md),
 [ADR-0077 (ordering keys)](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md),
 [ADR-0079 (explicit type application)](../decisions/0079-one-explicit-type-application.md),
 [ADR-0081 (opaque types)](../decisions/0081-opaque-types-seal-construction.md),
-[ADR-0082 (structural linearity)](../decisions/0082-linearity-is-structural.md), and
-[ADR-0116 (map literal collisions)](../decisions/0116-map-literal-collisions-are-explicit-abandonment.md).
+[ADR-0082 (structural linearity)](../decisions/0082-linearity-is-structural.md),
+[ADR-0116 (map literal collisions)](../decisions/0116-map-literal-collisions-are-explicit-abandonment.md),
+[ADR-0134 (systems numerics)](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md), and
+[ADR-0157 (numeric domains)](../decisions/0157-numeric-domains-preserve-their-values.md).
 
 ## Built-in scalar types
 
 | Type | Definition |
 | --- | --- |
-| `Int` | 64-bit signed integer. **Overflow traps (panics) in every build mode.** Division or modulo by zero traps. Division truncates toward zero; `%` takes the dividend's sign (`-7 / 2 == -3`, `-7 % 2 == -1`). |
+| `Int` | 64-bit signed integer, also spelled `Int64`. **Overflow traps (panics) in every build mode.** Division or modulo by zero traps. Division truncates toward zero; `%` takes the dividend's sign (`-7 / 2 == -3`, `-7 % 2 == -1`). |
+| `Int8`, `Int16`, `Int32`, `Int128` | Signed two's-complement integers of that many bits, with the same arithmetic rules as `Int`. |
+| `Uint8`, `Uint16`, `Uint32`, `Uint64`, `Uint128` | Unsigned integers of that many bits, with the same arithmetic rules; `Byte` is another spelling of `Uint8`. |
 | `Float` | A finite IEEE 754 binary64 value. An operation that would produce NaN or an infinity panics; division or modulo by zero has the same panic as `Int`. Equality and ordering are numeric: `-0.0 == 0.0`, and neither zero is less than the other. The sign remains observable through `Show`. Float remains excluded from map keys. |
+| `Float32`, `Float64` | Raw IEEE 754 binary32 and binary64 values, including both infinities, both zeros, and NaNs with their payloads. |
 | `Bool` | `true` / `false`. Conditions must be `Bool`; no truthiness. |
 | `String` | Immutable UTF-8 text with value semantics. Always interpolating ([chapter 8](08-strings.md)). |
 
-There is no implicit numeric conversion: `Int` and `Float` never mix silently
-(`1 + 2.0` is a compile error; write `Float(1) + 2.0` or `1 + Int(2.0)`). Sized and
-unsigned integer types, including `Int32` and `Uint32`, are accepted M1 work under
-[ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md) and do not
-exist in v0.1.
+`Int64` and `Byte` are spellings, not types: `Int64` is `Int` and `Byte` is `Uint8`, in a
+signature, a diagnostic, and an overload alike. There is no implicit numeric conversion:
+no two numeric types mix silently (`1 + 2.0` is a compile error; write `Float(1) + 2.0` or
+`1 + Int(2.0)`), and a `Uint8` never widens to `Int` by itself.
 
-Their accepted M1 contract is specified by
-[ADR-0157](../decisions/0157-numeric-domains-preserve-their-values.md): context resolves
-an exact integer magnitude before representation, an unconstrained integer defaults to
-`Int`, and typed numeric values still require explicit conversion. `Int` aliases `Int64`
-and `Byte` aliases `Uint8`. Raw `Float32`/`Float64` preserve bits in transport and use
-canonical arithmetic NaNs; finite `Float` keeps the meaning in the table above. These
-rules are not yet implemented for the new domains.
-
-Because they never mix, they never *print* alike either: `Show` for `Float` is the shortest
+Because `Int` and `Float` never mix, they never *print* alike either: `Show` for `Float` is the shortest
 decimal text that parses back to the same value, and always contains a decimal point or an
 exponent. Thus `"{2.0}"` is `2.0`, never `2`, while a large magnitude is `1e300` rather
 than three hundred digits. A format spec overrides this rendering, so `"{2.0:.0}"` is `2`,
@@ -52,40 +48,123 @@ print("{2.0:.0} {2.0:.2}")                   // 2 2.00
 equal. Stable sorting preserves the input order of `-0.0` and `0.0` ties; `min` and `max`
 return their first argument on a tie.
 
-`1.0 / 0.0` and `0.0 / 0.0` panic with `division by zero`; arithmetic overflow
+On `Float`, `1.0 / 0.0` and `0.0 / 0.0` panic with `division by zero`; arithmetic overflow
 panics with `Float overflow`; `sqrt` panics when its argument is negative. None of
 these operations constructs a non-finite Float first.
 
-`Int` exposes its fixed 64-bit two's-complement pattern through the authority-free named functions
-`bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, and `shr`. Left shift discards bits that
-leave the pattern; right shift sign-extends. A shift count outside `0..63` panics. These are
-bit operations, not arithmetic operators: multiplication remains checked for overflow, and
-there is no bitwise punctuation or implicit unsigned type.
+### Integer literals take their type from context
+
+An integer literal is an exact number until its context selects its type: an annotation,
+a parameter or field type, a function's result type, or the other operand of an operator.
+A literal with no such context is an `Int`. The value must fit the type it gets, or the
+literal is `int-literal-range`; a `-` written flush against the digits is part of the
+literal, so `-128` is the smallest `Int8`. There are no type suffixes. Integer literals are
+decimal, `0x` hexadecimal, or `0b` binary, with `_` separators ([chapter 1](01-lexical.md)).
+
+```wzi
+let mask: Byte = 0x0f            // Uint8
+let low: Int8 = -128             // the smallest Int8
+let top: Uint128 = 340282366920938463463374607431768211455
+let count = 255                  // Int: no context
+let flags = mask & 0xf0          // Uint8: the other operand
+```
+
+A float literal is a `Float`, or a `Float32` or `Float64` when its context is one; it is
+rounded once, into that width, and a literal outside the finite range of its width is
+`float-literal-range`. An integer literal is never a float: `let x: Float32 = 1` is a type
+mismatch, exactly as it is for `Float`.
+
+### Integer arithmetic and bits
+
+`+ - * / %` and unary `-` trap on overflow at every width, and `-` applies only to signed
+integers and floats. `&`, `|`, `^`, prefix `~`, `<<` and `>>` work on the two's-complement
+pattern of any integer type, including `Int`. A shift count is an `Int`, the result has the
+type of the shifted value, bits shifted past the width are discarded, and `>>` fills with
+the sign bit on a signed type and with zero on an unsigned one. A count that is negative,
+or not less than the width, panics: `1 << 64` on an `Int` panics with
+`shift count 64 is outside 0..63`, and `b << 8` on a `Uint8` with
+`shift count 8 is outside 0..7`. Precedence is in
+[chapter 4](04-expressions-and-control-flow.md).
+
+`Int` also keeps its named functions `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, and
+`shr` ([ADR-0073](../decisions/0073-bitwise-int-uses-the-fixed-width-pattern.md)); they
+mean exactly what the operators mean on `Int`, and the operators are the canonical
+spelling.
+
+### Conversions are explicit and checked
+
+A conversion is written with the name of the type it produces, and it panics when that
+type cannot hold the value, without narrowing the value first. Its `checked_` partner
+answers `None` instead, so the pair follows the rule below.
+
+| Conversion | Panics when | Answers |
+| --- | --- | --- |
+| `Int8(x)` ... `Uint128(x)`, `Int(x)` from any other integer type | the value is outside the target | `x.checked_int8()` ... `x.checked_uint128()`, `x.checked_int()` |
+| the same, from a `Float` | the value truncated toward zero is outside the target | the same names |
+| `Float(x)` from any integer type | never: it rounds to the nearest binary64 value | |
+| `Float(x)` from `Float32` or `Float64` | the value is an infinity or a NaN | `x.checked_float()` |
+| `Float32(x)`, `Float64(x)` from `Float` or the other raw width | never: it rounds to nearest, and a NaN becomes the canonical NaN | |
+
+The panic names the value and both types: `Uint16 value 300 does not fit in Uint8`. There
+is one spelling per conversion: the aliases `Int64` and `Byte` are type names, and the
+conversions are `Int(x)` and `Uint8(x)`. An integer converts to a raw float through
+`Float`: `Float32(Float(n))`.
+
+### Raw floats
+
+`Float32` and `Float64` carry every bit through assignment, storage, parameters, results,
+and `from_bits` and `to_bits`, including signed zero and NaN payloads. Arithmetic is IEEE
+754 in the value's own width, with no traps: on raw floats `1.0 / 0.0` is an infinity and
+`0.0 / 0.0` a NaN. A NaN result of arithmetic, which includes unary `-` and a conversion between widths,
+is the positive quiet NaN: `0x7fc00000` for `Float32` and `0x7ff8000000000000` for
+`Float64`. Only transport keeps a payload.
+
+| Function | Does |
+| --- | --- |
+| `x.to_bits()` | the bits, as a `Uint32` for `Float32` and a `Uint64` for `Float64` |
+| `from_bits(bits)` | a `Float32` from a `Uint32`, a `Float64` from a `Uint64`, every bit kept |
+| `x.total_key()` | an `Int32` or `Int` whose order is IEEE 754 `totalOrder`: negative NaNs, negative infinity, the negative numbers, `-0.0`, `0.0`, the positive numbers, positive infinity, positive NaNs |
+
+A raw float has no `Eq`, `Ord`, or `Hash` ([chapter 10](10-traits.md)): IEEE comparison is
+not an equivalence and not a total order. Bitwise identity is `a.to_bits() == b.to_bits()`,
+and a sort is `sort_by_key(&xs, fn(x: Float32) -> Int32 { x.total_key() })`. `Show` writes
+a finite value as the shortest decimal that reads back to the same bits in its own width,
+always with a point or an exponent, an infinity as `inf` or `-inf`, and a NaN as `nan(`
+its whole bit pattern in hexadecimal `)`: `nan(0x7fc00001)`.
 
 ## Arithmetic that answers
 
 Every numeric operation that traps on a value has a `checked_` partner that returns
 `Option` instead ([ADR-0090](../decisions/0090-integer-arithmetic-answers-on-request.md)).
-The rule is complete, so there is no list of exceptions:
+An integer operation that can overflow its type also has a `wrapping_` partner, which
+answers the result modulo the width, and a `saturating_` partner, which answers the nearer
+bound. The rule is complete, so there is no list of exceptions:
 
-| Traps | Answers |
-| --- | --- |
-| `a + b`, `a - b`, `a * b` | `a.checked_add(b)`, `a.checked_sub(b)`, `a.checked_mul(b)` |
-| `a / b`, `a % b` | `a.checked_div(b)`, `a.checked_rem(b)` |
-| `-a`, `a.abs()` | `a.checked_neg()`, `a.checked_abs()` |
-| `n.shl(k)`, `n.shr(k)` | `n.checked_shl(k)`, `n.checked_shr(k)` |
-| `x.sqrt()` | `x.checked_sqrt()` |
-| `Int(x)` | `x.checked_int()` |
+| Traps | Answers | Wraps | Saturates |
+| --- | --- | --- | --- |
+| `a + b`, `a - b`, `a * b` | `a.checked_add(b)`, `a.checked_sub(b)`, `a.checked_mul(b)` | `wrapping_add`, `wrapping_sub`, `wrapping_mul` | `saturating_add`, `saturating_sub`, `saturating_mul` |
+| `a / b` | `a.checked_div(b)` | `wrapping_div` | `saturating_div` |
+| `a % b` | `a.checked_rem(b)` | | |
+| `-a`, `a.abs()` | `a.checked_neg()`, `a.checked_abs()` | `wrapping_neg`, `wrapping_abs` | `saturating_neg`, `saturating_abs` |
+| `n << k`, `n >> k` | `n.checked_shl(k)`, `n.checked_shr(k)` | | |
+| `x.sqrt()` | `x.checked_sqrt()` | | |
+| `Uint8(x)` and the other conversions | `x.checked_uint8()` and the others | | |
 
-`checked_add`, `checked_sub`, `checked_mul`, `checked_div` and `checked_rem` each have an
-`Int` form and a `Float` form. `checked_neg`, `checked_abs`, `checked_shl` and
-`checked_shr` are `Int` only, and `checked_sqrt` and `checked_int` are `Float` only,
-because the missing forms cannot fail.
+The integer forms exist at every integer type, `Int` included. `wrapping_div`,
+`saturating_div`, and the negation and absolute-value forms exist on signed types only,
+because an unsigned quotient cannot overflow and an unsigned value has no negation; `%`
+and the shifts have no wrapping or saturating form, because a remainder cannot overflow
+and a shift already discards the bits that leave the width. A zero divisor has no answer
+in any family: `wrapping_div` and `saturating_div` panic on it as `/` does.
+`checked_add`, `checked_sub`, `checked_mul`, `checked_div` and `checked_rem` also have a
+`Float` form, and `checked_sqrt` is `Float` only.
 
-`None` means the operation has no answer of that type: an `Int` result outside 64 bits, a
-division or remainder by zero, a shift count outside `0..=63`, a square root of a negative,
-a `Float` result that is not a real number, or a `Float` outside the `Int` range. On every
-input where the trapping form returns, the two agree.
+`None` means the operation has no answer of that type: a result outside the type, a
+division or remainder by zero, a shift count outside the width, a square root of a
+negative, a `Float` result that is not a real number, or a value the target of a
+conversion cannot hold. On every input where the trapping form returns, the two agree.
+`MIN % -1` is `0`, which every signed type holds, so it neither traps nor answers `None`;
+`MIN / -1` overflows, so `wrapping_div` answers `MIN` and `saturating_div` answers `MAX`.
 
 ```wzi
 fn fold(a: Int, b: Int) -> Result<Int, String> {
@@ -373,10 +452,10 @@ operator works on `Result`; failure handling belongs to `try`
   underneath, exactly as a `Set`'s is not its insertion vector. A heap derives no `Ord` and
   no `Hash`, so it is neither sorted nor used as a map key or set element.
 
-Map keys are any type with a derived `Hash` ([chapter 10](10-traits.md)): `Int`, `String`,
-`Bool`, `Range`, unit and tuples, lists, deques, sets, structs, enums, and maps composed of
-hashable values. Set elements follow the same rule. That mechanically excludes `Float` and
-anything containing one. That boundary is deliberately conservative: numeric equality is
+Map keys are any type with a derived `Hash` ([chapter 10](10-traits.md)): every integer
+type, `String`, `Bool`, `Range`, unit and tuples, lists, deques, sets, structs, enums, and
+maps composed of hashable values. Set elements follow the same rule. That mechanically
+excludes `Float`, `Float32`, `Float64`, and anything containing one. That boundary is deliberately conservative: numeric equality is
 not automatically an application's key identity, so callers choose and normalize an `Int`
 or `String` key explicitly.
 

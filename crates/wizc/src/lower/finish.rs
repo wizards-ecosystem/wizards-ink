@@ -215,6 +215,8 @@ impl Lowerer<'_, '_, '_> {
             N::UnaryExpr => ExprKind::Unary {
                 op: if self.has(node, T::Bang)? {
                     UnOp::Not
+                } else if self.has(node, T::Tilde)? {
+                    UnOp::BitNot
                 } else {
                     UnOp::Neg
                 },
@@ -223,8 +225,7 @@ impl Lowerer<'_, '_, '_> {
             N::BinaryExpr => {
                 let lhs = children.next().expect("a left operand").expr();
                 let rhs = children.next().expect("a right operand").expr();
-                self.find_token(node, |token| binop(token.kind).is_some())?
-                    .and_then(|token| binop(token.kind))
+                self.binary_op(node)?
                     .map(|op| ExprKind::Binary { op, lhs, rhs })
                     .unwrap_or(ExprKind::Missing)
             }

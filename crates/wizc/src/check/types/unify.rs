@@ -83,6 +83,8 @@ pub(super) struct OwnedPair {
 enum TyParts {
     Int,
     Float,
+    Fixed,
+    Raw,
     Bool,
     Str,
     Never,
@@ -111,6 +113,8 @@ impl TyParts {
             match &*ty {
                 Ty::Int => Self::Int,
                 Ty::Float => Self::Float,
+                Ty::Fixed(_) => Self::Fixed,
+                Ty::Raw(_) => Self::Raw,
                 Ty::Bool => Self::Bool,
                 Ty::Str => Self::Str,
                 Ty::Never => Self::Never,
@@ -169,6 +173,8 @@ impl Unifier {
                     | (Ty::Str, Ty::Str)
             )
             || matches!((&left, &right), (Ty::Param(x), Ty::Param(y)) if x == y)
+            || matches!((&left, &right), (Ty::Fixed(x), Ty::Fixed(y)) if x == y)
+            || matches!((&left, &right), (Ty::Raw(x), Ty::Raw(y)) if x == y)
         {
             retire_shells(materializer, 2)?;
             drop(left);
@@ -232,6 +238,16 @@ impl Unifier {
                         }
                         retire_owner(materializer, right)?;
                         self.set_with(var, Some(left), materializer, storage)?;
+                    }
+                    (Ty::Fixed(x), Ty::Fixed(y)) if x == y => {
+                        retire_shells(materializer, 2)?;
+                        drop(left);
+                        drop(right);
+                    }
+                    (Ty::Raw(x), Ty::Raw(y)) if x == y => {
+                        retire_shells(materializer, 2)?;
+                        drop(left);
+                        drop(right);
                     }
                     (Ty::Int, Ty::Int)
                     | (Ty::Float, Ty::Float)

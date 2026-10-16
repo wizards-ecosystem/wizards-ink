@@ -22,6 +22,7 @@ use std::sync::Arc;
 use crate::ast::{ClosureId, FormatSpec};
 use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
 use crate::check::world::Builtin;
+use crate::numeric::{FixedInt, NumKind, NumOp, RawFloat};
 use crate::span::Span;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -165,11 +166,36 @@ pub enum Callee {
     Value(Reg),
 }
 
+/// A fixed-width integer or raw float constant. It lives in a pool because a
+/// 128-bit value would widen every instruction.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Number {
+    Fixed(FixedInt),
+    Raw(RawFloat),
+}
+
+/// An operator on one fixed-width integer or raw float domain, or a bit
+/// operator on `Int`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Numeric {
+    pub op: NumOp,
+    pub kind: NumKind,
+}
+
+impl Numeric {
+    /// A bit operator on `Int`, whose operands and result are `Int` slots.
+    pub(crate) fn on_int(self) -> bool {
+        self.kind == NumKind::Int(crate::numeric::IntKind::I64)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Op {
     // ---- literals and moves ----
     Int(Reg, i64),
     Float(Reg, f64),
+    /// `dst`, index into the number pool.
+    Number(Reg, u32),
     Bool(Reg, bool),
     /// `dst`, index into the string pool.
     Str(Reg, u32),
@@ -207,6 +233,8 @@ pub enum Op {
     DivFloat(Reg, Reg, Reg),
     RemFloat(Reg, Reg, Reg),
     NegFloat(Reg, Reg),
+    Numeric(Reg, Reg, Reg, Numeric),
+    NumericUnary(Reg, Reg, Numeric),
     Not(Reg, Reg),
     Eq(Reg, Reg, Reg),
     Ne(Reg, Reg, Reg),
@@ -312,6 +340,7 @@ impl Op {
         Some(match self {
             Self::Int(dst, _)
             | Self::Float(dst, _)
+            | Self::Number(dst, _)
             | Self::Bool(dst, _)
             | Self::Str(dst, _)
             | Self::Unit(dst)
@@ -339,6 +368,8 @@ impl Op {
             | Self::DivFloat(dst, _, _)
             | Self::RemFloat(dst, _, _)
             | Self::NegFloat(dst, _)
+            | Self::Numeric(dst, _, _, _)
+            | Self::NumericUnary(dst, _, _)
             | Self::Not(dst, _)
             | Self::Eq(dst, _, _)
             | Self::Ne(dst, _, _)
@@ -502,6 +533,7 @@ pub struct Program {
     pub(crate) tests: Vec<BodyId>,
     pub(crate) consts: Vec<BodyId>,
     pub(crate) strings: Vec<String>,
+    pub(crate) numbers: Vec<Number>,
     pub(crate) specs: Vec<FormatSpec>,
     pub(crate) paths: Vec<Vec<Proj>>,
     pub(crate) captures: Vec<Vec<CaptureSrc>>,
@@ -527,6 +559,7 @@ impl Default for Program {
             tests: Vec::new(),
             consts: Vec::new(),
             strings: Vec::new(),
+            numbers: Vec::new(),
             specs: Vec::new(),
             paths: vec![Vec::new()],
             captures: Vec::new(),
@@ -665,6 +698,14 @@ impl Program {
         }
         self.strings.push(text.to_string());
         self.strings.len() as u32 - 1
+    }
+
+    pub(crate) fn intern_number(&mut self, number: Number) -> u32 {
+        if let Some(index) = self.numbers.iter().position(|n| *n == number) {
+            return index as u32;
+        }
+        self.numbers.push(number);
+        self.numbers.len() as u32 - 1
     }
 
     pub(crate) fn intern_spec(&mut self, spec: FormatSpec) -> u32 {

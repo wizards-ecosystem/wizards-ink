@@ -302,6 +302,8 @@ impl<'world> Solver<'world> {
                     | Ty::Never
                     | Ty::Int
                     | Ty::Float
+                    | Ty::Fixed(_)
+                    | Ty::Raw(_)
                     | Ty::Bool
                     | Ty::Str => {}
                 }
@@ -701,7 +703,14 @@ impl<'world> Solver<'world> {
                         }
                     }
                 }
-                Ty::Fn(..) | Ty::Never | Ty::Int | Ty::Float | Ty::Bool | Ty::Str => {}
+                Ty::Fn(..)
+                | Ty::Never
+                | Ty::Int
+                | Ty::Float
+                | Ty::Fixed(_)
+                | Ty::Raw(_)
+                | Ty::Bool
+                | Ty::Str => {}
             }
         }
 

@@ -192,18 +192,19 @@ impl<'a> Cx<'a> {
                     .push_shallow(budget, || pattern)?;
                 Ok(())
             }
-            PatKind::LitInt(value) => self.push_leaf(
-                workspace,
-                DCtor::Range(*value as i128, *value as i128),
-                budget,
-            ),
+            PatKind::LitInt(value) => {
+                self.push_leaf(workspace, DCtor::Range(*value, *value), budget)
+            }
             PatKind::LitBool(value) => self.push_leaf(workspace, DCtor::Bool(*value), budget),
             PatKind::LitStr(value) => self.push_leaf(workspace, DCtor::Str(value.as_str()), budget),
-            PatKind::Range { lo, hi, inclusive } => self.push_leaf(
-                workspace,
-                DCtor::Range(*lo as i128, *hi as i128 - i128::from(!inclusive)),
-                budget,
-            ),
+            PatKind::Range { lo, hi, inclusive } => {
+                let range = match (*inclusive, hi.pred()) {
+                    (true, _) => (*lo, *hi),
+                    (false, Some(last)) => (*lo, last),
+                    (false, None) => (Exact::new(false, 1), Exact::new(false, 0)),
+                };
+                self.push_leaf(workspace, DCtor::Range(range.0, range.1), budget)
+            }
             PatKind::Tuple(elements) => {
                 let start = workspace.normalize_fields.values.len();
                 for (index, &child) in elements.iter().enumerate() {
@@ -425,7 +426,10 @@ mod tests {
         let mut ast = ast::Module::default();
         let mut pat_res = HashMap::new();
         let yes = push(&mut ast, PatKind::LitBool(true));
-        let ignored = push(&mut ast, PatKind::LitInt(7));
+        let ignored = push(
+            &mut ast,
+            PatKind::LitInt(crate::numeric::Exact::from_i64(7)),
+        );
         let mut patterns = Vec::new();
         for fields in [vec![], vec![yes], vec![yes, ignored]] {
             let pat = push(

@@ -78,7 +78,10 @@ fn empty_and_literal_graphs_have_exact_refusal_boundaries() {
     for (count, work, storage) in [(0, 17, 64), (1, 56, 640), (3, 134, 1472)] {
         let mut module = ast::Module::default();
         for name in ["a", "b", "c"].into_iter().take(count) {
-            let value = expression(&mut module, ExprKind::Int(1));
+            let value = expression(
+                &mut module,
+                ExprKind::Int(crate::numeric::Exact::from_i64(1)),
+            );
             constant(&mut module, name, value);
         }
         let (world, _) = registered(&module);
@@ -118,11 +121,19 @@ fn empty_and_literal_graphs_have_exact_refusal_boundaries() {
 #[test]
 fn collector_bills_full_name_keys_and_only_inspected_string_parts() {
     let mut module = ast::Module::default();
-    let int = expression(&mut module, ExprKind::Int(1));
+    let int = expression(
+        &mut module,
+        ExprKind::Int(crate::numeric::Exact::from_i64(1)),
+    );
     constant(&mut module, "a", int);
     let (world, id) = registered(&module);
     for (kind, work, storage, expected) in [
-        (ExprKind::Int(1), 10, 160, vec![]),
+        (
+            ExprKind::Int(crate::numeric::Exact::from_i64(1)),
+            10,
+            160,
+            vec![],
+        ),
         (ExprKind::Name("a".into()), 14, 256, vec![ConstId(0)]),
         (ExprKind::Name("name".into()), 15, 160, vec![]),
         (ExprKind::Name("\u{e9}".into()), 13, 160, vec![]),
@@ -253,7 +264,10 @@ fn imported_fields_preserve_direct_resolution_and_base_fallback() {
     constant(&mut module, "dep", base);
     let (mut world, id) = registered(&module);
     let mut imported = ast::Module::default();
-    let value = expression(&mut imported, ExprKind::Int(1));
+    let value = expression(
+        &mut imported,
+        ExprKind::Int(crate::numeric::Exact::from_i64(1)),
+    );
     constant(&mut imported, "item", value);
     let imported_id = world.register_module("imported", &imported, &mut vec![]);
     world.modules[id.0 as usize]
@@ -319,7 +333,7 @@ fn three_node_graph_keeps_dependency_and_backedge_diagnostic_order() {
             if cyclic {
                 ExprKind::Tuple(vec![a, b])
             } else {
-                ExprKind::Int(1)
+                ExprKind::Int(crate::numeric::Exact::from_i64(1))
             },
         );
         constant(&mut module, "a", first);

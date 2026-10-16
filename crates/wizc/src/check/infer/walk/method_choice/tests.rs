@@ -164,7 +164,7 @@ fn ambiguous_method_projection_preserves_fixit_order_and_diagnostic_quota() {
     let mut ast = module.lowered.module.clone();
     let base = append_expr(&mut ast, ExprKind::Name("h".to_owned()));
     ast.exprs[base.0 as usize].span = Span::new(0, 1);
-    let arg = append_expr(&mut ast, ExprKind::Int(1));
+    let arg = append_expr(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
     ast.exprs[arg.0 as usize].span = Span::new(6, 7);
     let expr = append_expr(&mut ast, ExprKind::Missing);
     ast.exprs[expr.0 as usize].span = Span::new(0, 8);

@@ -229,6 +229,7 @@ impl State {
         match op {
             Op::Int(dst, _)
             | Op::Float(dst, _)
+            | Op::Number(dst, _)
             | Op::Bool(dst, _)
             | Op::Str(dst, _)
             | Op::Unit(dst)
@@ -256,6 +257,7 @@ impl State {
             )
             | Op::NegInt(dst, src)
             | Op::NegFloat(dst, src)
+            | Op::NumericUnary(dst, src, _)
             | Op::Not(dst, src)
             | Op::AddIntImm(dst, src, _)
             | Op::SubIntImm(dst, src, _)
@@ -480,6 +482,7 @@ impl State {
             | Op::MulFloat(dst, a, b)
             | Op::DivFloat(dst, a, b)
             | Op::RemFloat(dst, a, b)
+            | Op::Numeric(dst, a, b, _)
             | Op::Eq(dst, a, b)
             | Op::Ne(dst, a, b)
             | Op::Lt(dst, a, b)

@@ -143,8 +143,8 @@ fn summarise(rows: List<Row>, cutoff: Int) -> Summary
 Three companion rules close the classic newline-inference bug holes
 ([research](../research/syntax-tooling.md)):
 
-- **Prefix operators are whitespace-sensitive.** `-`, `!`, and `&` are prefix operators
-  only when flush against their operand: `-c` is negation, `a - c` is subtraction, and
+- **Prefix operators are whitespace-sensitive.** `-`, `!`, `~`, and `&` are prefix
+  operators only when flush against their operand: `-c` is negation, `a - c` is subtraction, and
   `a -c` is a compile error. This makes "a line accidentally starting a new statement
   with `-`" impossible to write ambiguously.
 - **An unused non-unit expression result is a compile error.** Only the final expression
@@ -202,13 +202,20 @@ fix-it. `do` remains permanently shut because Wizzy has no post-test loop form.
 
 ## Literals
 
-- Integer: `0`, `42`, `1_000_000` (underscore separators). Type `Int`.
+- Integer: `0`, `42`, `1_000_000` (underscore separators), `0xff_ff` (hexadecimal, either
+  case), `0b1010` (binary). A literal is an exact number; its type is the integer type its
+  context names, or `Int` with no context ([chapter 3](03-types.md)), and it must fit that
+  type. A `-` flush against the digits is part of the literal, so `-128` is an `Int8`'s
+  smallest value. There are no type suffixes. Every letter and digit after `0x` or `0b`
+  belongs to the literal, so a digit its base lacks is `malformed-int-literal`, and a
+  magnitude past `Uint128`'s largest value is `int-literal-range`.
 - Float: `3.14`, `0.5`, `1_000.25`, and scientific notation such as `1.0e16`, `1e-9`,
   `2.5E+3`. An exponent makes a literal a `Float` with or without a decimal point, and
   needs at least one digit after its optional sign, which is what keeps the `e` in
   `5.each(f)` the start of a name. A leading or trailing bare `.` is not a float
   (`1.` and `.5` are errors). A literal outside what binary64 holds is an error, not an
-  infinity. Type `Float`.
+  infinity. Type `Float`, or `Float32` or `Float64` when its context is one, rounded once
+  into that width.
 - Boolean: `true`, `false`.
 - String: double-quoted, always interpolating; see
   [chapter 8](08-strings.md). Escapes: `\n \t \\ \" \r \0 \u{XXXX}`; `{{` and `}}` for
@@ -219,7 +226,8 @@ fix-it. `do` remains permanently shut because Wizzy has no post-test loop form.
 ## Operators and punctuation
 
 ```
-+  -  *  /  %          arithmetic, Int and Float ONLY (no string +; no implicit mixing)
++  -  *  /  %          arithmetic, numeric types ONLY (no string +; no implicit mixing)
+&  |  ^  ~  <<  >>     bits of an integer type; ~ is prefix
 == != <  <= >  >=      comparison (structural, derived, never user code)
 && || !                boolean (short-circuiting)
 ??                     or-else: a ?? b unwraps Some(a) or evaluates b (Option sugar)
@@ -238,9 +246,13 @@ error: Wizzy has no ++ operator
         ^^ write `count += 1`
 ```
 
-`&` is legal only as the first token of a call argument, flush against its operand
-(`f(&x)`, `sort(&scores)`); see [chapter 5](05-functions.md). Bitwise operations are
-named prelude functions; Wizzy has no bitwise operators. `?` after a type spells
+`&` with no left operand is legal only as the first token of a call argument, flush
+against its operand (`f(&x)`, `sort(&scores)`), where it marks an `inout` argument; see
+[chapter 5](05-functions.md). After an operand it is bitwise and, so `f(a & b)` passes one
+value. `|` between patterns separates alternatives ([chapter 6](06-pattern-matching.md))
+and between operands is bitwise or; a closure is written `fn(x) { ... }`, so `|` never
+opens one. `>>` is two `>` written flush: in a type, `List<List<Int>>` closes two type
+arguments, and between operands it is a right shift. `?` after a type spells
 `Option` ([ADR-0065](../decisions/0065-type-syntax.md)); in expressions, the only
 question-mark forms are `??` and `?.` ([ADR-0022](../decisions/0022-shortcuts.md)), and
 error propagation is the `try` prefix ([chapter 7](07-errors.md)). `::` is permanently
@@ -248,7 +260,8 @@ shut and produces a teaching diagnostic for Wizzy's `.` module paths.
 
 The rest of the punctuation surface is closed
 ([ADR-0056](../decisions/0056-reserved-ledger.md)). `;`, `@`, `#`, `$`, `'`, backtick,
-`~`, `^`, `<<`, `>>`, and a backslash outside a string each produce a teaching error
-that names the supported spelling or says that the construct does not exist. `where`,
+and a backslash outside a string each produce a teaching error that names the supported
+spelling or says that the construct does not exist. There is no compound assignment for
+the bit operators: `&=`, `|=`, `^=`, `<<=` and `>>=` are not tokens. `where`,
 `defer`, `trait`, `impl`, `unsafe`, and `extern` are likewise reserved for direct
 diagnostics, not future syntax commitments.

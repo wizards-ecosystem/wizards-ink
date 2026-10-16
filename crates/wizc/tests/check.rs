@@ -1389,15 +1389,14 @@ fn the_smallest_int_can_be_written() {
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/the_smallest_int_can_be_written-02.wzi"
     ));
-    // One past it is out of range, in both positions.
+    // One past it is out of range, in both positions. The literal's domain
+    // comes from its context, so the checker is what refuses it.
     for source in [
         include_str!("fixtures/embedded/programs/check/the_smallest_int_can_be_written-03.wzi"),
         include_str!("fixtures/embedded/programs/check/the_smallest_int_can_be_written-04.wzi"),
     ] {
-        assert!(
-            literal_codes(source).contains(&"int-literal-range".to_string()),
-            "{source}"
-        );
+        assert!(literal_codes(source).is_empty(), "{source}");
+        assert_code(source, "int-literal-range");
     }
 }
 
@@ -1815,4 +1814,232 @@ fn a_doubling_call_is_bounded_in_argument_position_too() {
     let inner = format!("sink({})", nested_pairs(30));
     let codes = check_codes(&doubling_program(&inner));
     assert_eq!(codes, vec!["type-size-limit".to_string()]);
+}
+
+const DOMAINS: [(&str, &str, &str); 10] = [
+    ("Int8", "-128", "127"),
+    ("Int16", "-32768", "32767"),
+    ("Int32", "-2147483648", "2147483647"),
+    ("Int", "-9223372036854775808", "9223372036854775807"),
+    (
+        "Int128",
+        "-170141183460469231731687303715884105728",
+        "170141183460469231731687303715884105727",
+    ),
+    ("Uint8", "0", "255"),
+    ("Uint16", "0", "65535"),
+    ("Uint32", "0", "4294967295"),
+    ("Uint64", "0", "18446744073709551615"),
+    ("Uint128", "0", "340282366920938463463374607431768211455"),
+];
+
+/// One past a bound, computed digit by digit rather than by any integer type.
+fn beyond(bound: &str, step_down: bool) -> String {
+    let (negative, digits) = match bound.strip_prefix('-') {
+        Some(digits) => (true, digits),
+        None => (false, bound),
+    };
+    if step_down && !negative && digits == "0" {
+        return "-1".to_string();
+    }
+    let mut digits: Vec<u8> = digits.bytes().map(|digit| digit - b'0').collect();
+    let mut index = digits.len();
+    loop {
+        index -= 1;
+        if digits[index] == 9 {
+            digits[index] = 0;
+            if index == 0 {
+                digits.insert(0, 1);
+                break;
+            }
+        } else {
+            digits[index] += 1;
+            break;
+        }
+    }
+    let text: String = digits
+        .iter()
+        .map(|digit| char::from(b'0' + digit))
+        .collect();
+    if negative { format!("-{text}") } else { text }
+}
+
+/// Every domain holds exactly its bounds, in a binding, a parameter, a field,
+/// a result, an operand and a pattern ([ADR-0157]).
+#[test]
+fn integer_literals_take_their_domain_from_context_and_fit_it_exactly() {
+    for (name, min, max) in DOMAINS {
+        let program = |value: &str| {
+            format!(
+                include_str!(
+                    "fixtures/embedded/templates/check/integer_literals_take_their_domain_from_context_and_fit_it_exactly-01.wzi"
+                ),
+                name = name,
+                value = value
+            )
+        };
+        assert_clean(&program(min));
+        assert_clean(&program(max));
+        for outside in [beyond(min, true), beyond(max, false)] {
+            // Past `Uint128` no domain holds the magnitude, and lowering says so.
+            let source = program(&outside);
+            let codes = if outside.trim_start_matches('-').parse::<u128>().is_err() {
+                literal_codes(&source)
+            } else {
+                check_codes(&source)
+            };
+            assert_eq!(
+                codes
+                    .iter()
+                    .filter(|code| *code == "int-literal-range")
+                    .count(),
+                7,
+                "{name} {outside}: {codes:?}"
+            );
+        }
+    }
+    assert_eq!(
+        check_codes(include_str!(
+            "fixtures/embedded/programs/check/integer_literals_take_their_domain_from_context_and_fit_it_exactly-01.wzi"
+        )),
+        ["int-literal-range"]
+    );
+}
+
+#[test]
+fn numeric_domains_never_mix_or_convert_implicitly() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/check/numeric_domains_never_mix_or_convert_implicitly-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/numeric_domains_never_mix_or_convert_implicitly-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/numeric_domains_never_mix_or_convert_implicitly-03.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/numeric_domains_never_mix_or_convert_implicitly-04.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/numeric_domains_never_mix_or_convert_implicitly-05.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/numeric_domains_never_mix_or_convert_implicitly-06.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/numeric_domains_never_mix_or_convert_implicitly-07.wzi"
+        ),
+    ] {
+        assert_code(source, "type-mismatch");
+    }
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/numeric_domains_never_mix_or_convert_implicitly-08.wzi"
+    ));
+}
+
+#[test]
+fn bit_operators_and_negation_need_the_right_domain() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/check/bit_operators_and_negation_need_the_right_domain-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/bit_operators_and_negation_need_the_right_domain-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/bit_operators_and_negation_need_the_right_domain-03.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/bit_operators_and_negation_need_the_right_domain-04.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/bit_operators_and_negation_need_the_right_domain-05.wzi"
+        ),
+    ] {
+        assert_code(source, "numeric-op");
+    }
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/bit_operators_and_negation_need_the_right_domain-06.wzi"
+    ));
+}
+
+/// IEEE comparison is not an equivalence and not a total order, so a raw
+/// float has neither `Eq`, `Ord`, nor `Hash`, while it still shows and copies.
+#[test]
+fn raw_floats_have_no_equality_order_or_hash() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/check/raw_floats_have_no_equality_order_or_hash-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/raw_floats_have_no_equality_order_or_hash-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/raw_floats_have_no_equality_order_or_hash-03.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/raw_floats_have_no_equality_order_or_hash-04.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/raw_floats_have_no_equality_order_or_hash-05.wzi"
+        ),
+    ] {
+        assert_code(source, "missing-bound");
+    }
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/raw_floats_have_no_equality_order_or_hash-06.wzi"
+    ));
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/raw_floats_have_no_equality_order_or_hash-07.wzi"
+    ));
+}
+
+#[test]
+fn raw_float_literals_must_fit_their_width() {
+    let program = |value: &str| {
+        format!(
+            include_str!(
+                "fixtures/embedded/templates/check/raw_float_literals_must_fit_their_width-01.wzi"
+            ),
+            value = value
+        )
+    };
+    for value in ["1e39", "1e-50", "-3.5e38"] {
+        assert_code(&program(value), "float-literal-range");
+    }
+    for value in ["3.4e38", "1e-45", "-0.0", "0.1"] {
+        assert_clean(&program(value));
+    }
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/raw_float_literals_must_fit_their_width-01.wzi"
+    ));
+}
+
+/// A fixed-width match is exhaustive exactly when its ranges cover the
+/// domain, including both ends of the 128-bit domains.
+#[test]
+fn integer_matches_are_exhaustive_over_their_own_domain() {
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/integer_matches_are_exhaustive_over_their_own_domain-01.wzi"
+    ));
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/integer_matches_are_exhaustive_over_their_own_domain-02.wzi"
+    ));
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/integer_matches_are_exhaustive_over_their_own_domain-03.wzi"
+    ));
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/check/integer_matches_are_exhaustive_over_their_own_domain-04.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/integer_matches_are_exhaustive_over_their_own_domain-05.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/integer_matches_are_exhaustive_over_their_own_domain-06.wzi"
+        ),
+    ] {
+        assert_code(source, "non-exhaustive");
+    }
 }

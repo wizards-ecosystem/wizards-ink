@@ -7,7 +7,12 @@ sidebar:
 
 The standard library today is a prelude plus five host modules. The prelude is available
 without an import: collections (`List`, `Map`, `Set`, `Deque`, `Heap`), `Option` and
-`Result`, strings, numeric operations, ranges, channels, and the common helpers. `map`,
+`Result`, strings, numeric operations, ranges, channels, and the common helpers. The
+numeric operations cover `Int`, `Float`, the fixed-width integers `Int8` to `Int128` and
+`Uint8` to `Uint128`, and the raw floats `Float32` and `Float64`: a conversion named after
+each type, such as `Uint8(n)`, with its `checked_` partner, the `checked_`, `wrapping_`,
+and `saturating_` arithmetic families, and `to_bits`, `from_bits`, and `total_key` for raw
+floats. `map`,
 `filter`, and `sort_by_key` are ordinary Wizzy functions in the prelude, so a callback
 passed to them may suspend like any other code.
 

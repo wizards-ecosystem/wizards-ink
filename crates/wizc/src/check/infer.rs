@@ -179,8 +179,14 @@ pub(in crate::check) fn check_fn_body_recording_in(
             checker.pop_body()?;
         }
     }
-    let body_ty = checker.infer_expr(info.body, None)?;
-    checker.check_body_result(info.body, &body_ty, &info.ret)?;
+    if checker.names_numeric_domain(&info.ret)? {
+        // The result type is the context a returned literal takes its domain
+        // from, and inference unifies against it.
+        checker.infer_expr(info.body, Some(&info.ret))?;
+    } else {
+        let body_ty = checker.infer_expr(info.body, None)?;
+        checker.check_body_result(info.body, &body_ty, &info.ret)?;
+    }
     checker.pop_body()?;
     checker.finish()
 }

@@ -442,7 +442,7 @@ impl<T> Arena<T> {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum IndexKey<'a> {
     Any,
-    Int(i64),
+    Int(crate::numeric::Exact),
     Bool(bool),
     Str(&'a str),
 }
@@ -2910,9 +2910,12 @@ impl<'a> Workspace<'a> {
                 AggregateKind::Fields => {
                     Projection::Field(u32::try_from(index).map_err(|_| budget.overflow_error())?)
                 }
-                AggregateKind::Elements => Projection::Element(IndexKey::Int(
-                    i64::try_from(index).map_err(|_| budget.overflow_error())?,
-                )),
+                AggregateKind::Elements => {
+                    Projection::Element(IndexKey::Int(crate::numeric::Exact::new(
+                        false,
+                        u128::try_from(index).map_err(|_| budget.overflow_error())?,
+                    )))
+                }
             };
             if let Some(record) = self.value_record(value) {
                 for offset in 0..record.known.len {

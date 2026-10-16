@@ -318,10 +318,12 @@ See docs/spec/04-expressions-and-control-flow.md.",
         "\
 Arithmetic was applied to something that is not a number.
 
-`+ - * / %` are built in and purely numeric, on `Int` and `Float`
-([ADR-0021](../../../docs/decisions/0021-calls-and-constants.md)). No user-written function
-ever hides behind an operator symbol, and `Int` and `Float` never mix implicitly: write
-`Float(n)` to convert.
+`+ - * / %` are built in and purely numeric, on `Int`, `Float`, the fixed-width integer
+types and the raw floats `Float32` and `Float64`
+([ADR-0021](../../../docs/decisions/0021-calls-and-constants.md)). The bit operators
+`& | ^ ~ << >>` work on integer types only, and `-` negates only a signed integer or a
+float. No user-written function ever hides behind an operator symbol, and no two numeric
+types mix implicitly: write `Float(n)` or `Uint32(b)` to convert.
 
 There is no string `+`. Build strings by interpolation:
 
@@ -737,17 +739,41 @@ an escape only inside a String.
 See docs/decisions/0056-reserved-ledger.md.",
     ),
     (
-        "no-bitwise-operators",
+        "int-literal-range",
         "\
-Bitwise operators are permanently unavailable in Wizzy.
+An integer literal names a value its integer type cannot hold.
 
-ADR-0056 assigns these operations to the named `Int` API: `bit_and`, `bit_or`,
-`bit_xor`, `bit_not`, `shl`, and `shr`. Use those functions directly or through
-UFCS. `&` already marks an `inout` argument, `|` separates or-patterns, and `>>`
-must remain two generic closers.
+An integer literal is an exact number until its context chooses its type: an
+annotation, a parameter or field type, or the other operand of an operator. With no
+such context it is `Int`. The value must then fit that type: `Uint8` holds 0 to
+255, `Int8` holds -128 to 127, and `Int` holds the 64-bit signed values.
 
-See docs/decisions/0056-reserved-ledger.md and
-docs/decisions/0073-bitwise-int-uses-the-fixed-width-pattern.md.",
+    let mask: Uint8 = 255     // fine
+    let mask: Uint8 = 256     // error
+    let low: Int8 = -128      // fine: a `-` flush against the digits is part of the literal
+
+No integer type is wider than `Uint128`, whose largest value is
+340282366920938463463374607431768211455. A value that already has a type converts
+explicitly: `Uint8(n)` panics when `n` does not fit, and `n.checked_uint8()` answers
+`None`.
+
+See docs/spec/03-types.md and docs/decisions/0157-numeric-domains-preserve-their-values.md.",
+    ),
+    (
+        "malformed-int-literal",
+        "\
+A `0x` or `0b` literal contains a digit its base does not have.
+
+`0x` starts a hexadecimal integer, whose digits are `0` to `9` and `a` to `f` in
+either case. `0b` starts a binary integer, whose digits are `0` and `1`. An
+underscore may separate digits after the prefix. Every letter and digit after the
+prefix belongs to the literal, so `0xfg` is one malformed number rather than a
+number followed by a name.
+
+    let mask = 0xff_00      // fine
+    let bits = 0b1012       // error: `2` is not a binary digit
+
+See docs/spec/01-lexical.md.",
     ),
     (
         "no-where-clause",

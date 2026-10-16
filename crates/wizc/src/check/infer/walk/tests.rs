@@ -336,7 +336,7 @@ fn deep_pattern_alternatives_share_bindings_and_marked_paths_keep_order() {
     std::thread::spawn(|| {
         let mut world = World::new();
         let mut ast = ast::Module::default();
-        let body = append_expr(&mut ast, ExprKind::Int(1));
+        let body = append_expr(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
         let first = binding_pattern(&mut ast, "first");
         let mut root = first;
         for _ in 0..8_192 {
@@ -409,7 +409,7 @@ fn deep_function_value_and_method_calls_use_one_driver_on_a_default_thread() {
         let mut ast = module.lowered.module.clone();
         let function = append_expr(&mut ast, ExprKind::Name("identity".to_owned()));
         let value = append_expr(&mut ast, ExprKind::Name("stored".to_owned()));
-        let mut root = append_expr(&mut ast, ExprKind::Int(1));
+        let mut root = append_expr(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
         for depth in 0..12_000 {
             root = append_expr(
                 &mut ast,

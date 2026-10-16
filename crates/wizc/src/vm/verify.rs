@@ -599,6 +599,7 @@ impl BodyVerifier<'_> {
         match op {
             Op::Int(dst, _)
             | Op::Float(dst, _)
+            | Op::Number(dst, _)
             | Op::Bool(dst, _)
             | Op::Unit(dst)
             | Op::Set(dst)
@@ -714,6 +715,7 @@ impl BodyVerifier<'_> {
             )
             | Op::NegInt(dst, src)
             | Op::NegFloat(dst, src)
+            | Op::NumericUnary(dst, src, _)
             | Op::Not(dst, src)
             | Op::Some(
                 dst,
@@ -745,6 +747,7 @@ impl BodyVerifier<'_> {
             | Op::MulFloat(dst, a, b)
             | Op::DivFloat(dst, a, b)
             | Op::RemFloat(dst, a, b)
+            | Op::Numeric(dst, a, b, _)
             | Op::Eq(dst, a, b)
             | Op::Ne(dst, a, b)
             | Op::Lt(dst, a, b)

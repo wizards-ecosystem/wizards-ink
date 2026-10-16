@@ -1,0 +1,21 @@
+struct Sample {
+    single: Float32
+    double: Float64
+}
+
+fn pass(value: Float32) -> Float32 {
+    value
+}
+
+fn main() uses io {
+    let patterns: List<Uint32> = [$PATTERNS]
+    for bits in patterns {
+        let value = from_bits(bits)
+        let kept = [value]
+        let sample = Sample(single: pass(kept[0]), double: from_bits(Uint64(bits) << 32))
+        var table = Map<Int, Float32>()
+        table[0] = sample.single
+        let back = table[0] ?? value
+        print("{back.to_bits():x} {sample.double.to_bits():x}")
+    }
+}

@@ -259,13 +259,21 @@ fn cancellation_between_arena_insertions_preserves_the_completed_prefix() {
     let parsed = crate::syntax::parse("").unwrap();
     let (result, usage) = with_test_meter(CompilerLimits::V1, "", |meter, control| {
         let mut lowerer = Lowerer::new("", &lexed, &parsed.tree, meter)?;
-        let expr = lowerer.alloc_expr(ExprKind::Int(7), Span::new(0, 0))?;
+        let expr = lowerer.alloc_expr(
+            ExprKind::Int(crate::numeric::Exact::from_i64(7)),
+            Span::new(0, 0),
+        )?;
         control.cancel_handle().cancel();
         let error = lowerer
-            .alloc_expr(ExprKind::Int(8), Span::new(0, 0))
+            .alloc_expr(
+                ExprKind::Int(crate::numeric::Exact::from_i64(8)),
+                Span::new(0, 0),
+            )
             .unwrap_err();
         assert_eq!(lowerer.module.exprs.len(), 1);
-        assert!(matches!(lowerer.module.expr(expr).kind, ExprKind::Int(7)));
+        assert!(
+            matches!(lowerer.module.expr(expr).kind, ExprKind::Int(value) if value == crate::numeric::Exact::from_i64(7))
+        );
         assert!(lowerer.diagnostics.is_empty());
         Err::<(), _>(error)
     });
@@ -528,11 +536,11 @@ fn nonempty_dependency_lowering_has_exact_work_and_storage_boundaries() {
             );
             assert!(matches!(
                 expected.module.expr(args[0].value).kind,
-                ExprKind::Int(2)
+                ExprKind::Int(value) if value == crate::numeric::Exact::from_i64(2)
             ));
             assert!(matches!(
                 expected.module.expr(args[1].value).kind,
-                ExprKind::Int(1)
+                ExprKind::Int(value) if value == crate::numeric::Exact::from_i64(1)
             ));
         }
     }

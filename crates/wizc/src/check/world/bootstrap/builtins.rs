@@ -20,8 +20,6 @@ signature(meter, "min", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter
 signature(meter, "min", 0, sequence![meter; leaf(meter, || Ty::Float)?, leaf(meter, || Ty::Float)?], leaf(meter, || Ty::Float)?, B::MinFloat)?,
 signature(meter, "max", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::MaxInt)?,
 signature(meter, "max", 0, sequence![meter; leaf(meter, || Ty::Float)?, leaf(meter, || Ty::Float)?], leaf(meter, || Ty::Float)?, B::MaxFloat)?,
-signature(meter, "Float", 0, sequence![meter; leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Float)?, B::FloatOf)?,
-signature(meter, "Int", 0, sequence![meter; leaf(meter, || Ty::Float)?], leaf(meter, || Ty::Int)?, B::IntOf)?,
 signature(meter, "bit_and", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::BitAnd)?,
 signature(meter, "bit_or", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::BitOr)?,
 signature(meter, "bit_xor", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::BitXor)?,
@@ -38,6 +36,7 @@ pub(super) fn builtins<M: BootstrapProducer>(
     let mut output = vector(meter)?;
     append(meter, &mut output, capacity)?;
     checked::append(meter, &mut output, capacity)?;
+    numeric::append(meter, &mut output, capacity)?;
     collections::append(meter, &mut output, capacity)?;
     strings::append(meter, &mut output, capacity)?;
     runtime::append(meter, &mut output, capacity)?;

@@ -84,7 +84,7 @@ fn nested_closure_bodies_use_the_expression_worklist_on_a_default_thread() {
     std::thread::spawn(|| {
         let world = World::new();
         let mut ast = ast::Module::default();
-        let literal = append_expr(&mut ast, ExprKind::Int(1));
+        let literal = append_expr(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
         let mut previous = None;
         for _ in 0..8_192 {
             let stmts = previous

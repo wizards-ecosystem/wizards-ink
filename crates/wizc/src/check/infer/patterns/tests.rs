@@ -3,7 +3,7 @@ use super::*;
 fn module() -> ast::Module {
     let mut ast = ast::Module::default();
     ast.exprs.push(ast::Expr {
-        kind: ExprKind::Int(0),
+        kind: ExprKind::Int(crate::numeric::Exact::from_i64(0)),
         span: Span::new(0, 100),
     });
     ast
@@ -116,7 +116,10 @@ fn binder_mode_is_local_to_each_pattern_operation() {
     let mut ast = module();
     let mutable = name(&mut ast, "mutable");
     let ordinary = name(&mut ast, "ordinary");
-    let literal = pattern(&mut ast, ast::PatKind::LitInt(0));
+    let literal = pattern(
+        &mut ast,
+        ast::PatKind::LitInt(crate::numeric::Exact::from_i64(0)),
+    );
     with_pair(ast, |checker, _| {
         checker
             .bind_binder_pattern(mutable, &Ty::Int, true, false, None)
@@ -162,7 +165,10 @@ fn partial_pattern_work_rolls_back_on_exit_and_unwind() {
     let mut ast = module();
     let first = name(&mut ast, "first");
     let ignored = pattern(&mut ast, ast::PatKind::Wildcard(vec![]));
-    let literal = pattern(&mut ast, ast::PatKind::LitInt(0));
+    let literal = pattern(
+        &mut ast,
+        ast::PatKind::LitInt(crate::numeric::Exact::from_i64(0)),
+    );
     let last = name(&mut ast, "last");
     let tuple = pattern(
         &mut ast,

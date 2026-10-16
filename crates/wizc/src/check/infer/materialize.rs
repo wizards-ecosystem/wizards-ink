@@ -2,6 +2,7 @@ use super::*;
 use crate::compiler_control::LOGICAL_SLOT_BYTES;
 use crate::compiler_control::allocation::prepare_box;
 use crate::compiler_control::materialize::{Prepaid, RetirementPermit, copy_text, reserve_vec};
+use crate::numeric::{FloatKind, IntKind};
 
 mod patterns;
 pub(super) use patterns::{copy_pat_args, copy_pat_kind};
@@ -459,6 +460,14 @@ pub(super) fn int_type(budget: &dyn Budget) -> CheckResult<Ty> {
 
 pub(super) fn float_type(budget: &dyn Budget) -> CheckResult<Ty> {
     scalar_type(budget, || Ty::Float)
+}
+
+pub(super) fn integer_type(budget: &dyn Budget, kind: IntKind) -> CheckResult<Ty> {
+    scalar_type(budget, || Ty::integer(kind))
+}
+
+pub(super) fn raw_type(budget: &dyn Budget, kind: FloatKind) -> CheckResult<Ty> {
+    scalar_type(budget, || Ty::Raw(kind))
 }
 
 pub(super) fn bool_type(budget: &dyn Budget) -> CheckResult<Ty> {

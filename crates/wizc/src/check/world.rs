@@ -14,6 +14,7 @@ mod storage;
 mod tests;
 mod type_lowering;
 
+use crate::numeric::{Family, FloatKind, IntKind, IntOp, Target};
 pub(crate) use conformances::{BoundScope, Entailment};
 pub use conformances::{
     BoundWitness, ConformanceInfo, Evidence, Head, InterfaceInfo, RequirementInfo, RequirementNames,
@@ -818,30 +819,31 @@ pub enum Builtin {
     MinFloat,
     MaxInt,
     MaxFloat,
-    FloatOf,
-    IntOf,
     BitAnd,
     BitOr,
     BitXor,
     BitNot,
     Shl,
     Shr,
-    CheckedAddInt,
+    /// `T(x)` and its `checked_` partner: a conversion into `to` from the
+    /// argument's domain, which traps or answers `None` when `to` cannot hold
+    /// the value ([ADR-0134]).
+    Convert {
+        to: Target,
+        checked: bool,
+    },
+    /// One integer operation of an overflow family, at the argument's domain.
+    Integer(Family, IntOp),
+    /// The bits of a raw float, its inverse, and its IEEE total-order key.
+    ToBits,
+    FromBits,
+    TotalKey,
     CheckedAddFloat,
-    CheckedSubInt,
     CheckedSubFloat,
-    CheckedMulInt,
     CheckedMulFloat,
-    CheckedDivInt,
     CheckedDivFloat,
-    CheckedRemInt,
     CheckedRemFloat,
-    CheckedNegInt,
-    CheckedAbsInt,
-    CheckedShl,
-    CheckedShr,
     CheckedSqrt,
-    CheckedIntOf,
     ListPush,
     ListPop,
     ListLen,
@@ -952,30 +954,23 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
         | MinFloat
         | MaxInt
         | MaxFloat
-        | FloatOf
-        | IntOf
         | BitAnd
         | BitOr
         | BitXor
         | BitNot
         | Shl
         | Shr
-        | CheckedAddInt
+        | Convert { .. }
+        | Integer(..)
+        | ToBits
+        | FromBits
+        | TotalKey
         | CheckedAddFloat
-        | CheckedSubInt
         | CheckedSubFloat
-        | CheckedMulInt
         | CheckedMulFloat
-        | CheckedDivInt
         | CheckedDivFloat
-        | CheckedRemInt
         | CheckedRemFloat
-        | CheckedNegInt
-        | CheckedAbsInt
-        | CheckedShl
-        | CheckedShr
         | CheckedSqrt
-        | CheckedIntOf
         | ListLen
         | ListContains
         | ListGet
@@ -1244,30 +1239,23 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         | B::MinFloat
         | B::MaxInt
         | B::MaxFloat
-        | B::FloatOf
-        | B::IntOf
         | B::BitAnd
         | B::BitOr
         | B::BitXor
         | B::BitNot
         | B::Shl
         | B::Shr
-        | B::CheckedAddInt
+        | B::Convert { .. }
+        | B::Integer(..)
+        | B::ToBits
+        | B::FromBits
+        | B::TotalKey
         | B::CheckedAddFloat
-        | B::CheckedSubInt
         | B::CheckedSubFloat
-        | B::CheckedMulInt
         | B::CheckedMulFloat
-        | B::CheckedDivInt
         | B::CheckedDivFloat
-        | B::CheckedRemInt
         | B::CheckedRemFloat
-        | B::CheckedNegInt
-        | B::CheckedAbsInt
-        | B::CheckedShl
-        | B::CheckedShr
         | B::CheckedSqrt
-        | B::CheckedIntOf
         | B::ListPush
         | B::ListPop
         | B::ListSwap
@@ -1354,6 +1342,19 @@ pub const PRELUDE_ENUMS: usize = 5;
 pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Int",
     "Float",
+    "Int8",
+    "Int16",
+    "Int32",
+    "Int64",
+    "Int128",
+    "Uint8",
+    "Uint16",
+    "Uint32",
+    "Uint64",
+    "Uint128",
+    "Byte",
+    "Float32",
+    "Float64",
     "Bool",
     "String",
     "List",
@@ -1375,6 +1376,19 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
 pub const PRELUDE_TYPE_NAMES: &[&str] = &[
     "Int",
     "Float",
+    "Int8",
+    "Int16",
+    "Int32",
+    "Int64",
+    "Int128",
+    "Uint8",
+    "Uint16",
+    "Uint32",
+    "Uint64",
+    "Uint128",
+    "Byte",
+    "Float32",
+    "Float64",
     "Bool",
     "String",
     "Range",
@@ -3201,11 +3215,12 @@ impl World {
                     return bootstrap::materialize::leaf(meter, || Ty::Param(index as u32));
                 }
                 let leaf = match name {
-                    "Int" => Some(Ty::Int),
                     "Float" => Some(Ty::Float),
                     "Bool" => Some(Ty::Bool),
                     "String" => Some(Ty::Str),
-                    _ => None,
+                    _ => IntKind::named(name)
+                        .map(Ty::integer)
+                        .or_else(|| FloatKind::named(name).map(Ty::Raw)),
                 };
                 if let Some(ty) = leaf {
                     prepare_ty_vector_drop(&args, meter)?;
@@ -3801,6 +3816,8 @@ fn copy_ty_for_world<M: bootstrap::materialize::BootstrapProducer>(
     match ty {
         Ty::Int => leaf(meter, || Ty::Int),
         Ty::Float => leaf(meter, || Ty::Float),
+        Ty::Fixed(kind) => leaf(meter, || Ty::Fixed(*kind)),
+        Ty::Raw(kind) => leaf(meter, || Ty::Raw(*kind)),
         Ty::Bool => leaf(meter, || Ty::Bool),
         Ty::Str => leaf(meter, || Ty::Str),
         Ty::Never => leaf(meter, || Ty::Never),
