@@ -77,6 +77,7 @@ impl<'a> Walk<'a> {
                 optional,
                 ..
             } => {
+                self.lint_send(expr)?;
                 work.push(|| Frame::Method {
                     expr,
                     base: *base,
@@ -94,6 +95,7 @@ impl<'a> Walk<'a> {
                 work.push(|| Frame::Expr(*base, usage))?;
             }
             ExprKind::Call { callee, args, .. } => {
+                self.lint_send(expr)?;
                 work.push(|| Frame::Flow(Flow::Normal))?;
                 work.push(|| Frame::Writebacks(expr))?;
                 work.push(|| Frame::Discard(*callee, span))?;
@@ -183,25 +185,56 @@ impl<'a> Walk<'a> {
                     work.flow = Flow::Normal;
                     return Ok(());
                 }
+                let spawned = std::mem::replace(&mut self.in_spawn, false);
                 self.budget.lookup(4)?;
                 let captures = &self.tables.closures[&expr].captures;
-                for source in captures {
+                self.budget.lookup(4)?;
+                let base = self
+                    .tables
+                    .bodies
+                    .get(&expr)
+                    .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?
+                    .slots;
+                for (index, source) in captures.iter().enumerate() {
                     self.budget.work(1)?;
-                    if let crate::check::CaptureSource::Local(slot) = source
-                        && self.state.contains(self.budget, *slot)?
-                    {
-                        let (message, help) = if self.in_spawn {
-                            (
-                                "a spawned task cannot take a linear value with it",
-                                "a task's captures are copies: consume the value before spawning, or send data over a channel",
-                            )
-                        } else {
-                            (
-                                "a closure cannot capture a linear value",
-                                "pass it in as an argument instead, so the move is written down",
-                            )
-                        };
-                        self.report_fixit("resource-captured", span, message, help)?;
+                    let slot = match *source {
+                        crate::check::CaptureSource::Local(slot) => Some(slot),
+                        crate::check::CaptureSource::Capture(outer) => {
+                            self.entry_slot(outer)?.map(|(slot, _)| slot)
+                        }
+                    };
+                    let Some(slot) = slot else {
+                        continue;
+                    };
+                    if !self.state.contains(self.budget, slot)? {
+                        continue;
+                    }
+                    if !spawned {
+                        self.report_fixit(
+                            "resource-captured",
+                            span,
+                            "a closure cannot capture a linear value",
+                            "pass it in as an argument instead, so the move is written down",
+                        )?;
+                        continue;
+                    }
+                    let capture = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+                    let Some((_, ty)) =
+                        self.temps.entry_capture(self.budget, expr, base, capture)?
+                    else {
+                        return Err(self.budget.stop_error(CompilerError::Invalidated));
+                    };
+                    if crate::check::traits::holds_from_in(
+                        self.budget,
+                        self.world,
+                        self.module,
+                        ty,
+                        crate::check::traits::Trait::Transfer,
+                        &self.tables.bodies[&expr].param_bounds,
+                    )? {
+                        self.take_path(slot, Path::new(self.budget)?, span, false)?;
+                    } else {
+                        self.report_task_bound(expr, span, ty)?;
                     }
                 }
                 let state = State::new(self.budget)?;
@@ -229,11 +262,23 @@ impl<'a> Walk<'a> {
                     break_states: std::mem::replace(&mut self.break_states, break_states),
                     break_state_capacity: std::mem::replace(&mut self.break_state_capacity, 0),
                     closing: self.closing.take(),
+                    spawned: std::mem::replace(&mut self.spawned, spawned.then_some((expr, base))),
+                    body: std::mem::replace(&mut self.body, self.ast.expr(*body).span),
                 };
                 self.open_block()?;
                 for param in params {
                     self.budget.work(1)?;
                     self.bind_pattern(param.pattern)?;
+                }
+                if spawned {
+                    for (index, _) in captures.iter().enumerate() {
+                        self.budget.work(1)?;
+                        let capture =
+                            u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+                        if let Some((slot, ty)) = self.entry_slot(capture)? {
+                            self.declare(slot, span, ty)?;
+                        }
+                    }
                 }
                 work.push(|| Frame::Closure { body: *body, outer })?;
                 work.push(|| Frame::Expr(*body, Use::Value))?;

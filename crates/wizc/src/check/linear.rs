@@ -20,6 +20,7 @@ mod collect;
 mod driver;
 mod expressions;
 mod loops;
+mod sends;
 mod statements;
 mod storage;
 
@@ -313,6 +314,7 @@ fn analyze_observing(
         let ast = module_ast(budget, modules, info.module)?;
         collect::allocate_temps(
             budget,
+            world,
             ast,
             &tables[index],
             info.module,
@@ -352,6 +354,7 @@ fn analyze_observing(
         let ast = module_ast(budget, modules, info.module)?;
         collect::allocate_temps(
             budget,
+            world,
             ast,
             &tables[index],
             info.module,
@@ -389,9 +392,17 @@ fn analyze_body(
 ) -> Result<Option<Vec<ObservedBinding>>> {
     let index = table_index(budget, module, context.tables.len())?;
     let ast = module_ast(budget, context.modules, module)?;
-    let mut walk = Walk::new(budget, context.world, ast, &context.tables[index], output)?;
+    let mut walk = Walk::new(
+        budget,
+        context.world,
+        module,
+        ast,
+        &context.tables[index],
+        output,
+    )?;
+    walk.body = walk.expr_span(body)?;
     if let Some(offset) = observe {
-        walk.observe = Some((offset, walk.expr_span(body)?));
+        walk.observe = Some((offset, walk.body));
     }
     if let Some(function) = function {
         walk.enter_fn(function)?;
@@ -504,6 +515,18 @@ fn prepare_body_capacity(
         let mut logical = crate::compiler_control::logical_capacity_growth(0, current)
             .ok_or_else(|| budget.overflow_error())?;
         reserve_vec(budget, &mut body.slot_tys, &mut logical, required)?;
+        if !patch.captures.is_empty() {
+            let required = body
+                .entry_captures
+                .len()
+                .checked_add(patch.captures.len())
+                .ok_or_else(|| budget.overflow_error())?;
+            let current =
+                u64::try_from(body.entry_captures.len()).map_err(|_| budget.overflow_error())?;
+            let mut logical = crate::compiler_control::logical_capacity_growth(0, current)
+                .ok_or_else(|| budget.overflow_error())?;
+            reserve_vec(budget, &mut body.entry_captures, &mut logical, required)?;
+        }
         budget.lookup(4)?;
         let slots = u64::try_from(patch.slots.len()).map_err(|_| budget.overflow_error())?;
         terminal_work = add(
@@ -661,6 +684,7 @@ fn publish(
                 .expect("prepared linear body");
             body.slots += patch.slots.len() as u32;
             body.slot_tys.append(&mut patch.slots);
+            body.entry_captures.append(&mut patch.captures);
         }
     }
     Ok(())
@@ -669,6 +693,7 @@ fn publish(
 struct Walk<'a> {
     budget: &'a dyn Budget,
     world: &'a World,
+    module: ModuleId,
     ast: &'a ast::Module,
     tables: &'a ModuleTables,
     temps: &'a TempPlan,
@@ -693,12 +718,18 @@ struct Walk<'a> {
     in_spawn: bool,
     observe: Option<(u32, Span)>,
     observed: Option<Vec<ObservedBinding>>,
+    /// The spawned closure whose body is being walked, and its slot count
+    /// before linear patches.
+    spawned: Option<(ExprId, u32)>,
+    /// The body being walked, which bounds where a binding can be used again.
+    body: Span,
 }
 
 impl<'a> Walk<'a> {
     fn new(
         budget: &'a dyn Budget,
         world: &'a World,
+        module: ModuleId,
         ast: &'a ast::Module,
         tables: &'a ModuleTables,
         output: &'a mut ModuleOutput,
@@ -714,6 +745,7 @@ impl<'a> Walk<'a> {
         Ok(Self {
             budget,
             world,
+            module,
             ast,
             tables,
             temps,
@@ -738,7 +770,56 @@ impl<'a> Walk<'a> {
             in_spawn: false,
             observe: None,
             observed: None,
+            spawned: None,
+            body: Span::new(0, 0),
         })
+    }
+
+    /// The slot a spawned body moved one of its linear captures into.
+    fn entry_slot(&self, capture: u32) -> Result<Option<(u32, &'a Ty)>> {
+        match self.spawned {
+            Some((body, base)) => self.temps.entry_capture(self.budget, body, base, capture),
+            None => Ok(None),
+        }
+    }
+
+    fn report_task_bound(&mut self, closure: ExprId, span: Span, ty: &Ty) -> Result<()> {
+        self.budget.lookup(4)?;
+        let bounds = &self
+            .tables
+            .bodies
+            .get(&closure)
+            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?
+            .param_bounds;
+        let Some(blamed) = crate::check::traits::blame_from_in(
+            self.budget,
+            self.world,
+            self.module,
+            ty,
+            crate::check::traits::Trait::Transfer,
+            bounds,
+        )?
+        else {
+            return Ok(());
+        };
+        let diagnostic = crate::check::types::with_display_in(
+            &blamed,
+            self.world,
+            self.budget,
+            |shown| {
+                retire::prepare_diagnostic(self.budget, Severity::Error, "resource-captured", span)?
+                    .create(format_args!(
+                        "a spawned task cannot take this linear value: `{shown}` cannot cross between tasks"
+                    ))
+            },
+        );
+        match diagnostic {
+            Ok(diagnostic) => {
+                retire::finish(self.budget, blamed, Ok(()))?;
+                self.diagnostics.push(self.budget, diagnostic)
+            }
+            Err(error) => retire::finish(self.budget, blamed, Err(error)),
+        }
     }
 
     fn finish(mut self) -> Result<Option<Vec<ObservedBinding>>> {
@@ -1012,6 +1093,8 @@ impl<'a> Walk<'a> {
         self.loop_floor_capacity = outer.loop_floor_capacity;
         self.break_state_capacity = outer.break_state_capacity;
         self.closing = outer.closing;
+        self.spawned = outer.spawned;
+        self.body = outer.body;
         Ok(())
     }
 
@@ -1467,7 +1550,10 @@ impl<'a> Walk<'a> {
                     self.budget.lookup(4)?;
                     let root = match self.tables.name_res.get(&expr) {
                         Some(NameRes::Local(slot)) => PlaceRoot::Local(*slot),
-                        Some(NameRes::Capture(_)) => PlaceRoot::Capture,
+                        Some(NameRes::Capture(index)) => match self.entry_slot(*index)? {
+                            Some((slot, _)) => PlaceRoot::Local(slot),
+                            None => PlaceRoot::Capture,
+                        },
                         _ => {
                             path.finish(self.budget)?;
                             return Ok(None);

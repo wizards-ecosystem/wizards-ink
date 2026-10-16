@@ -293,9 +293,9 @@ impl<'a> Walk<'a> {
                         Ty::Fn(_, ret) => {
                             checker.require(
                                 ret,
-                                Trait::Data,
+                                Trait::Transfer,
                                 span,
-                                "a spawned task owns its result",
+                                "a spawned task hands its result to whoever joins it",
                             )?;
                             checker.task_of(ret.take())?
                         }

@@ -36,7 +36,11 @@ impl World {
                     Ty::Tuple(parts) => {
                         append_types(meter, &mut pending, parts)?;
                     }
-                    Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
+                    Ty::List(inner)
+                    | Ty::Set(inner)
+                    | Ty::Deque(inner)
+                    | Ty::Heap(inner)
+                    | Ty::Task(inner) => {
                         push_boxed_type(meter, &mut pending, inner)?;
                     }
                     Ty::Map(key, value) => {
@@ -87,7 +91,6 @@ impl World {
                     | Ty::Never
                     | Ty::Error
                     | Ty::Fn(..)
-                    | Ty::Task(_)
                     | Ty::Chan(_)
                     | Ty::Param(_)
                     | Ty::Var(_) => retire_type(meter, &ty)?,

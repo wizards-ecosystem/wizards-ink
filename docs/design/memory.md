@@ -71,13 +71,15 @@ supersedes the earlier `Weak` and debug-detector plan. `Shared<T>` must be acycl
 Wizzy has no weak reference, debug cycle detector, or cycle collector.
 
 [ADR-0071](../decisions/0071-identity-payloads-require-data.md) closes every shipped
-identity-owned route with one structural `Data` law. Channel messages and task results
-cannot contain functions, tasks, channels, resources, or values that contain them.
-Immutable aggregates and escaping closures may capture older identities, and spawning
-does the same; all such construction edges point backward in creation order. Values
-installed later behind a published identity all require `Data`, which is why channel
-messages, task results, and future `Shared<T>` or actor state cannot carry an identity
-back. A
+identity-owned route with one structural law, which
+[ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md) states as
+`Transfer`. Channel messages and task results cannot contain functions, tasks, channels,
+or values that contain them; a resource of transferable parts may cross, by move, and a
+move has exactly one owner, so the store's edge to it is never a share. Immutable
+aggregates and escaping closures may capture older identities, and spawning does the
+same; all such construction edges point backward in creation order. Values installed
+later behind a published identity are `Data` or moved, which is why channel messages,
+task results, and future `Shared<T>` or actor state cannot carry an identity back. A
 non-escaping closure may share a cell only for its synchronous call and cannot be stored
 or returned. Creation order therefore remains a topological order for the language heap.
 Identity-rich and cyclic structure lives in an owned graph domain with typed generational
@@ -108,7 +110,9 @@ value-semantic copies to reclamation accounting, are a decision point in
   so it is freely shareable across green threads and host threads with no promotion or
   copying.
 - **Channel-send ladder**: unique root → **move** (transfer confinement; the uniqueness
-  test is the same COW oracle); aliased → deep copy. Lean-style eager `mark_mt`
+  test is the same COW oracle); aliased → deep copy. The current single-threaded runtime
+  shares an aliased root copy-on-write instead, which separates the two sides at the first
+  write; the deep copy belongs to the multicore engine. Lean-style eager `mark_mt`
   promotion happens *only* at `Shared<T>`/actor-state construction. Promotion is
   irreversible, permanently de-optimizing a structure to atomic counts, so it is
   reserved for genuinely shared data.
@@ -234,6 +238,45 @@ no buffer. This representation reuse is outside guest heap accounting and is gov
 ADR-0107.
 [The benchmark record](../../benchmarks/memory/RESULTS.md) holds every later run,
 including rows outside the threshold, and the rerun requirements.
+
+## Cost model
+
+What an operation means is fixed by value semantics; what it costs is the engine's
+business, and the two are stated separately. The semantic column is `specified` here for
+every engine: the complexity a program may plan around. The optimization column is what
+the current engine `implemented`, which may improve without any program changing meaning.
+Costs are for the VM and the native tier; the tree walker is the reference interpreter
+and makes no cost claim.
+
+| Operation | Semantic complexity | Current optimization |
+| --- | --- | --- |
+| Assignment `let b = a` | O(1): a value is copied, and later writes to either are invisible to the other | The count is shared; the last use of `a` transfers it with no count operation |
+| Passing an argument | O(1) by value; `inout` threads the place in and out | Read-only arguments are borrowed; `inout` moves out and back, and a path uniquifies one hop per write |
+| A channel send | O(1) for the handoff; the receiver gets its own value | A unique last use moves; otherwise both sides share the storage until one writes, which copies the written path |
+| A crossing of a resource (`Transfer`) | O(1) move; the sender's binding is gone | The same move; no count changes |
+| Slicing `xs[a..b]` | O(1): a slice is a new list value | A window over the shared storage; a write detaches the visible window |
+| Strings | Immutable values; building one with `{}` is O(length) | A literal is one immortal node per process; a one-character string is stored inline |
+| Hashing a key | O(size of the key) | A structural walk of the key, done again at each lookup |
+| Map and set operations | Expected O(1) lookup, insert and remove; iteration in insertion order | A hash index from key to position over an insertion-ordered entry list |
+| `spawn` | O(1) to create a task; captures are copied, linear ones moved | Captures share storage with the parent copy-on-write; a task record is reused after retirement |
+| Suspension (`join`, `send`, `receive`, fuel) | O(1) to park and resume | A context switch swaps frame and register vectors |
+| Cleanup | Every resource closes exactly once, in reverse order | Large drops go to a per-task deferred queue drained at 256 values per turn |
+| Fallback | None: the native tier gives the VM's answer | A body or region the native tier does not compile runs on the VM; a guard that fails falls back at that loop |
+
+Three tools expose the optimization column. `wzi explain-memory` reads the compiled code
+and names each place that is threaded rather than copied, each path write and the hops
+it uniquifies, and how each channel send and each spawned task's capture crosses: moves
+because its type forbids a copy, moves unless something else shares it, or is copied.
+`wzi run --observations` reports a `crossed` event for every committed send, spawned
+capture and task result, with its site and whether it moved or was copied, beside the
+scheduling and host events of [tooling.md](tooling.md#runtime-observations). The runtime
+counters behind `wizc::memory::runtime_counters` count allocations, frees, count
+operations, copy-on-write clones, reuse, deferred drops, and crossings by move, by copy
+and by promotion; promotion stays zero because only `Shared<T>` and actor state promote
+and neither has shipped. The `large-send` warning names a send of a bound collection the
+sender reads again, which may copy. These are `implemented` and `tested`; costs measured
+by the [benchmark gate](#benchmark-gate-must-pass-before-the-package-boundary) are its
+retained runs, not guarantees.
 
 ## Benchmark gate (must pass before the package boundary)
 

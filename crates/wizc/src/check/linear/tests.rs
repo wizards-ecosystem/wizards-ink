@@ -90,6 +90,7 @@ fn consuming_cursor_cleanup_observes_every_stop() {
         let mut walk = Walk::new(
             budget,
             &checked.world,
+            crate::check::types::ModuleId(crate::check::world::STD_MODULES as u32),
             modules[0].ast(),
             &checked.module_tables[0],
             &mut output,
@@ -238,7 +239,14 @@ fn consuming_slice_fixture(budget: &dyn Budget) -> Result<()> {
         .temps
         .insert(budget, body_index, slice, 2, ty.clone())?;
     {
-        let mut walk = Walk::new(budget, &world, &ast, &tables, &mut output)?;
+        let mut walk = Walk::new(
+            budget,
+            &world,
+            crate::check::types::ModuleId(crate::check::world::STD_MODULES as u32),
+            &ast,
+            &tables,
+            &mut output,
+        )?;
         walk.open_block()?;
         walk.declare(0, ast.expr(base).span, &ty)?;
         let flow = walk.expr(slice)?;
@@ -362,6 +370,7 @@ fn comparison_loan_owners_have_exact_and_abnormal_boundaries() {
         let mut walk = Walk::new(
             budget,
             &checked.world,
+            crate::check::types::ModuleId(crate::check::world::STD_MODULES as u32),
             modules[0].ast(),
             &checked.module_tables[0],
             &mut output,
@@ -636,7 +645,14 @@ fn tuple_delivery_fixture(budget: &dyn Budget) -> Result<()> {
         .temps
         .insert(budget, body_index, value, 3, tuple.clone())?;
     {
-        let mut walk = Walk::new(budget, &world, &ast, &tables, &mut output)?;
+        let mut walk = Walk::new(
+            budget,
+            &world,
+            crate::check::types::ModuleId(crate::check::world::STD_MODULES as u32),
+            &ast,
+            &tables,
+            &mut output,
+        )?;
         walk.open_block()?;
         for slot in 0..2 {
             walk.declare(slot, span, &component)?;
@@ -999,7 +1015,15 @@ fn function_plans(
     let body = world.fn_info(function).body;
     let mut output = ModuleOutput::new(&budget).unwrap();
     {
-        let mut walk = Walk::new(&budget, world, ast, tables, &mut output).unwrap();
+        let mut walk = Walk::new(
+            &budget,
+            world,
+            crate::check::types::ModuleId(crate::check::world::STD_MODULES as u32),
+            ast,
+            tables,
+            &mut output,
+        )
+        .unwrap();
         walk.enter_fn(function).unwrap();
         let flow = walk.expr(body).unwrap();
         walk.leave_block(flow, ast.expr(body).span, Some(body))
@@ -1296,8 +1320,8 @@ fn assert_nested_published(tables: &[ModuleTables]) {
     }
 }
 
-const NESTED_FIXTURE_WORK: u64 = 1_821 + 2 * (1 + 1 + 2);
-const NESTED_FIXTURE_STORAGE: u64 = 15_272 + 2 * 64;
+const NESTED_FIXTURE_WORK: u64 = 1_821 + 2 * (1 + 1 + 2) + 6;
+const NESTED_FIXTURE_STORAGE: u64 = 15_272 + 2 * 64 + 6 * 64;
 const NESTED_FIXTURE_DIAGNOSTICS: u64 = 2;
 
 fn run_fixture(
@@ -1323,7 +1347,14 @@ fn run_walker_and_merge_fixture(
     let world = World::new();
     let mut module = ModuleOutput::new(budget)?;
     {
-        let mut walk = Walk::new(budget, &world, ast, &tables[0], &mut module)?;
+        let mut walk = Walk::new(
+            budget,
+            &world,
+            crate::check::types::ModuleId(crate::check::world::STD_MODULES as u32),
+            ast,
+            &tables[0],
+            &mut module,
+        )?;
         walk.open_block()?;
         let flow = walk.expr(body)?;
         walk.leave_block(flow, ast.expr(body).span, None)?;
@@ -1979,7 +2010,15 @@ fn deep_branch_loop_and_closure_contexts_use_the_default_stack() {
         let tables = ModuleTables::default();
         let budget = CompilerControl::new(CompilerProfile::default());
         let mut output = ModuleOutput::new(&budget).unwrap();
-        let mut walk = Walk::new(&budget, &world, &ast, &tables, &mut output).unwrap();
+        let mut walk = Walk::new(
+            &budget,
+            &world,
+            crate::check::types::ModuleId(crate::check::world::STD_MODULES as u32),
+            &ast,
+            &tables,
+            &mut output,
+        )
+        .unwrap();
         walk.open_block().unwrap();
         let flow = walk.expr(body).unwrap();
         assert!(flow == Flow::Normal);
@@ -2086,7 +2125,14 @@ fn writeback_fixture(budget: &dyn Budget, partial: bool) -> Result<ModuleOutput>
     let ty = Ty::Int;
     let partial_ty = Ty::Tuple(vec![Ty::Param(0), Ty::Param(0), Ty::Int]);
     {
-        let mut walk = Walk::new(budget, &world, &ast, &tables, &mut output)?;
+        let mut walk = Walk::new(
+            budget,
+            &world,
+            crate::check::types::ModuleId(crate::check::world::STD_MODULES as u32),
+            &ast,
+            &tables,
+            &mut output,
+        )?;
         walk.open_block()?;
         for slot in 0..5 {
             walk.declare(
@@ -2505,6 +2551,7 @@ fn capture_rejection_observes_exact_limits_and_every_stop() {
         let mut walk = Walk::new(
             budget,
             &checked.world,
+            crate::check::types::ModuleId(crate::check::world::STD_MODULES as u32),
             modules[0].ast(),
             &checked.module_tables[0],
             &mut output,
@@ -2570,34 +2617,69 @@ fn capture_rejection_observes_exact_limits_and_every_stop() {
     }
 }
 
+fn spawn_errors(source: &str) -> Vec<(String, String)> {
+    let module = crate::project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
+    assert!(module.syntax_diagnostics().is_empty(), "{source}");
+    let modules = crate::project::with_prelude(vec![module]).unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    checked.module_tables()[0]
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == Severity::Error)
+        .map(|diagnostic| (diagnostic.code.to_string(), diagnostic.message.clone()))
+        .collect()
+}
+
 #[test]
-fn spawn_capture_admission_preserves_task_diagnostics() {
-    let prefix =
-        "resource Token { n: Int }\nfn close(token: Token) { match token { Token(n: _) => {} } }\n";
-    for expression in [
-        "close(token)",
-        "token.n",
-        "[0].map(fn(x: Int) -> Int { token.n + x })",
-    ] {
+fn spawn_capture_moves_transfer_values_and_refuses_task_bound_ones() {
+    let prefix = "resource Token { n: Int }
+fn close(token: Token) { match token { Token(n: _) => {} } }
+";
+    for expression in ["close(token)", "token.n"] {
         let source = format!(
-            "{prefix}fn main() {{\nscope {{\nlet token = Token(n: 1)\nlet _ = spawn {expression}\n}}\n}}\n"
+            "{prefix}fn main() {{
+scope {{
+let token = Token(n: 1)
+let _ = spawn {expression}
+}}
+}}
+"
         );
-        let module = crate::project::analyze_source("main", "main.wzi", source.clone()).unwrap();
-        assert!(module.syntax_diagnostics().is_empty(), "{source}");
-        let modules = crate::project::with_prelude(vec![module]).unwrap();
-        let checked = crate::project::check_modules(&modules, 0).unwrap();
-        let errors: Vec<_> = checked.module_tables()[0]
-            .diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == Severity::Error)
-            .collect();
-        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-        assert_eq!(errors[0].code, "resource-captured");
-        assert_eq!(
-            errors[0].message,
-            "a spawned task cannot take a linear value with it"
-        );
+        assert_eq!(spawn_errors(&source), Vec::new(), "{source}");
     }
+    let nested = format!(
+        "{prefix}fn main() {{
+scope {{
+let token = Token(n: 1)
+let _ = spawn [0].map(fn(x: Int) -> Int {{ token.n + x }})
+}}
+}}
+"
+    );
+    assert_eq!(
+        spawn_errors(&nested),
+        [(
+            "resource-captured".to_string(),
+            "a closure cannot capture a linear value".to_string()
+        )]
+    );
+    let bound = "resource Hook { run: fn() -> Int }
+fn close(hook: Hook) { match hook { Hook(run: _) => {} } }
+fn main() {
+scope {
+let hook = Hook(run: fn() -> Int { 1 })
+let _ = spawn close(hook)
+}
+}
+";
+    assert_eq!(
+        spawn_errors(bound),
+        [(
+            "resource-captured".to_string(),
+            "a spawned task cannot take this linear value: `fn() -> Int` cannot cross between tasks"
+                .to_string()
+        )]
+    );
 }
 
 #[test]

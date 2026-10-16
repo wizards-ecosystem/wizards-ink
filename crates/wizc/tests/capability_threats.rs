@@ -100,7 +100,7 @@ fn capabilities_cannot_cross_a_data_channel() {
     assert_eq!(diagnostics[0].code, "missing-bound");
     assert_eq!(
         diagnostics[0].message,
-        "`Caps` must contain only identity-free data here: `Channel` needs it, but it does not"
+        "`Caps` must cross between tasks here: `Channel` needs it, but it does not"
     );
     let (modules, checked) = clean(PURE);
     let denied = Allowance::parse(checked.world(), &[], true).unwrap();

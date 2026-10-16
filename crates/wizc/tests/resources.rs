@@ -855,7 +855,7 @@ fn audited_soundness_holes_stay_closed() {
             ),
         ),
         (
-            "a spawned task cannot take one with it",
+            "a spawned task cannot take a task-bound one with it",
             "resource-captured",
             include_str!(
                 "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-12.wzi"

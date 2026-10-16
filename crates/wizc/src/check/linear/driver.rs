@@ -23,6 +23,8 @@ pub(super) struct ClosureState<'a> {
     pub(super) break_states: Vec<loops::BreakGroup<'a>>,
     pub(super) break_state_capacity: u64,
     pub(super) closing: Option<StructId>,
+    pub(super) spawned: Option<(ExprId, u32)>,
+    pub(super) body: Span,
 }
 
 pub(super) struct MatchState<'a> {
