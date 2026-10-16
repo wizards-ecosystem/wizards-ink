@@ -1,0 +1,102 @@
+// Constant folding: an AST transformation that rewrites each function body and keeps
+// the rest of the declaration as it was.
+
+import ast
+import lexer as lex
+import parser as syntax
+import evaluator as vm
+import ast.BinOp
+import ast.Expr
+import ast.FnDecl
+import ast.Program
+import ast.Stmt
+import diagnostics.Pos
+
+pub fn fold_program(program: Program) -> Program {
+    Program(..program, functions: program.functions.map(fold_fn))
+}
+
+pub fn fold_fn(decl: FnDecl) -> FnDecl {
+    FnDecl(..decl, body: decl.body.map(fold_stmt))
+}
+
+fn fold_stmt(stmt: Stmt) -> Stmt {
+    match stmt {
+        Stmt.Let(name, value, pos) => Stmt.Let(name, fold_expr(value), pos)
+        Stmt.Return(value, pos) => Stmt.Return(fold_expr(value), pos)
+        Stmt.Branch(condition, taken, skipped, pos) =>
+            Stmt.Branch(
+                fold_expr(condition),
+                taken.map(fold_stmt),
+                skipped.map(fold_stmt),
+                pos,
+            )
+    }
+}
+
+fn fold_expr(e: Expr) -> Expr {
+    match e {
+        Expr.Unary(op, operand, pos) => Expr.Unary(op, fold_expr(operand), pos)
+        Expr.Binary(op, left, right, pos) =>
+            combine(op, fold_expr(left), fold_expr(right), pos)
+        Expr.Call(name, args, pos) => Expr.Call(name, args.map(fold_expr), pos)
+        _ => e
+    }
+}
+
+/// Folds two literal operands when the result is exact; anything else, including an
+/// overflow the evaluator must still report, keeps its operator.
+fn combine(op: BinOp, left: Expr, right: Expr, pos: Pos) -> Expr {
+    let folded = match (op, left, right) {
+        (BinOp.Add, Expr.NumLit(a, _), Expr.NumLit(b, _)) => a.checked_add(b)
+        (BinOp.Sub, Expr.NumLit(a, _), Expr.NumLit(b, _)) => a.checked_sub(b)
+        (BinOp.Mul, Expr.NumLit(a, _), Expr.NumLit(b, _)) => a.checked_mul(b)
+        _ => None
+    }
+    match folded {
+        Some(n) => Expr.NumLit(n, pos)
+        None => Expr.Binary(op, left, right, pos)
+    }
+}
+
+fn stmt_shape(stmt: Stmt) -> String {
+    match stmt {
+        Stmt.Let(_, value, _) => ast.shape(value)
+        Stmt.Return(value, _) => ast.shape(value)
+        Stmt.Branch(condition, _, _, _) => ast.shape(condition)
+    }
+}
+
+fn parsed(source: String) -> Program {
+    let tokens = match lex.tokenize(source) {
+        Ok(found) => found
+        Err(_) => panic("the source lexes")
+    }
+    match syntax.parse(tokens) {
+        Ok(program) => program
+        Err(_) => panic("the source parses")
+    }
+}
+
+test "folding rewrites the body and keeps the rest of the declaration" {
+    let program = parsed(raw"fn main() -> Int { let x = 2 * 3 + 4; return x * (1 + 1); }")
+    let decl = program.functions.get(0).unwrap()
+    let folded = fold_fn(decl)
+    assert folded.name == decl.name
+    assert folded.pos == decl.pos
+    assert folded.params.len() == decl.params.len()
+    let shapes = folded.body.map(stmt_shape)
+    assert shapes == ["10", "(* x 2)"]
+}
+
+test "a folded program computes what the original does" {
+    let program = parsed(raw"fn main() -> Int { return 1 + 2 * 3 - 8 / 4; }")
+    let original = vm.run(program)
+    let folded = vm.run(fold_program(program))
+    assert original == folded
+    let shown = match folded {
+        Ok(value) => vm.show(value)
+        Err(_) => "an error"
+    }
+    assert shown == "5"
+}
