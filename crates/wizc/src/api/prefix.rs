@@ -83,14 +83,7 @@ const UNREPAIRABLE: &[&str] = &[
 enum Open {
     Paren,
     Bracket,
-    /// `tail` is whether the block's last statement leaves its value to a
-    /// separate tail: a binding, a loop, a jump or an assignment. An expression
-    /// statement is the tail itself, and a hole after it would leave it unused.
-    Block {
-        at: u32,
-        tail: bool,
-        fresh: bool,
-    },
+    Block { at: u32 },
     Arms,
     Text,
     Interpolation,
@@ -101,44 +94,6 @@ struct Shape {
     capacity: u64,
     operand: bool,
     comment: bool,
-    /// Every block gets a tail slot: the fallback when the statement-driven
-    /// skeleton leaves diagnostics.
-    every_tail: bool,
-}
-
-impl Shape {
-    fn has_tail(&self, open: &Open) -> bool {
-        matches!(open, Open::Block { tail, .. } if *tail || self.every_tail)
-    }
-
-    fn omits_a_tail(&self) -> bool {
-        !self.every_tail
-            && self
-                .frames
-                .iter()
-                .any(|open| matches!(open, Open::Block { tail: false, .. }))
-    }
-}
-
-/// Records which statement of the innermost block a significant token belongs to.
-fn note_statement(frames: &mut [Open], kind: TokenKind) {
-    use TokenKind::*;
-    let Some(Open::Block { tail, fresh, .. }) = frames.last_mut() else {
-        return;
-    };
-    match kind {
-        Newline => *fresh = true,
-        Whitespace | Comment | DocComment | Eof => {}
-        _ if *fresh => {
-            *fresh = false;
-            *tail = matches!(
-                kind,
-                Let | Var | For | While | Loop | Return | Break | Continue | Assert
-            );
-        }
-        Eq | PlusEq | MinusEq | StarEq | SlashEq | PercentEq => *tail = true,
-        _ => {}
-    }
 }
 
 /// Where the skeleton writes a `???`: the dangling operand, a block's tail, or a
@@ -289,10 +244,10 @@ impl Session {
                     return unknown(HOLE_IN_PREFIX);
                 }
             }
-            let Some(mut shape) = prefix_shape(request.control(), &lexed.tokens)? else {
+            let Some(shape) = prefix_shape(request.control(), &lexed.tokens)? else {
                 return unknown(UNBALANCED);
             };
-            let found = self.search(request, index, offset, &mut shape);
+            let found = self.search(request, index, offset, &shape);
             let retired = crate::compiler_control::materialize::retire_collection(
                 request.control(),
                 shape.frames.iter(),
@@ -437,31 +392,28 @@ impl Session {
         request: &CompilerRequest,
         index: usize,
         offset: u32,
-        shape: &mut Shape,
+        shape: &Shape,
     ) -> Result<Result<String, &'static str>, CompilerError> {
         let meter = request.control();
         let module = &self.modules[index];
         let file = module.path.as_str();
         let prefix = &module.source[..offset as usize];
         let role = self.speculation_role_with_request(request, index, offset, "prefix")?;
-        let (fills, unused) = loop {
-            let (skeleton, holes) = render(meter, shape, offset, None)?;
-            let plan = self.with_candidate(
-                request,
-                &role,
-                self.entry,
-                |candidate, module| {
-                    candidate_source(request, candidate == index, module, prefix, &skeleton)
-                },
-                |view| plan_fills(request, view, index, file, offset, shape, &holes),
-            );
-            retire_owned_text(meter, skeleton)?;
-            retire_offsets(meter, holes)?;
-            match plan? {
-                Ok(plan) => break plan,
-                Err(NO_SKELETON) if shape.omits_a_tail() => shape.every_tail = true,
-                Err(reason) => return Ok(Err(reason)),
-            }
+        let (skeleton, holes) = render(meter, shape, offset, None)?;
+        let plan = self.with_candidate(
+            request,
+            &role,
+            self.entry,
+            |candidate, module| {
+                candidate_source(request, candidate == index, module, prefix, &skeleton)
+            },
+            |view| plan_fills(request, view, index, file, offset, shape, &holes),
+        );
+        retire_owned_text(meter, skeleton)?;
+        retire_offsets(meter, holes)?;
+        let (fills, unused) = match plan? {
+            Ok(plan) => plan,
+            Err(reason) => return Ok(Err(reason)),
         };
         let mut uses = Vec::new();
         let mut uses_capacity = 0;
@@ -617,14 +569,12 @@ fn prefix_shape(meter: &dyn Budget, tokens: &[Token]) -> Result<Option<Shape>, C
         capacity: 0,
         operand: false,
         comment: false,
-        every_tail: false,
     };
     let mut pending_match = None;
     let mut last = None;
     let mut last_significant = None;
     for token in tokens {
         meter.work(1)?;
-        note_statement(&mut shape.frames, token.kind);
         let opened = match token.kind {
             TokenKind::LParen => Some(Open::Paren),
             TokenKind::LBracket => Some(Open::Bracket),
@@ -634,8 +584,6 @@ fn prefix_shape(meter: &dyn Budget, tokens: &[Token]) -> Result<Option<Shape>, C
             }
             TokenKind::LBrace => Some(Open::Block {
                 at: token.span.start,
-                tail: true,
-                fresh: true,
             }),
             TokenKind::StringOpen => Some(Open::Text),
             TokenKind::HoleOpen => Some(Open::Interpolation),
@@ -713,8 +661,7 @@ fn slots(shape: &Shape) -> impl Iterator<Item = Slot> + '_ {
             .enumerate()
             .rev()
             .filter_map(|(frame, open)| match open {
-                Open::Block { .. } if shape.has_tail(open) => Some(Slot::Tail(frame)),
-                Open::Block { .. } => None,
+                Open::Block { .. } => Some(Slot::Tail(frame)),
                 Open::Arms => Some(Slot::Arm(frame)),
                 _ => None,
             }),
@@ -756,9 +703,7 @@ fn render(
             Open::Block { .. } => {
                 writer.push("\n")?;
                 writer.uses(frame)?;
-                if shape.has_tail(open) {
-                    writer.slot()?;
-                }
+                writer.slot()?;
                 writer.push("\n}")?;
             }
             Open::Arms => {

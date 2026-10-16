@@ -222,24 +222,21 @@ header parses, in a module whose imports resolve and all precede the position. O
 it the answer is `unknown` with that reason. A prefix that contains `???` is `unknown`,
 because no witness may contain a hole.
 
-The witness search is structural. It closes every construct the prefix leaves open
-(strings, interpolations, parentheses, brackets, blocks and match arms), writes `???`
-where an operand dangles and as a catch-all arm, and gives a block a tail hole only when
-its last statement leaves the value to one (a binding, loop, jump or assignment); an
-expression statement is the block's value. It checks that skeleton. When the skeleton
-leaves diagnostics, it checks again with a tail hole in every block. It then fills each
-hole from its expected type: nothing where a block's tail needs no value, a literal for
-`Int`, `Float`, `Bool`, `String`, `()`, `List` and `Option`, or the first exact fit,
-which is ranked only for a hole no literal fills. It drops a tail where the prefix's
-last expression already supplies the value, drops an arm the match does not need, and
-appends `let _ = name` for each prefix binding the checker reports unused. The completed
-candidate becomes the witness only if the batch check accepts it cleanly; otherwise the
-answer is `unknown`. Each candidate is prepared against the published revision on the
-session database, so a skeleton without diagnostics and the completion each re-analyze
-only the edited body and reuse every other definition's results; a skeleton with an
-error re-runs effect analysis for every body, because effect results are reused only on
-programs without errors. A witness establishes typability alone, never termination,
-useful behavior or intent.
+The witness search is structural and checks at most two candidates. It closes every
+construct the prefix leaves open (strings, interpolations, parentheses, brackets,
+blocks and match arms), writes `???` where an operand dangles, at each block's tail and
+as a catch-all arm, and checks that skeleton. It then fills each hole from its expected
+type: nothing where a block's tail needs no value, a literal for `Int`, `Float`, `Bool`,
+`String`, `()`, `List` and `Option`, or the first exact fit, which is ranked only for a
+hole no literal fills. It drops a tail where the prefix's last expression already
+supplies the value, drops an arm the match does not need, and appends `let _ = name`
+for each prefix binding the checker reports unused. The completed candidate becomes the
+witness only if the batch check accepts it cleanly; otherwise the answer is `unknown`.
+Both candidates are prepared against the published revision on the session database
+and reuse every unchanged definition's inference results; a skeleton that reports an
+error also re-runs effect analysis, which reuses results only on programs without
+errors. A witness establishes typability alone, never termination, useful behavior or
+intent.
 
 The negative argument is lexical. A diagnostic outside every string, whose span ends
 before the prefix's last newline, and whose rule rejects the text wherever it stands
