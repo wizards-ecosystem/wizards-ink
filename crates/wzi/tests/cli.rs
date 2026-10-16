@@ -571,7 +571,30 @@ fn fix_applies_canonical_names_and_module_renames_as_one_project_change() {
 }
 
 #[test]
-fn fix_settles_import_syntax_before_canonical_project_renames() {
+fn fix_removes_an_alias_that_repeats_the_last_segment_and_keeps_a_rename() {
+    let root = project("fix-redundant-alias");
+    let main = root.join("src/main.wzi");
+    std::fs::write(
+        &main,
+        "import std.env as env\nimport std.fs as files\n\nfn main() uses env, fs.read {\n    let _ = env.args()\n    let _ = files.exists(\"x\")\n}\n",
+    )
+    .expect("write");
+    let output = wzi(&root, &["fix"]);
+    assert!(output.status.success(), "{}", out(&output));
+    let fixed = std::fs::read_to_string(&main).expect("read");
+    assert!(
+        fixed.starts_with("import std.env\nimport std.fs as files\n"),
+        "{fixed}"
+    );
+    let checked = wzi(&root, &["check", "--deny-warnings"]);
+    assert!(checked.status.success(), "{}", out(&checked));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+/// A bare import binds the module's name, so the canonical module rename
+/// carries the binding and its uses with it.
+#[test]
+fn fix_renames_a_module_with_its_implicit_import_binding() {
     let root = project("fix-import-before-names");
     let old_module = root.join("src/HTTPClient.wzi");
     let new_module = root.join("src/http_client.wzi");
@@ -588,7 +611,7 @@ fn fix_settles_import_syntax_before_canonical_project_renames() {
     assert!(!old_module.exists());
     assert!(new_module.exists());
     let main = std::fs::read_to_string(&main).expect("main");
-    assert!(main.contains("import http_client as http_client"), "{main}");
+    assert!(main.contains("import http_client"), "{main}");
     assert!(main.contains("http_client.parse_url()"), "{main}");
 
     let checked = wzi(&root, &["check"]);
@@ -1133,7 +1156,7 @@ fn a_bare_entry_filename_still_finds_its_imports() {
     .expect("write");
     std::fs::write(
         root.join("main.wzi"),
-        "import reader as reader\n\nfn main() uses io {\n    print(\"{reader.answer()}\")\n}\n",
+        "import reader\n\nfn main() uses io {\n    print(\"{reader.answer()}\")\n}\n",
     )
     .expect("write");
     for spelling in ["main.wzi", "./main.wzi"] {

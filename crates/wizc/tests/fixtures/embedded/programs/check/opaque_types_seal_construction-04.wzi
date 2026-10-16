@@ -1,4 +1,4 @@
-import vault as vault
+import vault
 
 fn main() {
     let decision = vault.keep(1)

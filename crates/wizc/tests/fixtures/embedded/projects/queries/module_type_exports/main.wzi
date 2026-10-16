@@ -1,4 +1,4 @@
-import bridge as bridge
+import bridge
 
 struct Local {
     value: Int

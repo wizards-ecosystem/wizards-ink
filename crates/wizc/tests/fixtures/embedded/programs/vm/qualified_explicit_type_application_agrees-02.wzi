@@ -1,4 +1,4 @@
-import generic as generic
+import generic
 
 fn main() uses io {
     let boxed = generic.Boxed<String>(value: generic.identity<String>("qualified"))

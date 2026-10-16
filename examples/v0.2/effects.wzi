@@ -1,9 +1,9 @@
 // Dial-3 effects: every clause below was written by `wzi fix`, and the compiler
 // checks it in both directions. A bare signature is a PROOF of purity.
 
-import std.fs as fs
-import std.time as time
-import std.env as env
+import std.fs
+import std.time
+import std.env
 
 // Bare signature: this cannot touch the world, and the compiler guarantees it.
 fn score(views: Int, likes: Int) -> Int {

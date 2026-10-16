@@ -121,7 +121,7 @@ impl<'a> Walk<'a> {
                 callee,
                 type_args: _,
                 args,
-            } => self.call(expr, callee, args, span)?,
+            } => self.call(expr, callee, args, span, expected)?,
             ExprKind::Index { base, index } => {
                 self.next(move |checker, walk| {
                     let base_ty = walk.take()?;
@@ -251,6 +251,7 @@ impl<'a> Walk<'a> {
             ExprKind::Binary { op, lhs, rhs } => {
                 self.binary(checker, op, (lhs, rhs), span, expected)?
             }
+            ExprKind::Chain { operands, ops } => self.chain(checker, operands, ops, span)?,
             ExprKind::If {
                 cond,
                 then_branch,
@@ -311,9 +312,11 @@ impl<'a> Walk<'a> {
                 })?;
                 self.infer(cond, None)?;
             }
-            ExprKind::Match { scrutinee, arms } => {
-                self.match_expr(scrutinee, arms, expected, span)?
-            }
+            ExprKind::Match {
+                scrutinee,
+                arms,
+                source,
+            } => self.match_expr(scrutinee, arms, source, expected, span)?,
             ExprKind::Block(block) => self.block(checker, block, expected, span)?,
             ExprKind::Closure { .. } => self.closure(expr, expected, true)?,
             ExprKind::Spawn(thunk) => {
@@ -330,9 +333,9 @@ impl<'a> Walk<'a> {
                         Ty::Fn(_, ret) => {
                             checker.require(
                                 ret,
-                                Trait::Data,
+                                Trait::Transfer,
                                 span,
-                                "a spawned task owns its result",
+                                "a spawned task hands its result to whoever joins it",
                             )?;
                             checker.task_of(ret.take())?
                         }
@@ -449,6 +452,68 @@ Ok(())
         }
 
         Ok(())
+    }
+
+    /// Every operand is expected to have the first one's type, and that type
+    /// needs the total order once, after the last operand is known. A literal
+    /// first operand takes the second operand's type, as in [`Self::binary`].
+    fn chain(
+        &mut self,
+        checker: &mut Checker<'a>,
+        operands: Vec<ExprId>,
+        ops: Vec<BinOp>,
+        span: Span,
+    ) -> CheckResult<()> {
+        let first = operands[0];
+        let second = operands[1];
+        if numeric_literal(&checker.ast.expr(first).kind)
+            && !numeric_literal(&checker.ast.expr(second).kind)
+            && !matches!(checker.ast.expr(second).kind, ExprKind::Hole)
+        {
+            self.next(move |checker, walk| {
+                let right = walk.take()?;
+                let hint = checker.literal_hint(Some(&right))?;
+                walk.next(move |checker, walk| {
+                    let left = walk.take()?;
+                    checker.unify_at(
+                        &right,
+                        &left,
+                        checker.ast.expr(second).span,
+                        "this expression",
+                    )?;
+                    walk.chain_operand(checker, operands, ops[0], 2, left, span)
+                })?;
+                walk.infer(first, hint)
+            })?;
+            return self.infer(second, None);
+        }
+        self.next(move |checker, walk| {
+            let left = walk.take()?;
+            walk.chain_operand(checker, operands, ops[0], 1, left, span)
+        })?;
+        self.infer(first, None)
+    }
+
+    fn chain_operand(
+        &mut self,
+        checker: &mut Checker<'a>,
+        operands: Vec<ExprId>,
+        op: BinOp,
+        index: usize,
+        first: Ty,
+        span: Span,
+    ) -> CheckResult<()> {
+        let Some(&operand) = operands.get(index) else {
+            let ty = checker.binary_result(op, &first, span)?;
+            self.result(ty)?;
+            return Ok(());
+        };
+        let expected = checker.copy_ty(&first)?;
+        self.next(move |checker, walk| {
+            walk.take()?;
+            walk.chain_operand(checker, operands, op, index + 1, first, span)
+        })?;
+        self.infer(operand, Some(expected))
     }
 
     fn binary(
@@ -579,6 +644,6 @@ Ok(())
     }
 }
 
-fn numeric_literal(kind: &ExprKind) -> bool {
+pub(super) fn numeric_literal(kind: &ExprKind) -> bool {
     matches!(kind, ExprKind::Int(_) | ExprKind::Float(_))
 }

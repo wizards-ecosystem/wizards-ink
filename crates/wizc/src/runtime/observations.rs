@@ -74,6 +74,28 @@ pub enum HostOutcome {
     Panic,
 }
 
+/// How a value crossed to another task ([ADR-0132]). A move leaves the sender
+/// nothing that shares its storage; a copy leaves the receiver sharing it with
+/// the sender until either writes, when copy-on-write separates them; only a
+/// shared-state constructor promotes, and none has shipped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Crossing {
+    Move,
+    Copy,
+    Promote,
+}
+
+/// Where a value crossed: a committed channel send, a spawned task's capture,
+/// or a task's result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CrossingSite {
+    Send,
+    Spawn,
+    Result,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NativeTransition {
@@ -106,6 +128,10 @@ pub enum Kind {
         instance: u64,
     },
     Retired,
+    Crossed {
+        site: CrossingSite,
+        mode: Crossing,
+    },
     CancellationCheckpoint {
         outcome: Checkpoint,
     },
@@ -241,6 +267,10 @@ pub enum Category {
     QueueAbandoned,
     Resumed,
     Retired,
+    Crossed {
+        site: CrossingSite,
+        mode: Crossing,
+    },
     Parked {
         cause: WaitCause,
     },
@@ -301,6 +331,7 @@ impl Kind {
             Self::QueueAbandoned => Category::QueueAbandoned,
             Self::Resumed => Category::Resumed,
             Self::Retired => Category::Retired,
+            Self::Crossed { site, mode } => Category::Crossed { site, mode },
             Self::Parked { wait, .. } => Category::Parked {
                 cause: wait.cause(),
             },
@@ -391,7 +422,7 @@ impl Collector {
         limits: Limits,
     ) -> Self {
         let mut result = Self {
-            schema_version: 1,
+            schema_version: 2,
             backend,
             timing,
             seed,
@@ -414,6 +445,7 @@ impl Collector {
                     "parking",
                     "readyQueue",
                     "cancellation",
+                    "crossings",
                     "nativeContinuations",
                 ]
             },
@@ -423,6 +455,7 @@ impl Collector {
                     "parking",
                     "readyQueue",
                     "cancellation",
+                    "crossings",
                     "nativeContinuations",
                     "foreignCalls",
                     "componentCalls",

@@ -1,6 +1,6 @@
-import types as types
+import types
 import types.TokenKind as Kind
-import types.Wrapped as Wrapped
+import types.Wrapped
 
 enum LocalKind {
     Ready

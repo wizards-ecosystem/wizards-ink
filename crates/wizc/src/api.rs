@@ -45,6 +45,7 @@ mod edit;
 mod fix;
 mod load;
 mod positions;
+mod prefix;
 mod projection;
 mod rename;
 mod retirement;
@@ -61,6 +62,7 @@ pub use diagnostics::workspace_diagnostics_with_request;
 pub use edit::PreparedSessionEdit;
 pub use fix::MachineFixSource;
 pub use positions::SourcePositions;
+pub use prefix::{PrefixArgument, PrefixScope, PrefixSource, PrefixTypability, PrefixVerdict};
 pub use view::ProgramView;
 
 pub use rename::{FileRename, RenameError, RenameFailure, WorkspaceChange, WorkspaceEdits};
@@ -321,6 +323,96 @@ pub struct HoleContext {
     /// The declarations that bear on it: the expected type's own, the types
     /// that type is built from, and everything `fits` names.
     pub related: Vec<Definition>,
+    /// The source revision every fact here was computed against.
+    pub revision: u64,
+    pub authority: AuthorityInScope,
+    pub cleanup: CleanupInScope,
+    pub ownership: OwnershipInScope,
+    pub suspension: SuspensionAt,
+}
+
+/// Whether a position fact is complete. An unknown fact keeps what is known
+/// and names the reason it stops there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FactState {
+    Known,
+    Unknown,
+}
+
+/// Capture provenance of the authority the enclosing function or test exercises.
+#[derive(Clone, Serialize)]
+pub struct AuthorityInScope {
+    pub state: FactState,
+    pub reason: Option<&'static str>,
+    pub origins: Vec<CaptureOrigin>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BindingOwnership {
+    Live,
+    PartiallyMoved,
+    Moved,
+    MaybeMoved,
+    /// Borrowed through `inout`: the caller keeps ownership.
+    Borrowed,
+}
+
+/// A linear binding in scope, as the linear checker holds it at the position.
+#[derive(Clone, Serialize)]
+pub struct OwnedBinding {
+    pub name: String,
+    pub ty: String,
+    pub ownership: BindingOwnership,
+    pub declared_at: Location,
+}
+
+#[derive(Clone, Serialize)]
+pub struct OwnershipInScope {
+    pub state: FactState,
+    pub reason: Option<&'static str>,
+    pub bindings: Vec<OwnedBinding>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CleanupKind {
+    /// Scope exit calls the resource's `close`.
+    Close,
+    /// Scope exit cleans the value's remaining linear parts.
+    Structural,
+    /// Moved on some paths: scope exit cleans it only where it is still owned.
+    Conditional,
+}
+
+/// What scope exit must clean for one binding in scope.
+#[derive(Clone, Serialize)]
+pub struct CleanupObligation {
+    pub name: String,
+    pub ty: String,
+    pub cleanup: CleanupKind,
+}
+
+#[derive(Clone, Serialize)]
+pub struct CleanupInScope {
+    pub state: FactState,
+    pub reason: Option<&'static str>,
+    pub obligations: Vec<CleanupObligation>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SuspensionState {
+    Admissible,
+    Unknown,
+}
+
+/// Whether code written at the position may suspend.
+#[derive(Clone, Serialize)]
+pub struct SuspensionAt {
+    pub state: SuspensionState,
+    pub reason: &'static str,
 }
 
 /// One declaration, as a reader of the hole would need to see it.
@@ -1149,10 +1241,13 @@ impl Session {
         offset: u32,
     ) -> Result<Option<HoleContext>, CompilerError> {
         request.poll()?;
-        match self.written_context_with_request(request, file, offset)? {
+        let Some(revision) = self.revision_with_request(request, file)? else {
+            return Ok(None);
+        };
+        match self.written_context_with_request(request, file, offset, revision)? {
             Some(context) => Ok(Some(context)),
             None => self.probe(request, file, offset, |probe, file, offset| {
-                probe.written_context_with_request(request, file, offset)
+                probe.written_context_with_request(request, file, offset, revision)
             }),
         }
     }

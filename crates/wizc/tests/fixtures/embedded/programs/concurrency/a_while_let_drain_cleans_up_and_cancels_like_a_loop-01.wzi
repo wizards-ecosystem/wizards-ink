@@ -1,0 +1,65 @@
+resource Lease {
+    name: String
+}
+
+fn close(lease: Lease) uses io {
+    match lease {
+        Lease(name: n) => print("released {n}")
+    }
+}
+
+fn produce(ch: Channel<Int>) {
+    for n in 1..=3 {
+        ch.send(n)
+    }
+    ch.close()
+}
+
+fn consume(ch: Channel<Int>) -> Int uses io {
+    var total = 0
+    while let Some(n) = ch.receive() {
+        if n == 2 {
+            continue
+        }
+        print("received {n}")
+        total += n
+    }
+    total
+}
+
+fn next(n: Int) -> Int? {
+    Some(n + 1)
+}
+
+fn hold() -> Int uses io {
+    var turns = 0
+    while let Some(turn) = next(turns) {
+        let lease = Lease(name: "turn {turn}")
+        var spun = 0
+        while let Some(more) = next(spun) {
+            spun = more
+        }
+        turns = turn
+        close(lease)
+    }
+    turns
+}
+
+fn boom() -> Int {
+    panic("stop")
+}
+
+fn main() uses io {
+    let ch: Channel<Int> = channel(1)
+    let total = scope {
+        let _ = spawn produce(ch)
+        let consumer = spawn consume(ch)
+        consumer.join()
+    }
+    print("total {total}")
+    scope {
+        let holder = spawn hold()
+        let _ = spawn boom()
+        let _ = holder.join()
+    }
+}

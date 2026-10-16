@@ -1,7 +1,7 @@
 use crate::ast::*;
 use crate::compiler_control::CompilerError;
 use crate::db::phase::{PhaseMeter, scan};
-use crate::diagnostics::{Applicability, Diagnostic};
+use crate::diagnostics::Diagnostic;
 use crate::numeric::{Exact, LiteralFault};
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
@@ -951,47 +951,29 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_import_has_one_exact_insertion_and_no_binding() {
-        let source = include_str!(
-            "../tests/fixtures/embedded/templates/imports/a_bare_import_names_its_binding-01.wzi"
-        );
-        let lexed = crate::syntax::lex(source).unwrap();
-        let parsed = crate::syntax::parse(source).unwrap();
-        assert!(parsed.diagnostics.is_empty());
-        let lowered = lower(source, &lexed, &parsed.tree);
-        assert_eq!(lowered.diagnostics.len(), 1);
-        let diagnostic = &lowered.diagnostics[0];
-        assert_eq!(diagnostic.code, "missing-import-alias");
-        assert_eq!(diagnostic.fixits.len(), 1);
-        assert_eq!(
-            diagnostic.fixits[0].applicability,
-            Applicability::MachineApplicable
-        );
-        assert_eq!(diagnostic.fixits[0].edits[0].replacement, " as fs");
-        let Item::Import(import) = &lowered.module.items[0] else {
-            panic!("expected an import")
-        };
-        // The insertion is exact, and the rejected import still has no name:
-        // an accurate fix-it is not a promise about an older language ([ADR-0118]).
-        assert!(import.binding.is_none());
-        assert_eq!(import.bound_name(), None);
-        assert_eq!(
-            crate::diagnostics::apply(source, &diagnostic.fixits[0].edits)
-                .unwrap()
-                .as_deref(),
-            Some("import std.fs as fs\n")
-        );
-
-        let crlf = "import std.fs  // keep\r\n";
-        let lexed = crate::syntax::lex(crlf).unwrap();
-        let parsed = crate::syntax::parse(crlf).unwrap();
-        let lowered = lower(crlf, &lexed, &parsed.tree);
-        assert_eq!(
-            crate::diagnostics::apply(crlf, &lowered.diagnostics[0].fixits[0].edits)
-                .unwrap()
-                .as_deref(),
-            Some("import std.fs as fs  // keep\r\n")
-        );
+    fn a_bare_import_binds_its_last_segment() {
+        for source in [
+            "import std.fs\n",
+            "import std.fs",
+            "import std.fs  // keep\r\n",
+            "import lexer.TokenKind\r\n",
+        ] {
+            let lexed = crate::syntax::lex(source).unwrap();
+            let parsed = crate::syntax::parse(source).unwrap();
+            assert!(parsed.diagnostics.is_empty(), "{source:?}");
+            let lowered = lower(source, &lexed, &parsed.tree);
+            assert!(lowered.diagnostics.is_empty(), "{source:?}");
+            let Item::Import(import) = &lowered.module.items[0] else {
+                panic!("expected an import")
+            };
+            assert!(import.binding.is_none());
+            let bound = import
+                .bound_name()
+                .expect("the last segment is the binding");
+            let last = import.path.last().expect("a path");
+            assert_eq!(bound.span, last.span, "{source:?}");
+            assert!(source.starts_with("import ") && source.contains(bound.text.as_str()));
+        }
     }
 
     #[test]
@@ -1186,6 +1168,109 @@ mod tests {
         assert!(matches!(
             &block.stmts[3].kind,
             StmtKind::Loop(LoopKind::Infinite { .. })
+        ));
+    }
+
+    #[test]
+    fn conditional_patterns_lower_onto_match_and_loop() {
+        let source = "fn f() {\n    if let Some(x) = y {\n        g(x)\n    }\n    while let Some(top) = q.pop() {\n        g(top)\n    }\n}\n";
+        let module = lower_ok(source);
+        let Item::Fn(f) = &module.items[0] else {
+            panic!()
+        };
+        let ExprKind::Block(block) = &module.expr(f.body).kind else {
+            panic!()
+        };
+        let StmtKind::Expr(test) = block.stmts[0].kind else {
+            panic!("{:?}", block.stmts[0].kind)
+        };
+        let ExprKind::Match {
+            arms, source: kind, ..
+        } = &module.expr(test).kind
+        else {
+            panic!()
+        };
+        assert_eq!(*kind, MatchSource::IfLet { has_else: false });
+        assert!(matches!(module.pat(arms[1].pat).kind, PatKind::Wildcard(_)));
+        assert!(module.pat(arms[1].pat).span.is_empty());
+        assert!(matches!(
+            &module.expr(arms[1].body).kind,
+            ExprKind::Block(Block { stmts, tail: None }) if stmts.is_empty()
+        ));
+
+        let StmtKind::Loop(LoopKind::Infinite { body }) = &block.stmts[1].kind else {
+            panic!("{:?}", block.stmts[1].kind)
+        };
+        let ExprKind::Block(Block {
+            tail: Some(test), ..
+        }) = &module.expr(*body).kind
+        else {
+            panic!()
+        };
+        let ExprKind::Match {
+            arms, source: kind, ..
+        } = &module.expr(*test).kind
+        else {
+            panic!()
+        };
+        assert_eq!(*kind, MatchSource::WhileLet);
+        assert!(matches!(module.expr(arms[1].body).kind, ExprKind::Break));
+        let spans = [
+            block.stmts[1].span,
+            module.expr(*body).span,
+            module.expr(*test).span,
+        ];
+        assert!(
+            spans[0] != spans[1] && spans[1] != spans[2] && spans[0] != spans[2],
+            "cleanup plans are keyed by span: {spans:?}"
+        );
+    }
+
+    #[test]
+    fn adjacent_comparisons_lower_to_one_chain() {
+        fn tail(source: &str) -> (Module, ExprId) {
+            let lexed = crate::syntax::lex(source).unwrap();
+            let parsed = crate::syntax::parse(source).unwrap();
+            let module = lower(source, &lexed, &parsed.tree).module;
+            let Item::Fn(f) = &module.items[0] else {
+                panic!()
+            };
+            let ExprKind::Block(block) = &module.expr(f.body).kind else {
+                panic!()
+            };
+            let tail = block.tail.expect("a tail expression");
+            (module, tail)
+        }
+        let (module, chain) = tail("fn f() {\n    a < b <= c < d\n}\n");
+        let ExprKind::Chain { operands, ops } = &module.expr(chain).kind else {
+            panic!("{:?}", module.expr(chain).kind)
+        };
+        let names: Vec<_> = operands
+            .iter()
+            .map(|operand| match &module.expr(*operand).kind {
+                ExprKind::Name(name) => name.as_str(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(names, ["a", "b", "c", "d"]);
+        assert_eq!(ops, &[BinOp::Lt, BinOp::Le, BinOp::Lt]);
+
+        let (module, grouped) = tail("fn f() {\n    (a < b) <= c\n}\n");
+        assert!(matches!(
+            module.expr(grouped).kind,
+            ExprKind::Binary { op: BinOp::Le, .. }
+        ));
+
+        let (module, refused) = tail("fn f() {\n    a < b > c\n}\n");
+        assert!(matches!(
+            &module.expr(refused).kind,
+            ExprKind::Chain { ops, .. } if ops == &[BinOp::Lt, BinOp::Gt]
+        ));
+
+        let (module, joined) = tail("fn f() {\n    a < b && b < c\n}\n");
+        assert!(matches!(
+            module.expr(joined).kind,
+            ExprKind::Binary { op: BinOp::And, .. }
         ));
     }
 

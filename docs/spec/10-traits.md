@@ -6,10 +6,11 @@ Decisions: [ADR-0024](../decisions/0024-derived-traits.md),
 [ADR-0069](../decisions/0069-float-order-agrees-with-equality.md),
 [ADR-0071](../decisions/0071-identity-payloads-require-data.md),
 [ADR-0077](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md),
-[ADR-0082](../decisions/0082-linearity-is-structural.md), and
+[ADR-0082](../decisions/0082-linearity-is-structural.md),
+[ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md), and
 [ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md).
 
-Wizzy has six traits. Nobody implements them, and there is no
+Wizzy has seven traits. Nobody implements them, and there is no
 `trait` or `impl` keyword: they are **derived structurally** by the compiler, and their
 only surface syntax is a **bound** on a type parameter.
 
@@ -19,28 +20,30 @@ only surface syntax is a **bound** on a type parameter.
 | `Eq` | structural `==` and `!=` | `<T: Eq>` |
 | `Ord` | `< <= > >=`, `sort`, and ordering keys | `<T: Ord>` |
 | `Hash` | being a map key or set element | `<K: Hash>` |
-| `Data` | crossing into an identity-owned message or result | `<T: Data>` |
+| `Data` | being owned by an identity, and crossing to another task by copy | `<T: Data>` |
+| `Transfer` | crossing to another task: copied when `Data`, otherwise moved | `<T: Transfer>` |
 | `Copy` | duplicating a value rather than moving it | `<T: Copy>` |
 
 ## Derivation is structural
 
 A type has a trait exactly when everything it is built from has it.
 
-| Type | `Show` | `Eq` | `Ord` | `Hash` | `Data` | `Copy` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `Int`, `String`, `Bool` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `Int8` to `Int128`, `Uint8` to `Uint128` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `Range` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `Float` | ✓ | ✓ | ✓ | **✗** | ✓ | ✓ |
-| `Float32`, `Float64` | ✓ | **✗** | **✗** | **✗** | ✓ | ✓ |
-| `fn(...) -> T` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| `Task<T>`, `Channel<T>` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| resource | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
-| opaque non-resource | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| `Map<K, V>` | as `K`, `V` | as `K`, `V` | **✗** | as `K`, `V` | as `K`, `V` | as `K`, `V` |
-| `Set<T>` | as `T` | as `T` | **✗** | as `T` | as `T` | as `T` |
-| `Heap<T>` | as `T` | as `T` | **✗** | **✗** | as `T` | as `T` |
-| tuple, `List<T>`, `Deque<T>`, ordinary struct, enum | as its parts | as its parts | as its parts | as its parts | as its parts | as its parts |
+| Type | `Show` | `Eq` | `Ord` | `Hash` | `Data` | `Transfer` | `Copy` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `Int`, `String`, `Bool` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `Int8` to `Int128`, `Uint8` to `Uint128` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `Range` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `Float` | ✓ | ✓ | ✓ | **✗** | ✓ | ✓ | ✓ |
+| `Float32`, `Float64` | ✓ | **✗** | **✗** | **✗** | ✓ | ✓ | ✓ |
+| `fn(...) -> T` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| `Task<T>` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | as `T` |
+| `Channel<T>` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
+| resource | ✗ | ✗ | ✗ | ✗ | ✗ | as its fields | ✗ |
+| opaque type from another module | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ unless a resource |
+| `Map<K, V>` | as `K`, `V` | as `K`, `V` | **✗** | as `K`, `V` | as `K`, `V` | as `K`, `V` | as `K`, `V` |
+| `Set<T>` | as `T` | as `T` | **✗** | as `T` | as `T` | as `T` | as `T` |
+| `Heap<T>` | as `T` | as `T` | **✗** | **✗** | as `T` | as `T` | as `T` |
+| tuple, `List<T>`, `Deque<T>`, ordinary struct, enum | as its parts | as its parts | as its parts | as its parts | as its parts | as its parts | as its parts |
 | `Desc<T>` | as `T` | as `T` | reverse of `T` | as `T` | as `T` | as `T` |
 
 `Float` is ordered but never hashable. Every Float is finite, so its numeric order is
@@ -67,10 +70,18 @@ insertion order, so presenting that observable iteration order as value order wo
 lie. Deques compare lexicographically from front to back, like lists.
 
 `Data` is the memory boundary, not an operator. It excludes every identity-bearing value
-and anything containing one. `Task<T>` and `Channel<T>` require `T: Data`, and the result
-of `spawn` must be `Data`; ordinary lists of task or channel handles remain legal. `Data`
-implies `Copy`, because identity-free data is duplicable. `Copy` does not imply `Data`:
-functions and task/channel handles copy but may not cross an identity-owned payload.
+and anything containing one. `Data` implies `Copy`, because identity-free data is
+duplicable. `Copy` does not imply `Data`: functions and task/channel handles copy but may
+not cross an identity-owned payload.
+
+`Transfer` says what may cross to another task. Every `Data` type has it, and crosses by
+copy. A resource, and any aggregate of resources, has it exactly when every part it can
+contain is `Data` or itself `Transfer`; such a value crosses by move, so the sender's
+binding is gone afterwards. A function, a task or channel handle, the root `Caps`, an
+opaque type from another module, and anything containing one stay on their task.
+`Task<T>` and `Channel<T>` require `T: Transfer`, and so does the result of `spawn`
+([chapter 11](11-concurrency.md#crossing-between-tasks)); ordinary lists of task or channel
+handles remain legal.
 
 ## Bounds
 
@@ -100,11 +111,11 @@ struct Keyed<K: Hash, V> {
 ```
 
 - Several bounds are joined with `+`: `<T: Show + Ord>`.
-- A bound names one of the six traits or an interface ([below](#interfaces)), written as a
+- A bound names one of the seven traits or an interface ([below](#interfaces)), written as a
   type: `<T: Describe>`, `<I: Iterator<Int>>`, `<T: shapes.Describe>`. A bound that names
   neither is `unknown-trait`, and one that names a type is `not-an-interface`.
 - `Ord` and `Hash` each **imply** `Eq`, so `T: Ord` never needs `+ Eq`.
-- `Data` implies `Copy`; no other bound implies `Data`.
+- `Data` implies `Transfer` and `Copy`; no other bound implies `Data`.
 - For every ordered value, `a == b` exactly when its derived order compares equal.
 - An unbounded parameter supports only what every type supports
   ([chapter 3](03-types.md)), so it can be moved once, stored, returned, and matched.
@@ -205,7 +216,7 @@ fn main() uses io {
   the escaping rules, and an implementation may keep it under
   [chapter 5's effect rules](05-functions.md#the-rank-1-boundary).
 - `pub interface` exports the interface, and its requirements may not name a private type
-  (`private-in-public`). An interface's name is never one of the six traits', declared
+  (`private-in-public`). An interface's name is never one of the seven traits', declared
   or imported (`reserved-interface-name`), so `T: Ord` always means the trait.
 - An interface is not a type: `fn show(x: Describe)` is `interface-as-type`. A function
   takes any conforming type through a bounded type parameter, `fn show<T: Describe>(x: T)`.

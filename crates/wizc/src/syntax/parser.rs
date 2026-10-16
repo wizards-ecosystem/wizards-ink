@@ -1126,6 +1126,16 @@ fn is_cmp(kind: TokenKind) -> bool {
     )
 }
 
+/// Whether an ordering operator ascends (`<`, `<=`) or descends (`>`, `>=`);
+/// `None` for the rest, which never chain.
+fn ordering_direction(kind: TokenKind) -> Option<bool> {
+    match kind {
+        T::Lt | T::LtEq => Some(true),
+        T::Gt | T::GtEq => Some(false),
+        _ => None,
+    }
+}
+
 fn is_closer(kind: TokenKind) -> bool {
     matches!(
         kind,
@@ -1682,8 +1692,66 @@ mod tests {
     }
 
     #[test]
-    fn comparison_chain_rejected() {
-        assert!(parse_codes("fn f() {\n    let x = a < b < c\n}\n").contains(&"comparison-chain"));
+    fn a_let_condition_tests_an_if_or_a_while() {
+        for (source, owner) in [
+            (
+                "fn f() {\n    if let Some(x) = y { x } else { 0 }\n}\n",
+                IfExpr,
+            ),
+            (
+                "fn f() {\n    if c { 1 } else if let Ok(x) = r { x } else { 0 }\n}\n",
+                IfExpr,
+            ),
+            (
+                "fn f() {\n    while let Some(top) =\n        q.pop() {\n    }\n}\n",
+                WhileStmt,
+            ),
+        ] {
+            let parsed = parse_ok(source);
+            let tree = &parsed.tree;
+            let owners: Vec<_> = (0..tree.nodes.len() as u32)
+                .map(NodeId)
+                .filter(|&id| tree.node_of(id, LetCondition).is_some())
+                .map(|id| tree.kind(id))
+                .collect();
+            assert_eq!(owners, [owner], "{source}");
+        }
+        assert_eq!(
+            parse_codes("fn f() {\n    if let Some(x) y {\n    }\n}\n").first(),
+            Some(&"expected")
+        );
+        assert_eq!(
+            parse_codes("fn f() {\n    let x = let y = 1\n}\n").first(),
+            Some(&"expected-expression")
+        );
+    }
+
+    #[test]
+    fn ordering_chains_run_in_one_direction() {
+        for chain in [
+            "a < b < c",
+            "a <= b < c <= d",
+            "a > b >= c",
+            "a >= b > c >= d",
+        ] {
+            let source = format!("fn f() {{\n    let x = {chain}\n}}\n");
+            assert_eq!(parse_codes(&source), Vec::<&str>::new(), "{chain}");
+        }
+        for chain in [
+            "a < b > c",
+            "a <= b >= c",
+            "a == b == c",
+            "a < b == c",
+            "a != b < c",
+            "a > b <= c",
+        ] {
+            let source = format!("fn f() {{\n    let x = {chain}\n}}\n");
+            assert_eq!(parse_codes(&source), vec!["comparison-chain"], "{chain}");
+        }
+        assert_eq!(
+            parse_codes("fn f() {\n    let x = (a < b) < c && c < d\n}\n"),
+            Vec::<&str>::new()
+        );
     }
 
     #[test]

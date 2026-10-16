@@ -29,7 +29,7 @@
   "reading": {
     "python": {
       "grade": "worse",
-      "note": "Python tests the whole range in one chained comparison against float infinities: `low < node.val < high`. Wizzy has neither, so the same test is two named booleans built through `Option.map`."
+      "note": "Python tests the whole range in one chained comparison against float infinities: `low < node.val < high`. Wizzy chains the comparison the same way but has no integer infinity, so an absent bound is an `Int?` and each side is tested through `Option.map`."
     },
     "rust": {
       "grade": "comparable",
@@ -37,19 +37,6 @@
     }
   },
   "bucket_three": [
-    {
-      "kind": "syntax",
-      "summary": "Comparisons do not chain, so a two-sided range test repeats its middle operand.",
-      "evidence": "Against `low < node.val < high` the solution writes separate `above_low` and `below_high` checks.",
-      "checks": {
-        "rejects": [
-          {
-            "source": "fn between(low: Int, value: Int, high: Int) -> Bool { low < value < high }",
-            "codes": ["comparison-chain"]
-          }
-        ]
-      }
-    },
     {
       "kind": "standard_library",
       "summary": "Int has no infinity or extrema constants, so an unbounded side is represented as Option<Int>.",

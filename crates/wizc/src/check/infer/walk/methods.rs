@@ -165,6 +165,7 @@ impl<'a> Walk<'a> {
                                     idx,
                                     materialize::copy_args(checker.budget, args)?,
                                     span,
+                                    None,
                                 )?;
                                 return Ok(());
                             }
@@ -199,6 +200,7 @@ impl<'a> Walk<'a> {
                             idx,
                             materialize::copy_args(checker.budget, args)?,
                             span,
+                            None,
                         )?;
                         return Ok(());
                     }

@@ -35,6 +35,11 @@ impl Input {
     }
 }
 
+pub(super) struct ComparisonChain {
+    pub(super) operands: Vec<NodeId>,
+    pub(super) ops: Vec<BinOp>,
+}
+
 pub(super) enum Step {
     Enter(Input),
     Finish(Input, usize),
@@ -382,6 +387,12 @@ impl Lowerer<'_, '_, '_> {
                     )?;
                 }
             }
+            N::BinaryExpr if let Some(chain) = self.comparison_chain(node)? => {
+                for operand in chain.operands {
+                    self.meter.work(1)?;
+                    add!(Role::Expr, Some(operand));
+                }
+            }
             N::BinaryExpr | N::IndexExpr | N::RangeExpr => {
                 let expressions = self.expr_children(node)?;
                 add!(Role::Expr, expressions.first().copied());
@@ -406,9 +417,19 @@ impl Lowerer<'_, '_, '_> {
             }
             N::IfExpr => {
                 let expressions = self.expr_children(node)?;
-                add!(Role::Expr, expressions.first().copied());
-                add!(Role::Expr, expressions.get(1).copied());
-                if let Some(&other) = expressions.get(2) {
+                let branches = match self.node_of(node, N::LetCondition)? {
+                    Some(condition) => {
+                        add!(Role::Pat, self.pat_child(condition)?);
+                        add!(Role::Expr, self.expr_children(condition)?.first().copied());
+                        &expressions[..]
+                    }
+                    None => {
+                        add!(Role::Expr, expressions.first().copied());
+                        expressions.get(1..).unwrap_or_default()
+                    }
+                };
+                add!(Role::Expr, branches.first().copied());
+                if let Some(&other) = branches.get(1) {
                     add!(Role::Expr, Some(other));
                 }
             }
@@ -441,6 +462,43 @@ impl Lowerer<'_, '_, '_> {
         Ok(children)
     }
 
+    /// The operands and operators of the comparisons chained at `node`, left
+    /// to right, when it joins three or more operands. The parser has already
+    /// refused every chain that does not run in one ordering direction.
+    pub(super) fn comparison_chain(
+        &self,
+        node: NodeId,
+    ) -> Result<Option<ComparisonChain>, CompilerError> {
+        let mut operands = Vec::new();
+        let mut ops = Vec::new();
+        let mut capacity = [0, 0];
+        let mut link = node;
+        while self.kind(link)? == N::BinaryExpr {
+            self.meter.work(1)?;
+            let Some(op) = self
+                .find_token(link, |token| binop(token.kind).is_some())?
+                .and_then(|token| binop(token.kind))
+                .filter(|op| op.is_comparison())
+            else {
+                break;
+            };
+            let children = self.expr_children(link)?;
+            if children.len() != 2 {
+                break;
+            }
+            push(self.meter, &mut operands, &mut capacity[0], children[1])?;
+            push(self.meter, &mut ops, &mut capacity[1], op)?;
+            link = children[0];
+        }
+        if ops.len() < 2 {
+            return Ok(None);
+        }
+        push(self.meter, &mut operands, &mut capacity[0], link)?;
+        operands.reverse();
+        ops.reverse();
+        Ok(Some(ComparisonChain { operands, ops }))
+    }
+
     fn stmt_dependencies(&self, node: NodeId) -> Result<Vec<Input>, CompilerError> {
         let span = self.span(node)?;
         let mut children = Vec::new();
@@ -471,6 +529,11 @@ impl Lowerer<'_, '_, '_> {
                 add!(Role::Expr, self.node_of(node, N::Block)?);
                 add!(Role::Pat, self.pat_child(node)?);
                 add!(Role::Expr, self.expr_after(node, T::In)?);
+            }
+            N::WhileStmt if let Some(condition) = self.node_of(node, N::LetCondition)? => {
+                add!(Role::Expr, self.node_of(node, N::Block)?);
+                add!(Role::Pat, self.pat_child(condition)?);
+                add!(Role::Expr, self.expr_children(condition)?.first().copied());
             }
             N::WhileStmt => {
                 let mut nodes = self.children(node)?;

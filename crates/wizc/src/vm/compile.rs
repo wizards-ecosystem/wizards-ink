@@ -275,6 +275,8 @@ struct FrameBuilder {
     module: ModuleId,
     param_bounds: Vec<TraitSet>,
     captures: Vec<CaptureDecl>,
+    /// Linear captures of a spawned body and the slots they move into first.
+    entry_captures: Vec<(u32, u32)>,
     slot_ownership: Vec<OwnershipClass>,
     /// A function's first dictionary register, after its parameters. A
     /// closure has none: it carries its function's dictionaries as its first
@@ -364,6 +366,20 @@ impl<'a> Compiler<'a> {
 
     fn frame(&mut self) -> &mut FrameBuilder {
         self.frames.last_mut().expect("a body is being compiled")
+    }
+
+    /// Where a capture lives in the current body: a spawned body's linear
+    /// captures live in the slots they moved into.
+    fn capture_root(&self, index: u32) -> Root {
+        let frame = self.frames.last().expect("frame");
+        match frame
+            .entry_captures
+            .iter()
+            .find(|(capture, _)| *capture == index)
+        {
+            Some((_, slot)) => Root::Local(*slot),
+            None => Root::Capture(index),
+        }
     }
 
     fn module(&self) -> ModuleId {
@@ -661,6 +677,14 @@ impl<'a> Compiler<'a> {
                         ),
                         Some(class),
                     ) => class,
+                    (Op::Closure(_, target, _), _)
+                        if self.program.bodies[target.0 as usize]
+                            .captures
+                            .iter()
+                            .any(|capture| capture.ownership == OwnershipClass::Linear) =>
+                    {
+                        OwnershipClass::Linear
+                    }
                     (
                         Op::Str(..)
                         | Op::FnRef(..)
@@ -1047,6 +1071,9 @@ impl<'a> Compiler<'a> {
         self.frames.push(FrameBuilder {
             failure_metadata: FailureMetadata::default(),
             captures: self.program.bodies[id.0 as usize].captures.clone(),
+            entry_captures: info
+                .map(|info| info.entry_captures.clone())
+                .unwrap_or_default(),
             slot_ownership,
             module,
             code: Vec::new(),
@@ -1096,6 +1123,32 @@ impl<'a> Compiler<'a> {
 
         for (index, pattern) in patterns.into_iter().enumerate() {
             self.bind(pattern, index as Reg, span);
+        }
+        let mut moved_in = Vec::new();
+        for (capture, slot) in self.frame().entry_captures.clone() {
+            let plan = self.intern_plan(CleanupPlan {
+                vacancies: Vec::new(),
+                entries: moved_in.iter().rev().cloned().collect(),
+                kind: PlanKind::Scope,
+            });
+            self.emit_planned(
+                Op::Load(
+                    slot,
+                    Operand {
+                        place: Place {
+                            root: Root::Capture(capture),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
+                span,
+                plan,
+            );
+            moved_in.push(CleanupDrop {
+                slot,
+                moved: Vec::new(),
+            });
         }
 
         let result = self.temp();
@@ -1240,7 +1293,7 @@ impl<'a> Compiler<'a> {
                 dst,
                 Operand {
                     place: Place {
-                        root: Root::Capture(index),
+                        root: self.capture_root(index),
                         path: 0,
                     },
                     mode,

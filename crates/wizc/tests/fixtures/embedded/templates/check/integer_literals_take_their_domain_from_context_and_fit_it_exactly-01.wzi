@@ -17,6 +17,8 @@ fn main() {{
     let _given = give()
     let _same = bound == {value}
     let _also = {value} == bound
+    let _between = {value} <= bound <= {value}
+    let _wrapped: Option<{name}> = Some({value})
     let _matched = match bound {{
         {value} => 1
         _ => 0

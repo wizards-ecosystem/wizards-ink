@@ -16,7 +16,8 @@ floats. `map`,
 `filter`, and `sort_by_key` are ordinary Wizzy functions in the prelude, so a callback
 passed to them may suspend like any other code.
 
-The host modules are imported with `import std.<module> as <name>`. Each declares the
+The host modules are imported with `import std.<module>`, which binds `<module>`, or
+`import std.<module> as <name>` to bind another name. Each declares the
 effect its operations carry, which is what appears in a `uses` clause and in the
 `wzi capabilities` report:
 

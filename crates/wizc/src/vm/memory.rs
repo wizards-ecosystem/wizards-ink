@@ -1876,6 +1876,7 @@ fn consumes(op: Op, reg: Reg, captures: &[Vec<CaptureSrc>]) -> bool {
             .iter()
             .any(|source| matches!(source, CaptureSrc::Snapshot(Operand { place: Place { root: Root::Local(source), path: 0 }, mode: OperandMode::Move }) if *source == reg)),
         Op::Call(_, _, start, count, _) => in_range(reg, start, count),
+        Op::Spawn(_, src) => src == reg,
         _ => false,
     }
 }

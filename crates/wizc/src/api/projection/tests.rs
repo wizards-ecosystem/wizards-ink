@@ -596,7 +596,7 @@ fn selected_queries_refuse_a_mutated_dependency_snapshot() {
             crate::project::analyze_source(
                 "main",
                 "main.wzi",
-                "import values as values\nfn main() { let value = values.answer() }\n".to_string(),
+                "import values\nfn main() { let value = values.answer() }\n".to_string(),
             )
             .unwrap(),
             crate::project::analyze_source(

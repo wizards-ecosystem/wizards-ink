@@ -386,6 +386,10 @@ pub(super) fn copy_expr_kind(budget: &dyn Budget, value: &ExprKind) -> CheckResu
             lhs: *lhs,
             rhs: *rhs,
         },
+        ExprKind::Chain { operands, ops } => ExprKind::Chain {
+            operands: sequence(budget, operands, |value| Ok(*value))?,
+            ops: sequence(budget, ops, |value| Ok(*value))?,
+        },
         ExprKind::If {
             cond,
             then_branch,
@@ -395,9 +399,14 @@ pub(super) fn copy_expr_kind(budget: &dyn Budget, value: &ExprKind) -> CheckResu
             then_branch: *then_branch,
             else_branch: *else_branch,
         },
-        ExprKind::Match { scrutinee, arms } => ExprKind::Match {
+        ExprKind::Match {
+            scrutinee,
+            arms,
+            source,
+        } => ExprKind::Match {
             scrutinee: *scrutinee,
             arms: copy_arms(budget, arms)?,
+            source: *source,
         },
         ExprKind::Block(block) => ExprKind::Block(ast::Block {
             stmts: sequence(budget, &block.stmts, |value| copy_stmt(budget, value))?,

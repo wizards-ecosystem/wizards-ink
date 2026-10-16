@@ -1,0 +1,5 @@
+run index
+skip rebuild, due on day 3
+run backup, due on day 1
+skip draft
+2 of 4 jobs ran

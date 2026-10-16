@@ -194,6 +194,7 @@ fn lexical_recovery_observes_declarations_before_and_after_each_shadowing_scope(
                 guard: Some(read),
                 body: read,
             }],
+            source: ast::MatchSource::Match,
         },
     );
     let root = append_expr(

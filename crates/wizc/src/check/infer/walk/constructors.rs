@@ -21,6 +21,7 @@ impl<'a> Walk<'a> {
         index: u32,
         args: Vec<ast::Arg>,
         span: Span,
+        expected: Option<Ty>,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             if checker.sealed_enum(enm, span)? { walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; return Ok(()); }
@@ -38,6 +39,18 @@ impl<'a> Walk<'a> {
                     format_text(budget, format_args!("`{name}` carries {} value{}, found {}", payload.len(), if payload.len() == 1 { "" } else { "s" }, args.len()))
                 })?;
             }
+            let outer = expected.as_ref().map(|ty| checker.shallow(ty)).transpose()?;
+            let hints = match &outer {
+                Some(Ty::Enum(id, expected_args)) if *id == enm && expected_args.len() == generic_args.len() => {
+                    let hinted = materialize::instantiate_tys(checker.budget, &checker.world.enum_info(enm).variants[index as usize].1, expected_args)?;
+                    let mut hints = Vec::with_capacity(hinted.len());
+                    for ty in &hinted {
+                        hints.push(checker.literal_hint(Some(ty))?);
+                    }
+                    hints
+                }
+                _ => Vec::new(),
+            };
             let count = args.len();
             walk.next(move |checker, walk| {
                 checker.insert_call_res(expr, CallRes { inout_sources: checker.empty_inout_sources()?, target: CallTarget::Variant(enm, index), args: materialize::given_args(checker.budget, count)? })?;
@@ -45,10 +58,23 @@ impl<'a> Walk<'a> {
 
 Ok(())
 })?;
-            for (index, arg) in args.into_iter().enumerate().rev() {
+            let mut hints = hints.into_iter();
+            let mut ordered = Vec::with_capacity(args.len());
+            for arg in args {
+                ordered.push((arg, hints.next().flatten()));
+            }
+            for (index, (arg, hint)) in ordered.into_iter().enumerate().rev() {
                 let expected = checker.copy_optional_ty(payload.get(index))?;
                 walk.next(move |checker, walk| {
                     if arg.label.is_some() { checker.error("unexpected-label", checker.ast.expr(arg.value).span, "enum variants take positional values")?; }
+                    // `Some(5)` against `Option<Uint8>`: the literal takes the
+                    // domain the expected type gives its still-open parameter.
+                    if let (Some(hint), Some(open)) = (hint, expected.as_ref())
+                        && super::expr::numeric_literal(&checker.ast.expr(arg.value).kind)
+                        && matches!(checker.shallow(open)?, Ty::Var(_))
+                    {
+                        checker.unify_at(open, &hint, checker.ast.expr(arg.value).span, "this value")?;
+                    }
                     walk.discard()?; walk.argument(arg.value, expected, false)?;
 
 Ok(())
@@ -106,7 +132,7 @@ Ok(())
             if struct_shape {
                 walk.struct_call(expr, structure, args, span)?;
             } else {
-                walk.variant_call(expr, variant.0, variant.1, args, span)?;
+                walk.variant_call(expr, variant.0, variant.1, args, span, None)?;
             }
 
             Ok(())

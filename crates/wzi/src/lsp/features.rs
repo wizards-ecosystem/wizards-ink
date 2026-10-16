@@ -3,7 +3,9 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use serde_json::Value;
-use wizc::api::{Fit, Location, RetireWithRequest, Symbol, SymbolKind, WorkspaceChange};
+use wizc::api::{
+    Fit, Location, PrefixTypability, RetireWithRequest, Symbol, SymbolKind, WorkspaceChange,
+};
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 
 use super::identity::{
@@ -40,13 +42,19 @@ pub(super) fn contextualize_request_error(
 pub(super) struct CompletionOwners {
     pub(super) symbols: Vec<Symbol>,
     pub(super) ranked: Vec<Fit>,
+    pub(super) prefix: Option<PrefixTypability>,
 }
 
 impl RetireWithRequest for CompletionOwners {
     fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
-        let Self { symbols, ranked } = self;
+        let Self {
+            symbols,
+            ranked,
+            prefix,
+        } = self;
         symbols.retire_with_request(request)?;
-        ranked.retire_with_request(request)
+        ranked.retire_with_request(request)?;
+        prefix.retire_with_request(request)
     }
 }
 
@@ -390,6 +398,20 @@ pub(super) fn fitting(
             .map_err(QueryError::from),
         None => Ok(Vec::new()),
     }
+}
+
+/// Whether the document's text before the cursor can still extend to a
+/// well-typed program, at the session's current revision.
+pub(super) fn prefix_at(
+    request: &CompilerRequest,
+    service: &Service,
+    position: &LspPosition,
+) -> Result<Option<PrefixTypability>, QueryError> {
+    let (session, offset) = selected_position(request, service, position)?;
+    let Some(revision) = session.revision_with_request(request, &position.path)? else {
+        return Ok(None);
+    };
+    Ok(session.prefix_typability_with_request(request, &position.path, offset, revision)?)
 }
 
 pub(super) struct LspPosition {

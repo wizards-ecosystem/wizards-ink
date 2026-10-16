@@ -1170,7 +1170,7 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
             crosses_driver: false,
             effects: &[],
             bounds: &[],
-            cleanup_params: &[],
+            cleanup_params: &[0],
             normal_cleanup_params: &[],
         },
         B::ChanNew => BuiltinMetadata {
@@ -1178,7 +1178,7 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
             determinism: D::Allowed,
             crosses_driver: false,
             effects: &[],
-            bounds: &[(0, Trait::Data)],
+            bounds: &[(0, Trait::Transfer)],
             cleanup_params: &[],
             normal_cleanup_params: &[],
         },
@@ -1188,8 +1188,8 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
             crosses_driver: false,
             effects: &[],
             bounds: &[],
-            cleanup_params: &[],
-            normal_cleanup_params: &[],
+            cleanup_params: &[0],
+            normal_cleanup_params: &[0],
         },
         B::ChanReceive => BuiltinMetadata {
             behavior: state_suspend,
@@ -1197,7 +1197,7 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
             crosses_driver: false,
             effects: &[],
             bounds: &[],
-            cleanup_params: &[],
+            cleanup_params: &[0],
             normal_cleanup_params: &[],
         },
         B::ChanClose => BuiltinMetadata {
@@ -3246,7 +3246,7 @@ impl World {
                         let value = args.into_iter().next().expect("one type argument");
                         let wanted = match name {
                             "Heap" => Some(Trait::Ord),
-                            "Task" | "Channel" => Some(Trait::Data),
+                            "Task" | "Channel" => Some(Trait::Transfer),
                             _ => None,
                         };
                         if let Some(wanted) = wanted {

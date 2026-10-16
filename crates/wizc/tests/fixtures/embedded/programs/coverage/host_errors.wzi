@@ -1,5 +1,5 @@
-import std.fs as fs
-import std.io as io
+import std.fs
+import std.io
 
 test "all six actual host boundaries" {
     print("stdout")

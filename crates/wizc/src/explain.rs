@@ -635,7 +635,33 @@ one thing there is only one of, so neither is possible.
 
 Pass it in as an argument instead, so the move is written down where it happens.
 
-See docs/spec/12-resources.md and docs/spec/05-functions.md.",
+A spawned task is the exception: `spawn f(ledger)` moves `ledger` into the task,
+because a task owns what it captures. That works when the value can cross
+between tasks (`Transfer`); a resource holding a function or a task or channel
+handle stays on its task, and the message names that part.
+
+See docs/spec/12-resources.md, docs/spec/05-functions.md and
+docs/spec/11-concurrency.md.",
+    ),
+    (
+        "large-send",
+        "\
+A channel send may copy a value whose size has no bound.
+
+Sending a value hands the receiver its own copy. When the sent value is the
+last use of storage nothing else shares, the send moves it and costs nothing;
+when the sender can still read it, the two sides share the storage until one
+of them writes, and then the whole collection is copied.
+
+    let rows = load()
+    ch.send(rows)        // warning: the sender reads `rows` again below
+    print(\"{rows.len()}\")
+
+Send a value built for the message, or send it last. `wzi explain-memory` says
+how each send crosses, and runtime observations count every crossing as a
+move or a copy.
+
+See docs/spec/11-concurrency.md and docs/design/memory.md.",
     ),
     (
         "spawn-outside-scope",
@@ -677,9 +703,10 @@ See docs/spec/08-strings.md.",
     (
         "while-needs-condition",
         "\
-`while` checks one `Bool` condition before every pass.
+`while` checks one condition before every pass: a `Bool`, or a pattern.
 
-Write `while condition { }`. If repetition has no entry condition, write `loop { }`
+Write `while condition { }`, or `while let PAT = EXPR { }` to repeat for as long
+as the pattern matches. If repetition has no entry condition, write `loop { }`
 instead.
 
 See docs/spec/04-expressions-and-control-flow.md.",
@@ -1073,12 +1100,19 @@ docs/decisions/0128-there-are-two-foreign-boundaries.md.",
     (
         "comparison-chain",
         "\
-Comparisons do not chain.
+Comparisons chain in one direction only.
 
-`a < b < c` parses in most languages as `(a < b) < c`, which compares a Bool
-with a number. Wizzy rejects it rather than guessing, so write what you meant:
+`a < b <= c` means `a < b && b <= c`, with `b` evaluated once, and so does
+`a > b >= c` the other way. A chain that changes direction, or that includes
+`==` or `!=`, has no reading a reader can trust at a glance:
 
-    a < b && b < c
+    low < x > high          // error: comparison-chain
+    a == b == c             // error: comparison-chain
+
+Join those comparisons with `&&` instead, naming the shared operand twice:
+
+    low < x && x > high
+    a == b && b == c
 
 See docs/spec/04-expressions-and-control-flow.md.",
     ),
@@ -1128,6 +1162,24 @@ rather than only that you forgot one.
     }
 
 `_` covers the rest when you genuinely mean the rest.
+
+See docs/spec/06-pattern-matching.md.",
+    ),
+    (
+        "irrefutable-let-pattern",
+        "\
+An `if let` or `while let` pattern matches every value of its type.
+
+`if let PAT = EXPR` is worth writing because the pattern can fail and the
+`else` runs when it does. A pattern that always matches, such as a plain name,
+a tuple, or a struct, never fails, so the test is a binding in disguise:
+
+    if let Point(x, y) = point { }      // error: irrefutable-let-pattern
+    let Point(x, y) = point             // what it means
+
+A `while let` whose pattern always matches never stops on it: write `loop`
+with a `let` inside, and leave it with `break`. `match` stays the construct
+that covers every case.
 
 See docs/spec/06-pattern-matching.md.",
     ),
@@ -1301,7 +1353,12 @@ more:
 
 `Ord` and `Hash` each imply `Eq`, so `T: Ord` never needs `+ Eq` beside it.
 
-See docs/spec/10-traits.md.",
+A value that crosses to another task, a channel message or a spawned task's
+result, needs `Transfer`: `Data` copies, and a resource made of transferable
+parts moves. Functions, task and channel handles, and the root capability stay
+on their task, and the message names the part that keeps the value there.
+
+See docs/spec/10-traits.md and docs/spec/11-concurrency.md.",
     ),
     (
         "set-element-type",
@@ -1458,9 +1515,9 @@ See docs/spec/03-types.md and docs/spec/10-traits.md.",
         "\
 No binding, function, constant, or type by that name is visible here.
 
-If it lives in another module, bind that module explicitly with
-`import path.to.module as module`: Wizzy has no ambient globals beyond
-the prelude, so everything a file can reach is written at the top of it.
+If it lives in another module, import that module: `import path.to.module`
+binds `module`, and `as` gives it another name. Wizzy has no ambient globals
+beyond the prelude, so everything a file can reach is written at the top of it.
 
 See docs/spec/09-modules.md.",
     ),
@@ -1485,7 +1542,7 @@ Two that could both take this argument are not distinguishable. A callable
 struct field can also have the same dot spelling as an in-scope UFCS function.
 The compiler will not guess in either case:
 
-    import std.text as text
+    import std.text
     import mine.text as mine
 
     text.render(page)      // say which
@@ -1573,6 +1630,46 @@ corrupted one.
 This is a formatter bug. Please report it with the file.
 
 See docs/design/tooling.md.",
+    ),
+    (
+        "duplicate-import",
+        "\
+Two imports bind the same name.
+
+An import binds the name after `as`, or else the last segment of its path, so
+`import std.io` and `import net.io` both bind `io`. The second is an error
+rather than a silent shadow, because every name in a file traces to one import
+line. Give one of them its own name:
+
+    import std.io
+    import net.io as net_io
+
+See docs/spec/09-modules.md.",
+    ),
+    (
+        "import-name-taken",
+        "\
+An import binds a name this module already declares.
+
+`import geometry` binds `geometry`, so a function, constant, or type of that
+name in the same file would give one name two meanings. Name the import with
+`as`, or rename the declaration:
+
+    import geometry as shapes
+
+See docs/spec/09-modules.md.",
+    ),
+    (
+        "redundant-import-alias",
+        "\
+An `as` clause repeats the name its import already binds.
+
+Without `as`, an import binds the last segment of its path, so
+`import std.fs as fs` says `fs` twice. `as` is for a different name, such as
+`import compiler.diagnostics as diag`. `wzi fix` removes a repeating clause
+and never touches a rename.
+
+See docs/spec/09-modules.md.",
     ),
     (
         "duplicate-name",

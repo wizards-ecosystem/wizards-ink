@@ -183,10 +183,15 @@ fn collect_inventory(
                 implementation: "primitive",
                 authority: list_with_request(meter, builtin_effects(builtin.kind).iter().copied())?,
                 behavior: builtin_behavior_description(meter, builtin.kind)?,
-                deterministic_scope: if builtin_normal_cleanup_params(builtin.kind).is_empty() {
-                    determinism(builtin_determinism(builtin.kind))
-                } else {
-                    "checked with the concrete cleanup"
+                deterministic_scope: match (
+                    builtin_normal_cleanup_params(builtin.kind).is_empty(),
+                    builtin_determinism(builtin.kind),
+                ) {
+                    (true, requirement) => determinism(requirement),
+                    (false, DeterminismRequirement::OneChannelSender) => {
+                        "one sender/close owner per channel, checked with the concrete cleanup"
+                    }
+                    (false, _) => "checked with the concrete cleanup",
                 },
             };
             push_inventory_entry(meter, &mut entries, &mut entries_capacity, entry)?;
@@ -623,8 +628,8 @@ fn type_signature(name: &str) -> &'static str {
         "Result" => "type Result<T, E>",
         "ParseError" => "type ParseError",
         "Desc" => "type Desc<T>",
-        "Task" => "type Task<T: Data>",
-        "Channel" => "type Channel<T: Data>",
+        "Task" => "type Task<T: Transfer>",
+        "Channel" => "type Channel<T: Transfer>",
         "Caps" => "pub opaque type Caps",
         _ => unreachable!("the prelude type inventory is closed"),
     }

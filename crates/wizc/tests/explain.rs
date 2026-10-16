@@ -205,4 +205,6 @@ const PROGRAMS: &[&str] = &[
     include_str!("fixtures/embedded/programs/explain/codes-38.wzi"),
     include_str!("fixtures/embedded/programs/explain/codes-39.wzi"),
     include_str!("fixtures/embedded/programs/explain/codes-40.wzi"),
+    include_str!("fixtures/embedded/programs/explain/conditional_patterns-01.wzi"),
+    include_str!("fixtures/embedded/programs/explain/imports-01.wzi"),
 ];

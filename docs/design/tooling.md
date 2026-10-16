@@ -129,8 +129,11 @@ the public ceiling changes the compatibility promise
 ([ADR-0034](../decisions/0034-effect-versioning.md)). The current
 [capability report](authority.md#layer-4-manifests-computed-never-promised)
 uses the same callable facts for each source-located declaration, alongside separate
-inferred requirement sets for the entry, loaded public functions and test blocks.
-Installed-package update auditing remains later work.
+inferred requirement sets for the entry, loaded public functions and test blocks. The
+serve and MCP `capabilities` operation returns that report for the program containing a
+`file`, and `wzi capabilities --json` prints the same structure, so every client reads
+`inferred` and `declared` as separate fields. Installed-package update auditing remains
+later work.
 
 The `suspend` fact describes possible suspension, not a measured wait. A task may yield
 at a fuel checkpoint without parking, and a synchronous host callback may take time
@@ -192,6 +195,80 @@ headroom claim. Budget, cancellation, allocation and stale-revision failures rem
 typed operation outcomes. Every exit discards the candidate; no incomplete comparison
 is published after an operation refusal.
 
+## Prefix typability
+
+`prefixTypability` answers whether the bytes of a file before a position can still
+extend to a program the batch checker accepts, when a completion may only append a
+suffix. The prefix is immutable; every other source, the import graph, the session
+revision and the declared compiler profile stay fixed, and the answer names them: its
+`scope` carries the entry, the file, the byte offset, the file's revision and every
+loaded source with its revision, and its `profile` carries the accounting version and
+limits. The serve and MCP operation takes `file`, a zero-based `line` and `column`, and
+a required `expectedRevision`; a revision the session has moved past fails with
+`compiler-invalidated` before any candidate is prepared. An editor client that sets
+`capabilities.experimental.wizzyPrefixTypability` to `true` in `initialize` receives the
+same answer as a `prefixTypability` field on every `textDocument/completion` result,
+computed at the session's current revision. Other clients receive no field and pay for
+no candidate checks; a non-boolean value is refused at initialization.
+
+| Verdict | Evidence |
+| --- | --- |
+| `possible` | `witness`: a suffix that, appended to the prefix, gives a program with no diagnostics of any severity, no `???` and no other recovery construct |
+| `impossible` | `argument`: a diagnostic inside the prefix and the reason no suffix removes it |
+| `unknown` | `reason`: the limit the query met |
+
+The admitted fragment is a position strictly inside a function or `test` body whose item
+header parses, in a module whose imports resolve and all precede the position. Outside
+it the answer is `unknown` with that reason. A prefix that contains `???` is `unknown`,
+because no witness may contain a hole.
+
+The witness search is structural and checks at most two candidates. It closes every
+construct the prefix leaves open (strings, interpolations, parentheses, brackets,
+blocks and match arms), writes `???` where an operand dangles, at each block's tail and
+as a catch-all arm, and checks that skeleton. It then fills each hole from its expected
+type: nothing where a block's tail needs no value, a literal for `Int`, `Float`, `Bool`,
+`String`, `()`, `List` and `Option`, or the first exact fit, which is ranked only for a
+hole no literal fills. It drops a tail where the prefix's last expression already
+supplies the value, drops an arm the match does not need, and appends `let _ = name`
+for each prefix binding the checker reports unused. The completed candidate becomes the
+witness only if the batch check accepts it cleanly; otherwise the answer is `unknown`.
+Both candidates are prepared against the published revision on the session database
+and reuse every unchanged definition's inference results; a skeleton that reports an
+error also re-runs effect analysis, which reuses results only on programs without
+errors. A witness establishes typability alone, never termination, useful behavior or
+intent.
+
+The negative argument is lexical. A diagnostic outside every string, whose span ends
+before the prefix's last newline, and whose rule rejects the text wherever it stands
+(`no-semicolons`, `no-increment`, `no-decrement`, `no-block-comments`,
+`no-path-colons`, `invalid-character`, `hidden-character`) cannot be removed by an
+appended suffix, because lexing proceeds left to right. Every other diagnostic leaves
+the answer `unknown`; an exhausted search is never an argument. Budget, cancellation,
+allocation and stale-revision refusals keep their typed outcome, and no verdict is
+published after one. Each candidate is prepared on the session's database and dropped,
+so the published revision is unchanged. The query, its four answer classes and its
+refusals are `implemented` and `tested` on the typed-hole site program and a truncated
+module of the self-hosting rehearsal.
+
+Common `unknown` answers have a mechanism behind them: a non-public function whose
+`uses` clause the prefix does not yet exercise is a `dead-effect` diagnostic, and a
+module whose later declarations other sources use leaves those sources with diagnostics
+once it is truncated.
+
+`contextFor` carries the position facts that bear on such a completion, each with a
+`state` of `known` or `unknown` and a `reason`:
+
+| Field | Source |
+| --- | --- |
+| `authority` | Capture provenance of the enclosing function's or test's effect summary; `unknown` while a hole or unresolved code leaves it a lower bound |
+| `ownership` | Each linear binding in scope as the linear checker's walk holds it on reaching the position: `live`, `partiallyMoved`, `moved`, `maybeMoved` or `borrowed` through `inout` |
+| `cleanup` | What scope exit owes each still-owned binding: `close`, `structural` for remaining linear parts, or `conditional` when it is moved on some paths only |
+| `suspension` | `admissible`, since no current context requires non-suspension, or `unknown` outside a body |
+
+Linear checking runs only on a program without errors, so a checker error anywhere, or a
+syntax error in the enclosing body, makes `ownership` and `cleanup` `unknown` with no
+bindings listed.
+
 ## Runtime observations
 
 `wzi run [file] --observations <directory>` writes `observations.json` and
@@ -216,6 +293,7 @@ use the end event's site.
 | Queue and resume | A runnable task spent an interval in the ready queue |
 | Abandoned wait or queue entry | The interval ended without its ordinary wake or resume |
 | Cancellation or scope-failure checkpoint | Delivery was clear, deferred by cleanup, or delivered |
+| Crossing | A committed send, a spawned task's capture, or a task result moved or was copied to another task ([memory.md](memory.md#cost-model)) |
 | Host callback begin and end | A guest-facing I/O, filesystem, clock, process or entropy operation returned, returned an I/O error, or unwound with a panic |
 | Native continuation transition | Compiled Wizzy code yielded, spawned, fell back, returned or failed |
 
@@ -411,7 +489,7 @@ value to that declaration.
 | `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). **Shipped.** |
 | `wzi add <pkg>` | Add dependency with capability-diff approval |
 | `wzi audit` | Effect/capability/unsafe deltas across dependency updates |
-| `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. **Shipped**, reporting what the engine decides today: which places are ownership-threaded rather than copied, and how many hops of a path each write uniquifies. |
+| `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. **Shipped**, reporting what the engine decides today: which places are ownership-threaded rather than copied, how many hops of a path each write uniquifies, and how each channel send and spawned capture crosses to another task. |
 
 `wzi build` publishes only a new destination through the shared output transaction. Its
 random create-new stage is synchronized before a no-clobber link, cleanup verifies the

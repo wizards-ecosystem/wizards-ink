@@ -223,7 +223,7 @@ fn multiline_lowering_pays_for_repeated_prefix_scans_before_copying() {
 
 #[test]
 fn a_lowering_diagnostic_never_turns_a_quota_stop_into_source_recovery() {
-    let source = "import app.data";
+    let source = "fn f() {\n    let x = (1,)\n}\n";
     let lexed = crate::syntax::lex(source).unwrap();
     let parsed = crate::syntax::parse(source).unwrap();
     let limits = CompilerLimits {
@@ -245,12 +245,8 @@ fn a_lowering_diagnostic_never_turns_a_quota_stop_into_source_recovery() {
     let result = result.unwrap();
     assert_eq!(usage.diagnostics, 1);
     let diagnostic = &result.diagnostics[0];
-    assert_eq!(diagnostic.code, "missing-import-alias");
-    assert_eq!(diagnostic.fixits[0].edits[0].replacement, " as data");
-    assert_eq!(
-        diagnostic.fixits[0].edits[0].span,
-        Span::new(source.len() as u32, source.len() as u32)
-    );
+    assert_eq!(diagnostic.code, "one-tuple");
+    assert_eq!(diagnostic.span.text(source), "(1,)");
 }
 
 #[test]

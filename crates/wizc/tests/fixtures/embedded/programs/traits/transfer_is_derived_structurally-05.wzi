@@ -1,0 +1,17 @@
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) {
+    match l {
+        Ledger(name: _) => {}
+    }
+}
+
+fn main() {
+    scope {
+        let t = spawn Ledger(name: "a")
+        close(t.join())
+        close(t.join())
+    }
+}

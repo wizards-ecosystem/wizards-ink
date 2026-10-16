@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use super::positions::{Columns, Index};
 #[cfg(test)]
 use super::retirement::retire_location;
-use super::retirement::{retire_definition, retire_symbol};
+use super::retirement::{retire_callable, retire_definition, retire_symbol};
 use super::*;
 use crate::check::effects::EffectSet;
 use crate::check::types::{TypeNames, WithParams, display_for_parent_in as materialize_display};
@@ -15,6 +15,7 @@ use crate::compiler_control::materialize::{
     retire_collection, retire_text, text_eq, u64_len,
 };
 
+pub(super) mod context;
 #[cfg(test)]
 mod tests;
 
@@ -2029,7 +2030,27 @@ impl<'session, 'request> Projection<'session, 'request> {
         })
     }
 
-    fn written_hole(
+    /// The expected type of the hole at `offset`, without ranking its fits.
+    pub(super) fn written_hole_type(
+        &mut self,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<String>, CompilerError> {
+        let meter = self.request.control();
+        let Some(index) = self.index_of(file)? else {
+            return Ok(None);
+        };
+        for hole in &self.session.checked.module_tables[index].holes {
+            meter.work(1)?;
+            if hole.span.start <= offset && offset <= hole.span.end {
+                return self.show(&hole.ty).map(Some);
+            }
+        }
+        meter.poll()?;
+        Ok(None)
+    }
+
+    pub(super) fn written_hole(
         &mut self,
         file: &str,
         offset: u32,
@@ -2286,6 +2307,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         &mut self,
         file: &str,
         offset: u32,
+        revision: u64,
     ) -> Result<Option<HoleContext>, CompilerError> {
         let meter = self.request.control();
         let Some(index) = self.index_of(file)? else {
@@ -2340,12 +2362,18 @@ impl<'session, 'request> Projection<'session, 'request> {
         retire_string_set(meter, &seen, seen_capacity)?;
         drop(seen);
         retire_ty(meter, &ty)?;
+        let facts = self.position_facts(index, hole.at.span.start)?;
         admit_aggregate_owner(meter)?;
         meter.poll()?;
         Ok(Some(HoleContext {
             hole,
             enclosing,
             related,
+            revision,
+            authority: facts.authority,
+            cleanup: facts.cleanup,
+            ownership: facts.ownership,
+            suspension: facts.suspension,
         }))
     }
 
@@ -3521,9 +3549,10 @@ impl Session {
         request: &CompilerRequest,
         file: &str,
         offset: u32,
+        revision: u64,
     ) -> Result<Option<HoleContext>, CompilerError> {
         Projection::run(self, request, |projection| {
-            projection.written_context(file, offset)
+            projection.written_context(file, offset, revision)
         })
     }
 
@@ -4287,9 +4316,10 @@ impl ProgramView<'_> {
         request: &CompilerRequest,
         file: &str,
         offset: u32,
+        revision: u64,
     ) -> Result<Option<HoleContext>, CompilerError> {
         Projection::run_view(*self, request, |projection| {
-            projection.written_context(file, offset)
+            projection.written_context(file, offset, revision)
         })
     }
 }

@@ -284,3 +284,74 @@ fn a_failure_planned_past_the_last_reservation_is_never_injected() {
     assert_eq!(trial.publish, Ok(()));
     assert_nothing_retained(&trial);
 }
+
+const TYPED_HOLE_SITE: &str = include_str!("../../../examples/site/diagnostics/typed_hole.wzi");
+
+/// One prefix-typability query on an already published session under `event`.
+fn prefix_under(
+    session: &wizc::api::Session,
+    offset: u32,
+    event: Option<(Event, usize)>,
+) -> (
+    Result<Option<wizc::api::PrefixVerdict>, CompilerError>,
+    Plan,
+) {
+    PLAN.with(|slot| {
+        slot.set(Some(Plan {
+            layout: Layout::new::<MaybeUninit<Ty>>(),
+            event,
+            seen: 0,
+            freed: 0,
+            injected: false,
+            live: 0,
+        }))
+    });
+    let answered = {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        CANCEL.with(|slot| *slot.borrow_mut() = Some(request.cancel_handle()));
+        let answered = session
+            .prefix_typability_with_request(&request, "main.wzi", offset, 0)
+            .map(|answer| answer.map(|answer| answer.verdict));
+        CANCEL.with(|slot| *slot.borrow_mut() = None);
+        answered.and_then(|verdict| request.try_publish().map(|()| verdict))
+    };
+    let plan = PLAN
+        .with(|slot| slot.replace(None))
+        .expect("the plan stays armed for the trial");
+    (answered, plan)
+}
+
+#[test]
+fn a_prefix_query_ends_at_allocation_failure_and_leaves_its_session_published() {
+    let published = || {
+        let modules =
+            vec![project::analyze_source("main", "main.wzi", TYPED_HOLE_SITE.to_string()).unwrap()];
+        wizc::api::Session::from_modules(modules, 0).unwrap()
+    };
+    let session = published();
+    let offset = (TYPED_HOLE_SITE.find("else { ").unwrap() + "else { ".len()) as u32;
+    let diagnostics = serde_json::to_value(session.diagnostics().unwrap()).unwrap();
+    let (control, plan) = prefix_under(&session, offset, None);
+    assert_eq!(control, Ok(Some(wizc::api::PrefixVerdict::Possible)));
+    assert!(plan.seen >= 16, "the query reserves types: {}", plan.seen);
+    for at in [plan.seen / 4, plan.seen / 2, plan.seen * 3 / 4] {
+        let session = published();
+        let (refused, trial) = prefix_under(&session, offset, Some((Event::Fail, at)));
+        assert!(trial.injected, "the failure at reservation {at} landed");
+        assert_eq!(
+            refused,
+            Err(CompilerError::AllocationFailed),
+            "reservation {at}"
+        );
+        assert_eq!(
+            serde_json::to_value(session.diagnostics().unwrap()).unwrap(),
+            diagnostics
+        );
+        let (again, _) = prefix_under(&session, offset, None);
+        assert_eq!(again, Ok(Some(wizc::api::PrefixVerdict::Possible)));
+    }
+    let (cancelled, trial) =
+        prefix_under(&published(), offset, Some((Event::Cancel, plan.seen / 2)));
+    assert!(trial.injected);
+    assert_eq!(cancelled, Err(CompilerError::Cancelled));
+}

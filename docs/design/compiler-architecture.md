@@ -376,6 +376,7 @@ allowedEffects(position)         symbols(position)
 members(position)                hover(position)
 definition(position)             effects()
 holes()                          fits(position)
+contextFor(position)             prefixTypability(position, revision)
 format(file)                     explain(code) / explained()
 ```
 
@@ -436,34 +437,38 @@ OOPSLA 2024 and its incremental typing at OOPSLA 2025) says AI-era compilers are
 inhabitation half: `expectedType` answers between tokens on recovered paths, `holes` and
 `fits` rank candidates by type and by the enclosing authority budget, and
 `contextFor(hole)` assembles the expected type, the scope, and the related definitions
-([ADR-0029](../decisions/0029-marked-core.md)). A general **prefix-typability** query,
-whether a token sequence can still extend to a well-typed program, is not built; the
-owner decided on 2026-09-06 to build it in M1 as row
-[G-031](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface), which
-fixes its admitted fragment, its three-valued answer, its budget behavior and its
-independent witnesses. The decoding-side queries that would consume it inside an
-inference loop stay set aside under ADR-0029 until Wizzy owns such a loop, and deferring
-them defers nothing of G-031. The shipped queries are incremental on compiler-owned cells
+([ADR-0029](../decisions/0029-marked-core.md)). The other half is
+**prefix typability**: whether the bytes of a file before a position can still extend to
+a well-typed program when only a suffix is appended and every other source stays fixed.
+`prefixTypability` answers `possible` with a completion witness, `impossible` with a
+negative argument, or `unknown` with the limit it met, for the admitted fragment that
+[G-031](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) fixes;
+the [tooling page](tooling.md#prefix-typability) describes the answer. The decoding-side
+queries that would consume it inside an inference loop stay set aside under ADR-0029
+until Wizzy owns such a loop. The shipped queries are incremental on compiler-owned cells
 under [ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md) and serve
 structure editors and refactoring tools as well as agents: one API, two audiences.
 
-**The context an answer is bound to.** `contextFor` today returns the hole (its expected
+**The context an answer is bound to.** `contextFor` returns the hole (its expected
 type, the enclosing `uses` allowance, the symbols in scope and the ranked fits), the
-enclosing signature, and the related definitions, and a session stamps every file with a
-revision ([ADR-0102](../decisions/0102-editor-buffers-are-program-inputs.md)), so the
-source an answer was computed against is identifiable. What the packet does not yet
-carry, and must never fake, is the position's capture, cleanup, ownership and suspension
-facts: the summary spine holds them per function ([effects.md](effects.md)), and exposing
-them per position, with an explicit unknown state where analysis is incomplete or a
-budget refused it, is owned by
-[G-031](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface), whose
-row names the fields, their unknown states and their acceptance. A machine-prepared edit
-follows the editor's rule rather than adding a second transaction: a candidate is
-prepared and checked against the revision it was written for and either published
-atomically or dropped, `wzi fix` already refuses a source that changed after it was
-analyzed, rename edits carry the revision they were computed against, and G-031's
-completions are to be refused as stale, never merged, when prepared against a revision
-the session has moved past. A candidate that compiles is only that: intent is a
+enclosing signature, the related definitions, and the revision of the file it was
+computed against ([ADR-0102](../decisions/0102-editor-buffers-are-program-inputs.md)).
+It also carries four position facts, each with a `known` or `unknown` state and the
+reason it stops: the capture provenance of the enclosing function's or test's authority,
+read from its effect summary; the ownership of each linear binding in scope, as the
+linear checker's own walk holds it when evaluation reaches the position (live, partially
+moved, moved, moved on some paths, or borrowed through `inout`); the cleanup scope exit
+owes each still-owned binding; and whether suspension is admissible there. A mark in the
+program, or a hole that leaves the enclosing summary a lower bound, makes the affected
+fact `unknown` rather than absent; a budget, cancellation or allocation refusal fails the
+whole query with its typed outcome. These facts are `implemented` and `tested` by the
+context projection's unit tests. A machine-prepared edit follows the editor's rule
+rather than adding a second transaction: a candidate is prepared and checked against the
+revision it was written for and either published atomically or dropped, `wzi fix`
+already refuses a source that changed after it was analyzed, rename edits carry the
+revision they were computed against, and a `prefixTypability` request naming a revision
+the session has moved past is refused with `compiler-invalidated`, never answered
+against the newer source. A candidate that compiles is only that: intent is a
 different question, and the
 [evaluation shape](../research/frontier-review-integration-2026-09-07.md#evaluation-shape-for-compiler-guided-tooling)
 of the frontier integration record keeps the two apart.

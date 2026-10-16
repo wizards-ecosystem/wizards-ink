@@ -16,6 +16,7 @@ impl<'a> Walk<'a> {
         callee: ExprId,
         args: Vec<ast::Arg>,
         span: Span,
+        expected: Option<Ty>,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             if let ExprKind::Name(name) =
@@ -48,12 +49,19 @@ impl<'a> Walk<'a> {
                         return Ok(());
                     }
                     Resolved::Value(NameRes::Variant(enm, index), _) => {
-                        walk.variant_call(expr, enm, index, args, span)?;
+                        walk.variant_call(expr, enm, index, args, span, expected)?;
                         return Ok(());
                     }
                     Resolved::BareVariants(candidates) => {
                         if let [candidate] = candidates.as_slice() {
-                            walk.variant_call(expr, candidate.0, candidate.1, args, span)?;
+                            walk.variant_call(
+                                expr,
+                                candidate.0,
+                                candidate.1,
+                                args,
+                                span,
+                                expected,
+                            )?;
                         } else {
                             walk.result(checker.ambiguous_variant(&name, &candidates, span)?)?;
                             walk.ignored_arguments(args)?;

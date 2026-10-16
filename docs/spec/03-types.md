@@ -55,7 +55,9 @@ these operations constructs a non-finite Float first.
 ### Integer literals take their type from context
 
 An integer literal is an exact number until its context selects its type: an annotation,
-a parameter or field type, a function's result type, or the other operand of an operator.
+a parameter or field type, a function's result type, the other operand of an operator or
+comparison chain, or the expected type of an enum constructor, so `Some(5)` written where
+an `Option<Uint8>` is expected holds a `Uint8`.
 A literal with no such context is an `Int`. The value must fit the type it gets, or the
 literal is `int-literal-range`; a `-` written flush against the digits is part of the
 literal, so `-128` is the smallest `Int8`. There are no type suffixes. Integer literals are
@@ -467,8 +469,9 @@ and collected in a `List`, but neither is `Data` or supports any derived operati
 trait, so neither can be interpolated, compared, ordered, used as a map key, sent through
 a channel, or returned from a spawned task.
 
-Both constructors require `T: Data`. This constrains what an identity may own, not where
-the handle may live: `List<Task<Int>>` and `List<Channel<Int>>` are ordinary values.
+Both constructors require `T: Transfer` ([chapter 10](10-traits.md)). This constrains
+what an identity may own, not where the handle may live: `List<Task<Int>>` and
+`List<Channel<Int>>` are ordinary values.
 
 `Task<T>` and `Channel<T>` are identity-bearing handles. A task handle observes one
 scheduler-owned completion result; a channel is the language's only shared communication

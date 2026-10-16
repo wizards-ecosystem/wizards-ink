@@ -1,5 +1,5 @@
-import sink as sink
-import sink.Sink as Sink
+import sink
+import sink.Sink
 
 struct Console {
     prefix: String

@@ -3,8 +3,9 @@
 Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) and
 [ADR-0071](../decisions/0071-identity-payloads-require-data.md),
-[ADR-0080](../decisions/0080-uses-projects-nominal-captures.md), and
-[ADR-0083](../decisions/0083-one-runtime-driver.md). Design:
+[ADR-0080](../decisions/0080-uses-projects-nominal-captures.md),
+[ADR-0083](../decisions/0083-one-runtime-driver.md), and
+[ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md). Design:
 [design/concurrency.md](../design/concurrency.md).
 
 Wizzy has green threads, and no function is coloured for them. There is no `async`, no
@@ -33,7 +34,7 @@ spawn expression
 ```
 
 `spawn e` starts `e` on a new green thread and immediately returns a `Task<T>`, where `T`
-is the type of `e` and must satisfy `Data`. The expression is not evaluated at the point
+is the type of `e` and must satisfy `Transfer`. The expression is not evaluated at the point
 of the `spawn`; it is evaluated on the new thread.
 
 `spawn` must appear **lexically inside a `scope` in the same function or closure body**.
@@ -45,9 +46,12 @@ error[spawn-outside-scope]: `spawn` needs an enclosing `scope`
 ```
 
 `spawn e` captures like an escaping closure ([chapter 5](05-functions.md)): everything it
-uses from the enclosing frame must have **`Copy`** and is copied when the task starts. A spawned task
-therefore cannot share mutable state with its parent by accident, so the only channel for
-sharing is a `Channel`, and it is spelled out.
+uses from the enclosing frame that has **`Copy`** is copied when the task is created. A
+linear value it uses, such as a resource, must satisfy `Transfer` and **moves** into the
+task: the parent's binding is unavailable after the `spawn`, exactly as after any move, and
+a task that is cancelled before it starts closes what it took. A spawned task therefore
+cannot share mutable state with its parent by accident, so the only channel for sharing
+is a `Channel`, and it is spelled out.
 
 ## `Task<T>`
 
@@ -57,12 +61,15 @@ let value = t.join()
 ```
 
 `join` suspends the calling thread until the task has produced its value, then returns it.
-Joining a task that has already finished returns its value without suspending, and
-joining twice returns it twice: `Task<T>` is a handle to a result, not a one-shot.
+Joining a task that has already finished returns its value without suspending. When `T`
+has `Copy`, joining twice returns the value twice: `Task<T>` is a handle to a result, not a
+one-shot. When `T` is linear, `Task<T>` is linear too ([chapter 12](12-resources.md)), so
+`join` moves the result out once and a second `join` is `use-after-move`. A result no one
+joins is closed when its handle is dropped, or when the task finishes if that is later.
 
-`Task<T>` requires `T: Data`. It has `Copy` but none of `Data`, `Show`, `Eq`, `Ord`, or
-`Hash` ([chapter 10](10-traits.md)): it is a copyable handle, not identity-free data.
-It is an ordinary value otherwise, so a `List<Task<T>>` is how
+`Task<T>` requires `T: Transfer`. It has `Copy` exactly when `T` does, and none of `Data`,
+`Transfer`, `Show`, `Eq`, `Ord`, or `Hash` ([chapter 10](10-traits.md)): it is a handle,
+not identity-free data. It is an ordinary value otherwise, so a `List<Task<T>>` is how
 fan-out is written:
 
 ```wzi
@@ -187,8 +194,9 @@ let ch: Channel<Int> = channel(capacity)
 ```
 
 `channel(n)` makes a channel that buffers `n` messages. The type argument comes from
-context, which is why the annotation above is written. Its payload must satisfy `Data`:
-a channel cannot own a function, task, channel, resource, or a value containing one.
+context, which is why the annotation above is written. Its payload must satisfy `Transfer`:
+a channel cannot own a function, task, channel, or capability, or a value containing one,
+and a resource it carries moves through it.
 
 | Operation | Meaning |
 | --- | --- |
@@ -200,8 +208,9 @@ A capacity of `0` is a **rendezvous**: a `send` completes only once a receiver i
 waiting for the message. Sending on a closed channel is a panic; a negative capacity is a
 panic. Closing an already-closed channel is allowed.
 
-Like `Task<T>`, `Channel<T>` has `Copy` and none of the other five derived traits. Handles may still be kept in
-ordinary structs and collections; the `Data` restriction applies when an identity owns a
+`Channel<T>` has `Copy` whatever `T` is, because the channel, not the handle, owns what is
+in flight, and none of the other derived traits. Handles may still be kept in ordinary
+structs and collections; the `Transfer` restriction applies when an identity owns a
 payload, not to ordinary value storage.
 
 A program in which every thread is blocked cannot make progress, and says so rather than
@@ -210,6 +219,32 @@ hanging:
 ```text
 panic: every task is blocked: the program cannot make progress
 ```
+
+## Crossing between tasks
+
+A value crosses to another task when it is sent on a channel, captured by `spawn`, or
+returned from a spawned task. Its type decides how ([chapter 10](10-traits.md)): `Data`
+crosses by copy and the sender keeps its own value; a `Transfer` resource crosses by move
+and the sender's binding is gone. The copy is semantic: the runtime moves storage that
+nothing else shares and otherwise lets both sides share it until one of them writes, and
+no program can observe which happened.
+
+At every handoff exactly one side owns a moved value. The sender owns it until the
+channel buffer, a waiting receiver, the new task or the task's handle takes it, and that
+owner holds it until a receiver, the task body or a `join` takes it in turn. Whatever
+interrupts a handoff (cancellation, a panic, a closed channel, or a refused task) leaves
+the value with the side that owned it last, and that side closes it as it unwinds. A
+channel that is dropped with messages still buffered, and a task result no one joins,
+close each resource they hold when their last handle goes. Nothing closes a value twice
+and nothing leaves one unclosed. These rules are `implemented` and `tested` on the VM and
+the native tier against an independent model of the four states a moved value passes
+through, sender-owned, in flight, receiver-owned and retired; no proof is claimed, and the
+tree walker refuses concurrent programs.
+
+`send`, `receive`, and `join` close the payload they are left holding when they fail, so
+like any operation whose cleanup depends on its type argument they are called, not passed
+as values (`effect-polymorphic-value`). A send of a bound collection that the sender reads
+again may copy it; the `large-send` warning names that send.
 
 ## Runtime boundary
 

@@ -1,7 +1,7 @@
 //! The compiler-derived structural traits.
 //!
 //! Wizzy's operators never run user code ([ADR-0021]), so `Show`, `Eq`, `Ord`
-//! `Hash`, `Data`, and `Copy` are supplied by the compiler and derived **structurally**: a type
+//! `Hash`, `Data`, `Transfer`, and `Copy` are supplied by the compiler and derived **structurally**: a type
 //! has one exactly when everything it is made of has it. There is nothing to
 //! write and nothing to forget, and because derivation is structural, the
 //! answer is the same on every backend.
@@ -43,16 +43,19 @@ pub enum Trait {
     Hash,
     /// Contains no language identity, so an identity may own it.
     Data,
+    /// May cross to another task: copied when it is `Data`, otherwise moved.
+    Transfer,
     /// Can be used again after a value is read from it.
     Copy,
 }
 
-pub const ALL: [Trait; 6] = [
+pub const ALL: [Trait; 7] = [
     Trait::Show,
     Trait::Eq,
     Trait::Ord,
     Trait::Hash,
     Trait::Data,
+    Trait::Transfer,
     Trait::Copy,
 ];
 
@@ -64,6 +67,7 @@ impl Trait {
             Trait::Ord => "Ord",
             Trait::Hash => "Hash",
             Trait::Data => "Data",
+            Trait::Transfer => "Transfer",
             Trait::Copy => "Copy",
         }
     }
@@ -84,7 +88,7 @@ impl Trait {
     pub fn implied(self) -> &'static [Trait] {
         match self {
             Trait::Ord | Trait::Hash => &[Trait::Eq],
-            Trait::Data => &[Trait::Copy],
+            Trait::Data => &[Trait::Transfer, Trait::Copy],
             _ => &[],
         }
     }
@@ -97,6 +101,7 @@ impl Trait {
             Trait::Ord => "be ordered",
             Trait::Hash => "be a map key",
             Trait::Data => "contain only identity-free data",
+            Trait::Transfer => "cross between tasks",
             Trait::Copy => "be copied",
         }
     }

@@ -57,6 +57,77 @@ Every before/after input snapshot matched, source inputs stayed unchanged and th
 working tree stayed clean. Earlier contended and preparation-refused attempts remain
 separate non-qualifying records.
 
+## 2026-10-16: prefix-typability pairing after the incremental-candidate follow-up
+
+This development run is not quiet-host qualified either, and it qualifies nothing. It
+follows a check of what each candidate re-analyzes. Against the published revision on
+the session database, each of the two candidates executes inference once (the edited
+body) and reuses every other definition, exactly as the `expectedType` probe does.
+Preparing the second candidate from the first would therefore save no body analysis.
+The skeleton candidate did re-run effect analysis for every body, because its tail hole
+after an expression statement reports `unused-result` and effect results are reused only
+on programs without errors. A statement-driven skeleton at `6fd674af` removed that,
+leaving one effect execution per candidate, but it did not change latency. It also added
+a third check on its fallback path, so it was withdrawn at `92df1e52`. Fit ranking now
+runs only for holes no literal fills.
+
+| Workload | Actual lines | `6fd674af` ratio | `92df1e52` `expectedType` p50 (ms) | `92df1e52` `prefixTypability` p50 (ms) | `92df1e52` ratio | Verdict |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| regular | 10,093 | 2.07 | 179.6 | 364.8 | 2.03 | `possible` |
+| regular | 100,885 | 1.97 | 1,432.4 | 2,763.1 | 1.93 | `possible` |
+| selfhost | 2,376 | 3.14 | 32.3 | 64.9 | 2.01 | `unknown` |
+
+The ratio stays near two because each candidate pays the same fixed whole-program cost
+as the single `expectedType` probe: assembly and validation of every reused result.
+That cost is spent even when reuse is complete. Holding the bound with margin needs a
+witness decided in one candidate check, or per-candidate preparation that costs in
+proportion to the edit rather than to the program.
+
+The retained external records are
+`build/m1-20261015/reports/query-scale/dev-2026-10-16c.json` (SHA-256
+`8ea5c732fcfcb03c28aa1b240d1be5f07ad90e2f0b093ab0ed0454b32d6fe091`, `6fd674af`) and
+`build/m1-20261015/reports/query-scale/dev-2026-10-16d.json` (SHA-256
+`ab46a27cd8a8e25748672afad9527cc46a351ccebf669c3bbb156b7a5f123b9c`, `92df1e52`, release
+binary SHA-256 `b51a725bd22fc5c500561642cdd74cc60b980b17146190d1afa9ac1684f46ebd`).
+
+## 2026-10-16: prefix-typability pairing, development run
+
+This development run is not quiet-host qualified: other compiler builds and test
+runs shared the host, and the runner does not establish host quiet. It measures the
+[G-031](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
+pairing and qualifies nothing; the quiet qualification is a later owner-arranged run.
+
+Each workload sampled `expectedType` and `prefixTypability` alternately, eight times
+each with a fresh published-default request, at one between-token argument position:
+after `step69(` in the last function of `lib0`, and after
+`Ok(answer) => lines.push(` in the rehearsal's `pipeline.transcript`. The clean
+compiler was `1836dc59`, release profile, `rustc 1.97.1`, Windows 11 (10.0.26200),
+24 logical processors.
+
+| Workload | Actual lines | `expectedType` p50 (ms) | `prefixTypability` p50 (ms) | Ratio | Verdict |
+| --- | ---: | ---: | ---: | ---: | --- |
+| regular | 10,093 | 141.7 | 291.8 | 2.06 | `possible`, witness `" 0)\n\n}"` |
+| regular | 100,885 | 1,203.2 | 2,396.4 | 1.99 | `possible`, witness `" 0)\n\n}"` |
+| selfhost | 2,376 | 24.0 | 51.5 | 2.15 | `unknown`: the structural completion does not check cleanly |
+
+The bound of twice `expectedType` holds at regular 100K and is missed at regular 10K
+and on the rehearsal. The ratio follows from the mechanism: a witness costs two
+whole-program candidate checks (the closed skeleton with holes, then the filled
+completion), and `expectedType` costs one probe check of the same program, so
+per-check overhead outside the reused definitions sets the ratio near two. Meeting the
+bound everywhere needs a witness decided by one candidate check, or a second check
+that costs less than the first.
+
+The retained external record is
+`build/m1-20261015/reports/query-scale/dev-2026-10-16b.json` (SHA-256
+`d21f10532b3c27a3f409427e47d129be53d49e857a33ef97b4ae134adc8018de`), with its
+artifacts beside it; the release binary SHA-256 is
+`9488ad5dbbf8606883972e2f3195c6f1dca2c3928fdae4fa5cd3b520385c6e1e`. An earlier run at
+`cdfdd5e0`, before the prefix query stopped revalidating the snapshot per hole,
+recorded ratios of 2.04, 1.81 and 2.06 under heavier contention
+(`dev-2026-10-16.json`, SHA-256
+`4476fd37fca74221a472924d9358a739dcc846aae3390a8eb9465fdc70f33b91`).
+
 ## 2026-09-06
 
 Host: Windows 11 (10.0.26200), 24 logical processors, `rustc 1.97.1`, release profile.

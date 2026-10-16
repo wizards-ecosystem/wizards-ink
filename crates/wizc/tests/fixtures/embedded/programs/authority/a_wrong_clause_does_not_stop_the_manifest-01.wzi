@@ -1,4 +1,4 @@
-import std.io as io
+import std.io
 
 fn shout(msg: String) {
     print("{msg}")

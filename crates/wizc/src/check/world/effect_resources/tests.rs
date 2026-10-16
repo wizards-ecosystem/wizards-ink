@@ -177,9 +177,14 @@ fn generic_nominal_cycles_keep_argument_discovery_and_sorted_unique_cleanup_ids(
         );
         assert_eq!(world.cleanup_fns(&ty), [FnId(3), FnId(7)]);
     }
+    assert_eq!(
+        world
+            .cleanup_fns_in(&budget, &Ty::Task(Box::new(resource())))
+            .unwrap(),
+        [FnId(7)]
+    );
     for ty in [
         Ty::Fn(vec![resource()], Box::new(second())),
-        Ty::Task(Box::new(resource())),
         Ty::Chan(Box::new(second())),
     ] {
         assert!(world.cleanup_fns_in(&budget, &ty).unwrap().is_empty());

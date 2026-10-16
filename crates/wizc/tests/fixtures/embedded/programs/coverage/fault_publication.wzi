@@ -1,4 +1,4 @@
-import std.fs as fs
+import std.fs
 
 fn publish() uses fs {
     match fs.read_text("/input") {

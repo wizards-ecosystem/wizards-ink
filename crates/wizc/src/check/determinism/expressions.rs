@@ -57,6 +57,13 @@ impl<'a> Checker<'a, '_> {
                 work.expr(self.budget, end)?;
                 work.expr(self.budget, start)?;
             }
+            ExprKind::Chain { operands, .. } => {
+                work.defer(self.budget, Frame::SetUnit)?;
+                for operand in operands.iter().rev() {
+                    self.budget.work(1)?;
+                    work.expr(self.budget, *operand)?;
+                }
+            }
             ExprKind::Unary { operand, .. } => {
                 let operand = *operand;
                 work.defer(self.budget, Frame::SetUnit)?;

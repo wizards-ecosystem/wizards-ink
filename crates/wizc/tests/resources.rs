@@ -216,6 +216,26 @@ fn natural_scope_end_closes_live_resources() {
     );
 }
 
+/// A refutable pattern takes the scrutinee by value, so a resource it matches
+/// moves into the body, which closes it or leaves it to scope end, and a
+/// `continue` closes what the pass held ([ADR-0136], [ADR-0082]).
+#[test]
+fn a_refutable_resource_pattern_moves_into_its_body() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/a_refutable_resource_pattern_moves_into_its_body-01.wzi"
+        )),
+        "closed a\nfailed: empty\nmoved b\nclosed b\nholding c\nclosed c\n\
+         closed z\nclosed y\nclosed x\ndrained 0\n"
+    );
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/a_refutable_resource_pattern_moves_into_its_body-02.wzi"
+        )),
+        ["use-after-move"]
+    );
+}
+
 #[test]
 fn consuming_on_one_branch_only_is_an_error() {
     assert_eq!(
@@ -855,7 +875,7 @@ fn audited_soundness_holes_stay_closed() {
             ),
         ),
         (
-            "a spawned task cannot take one with it",
+            "a spawned task cannot take a task-bound one with it",
             "resource-captured",
             include_str!(
                 "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-12.wzi"

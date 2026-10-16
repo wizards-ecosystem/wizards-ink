@@ -1,6 +1,6 @@
-import driver as driver
-import driver.DbError as DbError
-import driver.Driver as Driver
+import driver
+import driver.DbError
+import driver.Driver
 
 struct LoggingDriver {
     executed: Int

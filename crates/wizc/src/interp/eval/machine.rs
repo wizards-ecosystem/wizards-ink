@@ -256,6 +256,16 @@ enum Cont {
         module: ModuleId,
         span: Span,
     },
+    /// The operand at `next` of an ordering chain is being evaluated, and
+    /// `left` is the one before it.
+    Chain {
+        operands: Vec<ExprId>,
+        ops: Vec<BinOp>,
+        next: usize,
+        left: Option<Value>,
+        module: ModuleId,
+        span: Span,
+    },
     If {
         yes: ExprId,
         no: Option<ExprId>,
@@ -589,6 +599,18 @@ impl Machine<'_, '_> {
                 });
                 Action::Eval(lhs)
             }
+            ast::ExprKind::Chain { operands, ops } => {
+                let first = operands[0];
+                self.conts.push(Cont::Chain {
+                    operands,
+                    ops,
+                    next: 0,
+                    left: None,
+                    module,
+                    span,
+                });
+                Action::Eval(first)
+            }
             ast::ExprKind::If {
                 cond,
                 then_branch,
@@ -600,7 +622,9 @@ impl Machine<'_, '_> {
                 });
                 Action::Eval(cond)
             }
-            ast::ExprKind::Match { scrutinee, arms } => {
+            ast::ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
                 self.conts.push(Cont::Match(arms));
                 Action::Eval(scrutinee)
             }
@@ -893,6 +917,19 @@ impl Machine<'_, '_> {
                         return Ok(self.next_abandon(state));
                     }
                 }
+                // The jump's cleanup already closed every live owner, so what
+                // an abandoned expression still lists is moved-from.
+                Cont::FinishExpr { mark, .. }
+                    if matches!(signal, Signal::Break | Signal::Continue) =>
+                {
+                    let frame = self.frames.last_mut().expect("active frame");
+                    let abandoned = frame.temps.split_off(mark.min(frame.temps.len()));
+                    for slot in abandoned {
+                        if !matches!(frame.slots[slot as usize], Slot::Uninit) {
+                            drop(self.interp.take_slot(frame, slot));
+                        }
+                    }
+                }
                 Cont::DefaultFrame(state) => {
                     self.conts.push(Cont::DefaultUnwind(state));
                     return Ok(self.start_unwind_cleanup(signal));
@@ -1079,6 +1116,34 @@ impl Machine<'_, '_> {
                 module,
                 span,
             } => self.value(self.interp.apply_binop(op, lhs, value, module, span)),
+            Cont::Chain {
+                operands,
+                ops,
+                next,
+                left,
+                module,
+                span,
+            } => {
+                if let Some(left) = left {
+                    match self
+                        .interp
+                        .apply_binop(ops[next - 1], left, value.clone(), module, span)
+                    {
+                        Ok(Value::Bool(true)) if next + 1 < operands.len() => {}
+                        result => return self.value(result),
+                    }
+                }
+                let operand = operands[next + 1];
+                self.conts.push(Cont::Chain {
+                    operands,
+                    ops,
+                    next: next + 1,
+                    left: Some(value),
+                    module,
+                    span,
+                });
+                Action::Eval(operand)
+            }
             Cont::If { yes, no } => {
                 if matches!(value, Value::Bool(true)) {
                     Action::Eval(yes)

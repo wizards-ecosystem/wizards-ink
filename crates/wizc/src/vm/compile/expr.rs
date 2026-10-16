@@ -207,6 +207,18 @@ impl<'a> Compiler<'a> {
                 });
             }
             ExprKind::Binary { op, lhs, rhs } => self.binary(op, lhs, rhs, dst, span),
+            ExprKind::Chain { operands, ops } => {
+                let mark = self.mark();
+                let chain = values::Chain {
+                    operands,
+                    ops,
+                    exits: Vec::new(),
+                    dst,
+                    mark,
+                    span,
+                };
+                self.chain(chain, None, 0);
+            }
             ExprKind::If {
                 cond,
                 then_branch,
@@ -233,7 +245,9 @@ impl<'a> Compiler<'a> {
                     });
                 });
             }
-            ExprKind::Match { scrutinee, arms } => {
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
                 let mark = self.mark();
                 self.after_temp(scrutinee, move |this, value| {
                     this.match_arms(arms.into_iter(), value, dst, span, Vec::new(), mark);
@@ -256,63 +270,65 @@ impl<'a> Compiler<'a> {
                 let info = self.tables(module).closures.get(&expr);
                 let escaping = info.map(|c| c.escaping).unwrap_or(false);
                 let capture_cells = info.map(|c| c.capture_cells.clone()).unwrap_or_default();
-                let declarations = info
-                    .into_iter()
-                    .flat_map(|info| {
-                        info.captures.iter().enumerate().map(|(index, source)| {
-                            let frame = self.frames.last().expect("closure in a frame");
-                            let ownership = match *source {
-                                crate::check::CaptureSource::Local(slot) => {
-                                    frame.slot_ownership[slot as usize]
-                                }
-                                crate::check::CaptureSource::Capture(index) => {
-                                    frame.captures[index as usize].ownership
-                                }
-                            };
-                            CaptureDecl {
-                                storage: if !escaping || capture_cells.contains(&(index as u32)) {
-                                    CaptureStorage::Cell
-                                } else {
-                                    CaptureStorage::Snapshot
-                                },
-                                ownership,
-                            }
-                        })
+                let moved: Vec<u32> = self
+                    .tables(module)
+                    .bodies
+                    .get(&expr)
+                    .map(|body| {
+                        body.entry_captures
+                            .iter()
+                            .map(|(capture, _)| *capture)
+                            .collect()
                     })
-                    .collect();
-                self.program.bodies[body.0 as usize].captures = declarations;
-                let sources: Vec<CaptureSrc> = info
+                    .unwrap_or_default();
+                let roots: Vec<Root> = info
                     .map(|c| c.captures.clone())
                     .unwrap_or_default()
                     .iter()
+                    .map(|source| match *source {
+                        crate::check::CaptureSource::Local(slot) => Root::Local(slot),
+                        crate::check::CaptureSource::Capture(outer) => self.capture_root(outer),
+                    })
+                    .collect();
+                let declarations = roots
+                    .iter()
                     .enumerate()
-                    .map(|(index, source)| {
+                    .map(|(index, root)| {
+                        let frame = self.frames.last().expect("closure in a frame");
+                        let ownership = match *root {
+                            Root::Local(slot) => frame.slot_ownership[slot as usize],
+                            Root::Capture(index) => frame.captures[index as usize].ownership,
+                        };
+                        CaptureDecl {
+                            storage: if !escaping || capture_cells.contains(&(index as u32)) {
+                                CaptureStorage::Cell
+                            } else {
+                                CaptureStorage::Snapshot
+                            },
+                            ownership,
+                        }
+                    })
+                    .collect();
+                self.program.bodies[body.0 as usize].captures = declarations;
+                let sources: Vec<CaptureSrc> = roots
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, root)| {
                         // Exactly the tree-walker's rule: a non-escaping closure
                         // shares the frame's cell, an escaping one takes a copy:
                         // boxed only when it mutates what it captured.
                         let boxed = capture_cells.contains(&(index as u32));
-                        match (source, escaping, boxed) {
-                            (crate::check::CaptureSource::Local(slot), false, _) => {
-                                CaptureSrc::Shared(Root::Local(*slot))
-                            }
-                            (crate::check::CaptureSource::Local(slot), true, true) => {
-                                CaptureSrc::Boxed(Root::Local(*slot))
-                            }
-                            (crate::check::CaptureSource::Local(slot), true, false) => {
-                                CaptureSrc::Snapshot(Operand::local(*slot, OperandMode::Copy))
-                            }
-                            (crate::check::CaptureSource::Capture(outer), false, _) => {
-                                CaptureSrc::Shared(Root::Capture(*outer))
-                            }
-                            (crate::check::CaptureSource::Capture(outer), true, true) => {
-                                CaptureSrc::Boxed(Root::Capture(*outer))
-                            }
-                            (crate::check::CaptureSource::Capture(outer), true, false) => {
-                                CaptureSrc::Snapshot(Operand::new(
-                                    Root::Capture(*outer),
-                                    OperandMode::Copy,
-                                ))
-                            }
+                        match (escaping, boxed) {
+                            (false, _) => CaptureSrc::Shared(root),
+                            (true, true) => CaptureSrc::Boxed(root),
+                            (true, false) => CaptureSrc::Snapshot(Operand::new(
+                                root,
+                                if moved.contains(&(index as u32)) {
+                                    OperandMode::Move
+                                } else {
+                                    OperandMode::Copy
+                                },
+                            )),
                         }
                     })
                     .collect();
@@ -331,7 +347,23 @@ impl<'a> Compiler<'a> {
             ExprKind::Spawn(thunk) => {
                 let mark = self.mark();
                 self.after_temp(thunk, move |this, f| {
-                    this.emit(Op::Spawn(dst, f), span);
+                    if this.frame().ownership.get(f as usize) == Some(&OwnershipClass::Linear) {
+                        // A refused child leaves what it took with the closure.
+                        let resume = this.scope_plan(span);
+                        let mut entries = vec![CleanupDrop {
+                            slot: f,
+                            moved: Vec::new(),
+                        }];
+                        entries.extend(this.program.cleanups[resume as usize].entries.clone());
+                        let plan = this.intern_plan(CleanupPlan {
+                            vacancies: Vec::new(),
+                            entries,
+                            kind: PlanKind::PendingCall { resume },
+                        });
+                        this.emit_planned(Op::Spawn(dst, f), span, plan);
+                    } else {
+                        this.emit(Op::Spawn(dst, f), span);
+                    }
                     this.release(mark);
                 });
             }
