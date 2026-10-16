@@ -75,7 +75,7 @@ impl<'a> Compiler<'a> {
         let (cursor, steps) = self.projection_steps(expr);
         let root = match self.tables(self.module()).name_res.get(&cursor).copied() {
             Some(NameRes::Local(slot)) => Root::Local(slot),
-            Some(NameRes::Capture(index)) => Root::Capture(index),
+            Some(NameRes::Capture(index)) => self.capture_root(index),
             other => unreachable!("an assignable place roots at a binding, got {other:?}"),
         };
         self.projections(

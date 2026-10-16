@@ -633,7 +633,33 @@ one thing there is only one of, so neither is possible.
 
 Pass it in as an argument instead, so the move is written down where it happens.
 
-See docs/spec/12-resources.md and docs/spec/05-functions.md.",
+A spawned task is the exception: `spawn f(ledger)` moves `ledger` into the task,
+because a task owns what it captures. That works when the value can cross
+between tasks (`Transfer`); a resource holding a function or a task or channel
+handle stays on its task, and the message names that part.
+
+See docs/spec/12-resources.md, docs/spec/05-functions.md and
+docs/spec/11-concurrency.md.",
+    ),
+    (
+        "large-send",
+        "\
+A channel send may copy a value whose size has no bound.
+
+Sending a value hands the receiver its own copy. When the sent value is the
+last use of storage nothing else shares, the send moves it and costs nothing;
+when the sender can still read it, the two sides share the storage until one
+of them writes, and then the whole collection is copied.
+
+    let rows = load()
+    ch.send(rows)        // warning: the sender reads `rows` again below
+    print(\"{rows.len()}\")
+
+Send a value built for the message, or send it last. `wzi explain-memory` says
+how each send crosses, and runtime observations count every crossing as a
+move or a copy.
+
+See docs/spec/11-concurrency.md and docs/design/memory.md.",
     ),
     (
         "spawn-outside-scope",
@@ -1275,7 +1301,12 @@ more:
 
 `Ord` and `Hash` each imply `Eq`, so `T: Ord` never needs `+ Eq` beside it.
 
-See docs/spec/10-traits.md.",
+A value that crosses to another task, a channel message or a spawned task's
+result, needs `Transfer`: `Data` copies, and a resource made of transferable
+parts moves. Functions, task and channel handles, and the root capability stay
+on their task, and the message names the part that keeps the value there.
+
+See docs/spec/10-traits.md and docs/spec/11-concurrency.md.",
     ),
     (
         "set-element-type",

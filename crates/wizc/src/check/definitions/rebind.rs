@@ -329,6 +329,7 @@ impl Rebinding<'_> {
                 param_bounds: self
                     .vector(&value.param_bounds, |bounds| bounds.copy_in(self.budget))?,
                 cells: self.slots(&value.cells)?,
+                entry_captures: self.vector(&value.entry_captures, |entry| self.scalar(*entry))?,
             })
         })
     }

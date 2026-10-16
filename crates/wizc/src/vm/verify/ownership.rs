@@ -531,10 +531,8 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
             pc: None,
         }
         .require(
-            body.captures
-                .iter()
-                .all(|capture| capture.ownership != Class::Linear),
-            "capture declarations cannot introduce unsupported linear callables",
+            moves_linear_captures_first(body),
+            "a linear capture moves into a register before the body runs",
         )?;
         verify_body(
             program,
@@ -546,6 +544,33 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
         )?;
     }
     Ok(())
+}
+
+/// A body may declare linear captures only as a spawned body does: its first
+/// instructions move each of them, in order, into a register.
+fn moves_linear_captures_first(body: &Body) -> bool {
+    let linear = body
+        .captures
+        .iter()
+        .enumerate()
+        .filter(|(_, capture)| capture.ownership == Class::Linear)
+        .map(|(index, _)| index as u32);
+    let mut code = body.code.iter();
+    linear.into_iter().all(|index| {
+        matches!(
+            code.next(),
+            Some(Op::Load(
+                _,
+                Operand {
+                    place: Place {
+                        root: Root::Capture(capture),
+                        path: 0,
+                    },
+                    mode: Mode::Move,
+                },
+            )) if *capture == index
+        )
+    })
 }
 
 fn verify_body(program: &Program, body: &Body, site: Site) -> Result<(), ExecutionError> {
@@ -833,7 +858,19 @@ fn step(
             }
         }
         Op::Closure(_, target, captures) => {
-            site.require(class == Class::Counted, CLASS)?;
+            let carries = program.bodies[target.0 as usize]
+                .captures
+                .iter()
+                .any(|capture| capture.ownership == Class::Linear);
+            site.require(
+                class
+                    == if carries {
+                        Class::Linear
+                    } else {
+                        Class::Counted
+                    },
+                CLASS,
+            )?;
             for (source, declaration) in program.captures[captures as usize]
                 .iter()
                 .zip(&program.bodies[target.0 as usize].captures)
@@ -892,7 +929,9 @@ fn step(
             state.local(reg, site)?;
         }
         Op::Spawn(_, reg) => {
-            site.require(state.local(reg, site)?.class != Class::Linear, COPY)?;
+            if state.local(reg, site)?.class == Class::Linear {
+                state.take(program, Root::Local(reg), &[], site)?;
+            }
         }
         Op::Concat(_, start, count) => {
             for reg in start..start + count {

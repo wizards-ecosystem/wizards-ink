@@ -800,3 +800,49 @@ fn callback_panic_from_a_real_builtin_is_preserved_even_after_observation_refusa
         }
     }
 }
+
+/// Each crossing reports how its value travelled, and collecting the reports
+/// changes neither the guest's behavior nor its costs.
+#[test]
+fn crossings_report_how_each_value_crossed() {
+    use wizc::runtime::observations::{Crossing, CrossingSite};
+    let crossed = |source: &str| -> Vec<(CrossingSite, Crossing)> {
+        let collector = twin(source, false, Limits::default());
+        assert!(collector.complete());
+        collector
+            .events
+            .iter()
+            .filter_map(|event| match event.observation.kind {
+                Kind::Crossed { site, mode } => Some((site, mode)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        crossed(include_str!(
+            "fixtures/embedded/programs/memory/unique_and_aliased_sends_differ_only_in_cost-01.wzi"
+        )),
+        [(CrossingSite::Send, Crossing::Move)]
+    );
+    assert_eq!(
+        crossed(include_str!(
+            "fixtures/embedded/programs/memory/unique_and_aliased_sends_differ_only_in_cost-02.wzi"
+        )),
+        [(CrossingSite::Send, Crossing::Copy)]
+    );
+    assert_eq!(
+        crossed(include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-10.wzi"
+        )),
+        [
+            (CrossingSite::Spawn, Crossing::Move),
+            (CrossingSite::Result, Crossing::Copy)
+        ]
+    );
+    assert_eq!(
+        crossed(include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-13.wzi"
+        )),
+        [(CrossingSite::Result, Crossing::Move)]
+    );
+}

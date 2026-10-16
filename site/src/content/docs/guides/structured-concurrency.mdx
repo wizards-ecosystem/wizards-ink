@@ -22,10 +22,12 @@ prints `[36, 49]`.
 
 `spawn` captures like an escaping closure: everything it uses from the enclosing function
 is copied when the task starts, so a task can never share mutable state with its parent
-by accident. Two tasks communicate through a `Channel<T>`, created with
-`channel(capacity)`, whose `send` and `receive` suspend when the channel is full or
-empty. Task results and channel messages must be plain data: no functions, tasks,
-channels, or resources.
+by accident. A resource it uses, such as an open file handle declared with `resource`,
+moves into the task instead, and the parent can no longer use it. Two tasks communicate
+through a `Channel<T>`, created with `channel(capacity)`, whose `send` and `receive`
+suspend when the channel is full or empty. Task results and channel messages are values
+that cross between tasks: plain data is copied, a resource made of plain data moves, and
+functions, task and channel handles, and anything holding one cannot cross.
 
 ## Failure and cancellation
 

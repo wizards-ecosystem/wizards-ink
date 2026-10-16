@@ -1,0 +1,44 @@
+resource Ledger {
+    name: String
+    entries: List<Int>
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name, entries: _) => print("closed {name}")
+    }
+}
+
+fn relay<T: Transfer>(ch: Channel<T>, value: T) {
+    ch.send(value)
+}
+
+fn twice<T: Data>(value: T) -> (T, T) {
+    (value, value)
+}
+
+fn main() uses io {
+    let ledgers: Channel<Ledger> = channel(1)
+    relay(ledgers, Ledger(name: "a", entries: [1]))
+    let batches: Channel<(Ledger, List<Int>)> = channel(1)
+    relay(batches, (Ledger(name: "b", entries: []), [2]))
+    let numbers: Channel<List<Int>> = channel(1)
+    relay(numbers, [3])
+    let (left, _) = twice([4])
+    print("{left}")
+    scope {
+        let t = spawn Some(Ledger(name: "c", entries: []))
+        match t.join() {
+            Some(l) => close(l)
+            None => {}
+        }
+    }
+    match ledgers.receive() {
+        Some(l) => close(l)
+        None => {}
+    }
+    match batches.receive() {
+        Some((l, _)) => close(l)
+        None => {}
+    }
+}

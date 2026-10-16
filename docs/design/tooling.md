@@ -216,6 +216,7 @@ use the end event's site.
 | Queue and resume | A runnable task spent an interval in the ready queue |
 | Abandoned wait or queue entry | The interval ended without its ordinary wake or resume |
 | Cancellation or scope-failure checkpoint | Delivery was clear, deferred by cleanup, or delivered |
+| Crossing | A committed send, a spawned task's capture, or a task result moved or was copied to another task ([memory.md](memory.md#cost-model)) |
 | Host callback begin and end | A guest-facing I/O, filesystem, clock, process or entropy operation returned, returned an I/O error, or unwound with a panic |
 | Native continuation transition | Compiled Wizzy code yielded, spawned, fell back, returned or failed |
 
@@ -411,7 +412,7 @@ value to that declaration.
 | `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). **Shipped.** |
 | `wzi add <pkg>` | Add dependency with capability-diff approval |
 | `wzi audit` | Effect/capability/unsafe deltas across dependency updates |
-| `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. **Shipped**, reporting what the engine decides today: which places are ownership-threaded rather than copied, and how many hops of a path each write uniquifies. |
+| `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. **Shipped**, reporting what the engine decides today: which places are ownership-threaded rather than copied, how many hops of a path each write uniquifies, and how each channel send and spawned capture crosses to another task. |
 
 `wzi build` publishes only a new destination through the shared output transaction. Its
 random create-new stage is synchronized before a no-clobber link, cleanup verifies the

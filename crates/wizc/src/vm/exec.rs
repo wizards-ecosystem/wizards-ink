@@ -7,6 +7,7 @@
 
 use crate::interp::value::ValueProjection;
 use crate::runtime::RuntimeDriver;
+use crate::runtime::observations::CrossingSite;
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 use std::cell::RefCell;
@@ -224,6 +225,11 @@ struct WriteFailure {
 
 enum CleanupAfter {
     Instruction,
+    /// Closes what retiring identities left, then runs the instruction the
+    /// frame stopped before; `end` drops the scratch register it used.
+    Retirement {
+        end: usize,
+    },
     Delivery {
         dst: Reg,
         value: Option<Value>,
@@ -462,6 +468,9 @@ impl Scope {
 }
 
 pub struct Vm<'a> {
+    /// Declared first so it drops first: what the machine's own fields
+    /// retire afterwards is freed, since no instruction runs again.
+    _running: heap::RunningMachine,
     program: &'a Program,
     ownership: Vec<super::memory::OwnershipFlow>,
     coverage: Option<super::coverage::Collector>,
@@ -563,6 +572,7 @@ impl<'a> Vm<'a> {
     ) -> Self {
         let root_heap = TaskContext::new(true);
         Vm {
+            _running: heap::RunningMachine::new(),
             ownership: program
                 .bodies
                 .iter()
@@ -1696,31 +1706,53 @@ impl<'a> Vm<'a> {
         frame.taken.clear();
     }
 
+    /// An unstarted frame owns its parameters and its linear captures.
     fn entry_unwind_cursor(&mut self, site: Site) -> FrameUnwind {
         match self
             .frames
             .last_mut()
             .and_then(|frame| frame.entry_params.take().map(|count| (frame.base, count)))
         {
-            Some((base, count)) => FrameUnwind {
-                site,
-                anchor: self.frames.last().and_then(|frame| {
+            Some((base, count)) => {
+                let leaves = self.entry_capture_leaves();
+                let anchor = self.frames.last().and_then(|frame| {
                     frame.observed_call.or_else(|| {
                         self.coverage.as_ref().map(|_| super::coverage::CodeAnchor {
                             body: frame.body.0,
                             pc: None,
                         })
                     })
-                }),
-                observations: VecDeque::new(),
-                vacancies: Vec::new(),
-                drops: parameter_drops(&self.regs[base..base + count]),
-                next: 0,
-                leaves: VecDeque::new(),
-                arg: 0,
-            },
+                });
+                let observations = self.cleanup_observations(
+                    anchor,
+                    super::coverage::CleanupMode::Unwind,
+                    &leaves,
+                );
+                FrameUnwind {
+                    site,
+                    anchor,
+                    observations,
+                    vacancies: Vec::new(),
+                    drops: parameter_drops(&self.regs[base..base + count]),
+                    next: 0,
+                    leaves,
+                    arg: 0,
+                }
+            }
             None => self.unwind_cursor(site),
         }
+    }
+
+    fn entry_capture_leaves(&mut self) -> VecDeque<(FnId, Value)> {
+        let frame = self.frames.last_mut().expect("an unstarted frame");
+        let declared = &self.program.body(frame.body).captures;
+        let mut leaves = VecDeque::new();
+        for (capture, declaration) in frame.captures.iter_mut().zip(declared).rev() {
+            if declaration.ownership == OwnershipClass::Linear {
+                leaves.extend(cleanup_plan(capture.take(), &self.checked.world, &[]));
+            }
+        }
+        leaves
     }
 
     fn suppress_unwind(&mut self, failure: Panic, target_depth: usize) {
@@ -1983,6 +2015,47 @@ impl<'a> Vm<'a> {
                         .push(*failure);
                 }
             }
+            let base = self.frames.last().expect("frame being unwound").base;
+            if self
+                .frames
+                .last()
+                .is_some_and(|frame| frame.persistent_slots.is_none())
+            {
+                // An unwinding frame closes what it retires before it goes.
+                self.release_window(base);
+                let leaves = self.retired_leaves();
+                if !leaves.is_empty() {
+                    if self.regs.len() == base {
+                        self.regs.push(Slot::Uninit);
+                    }
+                    let anchor = self
+                        .unwind
+                        .as_ref()
+                        .expect("unwind")
+                        .contexts
+                        .last()
+                        .expect("cursor")
+                        .cursor
+                        .anchor;
+                    let observations = self.cleanup_observations(
+                        anchor,
+                        super::coverage::CleanupMode::Unwind,
+                        &leaves,
+                    );
+                    let cursor = &mut self
+                        .unwind
+                        .as_mut()
+                        .expect("active unwind")
+                        .contexts
+                        .last_mut()
+                        .expect("unwind context")
+                        .cursor;
+                    cursor.observations = observations;
+                    cursor.leaves = leaves;
+                    cursor.arg = 0;
+                    continue;
+                }
+            }
             let (target_depth, resume) = {
                 let context = self
                     .unwind
@@ -2091,7 +2164,7 @@ impl<'a> Vm<'a> {
                 .after
             {
                 CleanupAfter::Delivery { value, .. } => value.take(),
-                CleanupAfter::Instruction => None,
+                CleanupAfter::Instruction | CleanupAfter::Retirement { .. } => None,
             };
             if let Some(value) = pending {
                 let leaves = cleanup_values(vec![value], &self.checked.world);
@@ -2141,13 +2214,21 @@ impl<'a> Vm<'a> {
             }
         }
         if let Some(panic) = self.frames[index].deferred.take() {
-            if let CleanupAfter::Delivery { ownership, .. } = cleanup.after {
-                ownership.retire(&mut self.task_mut(self.current).depth);
+            match cleanup.after {
+                CleanupAfter::Delivery { ownership, .. } => {
+                    ownership.retire(&mut self.task_mut(self.current).depth)
+                }
+                CleanupAfter::Retirement { end } => self.regs.truncate(end),
+                CleanupAfter::Instruction => {}
             }
             return Err(panic);
         }
         match cleanup.after {
             CleanupAfter::Instruction => Ok(None),
+            CleanupAfter::Retirement { end } => {
+                self.regs.truncate(end);
+                Ok(None)
+            }
             CleanupAfter::Delivery {
                 dst,
                 value: Some(value),
@@ -2162,6 +2243,52 @@ impl<'a> Vm<'a> {
                 unreachable!("a failed delivery cleanup retains its panic")
             }
         }
+    }
+
+    fn release_window(&mut self, base: usize) {
+        for slot in &mut self.regs[base..] {
+            *slot = Slot::Uninit;
+        }
+    }
+
+    /// What identities that retired since the last step still owned, as
+    /// close calls.
+    fn retired_leaves(&mut self) -> VecDeque<(FnId, Value)> {
+        let mut leaves = VecDeque::new();
+        while heap::retirements_pending() {
+            leaves.extend(cleanup_values(heap::take_retired(), &self.checked.world));
+        }
+        leaves
+    }
+
+    /// Closes retired leaves in the top frame before its next instruction.
+    fn begin_retirement(&mut self, index: usize, site: Site) -> Option<Trap<Option<Value>>> {
+        let leaves = self.retired_leaves();
+        if leaves.is_empty() {
+            return None;
+        }
+        let frame = &self.frames[index];
+        let (base, pc) = (frame.base, frame.pc);
+        let end = self.regs.len();
+        self.regs.push(Slot::Uninit);
+        let observations = self.cleanup_observations(
+            self.frames[index].observed_anchor,
+            super::coverage::CleanupMode::Normal,
+            &leaves,
+        );
+        let shield_depth = self.task(self.current).open.len();
+        self.frames[index].cleanup = Some(Cleanup {
+            pc,
+            leaves,
+            observations,
+            pending_call: None,
+            pending_signal: None,
+            shield_depth,
+            site,
+            arg: (end - base) as Reg,
+            after: CleanupAfter::Retirement { end },
+        });
+        Some(self.drive_frame_cleanup(index))
     }
 
     fn step(&mut self) -> Trap<Option<Value>> {
@@ -2260,10 +2387,12 @@ impl<'a> Vm<'a> {
         let info = self.program.body(body);
         let span = info.spans.get(pc).copied().unwrap_or(info.span);
         let module = info.module;
-        let delivering = self.frames[index]
-            .cleanup
-            .as_ref()
-            .is_some_and(|cleanup| matches!(&cleanup.after, CleanupAfter::Delivery { .. }));
+        let delivering = self.frames[index].cleanup.as_ref().is_some_and(|cleanup| {
+            matches!(
+                &cleanup.after,
+                CleanupAfter::Delivery { .. } | CleanupAfter::Retirement { .. }
+            )
+        });
         let continuing_cleanup = self.frames[index].cleanup.as_ref().is_some_and(|cleanup| {
             cleanup.pc == pc && matches!(&cleanup.after, CleanupAfter::Instruction)
         });
@@ -2308,6 +2437,17 @@ impl<'a> Vm<'a> {
         }
         if delivering {
             return self.drive_frame_cleanup(index);
+        }
+        #[cfg(not(target_family = "wasm"))]
+        let resident = self.frames[index].native_resident;
+        #[cfg(target_family = "wasm")]
+        let resident = false;
+        if !resident
+            && !continuing_cleanup
+            && heap::retirements_pending()
+            && let Some(result) = self.begin_retirement(index, Site { module, span })
+        {
+            return result;
         }
         #[cfg(not(target_family = "wasm"))]
         if let Some(native) = self.native {
@@ -2776,11 +2916,35 @@ impl<'a> Vm<'a> {
                     .params
                     .get(src as usize)
                     .is_some_and(|param| param.mode == super::code::ParamMode::Inout);
-                let value = if is_writeback {
+                let mut value = if is_writeback {
                     self.clone_absolute_slot(base + src as usize)
                 } else {
                     self.move_reg(base, src)
                 };
+                let frame = &self.frames[index];
+                if frame.caller_base == usize::MAX && frame.persistent_slots.is_none() {
+                    // A task's last frame closes what it retires before it goes;
+                    // the program's last frame first drains every drop left, a
+                    // budget at a time, as teardown would.
+                    self.release_window(base);
+                    loop {
+                        if heap::retirements_pending() {
+                            self.set_slot(base, src, value);
+                            self.frames[index].pc = pc;
+                            if let Some(result) =
+                                self.begin_retirement(index, Site { module, span })
+                            {
+                                return result;
+                            }
+                            self.frames[index].pc = pc + 1;
+                            value = self.move_reg(base, src);
+                        }
+                        if self.current != 0 || !heap::deferred_pending() {
+                            break;
+                        }
+                        drain_deferred(DEFERRED_DROP_BUDGET);
+                    }
+                }
                 return Ok(Some(self.finish_frame_slot(value)?));
             }
             Op::Cleanup(src, cleanup) => {
@@ -2942,6 +3106,7 @@ impl<'a> Vm<'a> {
             Op::Spawn(dst, src) => {
                 let thunk = self.read_reg(base, src);
                 let task = self.start_task(thunk, Site { module, span })?;
+                self.regs[base + src as usize] = Slot::Uninit;
                 self.set_reg(base, dst, task);
             }
             Op::ScopeEnter => self.open_scope(),
@@ -3327,6 +3492,26 @@ impl<'a> Vm<'a> {
                         active, index,
                         "nested native calls retire before the root returns"
                     );
+                }
+                let frame = &self.frames[index];
+                if frame.caller_base == usize::MAX && frame.persistent_slots.is_none() {
+                    // A task's last frame returns through the VM's return, which
+                    // closes what the frame retires before it goes.
+                    let body = self.program.body(frame.body);
+                    if let Some((pc, Op::Return(reg))) = body
+                        .code
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find(|(_, op)| matches!(op, Op::Return(_)))
+                    {
+                        let base = frame.base;
+                        let reg = *reg;
+                        self.frames[index].pc = pc;
+                        self.frames[index].native_suppressed_pc = Some(pc);
+                        self.set_reg(base, reg, value);
+                        return Ok(None);
+                    }
                 }
                 Ok(Some(self.finish_frame(value)?))
             }
@@ -4791,16 +4976,32 @@ impl<'a> Vm<'a> {
                 let retain = self.retained_call_args(frame, start, count, writebacks);
                 let args = self.collect(base, start, count, blocking(kind));
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
-                    if let Some(value) = outcome? {
+                    let finished = !matches!(outcome, Ok(None));
+                    if finished {
                         for offset in 0..count {
                             let at = base + (start + offset) as usize;
                             if !matches!(self.regs[at], Slot::Cell(_)) {
                                 self.regs[at] = Slot::Uninit;
                             }
                         }
-                        self.set_reg(base, dst, value);
                     }
-                    return Ok(None);
+                    return match outcome {
+                        Ok(Some(value)) => {
+                            self.set_reg(base, dst, value);
+                            Ok(None)
+                        }
+                        Ok(None) => Ok(None),
+                        Err(panic) => self.fail_handoff(
+                            DeliveryTarget {
+                                frame,
+                                base,
+                                dst,
+                                site,
+                            },
+                            args,
+                            panic,
+                        ),
+                    };
                 }
                 let host: &mut dyn Host = self;
                 let called = host.builtin(kind, args, retain.as_slice(), module, span);
@@ -4915,7 +5116,19 @@ impl<'a> Vm<'a> {
             Value::Builtin(id) => {
                 let kind = self.checked.world.builtin(id).kind;
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
-                    return outcome;
+                    return match outcome {
+                        Err(panic) => self.fail_handoff(
+                            DeliveryTarget {
+                                frame: self.frames.len() - 1,
+                                base,
+                                dst,
+                                site,
+                            },
+                            args,
+                            panic,
+                        ),
+                        outcome => outcome,
+                    };
                 }
                 let host: &mut dyn Host = self;
                 let called = host.builtin(kind, args, retain.as_slice(), module, span);
@@ -5036,6 +5249,16 @@ impl<'a> Vm<'a> {
             body: anchor.map(|(body, _)| body),
             pc: anchor.map(|(_, pc)| pc),
         }
+    }
+
+    fn observe_crossing(&mut self, site: CrossingSite, value: &Value, holders: usize) {
+        let mode = value.crossing(holders);
+        heap::record_crossing(mode);
+        self.observe_transition(
+            self.current_key(),
+            crate::runtime::observations::Kind::Crossed { site, mode },
+            None,
+        );
     }
 
     fn observe_transition(
@@ -5197,6 +5420,11 @@ impl<'a> Vm<'a> {
                 continue;
             }
             let shielded = cancelling && self.cleanup_shielded();
+            // A task woken into cancellation inside a handoff takes it at that
+            // operation, which hands back what the operation still owns.
+            if cancelling && !shielded && self.parked_in_handoff() {
+                return Ok(());
+            }
             self.observe_transition(
                 key,
                 crate::runtime::observations::Kind::CancellationCheckpoint {
@@ -5241,6 +5469,29 @@ impl<'a> Vm<'a> {
             return Ok(());
         }
         Err(self.raise_boxed(site.module, site.span, DEADLOCK.to_string()))
+    }
+
+    fn parked_in_handoff(&self) -> bool {
+        let Some(frame) = self.frames.last() else {
+            return false;
+        };
+        #[cfg(not(target_family = "wasm"))]
+        if frame.native_resident {
+            return false;
+        }
+        if frame.cleanup.is_some() {
+            return false;
+        }
+        let Some(Op::Call(_, Callee::Builtin(id), ..)) =
+            self.program.body(frame.body).code.get(frame.pc)
+        else {
+            return false;
+        };
+        use world::Builtin as B;
+        matches!(
+            self.checked.world.builtin(*id).kind,
+            B::TaskJoin | B::ChanSend | B::ChanReceive
+        )
     }
 
     /// Makes the chosen ready task the running one. False when a native task's
@@ -5364,8 +5615,11 @@ impl<'a> Vm<'a> {
                     return false;
                 }
             };
-            debug_assert!(task.resume.is_none());
-            task.resume = resume;
+            // A scope-failure wake leaves a value delivered before it in place.
+            if resume.is_some() {
+                debug_assert!(task.resume.is_none());
+                task.resume = resume;
+            }
             task.state = TaskState::Ready(saved);
         }
         self.observe_transition(
@@ -5445,6 +5699,13 @@ impl<'a> Vm<'a> {
         let key = (closure.module.0, closure.site);
         let body = self.program.closure_bodies[&key];
         let captures = closure.captures.clone();
+        for capture in &captures {
+            match capture {
+                // The closure and the pending task hold each snapshot.
+                Capture::Snapshot(value) => self.observe_crossing(CrossingSite::Spawn, value, 2),
+                Capture::Cell(_) => self.observe_crossing(CrossingSite::Spawn, &Value::Unit, 0),
+            }
+        }
         self.register_task(body, captures, handle.clone(), site)?;
         Ok(Value::Task(handle))
     }
@@ -5476,6 +5737,9 @@ impl<'a> Vm<'a> {
         handle: crate::native::NativePendingHandle,
         site: Site,
     ) {
+        for capture in &captures {
+            self.observe_crossing(CrossingSite::Spawn, &native_value(*capture), 0);
+        }
         let state = TaskState::ReadyNative(PendingNativeTask {
             body,
             captures,
@@ -5866,6 +6130,7 @@ impl<'a> Vm<'a> {
     }
 
     fn complete_task(&mut self, value: Value) {
+        self.observe_crossing(CrossingSite::Result, &value, 1);
         let id = self.current;
         let key = self.current_key();
         self.regs.clear();
@@ -5927,13 +6192,12 @@ impl<'a> Vm<'a> {
             ),
             other => (other, None, false),
         };
-        let task = self.task_by_key_mut(key).expect("the owner stays live");
-        task.state = state;
-        if parked {
-            // A resume delivered for the abandoned wait dies with the scope:
-            // the owner wakes into the failure, not into the old operation.
-            task.resume = None;
-        }
+        // A resume already delivered stays with the owner: it wakes into the
+        // failure at the same operation, which hands the delivered value to
+        // its cleanup.
+        self.task_by_key_mut(key)
+            .expect("the owner stays live")
+            .state = state;
         if let Some(reason) = old_wait {
             self.unlink_wait(key, &reason);
             self.observe_transition(
@@ -6181,10 +6445,43 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// A scheduling operation that fails hands back what it still owns: its
+    /// arguments, unless a completed send already gave its value away, and a
+    /// value delivered to it that it never took.
+    fn fail_handoff(
+        &mut self,
+        target: DeliveryTarget,
+        mut owned: Vec<Value>,
+        panic: Box<Panic>,
+    ) -> Trap<Option<Value>> {
+        match self.task_mut(self.current).resume.take() {
+            Some(TaskResume::ChannelSent(_)) => owned.clear(),
+            Some(TaskResume::ChannelReceived(_, Some(value))) => owned.push(value),
+            Some(TaskResume::ChannelReceived(_, None)) | None => {}
+        }
+        self.finish_delivery(target, owned, None, Some(panic), CallOwnership::Synthetic)
+    }
+
     fn join_task(&mut self, handle: &Value, site: Site) -> Trap<Option<Value>> {
         let Value::Task(handle) = handle else {
             unreachable!("join takes a task")
         };
+        // A linear result moves out to its one joiner; the handle is gone.
+        let linear = self.frames.last().is_some_and(|frame| {
+            self.program
+                .body(frame.body)
+                .result_ownership
+                .get(frame.pc.wrapping_sub(1))
+                == Some(&OwnershipClass::Linear)
+        });
+        if linear && matches!(&*handle.borrow(), TaskResult::Done(_)) {
+            let TaskResult::Done(value) =
+                std::mem::replace(&mut *handle.borrow_mut(), TaskResult::Cancelled)
+            else {
+                unreachable!("a finished result")
+            };
+            return Ok(Some(value));
+        }
         let running = match &*handle.borrow() {
             TaskResult::Done(value) => return Ok(Some(value.clone())),
             TaskResult::Cancelled => {
@@ -6265,7 +6562,10 @@ impl<'a> Vm<'a> {
                 }
             }
         };
+        // The sender's register, its argument list and `value` hold it.
+        const SENDING: usize = 3;
         if let Some(receiver) = receiver {
+            self.observe_crossing(CrossingSite::Send, &value, SENDING);
             assert!(self.wake_with(
                 receiver,
                 WaitToken::ChannelReceive(id),
@@ -6278,6 +6578,7 @@ impl<'a> Vm<'a> {
             state.queue.len() < state.capacity
         };
         if room {
+            self.observe_crossing(CrossingSite::Send, &value, SENDING);
             let mut state = chan.borrow_mut();
             state.queue.push_back(value);
             return Ok(Some(Value::unit()));
@@ -6329,6 +6630,8 @@ impl<'a> Vm<'a> {
                 }
             };
             if let Some(sender) = sender {
+                // The parked sender's register and its entry hold it.
+                self.observe_crossing(CrossingSite::Send, &sender.value, 2);
                 chan.borrow_mut().queue.push_back(sender.value);
                 assert!(self.wake_with(
                     sender.task,
