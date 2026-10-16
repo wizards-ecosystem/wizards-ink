@@ -28,7 +28,7 @@ fn main() uses io {
     release(Empty)
     let kept = Held(ledger: Ledger(name: "kept"), owner: "bob")
     match kept {
-        Held(owner, ledger: _) => print("{owner} keeps it")
+        Held(owner, ..) => print("{owner} keeps it")
         Empty => {}
     }
 }

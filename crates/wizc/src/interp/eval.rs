@@ -224,11 +224,18 @@ impl<'a> Interp<'a> {
         });
         let (ownership, result) = match self.depth.enter(CallAdmission::Guest) {
             Ok(ownership) => {
+                let mut leaves = VecDeque::new();
                 for (index, pattern) in patterns.iter().copied().enumerate() {
                     let value = self.read_slot(frame, index as u32);
+                    leaves.extend(self.pattern_leaves(frame, pattern, &value));
                     self.bind_irrefutable(frame, pattern, value);
                 }
-                (ownership, self.eval_expr(frame, body))
+                let result = if leaves.is_empty() {
+                    self.eval_expr(frame, body)
+                } else {
+                    machine::evaluate_after(self, frame, leaves, body)
+                };
+                (ownership, result)
             }
             Err(refusal) => {
                 frame.entry_drops = Some(machine::OwnedDrop::parameters(patterns.len() as u32));
@@ -741,6 +748,64 @@ impl<'a> Interp<'a> {
     }
 
     // ---- blocks and statements ----
+
+    /// The resources inside fields a terminal `..` omits: binding transfers
+    /// every other part, so these are abandoned when the pattern binds.
+    fn pattern_leaves(
+        &mut self,
+        frame: &mut Frame,
+        pat: PatId,
+        value: &Value,
+    ) -> VecDeque<(FnId, Value)> {
+        let module = frame.module;
+        let mut leaves = VecDeque::new();
+        let mut pending = vec![(pat, value.clone())];
+        while let Some((pat, value)) = pending.pop() {
+            if !self.tables(module).linear_pats.contains_key(&pat) {
+                continue;
+            }
+            match self.ast(module).pat(pat).kind.clone() {
+                ast::PatKind::Tuple(elems) => {
+                    if let Value::Tuple(values) = &value {
+                        for (sub, part) in elems.iter().zip(values.iter()) {
+                            pending.push((*sub, part.clone()));
+                        }
+                    }
+                }
+                ast::PatKind::Or(alternatives) => {
+                    for alternative in alternatives {
+                        if self.match_pattern(frame, alternative, &value) {
+                            pending.push((alternative, value.clone()));
+                            break;
+                        }
+                    }
+                }
+                ast::PatKind::Path { .. } => {
+                    let (covered, parts) = match (self.tables(module).pat_res.get(&pat), &value) {
+                        (
+                            Some(PatRes::Struct { fields, .. }),
+                            Value::Struct { fields: parts, .. },
+                        )
+                        | (
+                            Some(PatRes::Variant { fields, .. }),
+                            Value::Enum { payload: parts, .. },
+                        ) => (fields.clone(), parts.clone()),
+                        _ => continue,
+                    };
+                    for index in (0..parts.len()).rev() {
+                        if !covered.iter().any(|(field, _)| *field as usize == index) {
+                            leaves.extend(cleanup_plan(parts[index].clone(), self.world(), &[]));
+                        }
+                    }
+                    for (field, sub) in covered {
+                        pending.push((sub, parts[field as usize].clone()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        leaves
+    }
 
     fn bind_irrefutable(&mut self, frame: &mut Frame, pat: PatId, value: Value) {
         let module = frame.module;

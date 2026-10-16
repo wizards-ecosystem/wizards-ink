@@ -1395,7 +1395,7 @@ fn labeled_variants_agree() {
     );
     assert_eq!(
         out,
-        "ada releases\nclosed audit\nnothing held\nbob keeps it\nclosed kept\n"
+        "ada releases\nclosed audit\nnothing held\nclosed kept\nbob keeps it\n"
     );
     let out = agree(
         "labeled variants through interfaces and derived traits",
