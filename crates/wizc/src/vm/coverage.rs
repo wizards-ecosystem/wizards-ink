@@ -53,6 +53,13 @@ pub struct SemanticCounts {
     pub failed_boundaries: u64,
 }
 
+impl SemanticCounts {
+    /// The site's failure path ran.
+    pub fn failed(&self) -> bool {
+        self.failed_attempts > 0 || self.failed_boundaries > 0 || self.signals > 0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SemanticSite {
@@ -178,14 +185,7 @@ fn summaries_flat(sites: &[&SemanticSite]) -> Vec<FailureSummary> {
                         || site.counts.signals > 0
                 })
                 .count(),
-            failed: selected
-                .iter()
-                .filter(|site| {
-                    site.counts.failed_attempts > 0
-                        || site.counts.failed_boundaries > 0
-                        || site.counts.signals > 0
-                })
-                .count(),
+            failed: selected.iter().filter(|site| site.counts.failed()).count(),
         }
     })
     .collect()

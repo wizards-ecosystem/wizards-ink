@@ -315,6 +315,10 @@ impl<'a> Walker<'a> {
             ExprKind::Try(inner) => pending.push(|| Step::Expr(*inner, position))?,
             ExprKind::Spawn(thunk) => {
                 self.budget.work(1)?;
+                // The enclosing scope's exit waits for this task.
+                self.effects
+                    .facets
+                    .insert_in(self.budget, BehaviorFacet::Suspend)?;
                 let ExprKind::Closure { body, .. } = self.ast().expr(*thunk).kind else {
                     unreachable!("a spawn thunk is a closure")
                 };

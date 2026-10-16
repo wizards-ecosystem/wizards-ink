@@ -151,7 +151,8 @@ impl fmt::Display for CallableText<'_> {
             formatter.write_str("\n\n")?;
             text_row(formatter, "Cleanup forwards", &facts.cleanup_forwards)?;
         }
-        formatter.write_str("\n\nInferred suspension describes parking; fuel scheduling can still occur, and this summary does not bound synchronous host-callback duration.")
+        formatter.write_str("\n\n")?;
+        formatter.write_str(crate::SUSPENSION_NOTE)
     }
 }
 
