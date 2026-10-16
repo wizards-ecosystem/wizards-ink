@@ -166,3 +166,17 @@ fn budget_and_cancellation_refusals_publish_no_verdict() {
         PrefixVerdict::Possible
     );
 }
+
+#[test]
+fn a_buffer_cut_off_inside_a_body_is_inside_the_fragment() {
+    let source = "fn answer() -> Int {\n    let base = 2\n    base +";
+    let session = session(source);
+    let answer = ask(&session, source.len());
+    assert_eq!(
+        answer.verdict,
+        PrefixVerdict::Possible,
+        "{:?}",
+        answer.reason
+    );
+    assert_eq!(answer.witness.as_deref(), Some(" 0\n\n}"));
+}

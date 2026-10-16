@@ -901,7 +901,13 @@ fn home_module_functions_are_dot_members_but_not_bare_overloads() {
 #[test]
 fn completion_carries_the_prefix_typability_of_the_text_before_the_cursor() {
     let output = talk(&[
-        request(1, "initialize", serde_json::json!({})),
+        request(
+            1,
+            "initialize",
+            serde_json::json!({
+                "capabilities": { "experimental": { "wizzyPrefixTypability": true } },
+            }),
+        ),
         initialized(),
         open(URI, PROGRAM),
         request(2, "textDocument/completion", at(URI, 6, 0)),
@@ -926,4 +932,38 @@ fn completion_carries_the_prefix_typability_of_the_text_before_the_cursor() {
     let before_call = result(3);
     assert_eq!(before_call["prefixTypability"]["verdict"], "unknown");
     assert!(before_call["prefixTypability"]["reason"].is_string());
+
+    let plain = talk(&[
+        request(1, "initialize", serde_json::json!({})),
+        initialized(),
+        open(URI, PROGRAM),
+        request(2, "textDocument/completion", at(URI, 6, 0)),
+        request(3, "shutdown", serde_json::json!({})),
+        serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
+    ]);
+    let completion = replies(&plain)
+        .into_iter()
+        .find(|reply| reply["id"] == 2)
+        .expect("a completion reply");
+    assert!(completion["result"]["items"].is_array());
+    assert!(
+        completion["result"].get("prefixTypability").is_none(),
+        "a client that did not ask pays nothing: {completion}"
+    );
+
+    let refused = talk(&[
+        request(
+            1,
+            "initialize",
+            serde_json::json!({
+                "capabilities": { "experimental": { "wizzyPrefixTypability": "yes" } },
+            }),
+        ),
+        serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
+    ]);
+    let initialize = replies(&refused)
+        .into_iter()
+        .find(|reply| reply["id"] == 1)
+        .expect("an initialize reply");
+    assert!(initialize.get("error").is_some(), "{initialize}");
 }

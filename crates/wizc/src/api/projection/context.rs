@@ -29,7 +29,7 @@ pub(super) struct PositionFacts {
 }
 
 impl Projection<'_, '_> {
-    /// The function or test whose body strictly contains `offset`.
+    /// The function or test whose body contains `offset`, inside its braces.
     pub(super) fn body_owner_at(
         &self,
         index: usize,
@@ -39,13 +39,16 @@ impl Projection<'_, '_> {
         let world = &self.session.checked.world;
         let module = module_id(index);
         let ast = self.session.modules[index].ast();
+        let source = self.session.modules[index].source.as_bytes();
         let mut best: Option<Owner> = None;
         let mut consider =
             |definition, function, item: Span, body: ExprId| -> Result<(), CompilerError> {
                 meter.work(1)?;
                 let span = ast.expr(body).span;
+                let unclosed = span.end as usize == source.len()
+                    && source.get(span.end.saturating_sub(1) as usize) != Some(&b'}');
                 if span.start < offset
-                    && offset < span.end
+                    && (offset < span.end || unclosed && offset == span.end)
                     && best
                         .is_none_or(|best| span.end - span.start < best.span.end - best.span.start)
                 {

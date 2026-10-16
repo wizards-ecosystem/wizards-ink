@@ -895,7 +895,12 @@ pub fn run_with_profile(
                         prefix: None,
                     }
                 };
-                match prefix_at(&request, &service, &position) {
+                let prefix = if client_capabilities.prefix_typability {
+                    prefix_at(&request, &service, &position)
+                } else {
+                    Ok(None)
+                };
+                match prefix {
                     Ok(prefix) => owners.prefix = prefix,
                     Err(message) => {
                         let failure = match owners.retire_with_request(&request) {
