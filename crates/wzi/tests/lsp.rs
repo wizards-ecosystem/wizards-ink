@@ -229,53 +229,63 @@ fn initialize_accepts_vendor_completion_kinds() {
 fn no_position_crashes_the_server() {
     // Astral characters, so a UTF-16 column and a character column disagree.
     let text = "fn main() uses io {\n    let s = \"\u{1f600}\u{1f600}\u{4e2d}\"\n    print(s)\n}\n";
-    let mut messages = vec![
-        request(1, "initialize", serde_json::json!({})),
-        initialized(),
-        open(URI, text),
-    ];
-    let mut id = 100;
     // Every column of the line with the astral characters in it, and the
-    // corners of everything else. Every request reads the same checked query
-    // snapshot, so the sweep also guards repeated positional access.
-    for character in 0..44u32 {
-        messages.push(request(id, "textDocument/hover", at(URI, 1, character)));
-        id += 1;
-    }
+    // corners of everything else. Every request of one conversation reads the
+    // same checked query snapshot, so the sweep also guards repeated
+    // positional access. Each conversation stays under the server's 64-frame
+    // backlog, which a script read faster than it is answered would exceed.
+    let columns: Vec<(&str, u32, u32)> = (0..44u32)
+        .map(|character| ("textDocument/hover", 1, character))
+        .collect();
+    let mut corners = Vec::new();
     for (line, character) in [(0, 0), (0, 99), (3, 1), (5, 0), (99, 99), (1, 0)] {
         for method in [
             "textDocument/hover",
             "textDocument/definition",
             "textDocument/completion",
         ] {
+            corners.push((method, line, character));
+        }
+    }
+    for (positions, unopened) in [(columns, false), (corners, true)] {
+        let mut messages = vec![
+            request(1, "initialize", serde_json::json!({})),
+            initialized(),
+            open(URI, text),
+        ];
+        let mut id = 100;
+        for (method, line, character) in positions {
             messages.push(request(id, method, at(URI, line, character)));
             id += 1;
         }
-    }
-    // A file nobody opened.
-    messages.push(request(
-        id,
-        "textDocument/hover",
-        at("file:///never-opened.wzi", 0, 0),
-    ));
-    let expected = id;
-    messages.push(request(id + 1, "shutdown", serde_json::json!({})));
-    messages.push(serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }));
+        if unopened {
+            messages.push(request(
+                id,
+                "textDocument/hover",
+                at("file:///never-opened.wzi", 0, 0),
+            ));
+            id += 1;
+        }
+        let expected = id - 1;
+        messages.push(request(id, "shutdown", serde_json::json!({})));
+        messages.push(serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }));
+        assert!(messages.len() < 64);
 
-    let output = talk(&messages);
-    assert!(
-        output.status.success(),
-        "the server died: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let answered: Vec<u64> = replies(&output)
-        .iter()
-        .filter_map(|reply| reply.get("id").and_then(serde_json::Value::as_u64))
-        .collect();
-    assert!(
-        answered.contains(&(expected as u64)),
-        "it stopped answering before the end"
-    );
+        let output = talk(&messages);
+        assert!(
+            output.status.success(),
+            "the server died: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let answered: Vec<u64> = replies(&output)
+            .iter()
+            .filter_map(|reply| reply.get("id").and_then(serde_json::Value::as_u64))
+            .collect();
+        assert!(
+            answered.contains(&(expected as u64)),
+            "it stopped answering before the end"
+        );
+    }
 }
 
 /// LSP counts columns in UTF-16 code units, and the server says so in its

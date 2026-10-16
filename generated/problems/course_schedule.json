@@ -20,7 +20,7 @@
     "time": "O(V + E)",
     "space": "O(V + E)",
     "machinery": [
-      "Map<Int, List<Int>> adjacency",
+      "Map<Int, List<Int>> adjacency, each list started by insert_if_absent and appended in place",
       "Map<Int, Int> indegree",
       "Deque<Int> ready frontier"
     ]

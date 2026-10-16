@@ -7,8 +7,9 @@ use crate::check::transaction::{Append, Appended, ControlledSnapshot, Snapshot, 
 use crate::check::types::{InterfaceId, ModuleId, Ty, Unifier, WithParams, display_prepaid_in};
 use crate::check::world::{BoundScope, BoundWitness, Entailment, World};
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::diagnostics as controlled_diagnostics;
 use crate::compiler_control::materialize::{Budget, append_text, copy_text, format_text, text_eq};
-use crate::diagnostics::{Diagnostic, Severity};
+use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
 #[cfg(test)]
@@ -359,12 +360,32 @@ impl Context<'_> {
                             span,
                             format_text(self.budget, format_args!(
                                 "this {shown} value is unused: a discarded value is written `let _ = ...`{}",
-                                if self.world.holds_resource_in(self.budget, &obligation.ty)? {
-                                    ", except a resource, which has to be consumed"
+                                if self.world.holds_resource_in(self.budget, &ty)? {
+                                    ", which runs its cleanup at that point"
                                 } else {
                                     ""
                                 }
                             ))?,
+                        )
+                    })?;
+                    let diagnostic = diagnostic.try_continue(self.budget, |diagnostic| {
+                        let mut edits = controlled_diagnostics::new_edits(self.budget)?;
+                        let mut edit_capacity = 0;
+                        controlled_diagnostics::push_edit(
+                            self.budget,
+                            &mut edits,
+                            &mut edit_capacity,
+                            Span::new(span.start, span.start),
+                            format_args!("let _ = "),
+                        )?;
+                        let mut fixit_capacity = 0;
+                        controlled_diagnostics::push_fixit(
+                            self.budget,
+                            diagnostic,
+                            &mut fixit_capacity,
+                            format_args!("prefix it with `let _ =` to discard it on purpose"),
+                            edits,
+                            Applicability::MaybeIncorrect,
                         )
                     })?;
                     self.append(&mut diagnostics, diagnostic)?;

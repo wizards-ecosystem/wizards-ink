@@ -7,6 +7,14 @@ pub fn slice<T>(xs: List<T>, window: Range) -> List<T> {
     xs[window]
 }
 
+pub fn to_list(window: Range) -> List<Int> {
+    var out = List<Int>()
+    for i in window {
+        out.push(i)
+    }
+    out
+}
+
 pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
     var out: List<U> = []
     for x in xs {
@@ -21,6 +29,55 @@ pub fn filter<T: Copy>(xs: List<T>, keep: fn(T) -> Bool) -> List<T> {
         if keep(x) {
             out.push(x)
         }
+    }
+    out
+}
+
+pub fn count<T: Copy>(xs: List<T>, counted: fn(T) -> Bool) -> Int {
+    var total = 0
+    for x in xs {
+        if counted(x) {
+            total += 1
+        }
+    }
+    total
+}
+
+pub fn all<T: Copy>(xs: List<T>, holds: fn(T) -> Bool) -> Bool {
+    for x in xs {
+        if !holds(x) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn sum(xs: List<Int>) -> Int {
+    var total = 0
+    for x in xs {
+        total += x
+    }
+    total
+}
+
+pub fn last<T: Copy>(xs: List<T>) -> T? {
+    xs.get(xs.len() - 1)
+}
+
+pub fn reversed<T: Copy>(xs: List<T>) -> List<T> {
+    var out = List<T>()
+    var at = xs.len()
+    while at > 0 {
+        at -= 1
+        out.push(xs[at])
+    }
+    out
+}
+
+pub fn to_set<T: Hash + Copy>(xs: List<T>) -> Set<T> {
+    var out = Set<T>()
+    for x in xs {
+        out.add(x)
     }
     out
 }
@@ -48,6 +105,12 @@ pub fn sort_by_key<T: Copy, K: Ord + Copy>(values: inout List<T>, key: fn(T) -> 
     values = reordered
 }
 
+pub fn inner<T>(wrapped: Desc<T>) -> T {
+    match wrapped {
+        Desc(value) => value
+    }
+}
+
 pub fn filled<T: Copy>(count: Int, value: T) -> List<T> {
     var out = List<T>()
     for _ in 0..count {
@@ -56,7 +119,43 @@ pub fn filled<T: Copy>(count: Int, value: T) -> List<T> {
     out
 }
 
+pub fn insert_if_absent<K: Hash + Copy, V: Copy>(
+    entries: inout Map<K, V>,
+    key: K,
+    value: V,
+) {
+    if !entries.contains_key(key) {
+        entries[key] = value
+    }
+}
+
+pub fn pop_front_while<T: Copy>(items: inout Deque<T>, removed: fn(T) -> Bool) {
+    loop {
+        let first = items.front() ?? break
+        if !removed(first) {
+            break
+        }
+        let _ = items.pop_front()
+    }
+}
+
+pub fn pop_back_while<T: Copy>(items: inout Deque<T>, removed: fn(T) -> Bool) {
+    loop {
+        let last = items.back() ?? break
+        if !removed(last) {
+            break
+        }
+        let _ = items.pop_back()
+    }
+}
+
 /// An error type that converts into the error type `Target`.
 pub interface ConvertsTo<Target> {
     fn convert(error: Self) -> Target
+}
+
+/// A value that produces items one at a time: `next` advances it and answers
+/// `None` once it is exhausted.
+pub interface Iterator<Item> {
+    fn next(items: inout Self) -> Item?
 }

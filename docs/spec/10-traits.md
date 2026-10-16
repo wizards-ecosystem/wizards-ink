@@ -282,11 +282,9 @@ A call through a bound carries its requirement's ceiling as authority, supplied 
 caller's type argument, and every behavior facet, because the implementation it reaches is
 chosen by that argument.
 
-```wzi
-interface Iterator<Item> {
-    fn next(items: inout Self) -> Item?
-}
+The prelude's `Iterator<Item>` is such an interface:
 
+```wzi
 struct Countdown {
     from: Int
 }
@@ -304,12 +302,8 @@ conform Countdown to Iterator<Int> {
 fn total<I: Iterator<Int>>(items: inout I) -> Int {
     var sum = 0
     loop {
-        match items.next() {
-            Some(n) => {
-                sum += n
-            }
-            None => break
-        }
+        let n = items.next() ?? break
+        sum += n
     }
     sum
 }
@@ -340,11 +334,20 @@ No default implementations, no interfaces extending interfaces, no interface val
 existential types, no requirement-level type parameters, and no associated types or
 constants. Each is outside ADR-0133 and waits for a program that needs it.
 
-The prelude declares one interface, `ConvertsTo<Target>`, whose one requirement,
-`fn convert(error: Self) -> Target`, has no `uses` clause, so a conversion exercises no
+The prelude declares two interfaces. `ConvertsTo<Target>` has one requirement,
+`fn convert(error: Self) -> Target`, with no `uses` clause, so a conversion exercises no
 authority. An error type conforms to it for each error type it converts into. `try`
 converts through it under G-057 ([chapter 7](07-errors.md)); until then a conversion is
 an ordinary call through a bound.
+
+`Iterator<Item>` has one requirement, `fn next(items: inout Self) -> Item?`, also with no
+`uses` clause: `next` advances the value it is given and answers `None` once it is
+exhausted. A type becomes an iterator by conforming to it, and generic code consumes one
+through a bound, `<I: Iterator<T>>`, with `let item = items.next() ?? break` inside a
+`loop`. `for` does not consume an iterator: its iterable set stays `List`, `Map`, `Set`,
+`Deque`, and `Range` ([chapter 4](04-expressions-and-control-flow.md)), and no prelude
+collection conforms to `Iterator`. A program that declares its own `Iterator` uses its own,
+because a module's declaration shadows the prelude's.
 
 ### Planned derived JSON
 

@@ -1422,6 +1422,45 @@ fn the_recorded_collection_surface_agrees() {
 }
 
 #[test]
+fn the_catalogue_library_helpers_agree() {
+    let output = agree(
+        "catalogue library helpers",
+        include_str!("fixtures/embedded/programs/vm/the_catalogue_library_helpers_agree-01.wzi"),
+    );
+    assert_eq!(
+        output,
+        "14 0 2 0\n\
+         true false true\n\
+         false 3\n\
+         Some(5) None [5, 1, 4, 1, 3] [] [3, 1, 4, 1, 5]\n\
+         Set([3, 1, 4, 5]) 0\n\
+         [2, 3, 4] [2, 3, 4, 5] [] [3]\n\
+         [\"aet\": [\"eat\", \"tea\", \"ate\"], \"ant\": [\"tan\", \"nat\"]]\n\
+         [\"aet\": [\"eat\", \"tea\", \"ate\"], \"ant\": [\"tan\"]]\n\
+         Deque([2, 3]) Deque([0, 1, 2, 3, 4, 5]) 3\n\
+         Deque([]) 0\n\
+         9 1\n"
+    );
+}
+
+#[test]
+fn a_drain_predicate_that_panics_agrees() {
+    let (walked, compiled) = both(
+        vec![(
+            "main".to_string(),
+            include_str!(
+                "fixtures/embedded/programs/vm/the_catalogue_library_helpers_agree-02.wzi"
+            )
+            .to_string(),
+        )],
+        vec!["main".to_string()],
+    );
+    assert_eq!(walked, compiled);
+    assert_eq!(walked.0, "Deque([0, 1, 2, 3, 4])\n");
+    assert!(walked.1.contains("stopped at 2"), "{}", walked.1);
+}
+
+#[test]
 fn raw_strings_agree() {
     let output = agree(
         "raw strings",

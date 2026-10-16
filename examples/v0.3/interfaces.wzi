@@ -5,10 +5,6 @@ interface Describe {
     fn describe(value: Self) -> String
 }
 
-interface Iterator<Item> {
-    fn next(items: inout Self) -> Item?
-}
-
 struct Point {
     x: Int
     y: Int
@@ -43,6 +39,7 @@ conform Pair<T: Describe> to Describe {
     }
 }
 
+// The prelude's iterator interface: `next` advances the value and answers `None` at the end.
 conform Countdown to Iterator<Int> {
     fn next(counter: inout Countdown) -> Int? {
         if counter.from == 0 {
@@ -62,12 +59,8 @@ fn describe_all<T: Describe>(values: List<T>) -> String {
 fn total<I: Iterator<Int>>(items: inout I) -> Int {
     var sum = 0
     loop {
-        match items.next() {
-            Some(n) => {
-                sum += n
-            }
-            None => break
-        }
+        let n = items.next() ?? break
+        sum += n
     }
     sum
 }

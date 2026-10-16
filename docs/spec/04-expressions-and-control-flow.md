@@ -258,7 +258,8 @@ paths. Strings take the same value through the unit-explicit `slice(selected)` a
 `byte_slice(selected)` functions ([chapter 8](08-strings.md)).
 
 Iteration stays lazy. A literal loop such as `for i in 0..1_000_000` does not allocate a
-Range value merely to take it apart again.
+Range value merely to take it apart again. `to_list()` is the one way to materialize one:
+`(1..=3).to_list()` is `[1, 2, 3]`, and an empty range gives `[]`.
 
 In pattern position, `1..=5` is always an `Int` range pattern, never a literal Range to
 compare. Match a Range value with a binding or structural pattern.

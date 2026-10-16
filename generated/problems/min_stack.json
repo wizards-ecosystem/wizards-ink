@@ -27,7 +27,7 @@
       "Struct value semantics",
       "Two List<Int> stacks",
       "inout UFCS operations",
-      "Option results for empty operations"
+      "last() for each stack's top as an Option"
     ]
   },
   "bound": "meets",

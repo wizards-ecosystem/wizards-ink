@@ -2000,18 +2000,18 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
     }
     let (cursor_module, cursor_span) = cursor.expect("the prelude map cursor");
     let (usage, scalar_roots) = full_pass_phase_usage(&mut fixture);
-    assert_eq!(scalar_roots, 33);
+    assert_eq!(scalar_roots, 63);
     let expected = FullPassPhaseUsage {
         outputs_construction: determinism_usage(15, 224, 0),
         workspace_construction: determinism_usage(70, 2_240, 0),
         channel_shapes: determinism_usage(966, 14_784, 0),
-        deterministic_reach: determinism_usage(709, 8_864, 0),
-        checker_scan: determinism_usage(56_236, 660_772, 1),
-        workspace_retirement: determinism_usage(10_648, 3_360, 0),
+        deterministic_reach: determinism_usage(1_514, 19_040, 0),
+        checker_scan: determinism_usage(104_569, 1_220_324, 1),
+        workspace_retirement: determinism_usage(18_035, 4_096, 0),
         output_publication: determinism_usage(19, 32, 0),
     };
     assert_eq!(usage, expected);
-    assert_eq!(expected.total(), determinism_usage(68_663, 690_276, 1));
+    assert_eq!(expected.total(), determinism_usage(125_188, 1_260_740, 1));
     assert_eq!(
         fixture.diagnostics()[0].code,
         "deterministic-channel-aliased"
@@ -2026,20 +2026,20 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
         1
     );
     let (prior, scalar_roots) = full_pass_phase_usage(&mut without_cursor);
-    assert_eq!(scalar_roots, 32);
+    assert_eq!(scalar_roots, 62);
     let expected_prior = FullPassPhaseUsage {
-        checker_scan: determinism_usage(56_099, 659_100, 1),
-        workspace_retirement: determinism_usage(10_634, 3_136, 0),
+        checker_scan: determinism_usage(104_432, 1_218_652, 1),
+        workspace_retirement: determinism_usage(18_021, 3_872, 0),
         ..expected
     };
     assert_eq!(prior, expected_prior);
-    assert_eq!(prior.total(), determinism_usage(68_512, 688_380, 1));
+    assert_eq!(prior.total(), determinism_usage(125_037, 1_258_844, 1));
 }
 
 #[test]
 fn full_pass_has_fixed_exact_and_one_under_resource_boundaries() {
-    const WORK: u64 = 68_663;
-    const STORAGE: u64 = 690_276;
+    const WORK: u64 = 125_188;
+    const STORAGE: u64 = 1_260_740;
     const DIAGNOSTICS: u64 = 1;
 
     let measured = CompilerControl::new(CompilerProfile::default());

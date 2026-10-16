@@ -20,9 +20,9 @@
     "time": "O(n)",
     "space": "O(n)",
     "machinery": [
-      "Set<Int> membership",
-      "Set iteration",
-      "Condition-form `for` as the run walk"
+      "Set<Int> built by to_set()",
+      "Set membership and iteration",
+      "`while` as the run walk"
     ]
   },
   "bound": "meets",

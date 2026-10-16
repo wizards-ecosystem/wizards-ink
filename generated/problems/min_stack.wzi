@@ -9,7 +9,7 @@ fn min_stack() -> MinStack {
 
 fn push(stack: inout MinStack, value: Int) {
     stack.values.push(value)
-    if stack.minima.len() == 0 || value <= stack.minima[stack.minima.len() - 1] {
+    if value <= (stack.minima.last() ?? value) {
         stack.minima.push(value)
     }
 }
@@ -17,7 +17,7 @@ fn push(stack: inout MinStack, value: Int) {
 fn pop(stack: inout MinStack) -> Int? {
     match stack.values.pop() {
         Some(value) => {
-            if value == stack.minima[stack.minima.len() - 1] {
+            if stack.minima.last() == Some(value) {
                 let _ = stack.minima.pop()
             }
             Some(value)
@@ -27,19 +27,11 @@ fn pop(stack: inout MinStack) -> Int? {
 }
 
 fn top(stack: MinStack) -> Int? {
-    if stack.values.len() == 0 {
-        None
-    } else {
-        Some(stack.values[stack.values.len() - 1])
-    }
+    stack.values.last()
 }
 
 fn minimum(stack: MinStack) -> Int? {
-    if stack.minima.len() == 0 {
-        None
-    } else {
-        Some(stack.minima[stack.minima.len() - 1])
-    }
+    stack.minima.last()
 }
 
 test "min stack" {
