@@ -2061,6 +2061,7 @@ fn writeback_fixture(budget: &dyn Budget, partial: bool) -> Result<ModuleOutput>
                     label: None,
                     value,
                     is_ref: true,
+                    is_base: false,
                 })
                 .collect(),
         },

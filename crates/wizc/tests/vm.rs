@@ -1368,6 +1368,35 @@ fn labeled_variants_agree() {
     );
 }
 
+/// Struct updates: the base is evaluated first and once, replacements left to
+/// right; the base keeps its value, and a panic in a replacement closes the
+/// base the update had already taken.
+#[test]
+fn struct_updates_agree() {
+    let out = agree(
+        "struct updates",
+        include_str!("fixtures/embedded/programs/vm/struct_updates_agree-01.wzi"),
+    );
+    assert_eq!(
+        out,
+        "Point(x: 1, y: 2, label: \"p\") Point(x: 10, y: 2, label: \"p\")\n\
+         evaluated base\nevaluated x\nPoint(x: 7, y: 5, label: \"p\")\n\
+         Pair(first: 1, second: 3)\n\
+         Point(x: 10, y: 2, label: \"moved\") Point(x: 10, y: 2, label: \"p\")\n\
+         Point(x: 1, y: 2, label: \"copy\") Point(x: 99, y: 2, label: \"p\")\n"
+    );
+    let (walked, compiled) = both(
+        vec![(
+            "main".to_string(),
+            include_str!("fixtures/embedded/programs/vm/struct_updates_agree-02.wzi").to_string(),
+        )],
+        vec!["main".to_string()],
+    );
+    assert_eq!(walked, compiled);
+    assert_eq!(walked.0, "renamed\nclosed b [1]\n");
+    assert!(walked.1.starts_with("panic: stop"), "{}", walked.1);
+}
+
 #[test]
 fn mutating_iteration_agrees() {
     let out = agree(

@@ -68,6 +68,7 @@ pub(super) fn copy_arg(budget: &dyn Budget, value: &ast::Arg) -> CheckResult<ast
             .transpose()?,
         value: value.value,
         is_ref: value.is_ref,
+        is_base: value.is_base,
     })
 }
 

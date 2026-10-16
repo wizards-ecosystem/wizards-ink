@@ -712,6 +712,101 @@ fn a_labeled_variant_takes_the_struct_rules() {
     }
 }
 
+/// Struct updates ([ADR-0156]): `Type(..base, field: value)` takes the base
+/// first, keeps its generic arguments, and labels each replacement by the
+/// construction rules. The base moves whole, so a linear field it still holds
+/// cannot be replaced, and the base is gone afterwards.
+#[test]
+fn a_struct_update_starts_with_its_base() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-02.wzi"
+        ),
+    ] {
+        assert_clean(source);
+    }
+    for (source, code) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-03.wzi"
+            ),
+            "unknown-field",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-04.wzi"
+            ),
+            "duplicate-arg",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-05.wzi"
+            ),
+            "labels-required",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-06.wzi"
+            ),
+            "type-mismatch",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-07.wzi"
+            ),
+            "type-mismatch",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-08.wzi"
+            ),
+            "update-target",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-09.wzi"
+            ),
+            "update-target",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-10.wzi"
+            ),
+            "update-target",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-11.wzi"
+            ),
+            "resource-overwritten",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-12.wzi"
+            ),
+            "use-after-move",
+        ),
+    ] {
+        assert_eq!(check_codes(source), [code], "{source}");
+    }
+    let lowered = wizc::lower::lower(include_str!(
+        "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-13.wzi"
+    ))
+    .unwrap();
+    let codes: Vec<_> = lowered.diagnostics.iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["update-base"]);
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
+    assert!(
+        checked
+            .module_tables()
+            .iter()
+            .all(|t| t.diagnostics.is_empty())
+    );
+}
+
 #[test]
 fn ctor_is_a_function_value() {
     assert_clean(include_str!(
@@ -1274,6 +1369,7 @@ fn opaque_types_are_transparent_only_to_their_defining_module() {
     for source in [
         include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-04.wzi"),
         include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-05.wzi"),
+        include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-07.wzi"),
     ] {
         let found = check(source);
         assert!(

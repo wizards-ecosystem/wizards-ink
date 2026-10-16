@@ -1,0 +1,25 @@
+resource Ledger {
+    name: String
+    entries: List<Int>
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name, entries) => print("closed {name} {entries}")
+    }
+}
+
+fn boom(n: Int) -> String {
+    if n > 0 {
+        panic("stop")
+    }
+    "never"
+}
+
+fn main() uses io {
+    let first = Ledger(name: "a", entries: [1])
+    let renamed = Ledger(..first, name: "b")
+    print("renamed")
+    let again = Ledger(..renamed, name: boom(1))
+    print("unreachable {again.name}")
+}

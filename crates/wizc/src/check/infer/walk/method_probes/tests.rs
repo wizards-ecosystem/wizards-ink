@@ -143,6 +143,7 @@ fn ordinary_method_receivers_need_no_speculative_diagnostics() {
                 label: None,
                 value: literal,
                 is_ref: false,
+                is_base: false,
             }],
         },
     );

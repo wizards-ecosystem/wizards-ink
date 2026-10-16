@@ -1445,6 +1445,38 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    /// An update moves its base whole, so replacing a linear field would drop
+    /// the base's live value of it.
+    fn check_update(&mut self, call: ExprId) -> Result<()> {
+        self.budget.lookup(4)?;
+        if !self
+            .tables
+            .call_res
+            .get(&call)
+            .is_some_and(|resolution| matches!(resolution.target, CallTarget::StructUpdate(_)))
+        {
+            return Ok(());
+        }
+        let (ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. }) =
+            self.expr_kind(call)?
+        else {
+            return Ok(());
+        };
+        for arg in args.iter().skip(1) {
+            self.budget.work(1)?;
+            if self.linear_ty(arg.value)?.is_some() {
+                let span = self.expr_span(arg.value)?;
+                self.report_fixit(
+                    "resource-overwritten",
+                    span,
+                    "this update would replace a linear field of its base, which is still live",
+                    "construct the value with every field, or update only fields that are not linear",
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn owned_writeback_place(&self, expr: ExprId) -> Result<Option<(u32, Path)>> {
         let Some((root, path)) = self.place(expr)? else {
             return Ok(None);
@@ -1610,7 +1642,9 @@ impl<'a> Walk<'a> {
                     .is_some_and(|parameter| parameter.inout)
             }
             CallTarget::Value => true,
-            CallTarget::StructCtor(_) | CallTarget::Variant(..) => false,
+            CallTarget::StructCtor(_) | CallTarget::StructUpdate(_) | CallTarget::Variant(..) => {
+                false
+            }
         };
         Ok(borrows)
     }

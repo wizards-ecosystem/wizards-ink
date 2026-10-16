@@ -55,6 +55,7 @@ impl<'a> Walk<'a> {
             let args = &input.call.args;
             let optional = input.syntax.optional;
             let span = input.call.span;
+            let update = args.first().is_some_and(|arg| arg.is_base);
             // `module.f(...)`, `module.Type(...)`, and `Enum.Variant(...)` first.
             if let ExprKind::Name(base_name) =
                 materialize::copy_expr_kind(checker.budget, &checker.ast.expr(base).kind)?
@@ -96,6 +97,10 @@ impl<'a> Walk<'a> {
                                 return Ok(());
                             }
                             None => {}
+                        }
+                        if update {
+                            let args = materialize::copy_args(checker.budget, args)?;
+                            return walk.refuse_update(checker, args, span);
                         }
                         if checker.const_mode {
                             walk.result(checker.const_call_error(span)?)?;
@@ -218,6 +223,10 @@ impl<'a> Walk<'a> {
                         return Ok(());
                     }
                 }
+            }
+            if update {
+                let args = materialize::copy_args(checker.budget, args)?;
+                return walk.refuse_update(checker, args, span);
             }
             if checker.const_mode {
                 walk.result(checker.const_call_error(span)?)?;

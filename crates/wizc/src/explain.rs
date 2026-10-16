@@ -1690,6 +1690,31 @@ positional arguments only.
 See docs/spec/05-functions.md.",
     ),
     (
+        "update-base",
+        "\
+A struct update's base is not its first argument, or appears twice.
+
+`Type(..base, field: value)` evaluates the base first and once, then the
+replacements left to right, so the base is written first and only once:
+
+    let moved = Point(..start, x: 10)
+
+See docs/spec/03-types.md.",
+    ),
+    (
+        "update-target",
+        "\
+`..base` was written in a call that does not construct a struct.
+
+Only a struct has a compiler-defined update. A function, an enum variant, or a
+function value takes ordinary arguments:
+
+    let moved = Point(..start, x: 10)   // a struct: fine
+    let shifted = shift(..start)        // update-target
+
+See docs/spec/03-types.md.",
+    ),
+    (
         "duplicate-arg",
         "\
 One parameter, or one struct field, was given twice.

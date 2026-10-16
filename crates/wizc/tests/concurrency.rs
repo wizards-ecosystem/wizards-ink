@@ -166,6 +166,17 @@ fn cancellation_during_argument_evaluation_writes_nothing_back() {
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
+/// Cancellation inside an update's replacement closes the base the update had
+/// already taken, exactly once.
+#[test]
+fn cancellation_during_an_update_closes_its_base() {
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/cancellation_during_an_update_closes_its_base-01.wzi"
+    ));
+    assert_eq!(out, "closed task\n");
+    assert!(panic.starts_with("panic: stop"), "{panic}");
+}
+
 #[test]
 fn a_failure_reaches_a_parent_that_is_only_computing() {
     let (_, panic) = run(include_str!(

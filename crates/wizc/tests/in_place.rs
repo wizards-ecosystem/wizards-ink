@@ -143,6 +143,20 @@ fn an_argument_that_reads_the_place_stays_linear() {
     assert_eq!(out, "4 3\n");
 }
 
+/// An update whose base nothing else holds writes into the base's storage,
+/// and leaves no second owner behind for the next write to copy around.
+#[test]
+fn an_update_of_a_unique_base_stays_linear() {
+    stays_linear(|n| {
+        format!(
+            include_str!(
+                "fixtures/embedded/templates/in_place/an_update_of_a_unique_base_stays_linear-01.wzi"
+            ),
+            n = n
+        )
+    });
+}
+
 #[test]
 fn writing_a_map_key_is_linear() {
     stays_linear(|n| {

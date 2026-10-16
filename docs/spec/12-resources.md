@@ -166,6 +166,12 @@ rejected, while a consuming pattern first takes the whole resource and then tran
 fields. A `for` over a linear iterable consumes it and moves each element into the binder.
 Operations such as `pop` and `remove` transfer ownership rather than copying.
 
+A struct update `Type(..base, field: value)` uses its base by value, so a linear base
+moves whole and is unavailable afterwards, a partially moved base cannot be used at all,
+and a replacement for a linear field is `resource-overwritten`: the base's live value of
+that field would otherwise be discarded. If a replacement fails, panics, or is cancelled,
+the base the update already took is cleaned like any other intermediate.
+
 Assignment may restore the exact linear place that was moved. It cannot overwrite a live
 linear place or replace an ancestor when only some descendants were moved: consume or
 explicitly abandon every live part first. This keeps normal-path cleanup written down and

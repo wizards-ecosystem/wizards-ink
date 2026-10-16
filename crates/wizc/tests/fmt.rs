@@ -290,6 +290,21 @@ fn labeled_variants_take_the_constructor_layout() {
     assert_eq!(assert_safe(label, written), canonical);
 }
 
+/// A struct update takes the constructor layout with `..base` first, flat or
+/// broken one argument per line.
+#[test]
+fn a_struct_update_takes_the_constructor_layout() {
+    let canonical = include_str!(
+        "fixtures/embedded/programs/fmt/a_struct_update_takes_the_constructor_layout-01.wzi"
+    );
+    let label = "a_struct_update_takes_the_constructor_layout-01";
+    assert_eq!(assert_safe(label, canonical), canonical);
+    let written = include_str!(
+        "fixtures/embedded/layout-inputs/fmt/a_struct_update_takes_the_constructor_layout-01.wzi"
+    );
+    assert_eq!(assert_safe(label, written), canonical);
+}
+
 #[test]
 fn adversarial_layouts() {
     let cases = [

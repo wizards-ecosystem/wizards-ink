@@ -2120,6 +2120,9 @@ impl Machine<'_, '_> {
                         .params
                         .push(state.receiver_value.clone().expect("receiver evaluated")),
                 },
+                ArgSource::Given(0) if matches!(state.res.target, CallTarget::StructUpdate(_)) => {
+                    state.params.push(Value::unit());
+                }
                 ArgSource::Given(index) => {
                     let index = index as usize;
                     match state.given_places[index].take() {
@@ -2224,6 +2227,20 @@ impl Machine<'_, '_> {
                 id,
                 fields: Heap::new(state.params),
             }),
+            CallTarget::StructUpdate(_) => {
+                let mut state = state;
+                let Some(Value::Struct { id, mut fields }) = state.given_values[0].take() else {
+                    unreachable!("a checked update base is a struct")
+                };
+                let slots = fields.make_mut();
+                for (field, (source, value)) in state.res.args.iter().zip(state.params).enumerate()
+                {
+                    if !matches!(source, ArgSource::Given(0)) {
+                        slots[field] = value;
+                    }
+                }
+                Action::Value(Value::Struct { id, fields })
+            }
             CallTarget::Variant(id, variant) => Action::Value(Value::Enum {
                 id,
                 variant,

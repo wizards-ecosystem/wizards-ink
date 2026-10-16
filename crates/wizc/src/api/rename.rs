@@ -1991,6 +1991,9 @@ impl Session {
             let ArgSource::Given(argument) = source else {
                 continue;
             };
+            if matches!(target, CallTarget::StructUpdate(_)) && *argument == 0 {
+                continue;
+            }
             let Some(argument) = args.get(*argument as usize) else {
                 continue;
             };
@@ -2003,11 +2006,13 @@ impl Session {
                         push(meter, out, identity, index, label.span, Role::Token, false)?;
                     }
                 }
-                CallTarget::StructCtor(_) | CallTarget::Variant(_, _) => {
+                CallTarget::StructCtor(_)
+                | CallTarget::StructUpdate(_)
+                | CallTarget::Variant(_, _) => {
                     let field = u32::try_from(parameter).map_err(|_| meter.overflow_error())?;
                     let world = &self.checked.world;
                     let (field_identity, field_name) = match target {
-                        CallTarget::StructCtor(structure) => {
+                        CallTarget::StructCtor(structure) | CallTarget::StructUpdate(structure) => {
                             meter.work(1)?;
                             let Some((name, _)) =
                                 world.struct_info(structure).fields.get(field as usize)
@@ -2325,7 +2330,7 @@ impl Session {
     ) -> Result<Option<Identity>, CompilerError> {
         Ok(match target {
             CallTarget::Fn(id) => Some(self.function_identity(meter, id)?),
-            CallTarget::StructCtor(id) => Some(Identity::Struct(id)),
+            CallTarget::StructCtor(id) | CallTarget::StructUpdate(id) => Some(Identity::Struct(id)),
             CallTarget::Variant(id, variant) => Some(Identity::Variant(id, variant)),
             CallTarget::Requirement {
                 interface,

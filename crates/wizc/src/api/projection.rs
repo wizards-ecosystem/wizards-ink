@@ -604,7 +604,7 @@ impl<'session, 'request> Projection<'session, 'request> {
                 };
                 self.show_signature(info.params.iter().map(|param| &param.ty), &info.ret, &names)?
             }
-            CallTarget::StructCtor(id) => {
+            CallTarget::StructCtor(id) | CallTarget::StructUpdate(id) => {
                 let info = world.struct_info(id);
                 admit_ty_container_owner(self.meter(), 1)?;
                 let result = Ty::Struct(id, Vec::new());
@@ -2385,7 +2385,7 @@ impl<'session, 'request> Projection<'session, 'request> {
                 let info = world.fn_info(id);
                 (info.module, info.name_span)
             }
-            CallTarget::StructCtor(id) => {
+            CallTarget::StructCtor(id) | CallTarget::StructUpdate(id) => {
                 let info = world.struct_info(id);
                 (info.module, info.name_span)
             }

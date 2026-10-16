@@ -108,12 +108,6 @@ No reference is implicitly nullable. Absence is `T?` (the canonical spelling of
 
 ## Structs
 
-M1 also specifies `Type(..base, field: replacement)` under
-[ADR-0156](../decisions/0156-struct-updates-start-with-the-base.md). The base is evaluated
-once before replacements, which evaluate left to right. Ordinary opacity, ownership and
-cleanup apply. This update form remains unimplemented; construction below describes the
-current surface.
-
 ```wzi
 struct User {
     id: Int
@@ -134,6 +128,25 @@ belong to a direct constructor call ([ADR-0079](../decisions/0079-one-explicit-t
 Declarations keep braces; braces in
 expressions mean exactly one thing, blocks, so `if p { }` is never ambiguous. Field
 access is `.`. Structs are values ([chapter 2](02-bindings-and-mutation.md)).
+
+A struct update `Type(..base, field: replacement)` builds a copy of `base` with some fields
+replaced ([ADR-0156](../decisions/0156-struct-updates-start-with-the-base.md)):
+
+```wzi
+let renamed = User(..u, name: "Grace")
+```
+
+The base is the first argument and is written once (`update-base`); it is evaluated first,
+then the replacements left to right. The base has the constructed type, generic arguments
+included, and each replacement uses the construction label rules: an explicit label or the
+bare-name shorthand, no unknown or repeated field. `..base` in any call that is not a
+struct construction is `update-target`, and a struct and a variant sharing a name resolve
+to the struct. Opacity seals an update outside the defining module exactly as it seals
+construction. The base is used by value: it moves whole when it is linear, so a partially
+moved base is `use-after-move`, and replacing a linear field the base still holds is
+`resource-overwritten` ([chapter 12](12-resources.md)). The result never aliases the base;
+when nothing else holds the base's storage, the update writes into it in place, which
+`wzi explain-memory` reports and nothing else can observe.
 
 An `opaque` modifier on a struct, enum, or resource seals its construction and
 representation outside the defining module while leaving a `pub opaque` type usable in

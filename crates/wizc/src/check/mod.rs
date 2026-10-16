@@ -276,6 +276,9 @@ pub enum CallTarget {
     Fn(FnId),
     Builtin(types::BuiltinId),
     StructCtor(StructId),
+    /// `Type(..base, field: value)`: the fields sourced `Given(0)` come from
+    /// the base, and the base value is the one the update writes into.
+    StructUpdate(StructId),
     Variant(EnumId, u32),
     /// The callee expression evaluates to a function value.
     Value,

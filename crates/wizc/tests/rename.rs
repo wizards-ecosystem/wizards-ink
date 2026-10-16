@@ -259,6 +259,35 @@ fn variant_field_rename_expands_construction_and_pattern_shorthand() {
     );
 }
 
+/// A field rename reaches a struct update's replacement labels, expands its
+/// shorthand, and leaves the base alone.
+#[test]
+fn field_rename_reaches_struct_update_replacements() {
+    let root = scratch(
+        "update",
+        &[(
+            "main.wzi",
+            include_str!("fixtures/embedded/projects/rename/update/main.wzi"),
+        )],
+    );
+    let main_path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &main_path, "x: Int");
+    let change = session
+        .rename(&main_path.display().to_string(), at, "left")
+        .expect("semantic field rename");
+    let main = changed_source(&session, &change, &main_path);
+    for expected in [
+        "left: Int",
+        "Point(left: 1, y: 2)",
+        "Point(..p, left: x)",
+        "Point(..q, y: 9)",
+        "r.left",
+    ] {
+        assert!(main.contains(expected), "{expected}: {main}");
+    }
+}
+
 #[test]
 fn mutating_iteration_binder_rename_keeps_collection_identity_separate() {
     let root = scratch(

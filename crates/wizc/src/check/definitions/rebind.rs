@@ -680,6 +680,11 @@ impl Rebinding<'_> {
             CallTarget::StructCtor(id) => {
                 CallTarget::StructCtor(self.semantic(Kind::Struct, &self.bindings.structs, id.0)?)
             }
+            CallTarget::StructUpdate(id) => CallTarget::StructUpdate(self.semantic(
+                Kind::Struct,
+                &self.bindings.structs,
+                id.0,
+            )?),
             CallTarget::Variant(id, variant) => CallTarget::Variant(
                 self.semantic(Kind::Enum, &self.bindings.enums, id.0)?,
                 variant,

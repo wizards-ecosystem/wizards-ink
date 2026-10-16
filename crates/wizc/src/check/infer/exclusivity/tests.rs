@@ -255,6 +255,7 @@ fn arg(value: ExprId, is_ref: bool) -> ast::Arg {
         label: None,
         value,
         is_ref,
+        is_base: false,
     }
 }
 

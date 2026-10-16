@@ -411,6 +411,35 @@ impl<'a> Checker<'a, '_> {
                 }
                 Ok(())
             }
+            Some(CallTarget::StructUpdate(_)) => {
+                let mut value = self
+                    .workspace
+                    .value_list_get(self.budget, arg_values, 0)?
+                    .flatten();
+                for index in 0..resolved_args {
+                    self.budget.work(1)?;
+                    let Some(ArgSource::Given(given)) = self.resolved_arg(module, expr, index)?
+                    else {
+                        continue;
+                    };
+                    if given == 0 {
+                        continue;
+                    }
+                    let replacement = self
+                        .workspace
+                        .value_list_get(self.budget, arg_values, given as usize)?
+                        .flatten();
+                    let field = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+                    let path =
+                        self.workspace
+                            .path_prepend(self.budget, Projection::Field(field), None)?;
+                    value = self
+                        .workspace
+                        .value_replace(self.budget, value, path, replacement)?;
+                }
+                work.value = value;
+                Ok(())
+            }
             Some(CallTarget::StructCtor(_) | CallTarget::Variant(_, _)) => {
                 let mut value =
                     self.workspace

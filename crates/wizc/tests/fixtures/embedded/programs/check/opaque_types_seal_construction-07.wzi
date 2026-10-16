@@ -1,0 +1,7 @@
+import vault as vault
+
+fn main() {
+    let token = vault.token(1)
+    let _ = vault.rekey(token, 2)
+    let _ = vault.Token(..token)
+}

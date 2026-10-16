@@ -229,6 +229,7 @@ impl<'a> Walk<'a> {
                 Frame::Rejoin(entry) => self.rejoin(entry)?,
                 Frame::PreCall(expr) => {
                     self.check_access(expr)?;
+                    self.check_update(expr)?;
                     let drops = self.live_drops(&[])?;
                     self.pre_call_drops.set(self.budget, expr, drops)?;
                 }

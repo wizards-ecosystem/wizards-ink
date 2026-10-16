@@ -454,6 +454,8 @@ pub struct Arg {
     pub label: Option<Name>,
     pub value: ExprId,
     pub is_ref: bool,
+    /// `..base`: the value a struct update copies its other fields from.
+    pub is_base: bool,
 }
 
 #[derive(Clone, Debug)]
