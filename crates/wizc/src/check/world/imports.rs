@@ -171,17 +171,9 @@ impl World {
             let info = &mut self.modules[module_id.0 as usize];
             match target {
                 None => {
-                    info.storage.marked_imports.insert(
-                        meter,
-                        &mut info.marked_imports,
-                        alias,
-                        || {
-                            meter.work(1)?;
-                            meter.nodes(1)?;
-                            meter.prepay_retirement(1)?;
-                            Ok(None)
-                        },
-                    )?;
+                    info.storage
+                        .marked_imports
+                        .insert(meter, &mut info.marked_imports, alias)?;
                 }
                 Some(ImportTarget::Module(id)) => {
                     meter.work(meter.add(1, alias.len())?)?;

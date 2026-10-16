@@ -30,7 +30,7 @@ pub(crate) use receiver::{UfcsCandidates, UfcsSelection};
 use resources::ResourceShapes;
 use storage::{MapStorage, ModuleStorage, WorldStorage};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast;
 use crate::check::infer::TableStorage;
@@ -164,9 +164,11 @@ pub struct ModuleInfo {
     pub values: HashMap<String, ValueDef>,
     pub variants: HashMap<String, Vec<(EnumId, u32)>>,
     pub imports: HashMap<String, ModuleId>,
-    /// Names an invalid import would have bound, kept apart so nothing reading
-    /// `imports` can mistake one for a binding ([ADR-0119]).
-    pub marked_imports: HashMap<String, Option<ModuleId>>,
+    /// Names an import whose path did not resolve would have bound: one mark
+    /// per name, answering in the value and the type namespace alike and kept
+    /// apart so nothing reading `imports` or `types` mistakes it for a
+    /// binding ([ADR-0119]).
+    pub marked_imports: HashSet<String>,
     /// Interfaces declared here or imported by name. An interface is not a
     /// type, so it never sits in `types`.
     pub interfaces: HashMap<String, InterfaceId>,
@@ -3507,6 +3509,10 @@ impl World {
                     ),
                     None => {
                         meter.work(meter.add(1, name.len())?)?;
+                        if self.module(module_id).marked_imports.contains(name) {
+                            return invalid_type(meter, args);
+                        }
+                        meter.work(meter.add(1, name.len())?)?;
                         let interface = self.module(module_id).interfaces.contains_key(name)
                             || self.prelude_module.is_some_and(|prelude| {
                                 self.module(prelude)
@@ -3537,6 +3543,10 @@ impl World {
             }
             [alias, type_name] => {
                 let Some(&target) = self.module(module_id).imports.get(&alias.text) else {
+                    meter.work(meter.add(1, alias.text.len())?)?;
+                    if self.module(module_id).marked_imports.contains(&alias.text) {
+                        return invalid_type(meter, args);
+                    }
                     diagnostics.error(
                         meter,
                         "unknown-module",

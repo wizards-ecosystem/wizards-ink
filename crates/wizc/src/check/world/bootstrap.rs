@@ -136,7 +136,7 @@ pub(super) fn module<M: Producer>(
             values: dictionary(meter)?,
             variants: dictionary(meter)?,
             imports: dictionary(meter)?,
-            marked_imports: dictionary(meter)?,
+            marked_imports: set(meter)?,
             interfaces: dictionary(meter)?,
             storage: record(meter, || Ok(ModuleStorage::default()))?,
         })

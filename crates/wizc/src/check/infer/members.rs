@@ -91,7 +91,7 @@ impl Checker<'_> {
                 )?;
                 materialize::error_type(self.budget)?
             }
-            Resolved::MarkedImport(_) => materialize::error_type(self.budget)?,
+            Resolved::MarkedImport => materialize::error_type(self.budget)?,
             Resolved::AmbiguousBuiltin => {
                 self.error(
                     "ambiguous-name",
@@ -156,10 +156,10 @@ impl Checker<'_> {
             && !optional
         {
             match self.resolve_field_base_name(base_name, &name.text)? {
-                Resolved::Module(id) | Resolved::MarkedImport(Some(id)) => {
+                Resolved::Module(id) => {
                     return Ok(Some(self.module_member(expr, id, name, span)?));
                 }
-                Resolved::MarkedImport(None) => {
+                Resolved::MarkedImport => {
                     return Ok(Some(materialize::error_type(self.budget)?));
                 }
                 Resolved::EnumType(id) => {
