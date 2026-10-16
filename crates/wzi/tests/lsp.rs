@@ -229,53 +229,58 @@ fn initialize_accepts_vendor_completion_kinds() {
 fn no_position_crashes_the_server() {
     // Astral characters, so a UTF-16 column and a character column disagree.
     let text = "fn main() uses io {\n    let s = \"\u{1f600}\u{1f600}\u{4e2d}\"\n    print(s)\n}\n";
-    let mut messages = vec![
-        request(1, "initialize", serde_json::json!({})),
-        initialized(),
-        open(URI, text),
-    ];
-    let mut id = 100;
     // Every column of the line with the astral characters in it, and the
     // corners of everything else. Every request reads the same checked query
     // snapshot, so the sweep also guards repeated positional access.
-    for character in 0..44u32 {
-        messages.push(request(id, "textDocument/hover", at(URI, 1, character)));
-        id += 1;
-    }
+    let mut sweep: Vec<(&str, &str, u32, u32)> = (0..44u32)
+        .map(|character| ("textDocument/hover", URI, 1, character))
+        .collect();
     for (line, character) in [(0, 0), (0, 99), (3, 1), (5, 0), (99, 99), (1, 0)] {
         for method in [
             "textDocument/hover",
             "textDocument/definition",
             "textDocument/completion",
         ] {
-            messages.push(request(id, method, at(URI, line, character)));
-            id += 1;
+            sweep.push((method, URI, line, character));
         }
     }
     // A file nobody opened.
-    messages.push(request(
-        id,
-        "textDocument/hover",
-        at("file:///never-opened.wzi", 0, 0),
-    ));
-    let expected = id;
-    messages.push(request(id + 1, "shutdown", serde_json::json!({})));
-    messages.push(serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }));
+    sweep.push(("textDocument/hover", "file:///never-opened.wzi", 0, 0));
+    // A burst larger than the server's 64-frame queue is refused as overload
+    // by design, so each session stays well inside it.
+    for batch in sweep.chunks(32) {
+        let mut messages = vec![
+            request(1, "initialize", serde_json::json!({})),
+            initialized(),
+            open(URI, text),
+        ];
+        for (index, (method, uri, line, character)) in batch.iter().enumerate() {
+            messages.push(request(
+                100 + index as u32,
+                method,
+                at(uri, *line, *character),
+            ));
+        }
+        let expected = 100 + batch.len() as u32 - 1;
+        messages.push(request(expected + 1, "shutdown", serde_json::json!({})));
+        messages.push(serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }));
+        assert!(messages.len() < 64);
 
-    let output = talk(&messages);
-    assert!(
-        output.status.success(),
-        "the server died: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let answered: Vec<u64> = replies(&output)
-        .iter()
-        .filter_map(|reply| reply.get("id").and_then(serde_json::Value::as_u64))
-        .collect();
-    assert!(
-        answered.contains(&(expected as u64)),
-        "it stopped answering before the end"
-    );
+        let output = talk(&messages);
+        assert!(
+            output.status.success(),
+            "the server died: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let answered: Vec<u64> = replies(&output)
+            .iter()
+            .filter_map(|reply| reply.get("id").and_then(serde_json::Value::as_u64))
+            .collect();
+        assert!(
+            answered.contains(&u64::from(expected)),
+            "it stopped answering before the end"
+        );
+    }
 }
 
 /// LSP counts columns in UTF-16 code units, and the server says so in its
