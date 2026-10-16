@@ -601,26 +601,7 @@ impl Collector {
                 self.tasks.swap_remove(index);
             }
         }
-        let absent_source = if observation.site.is_some_and(|site| {
-            self.sources
-                .iter()
-                .all(|source| source.module != site.module)
-        }) {
-            Some(AbsentSource::MetadataRefused)
-        } else if observation.site.is_none() {
-            Some(
-                if matches!(
-                    observation.kind,
-                    Kind::HostBegin { .. } | Kind::HostEnd { .. }
-                ) {
-                    AbsentSource::HostEntry
-                } else {
-                    AbsentSource::RuntimeTransition
-                },
-            )
-        } else {
-            None
-        };
+        let absent_source = self.absent_source(observation.site, category);
         let event = Event {
             sequence: stamp.sequence,
             elapsed_nanoseconds: stamp.nanos,
@@ -649,6 +630,28 @@ impl Collector {
                     .zip(interval.nanoseconds)
                     .map(|(a, b)| a.max(b));
             }
+        }
+    }
+
+    fn absent_source(&self, site: Option<SourceSite>, category: Category) -> Option<AbsentSource> {
+        match site {
+            Some(site)
+                if self
+                    .sources
+                    .iter()
+                    .all(|source| source.module != site.module) =>
+            {
+                Some(AbsentSource::MetadataRefused)
+            }
+            Some(_) => None,
+            None if matches!(
+                category,
+                Category::HostBegin { .. } | Category::HostEnd { .. }
+            ) =>
+            {
+                Some(AbsentSource::HostEntry)
+            }
+            None => Some(AbsentSource::RuntimeTransition),
         }
     }
 
@@ -718,30 +721,35 @@ impl Collector {
             "Logical steps are event order, not elapsed time. Host intervals do not imply guest parking."
         )?;
         for row in &self.aggregates {
-            let (path, line) = row
-                .site
-                .and_then(|site| {
-                    self.sources
+            let source = row.site.and_then(|site| {
+                self.sources
+                    .iter()
+                    .find(|source| source.module == site.module)
+                    .map(|source| (source, site))
+            });
+            match source {
+                Some((source, site)) => write!(
+                    out,
+                    "{}:{}",
+                    source.path,
+                    source
+                        .source
+                        .as_bytes()
                         .iter()
-                        .find(|source| source.module == site.module)
-                        .map(|source| {
-                            (
-                                source.path.as_str(),
-                                source
-                                    .source
-                                    .as_bytes()
-                                    .iter()
-                                    .take(site.span.start as usize)
-                                    .filter(|byte| **byte == b'\n')
-                                    .count()
-                                    + 1,
-                            )
-                        })
-                })
-                .unwrap_or(("<source unavailable>", 1));
+                        .take(site.span.start as usize)
+                        .filter(|byte| **byte == b'\n')
+                        .count()
+                        + 1
+                )?,
+                None => out.write_all(match self.absent_source(row.site, row.kind) {
+                    Some(AbsentSource::HostEntry) => b"<host entry>",
+                    Some(AbsentSource::RuntimeTransition) => b"<runtime transition>",
+                    Some(AbsentSource::MetadataRefused) | None => b"<source metadata refused>",
+                })?,
+            }
             writeln!(
                 out,
-                "{path}:{line} task {:?} {:?}: count {}, intervals {}, order steps {}, elapsed ns {:?}, max ns {:?}",
+                " task {:?} {:?}: count {}, intervals {}, order steps {}, elapsed ns {:?}, max ns {:?}",
                 row.task,
                 row.kind,
                 row.count,
@@ -1176,6 +1184,50 @@ mod tests {
         });
         assert_eq!(c.refusal, Some(Refusal::IdentityExhausted));
         assert_eq!(c.omitted, 1);
+    }
+
+    #[test]
+    fn trace_and_profile_name_the_same_reason_for_an_absent_source() {
+        let mut c = collector(Limits::default());
+        let task = Task {
+            slot: 1,
+            generation: 0,
+        };
+        c.observe(event(
+            task,
+            Kind::HostBegin {
+                operation: HostOperation::Stdout,
+            },
+        ));
+        c.observe(event(task, Kind::Retired));
+        c.observe(Observation {
+            task: Some(task),
+            site: Some(SourceSite {
+                module: 99,
+                span: Span::new(0, 1),
+                body: None,
+                pc: None,
+            }),
+            kind: Kind::Queued,
+        });
+        let reasons: Vec<_> = c.events.iter().map(|event| event.absent_source).collect();
+        assert_eq!(
+            reasons,
+            [
+                Some(AbsentSource::HostEntry),
+                Some(AbsentSource::RuntimeTransition),
+                Some(AbsentSource::MetadataRefused),
+            ]
+        );
+        let summary = String::from_utf8(c.summary().unwrap()).unwrap();
+        for location in [
+            "\n<host entry> task",
+            "\n<runtime transition> task",
+            "\n<source metadata refused> task",
+        ] {
+            assert!(summary.contains(location), "{summary}");
+        }
+        assert!(!summary.contains("<source unavailable>"));
     }
 
     #[test]

@@ -281,7 +281,9 @@ The JSON report contains the admitted source text and module identities, backend
 seed, call-depth profile, collection limits, events, aggregates and guest outcome.
 Each event identifies its task generation and source span when available. An absent
 source has an explicit reason. The human summary groups the same events by task,
-source location and event category; its source line numbers are one-based. A wake or
+source location and event category; its source line numbers are one-based. A row
+without a source location names the reason instead: `<host entry>`,
+`<runtime transition>` or `<source metadata refused>`. A wake or
 queue event can name the frame that triggered another task's transition.
 `interval.origin` names the earlier park or queue site. Human interval aggregates
 use the end event's site.

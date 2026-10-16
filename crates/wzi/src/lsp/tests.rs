@@ -4417,7 +4417,7 @@ fn assert_callable_text(text: &str, inferred: bool, expanded: bool) {
         "{text}"
     );
     assert!(!text.contains("Callable facts incomplete"), "{text}");
-    assert!(text.contains("fuel scheduling can still occur"));
+    assert!(text.contains("where pending cancellation is also delivered"));
     assert!(text.contains("this summary does not bound synchronous host-callback duration"));
 }
 
@@ -4502,7 +4502,7 @@ fn callable_text_keeps_fuel_host_duration_and_unknown_bounds_distinct() {
     assert!(hover.callable.as_ref().unwrap().inferred.is_empty());
     assert!(!hover.callable.as_ref().unwrap().unknown);
     assert!(text.contains("Behavior: none"));
-    assert!(text.contains("fuel scheduling can still occur"));
+    assert!(text.contains("where pending cancellation is also delivered"));
     hover.retire_with_request(&request).unwrap();
     request.try_publish().unwrap();
 
@@ -4535,6 +4535,56 @@ fn callable_text_keeps_fuel_host_duration_and_unknown_bounds_distinct() {
             assert!(text.contains("known lower bounds"));
         }
         assert!(text.contains("this summary does not bound synchronous host-callback duration"));
+        hover.retire_with_request(&request).unwrap();
+        request.try_publish().unwrap();
+    }
+}
+
+#[test]
+fn hover_shows_queue_waits_scope_waits_and_cancellation_delivery() {
+    use crate::serve::tests::callable_position;
+    let source = include_str!(
+        "../../../wizc/tests/fixtures/embedded/programs/runtime_observations/static_suspension_twins.wzi"
+    );
+    let mut service = crate::queries::Service::new();
+    let file = "untitled:suspension";
+    service.open_buffer(file, source.to_string()).unwrap();
+    for (needle, behavior) in [
+        ("join()", vec!["suspend"]),
+        ("send(3)", vec!["state", "suspend"]),
+        ("receive()", vec!["state", "suspend"]),
+        ("waits_for_children()}", vec!["suspend"]),
+        ("hands_over()}", vec!["state", "suspend"]),
+        ("pure_loop()}", vec![]),
+    ] {
+        let (line, character) = callable_position(source, needle);
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let position = LspPosition {
+            path: file.to_string(),
+            line,
+            character,
+        };
+        let (session, offset) = selected_position(&request, &service, &position).unwrap();
+        let hover = session
+            .hover_with_request(&request, file, offset)
+            .unwrap()
+            .unwrap();
+        let facts = hover.callable.as_ref().expect(needle);
+        assert_eq!(facts.behavior, behavior, "{needle}");
+        assert!(!facts.unknown, "{needle}");
+        let text = super::protocol::HoverText(&hover).to_string();
+        assert!(
+            text.contains(if behavior.is_empty() {
+                "Behavior: none"
+            } else if behavior.len() == 1 {
+                "Behavior: suspend"
+            } else {
+                "Behavior: state, suspend"
+            }),
+            "{needle}: {text}"
+        );
+        assert!(text.contains("where pending cancellation is also delivered"));
+        assert!(text.contains("loop back-edges can yield or deliver cancellation"));
         hover.retire_with_request(&request).unwrap();
         request.try_publish().unwrap();
     }

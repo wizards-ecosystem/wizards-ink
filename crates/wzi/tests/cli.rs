@@ -138,7 +138,7 @@ fn capabilities_reports_callable_declarations_without_widening_entry_authority()
     for text in [
         "Reserved headroom: io",
         "Cleanup forwards: T",
-        "fuel scheduling can still occur",
+        "where pending cancellation is also delivered",
         "does not bound synchronous host-callback duration",
     ] {
         assert!(out(&output).contains(text), "{}", out(&output));
