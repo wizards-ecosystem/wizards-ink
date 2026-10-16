@@ -14,14 +14,13 @@ pub(super) fn evaluate(interp: &mut Interp<'_>, frame: &mut Frame, expr: ExprId)
 pub(super) fn evaluate_after(
     interp: &mut Interp<'_>,
     frame: &mut Frame,
-    leaves: VecDeque<(FnId, Value)>,
+    bound: Vec<Bound>,
     expr: ExprId,
 ) -> Flow<Value> {
     let placeholder = interp.const_frame(frame.module);
     let root = std::mem::replace(frame, placeholder);
     let mut machine = Machine::new(interp, root);
-    let span = machine.interp.ast(machine.module()).expr(expr).span;
-    let action = machine.close_leaves(leaves, Resume::Scoped(expr), span);
+    let action = machine.after_bindings(bound, Resume::Scoped(expr));
     let (result, root) = machine.run_action(action);
     *frame = root;
     result
@@ -222,10 +221,16 @@ enum AfterCleanup {
     Value(Value),
 }
 
-/// What runs once a pattern's omitted resources are closed.
+/// What one pattern binding discards: the resources in fields a terminal `..`
+/// omits, and, through the drop plan at the pattern's span, its `_` parts.
+pub(super) type Bound = (VecDeque<(FnId, Value)>, Span);
+
+/// The steps that follow a binding, run in order.
 enum Resume {
-    Scoped(ExprId),
+    Leaves(VecDeque<(FnId, Value)>, Span),
     Cleanup(Span),
+    Scoped(ExprId),
+    Unit,
 }
 
 struct CallBoundary {
@@ -1162,10 +1167,27 @@ impl Machine<'_, '_> {
                 }
             }
             Cont::Match(arms) => self.next_match(value, arms, 0),
-            Cont::Resume(Resume::Scoped(expr)) => self.scoped_expr(expr),
+            Cont::Resume(Resume::Leaves(leaves, span)) => {
+                if leaves.is_empty() {
+                    return Action::Value(Value::unit());
+                }
+                let module = self.module();
+                self.next_abandon(Abandon {
+                    drops: Vec::new(),
+                    next: 0,
+                    leaves,
+                    tail: VecDeque::new(),
+                    module,
+                    span,
+                    after: AfterCleanup::Value(Value::unit()),
+                    retire: None,
+                })
+            }
             Cont::Resume(Resume::Cleanup(span)) => {
                 self.start_cleanup(span, AfterCleanup::Value(Value::unit()))
             }
+            Cont::Resume(Resume::Scoped(expr)) => self.scoped_expr(expr),
+            Cont::Resume(Resume::Unit) => Action::Value(Value::unit()),
             Cont::MatchGuard {
                 value: matched,
                 arms,
@@ -1179,7 +1201,7 @@ impl Machine<'_, '_> {
                         let frame = self.frames.last_mut().expect("active frame");
                         self.interp.pattern_leaves(frame, pat, &matched)
                     };
-                    self.close_leaves(leaves, Resume::Scoped(body), span)
+                    self.after_bindings(vec![(leaves, span)], Resume::Scoped(body))
                 } else {
                     self.next_match(matched, arms, next)
                 }
@@ -1290,7 +1312,7 @@ impl Machine<'_, '_> {
                 let leaves = self.interp.pattern_leaves(frame, pattern, &value);
                 self.interp.bind_irrefutable(frame, pattern, value);
                 self.forget_expr(initializer);
-                self.close_leaves(leaves, Resume::Cleanup(span), span)
+                self.after_bindings(vec![(leaves, span)], Resume::Unit)
             }
             Cont::Discard(span) => self.start_cleanup(span, AfterCleanup::Value(Value::unit())),
             Cont::AssignValue {
@@ -1942,32 +1964,19 @@ impl Machine<'_, '_> {
                 let frame = self.frames.last_mut().expect("active frame");
                 self.interp.pattern_leaves(frame, arm.pat, &value)
             };
-            return self.close_leaves(leaves, Resume::Scoped(arm.body), span);
+            return self.after_bindings(vec![(leaves, span)], Resume::Scoped(arm.body));
         }
         unreachable!("exhaustiveness was proven at check time")
     }
 
-    fn close_leaves(
-        &mut self,
-        leaves: VecDeque<(FnId, Value)>,
-        then: Resume,
-        span: Span,
-    ) -> Action {
-        if leaves.is_empty() {
-            return self.resume(Cont::Resume(then), Value::unit());
-        }
+    /// Closes what each binding discards, binding by binding, then runs `then`.
+    fn after_bindings(&mut self, bound: Vec<Bound>, then: Resume) -> Action {
         self.conts.push(Cont::Resume(then));
-        let module = self.module();
-        self.next_abandon(Abandon {
-            drops: Vec::new(),
-            next: 0,
-            leaves,
-            tail: VecDeque::new(),
-            module,
-            span,
-            after: AfterCleanup::Value(Value::unit()),
-            retire: None,
-        })
+        for (leaves, span) in bound.into_iter().rev() {
+            self.conts.push(Cont::Resume(Resume::Cleanup(span)));
+            self.conts.push(Cont::Resume(Resume::Leaves(leaves, span)));
+        }
+        Action::Value(Value::unit())
     }
 
     fn scoped_expr(&mut self, expr: ExprId) -> Action {
@@ -2558,7 +2567,7 @@ impl Machine<'_, '_> {
         for (index, value) in args.into_iter().enumerate() {
             self.interp.write_slot(&mut frame, index as u32, value);
         }
-        let mut leaves = VecDeque::new();
+        let mut bound = Vec::new();
         let (ownership, refusal) = match self.interp.depth.enter(admission) {
             Ok(ownership) => (ownership, None),
             Err(refusal) => (CallOwnership::Refused, Some(refusal)),
@@ -2568,7 +2577,11 @@ impl Machine<'_, '_> {
         } else {
             for (index, pattern) in patterns.into_iter().enumerate() {
                 let value = self.interp.read_slot(&frame, index as u32);
-                leaves.extend(self.interp.pattern_leaves(&mut frame, pattern, &value));
+                let span = self.interp.ast(frame.module).pat(pattern).span;
+                bound.push((
+                    self.interp.pattern_leaves(&mut frame, pattern, &value),
+                    span,
+                ));
                 self.interp.bind_irrefutable(&mut frame, pattern, value);
             }
         }
@@ -2598,8 +2611,7 @@ impl Machine<'_, '_> {
             panic.unwind_span = self.interp.ast(module).expr(body).span;
             return Action::Signal(Signal::Panic(panic));
         }
-        let span = self.interp.ast(self.module()).expr(body).span;
-        self.close_leaves(leaves, Resume::Scoped(body), span)
+        self.after_bindings(bound, Resume::Scoped(body))
     }
 
     fn enter_closure(
@@ -2626,7 +2638,7 @@ impl Machine<'_, '_> {
         else {
             unreachable!("closure value points at a closure expression")
         };
-        let mut leaves = VecDeque::new();
+        let mut bound = Vec::new();
         let (ownership, refusal) = match self.interp.depth.enter(CallAdmission::Guest) {
             Ok(ownership) => (ownership, None),
             Err(refusal) => (CallOwnership::Refused, Some(refusal)),
@@ -2636,10 +2648,12 @@ impl Machine<'_, '_> {
         } else {
             for (index, param) in params.into_iter().enumerate() {
                 let value = self.interp.read_slot(&frame, index as u32);
-                leaves.extend(
+                let span = self.interp.ast(frame.module).pat(param.pattern).span;
+                bound.push((
                     self.interp
                         .pattern_leaves(&mut frame, param.pattern, &value),
-                );
+                    span,
+                ));
                 self.interp
                     .bind_irrefutable(&mut frame, param.pattern, value);
             }
@@ -2674,8 +2688,7 @@ impl Machine<'_, '_> {
             panic.unwind_span = self.interp.ast(closure.module).expr(body).span;
             return Action::Signal(Signal::Panic(panic));
         }
-        let span = self.interp.ast(self.module()).expr(body).span;
-        self.close_leaves(leaves, Resume::Scoped(body), span)
+        self.after_bindings(bound, Resume::Scoped(body))
     }
 
     fn delivery_drops(&mut self, call: ExprId, ordinal: u32) {
@@ -2912,7 +2925,7 @@ impl Machine<'_, '_> {
                 self.interp.bind_irrefutable(frame, pat, value);
                 self.conts.push(Cont::LoopBody(state));
                 let span = self.interp.ast(self.module()).pat(pat).span;
-                self.close_leaves(leaves, Resume::Scoped(body), span)
+                self.after_bindings(vec![(leaves, span)], Resume::Scoped(body))
             }
             LoopState::Range {
                 pat,

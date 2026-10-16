@@ -1,0 +1,37 @@
+struct Pair {
+    owner: String
+    ledger: Ledger
+}
+
+enum Slot {
+    Held(owner: String, ledger: Ledger)
+    Empty
+}
+
+fn owner_of(Pair(owner, ledger: _): Pair) -> String uses io {
+    print("in owner_of")
+    owner
+}
+
+fn main() uses io {
+    match Pair(owner: "ann", ledger: Ledger(name: "match")) {
+        Pair(owner, ledger: _) => print("{owner} matched")
+    }
+    match Held(owner: "bob", ledger: Ledger(name: "variant")) {
+        Held(owner, ledger: _) if owner == "bob" => print("{owner} guarded")
+        _ => print("other")
+    }
+    match Ledger(name: "whole") {
+        _ => print("whole arm")
+    }
+    let Pair(owner, ledger: _) = Pair(owner: "cy", ledger: Ledger(name: "let"))
+    print("{owner} bound")
+    print(owner_of(Pair(owner: "dee", ledger: Ledger(name: "param"))))
+    for Pair(owner: who, ledger: _) in [
+        Pair(owner: "fay", ledger: Ledger(name: "loop")),
+    ] {
+        print("{who} iterated")
+    }
+    let named = fn(Pair(owner, ledger: _): Pair) -> String { owner }
+    print(named(Pair(owner: "gus", ledger: Ledger(name: "closure"))))
+}

@@ -222,7 +222,15 @@ impl<'a> Walker<'a> {
             position,
             outer,
         })?;
-        pending.push(|| Step::Expr(body, Position::Value))
+        pending.push(|| Step::Expr(body, Position::Value))?;
+        if let ExprKind::Closure { params, .. } = &self.ast().expr(expr).kind {
+            for param in params {
+                self.budget.work(1)?;
+                let span = self.ast().pat(param.pattern).span;
+                pending.push(|| Step::Abandon(span))?;
+            }
+        }
+        Ok(())
     }
 
     fn schedule_expr(
@@ -293,6 +301,8 @@ impl<'a> Walker<'a> {
                 for arm in arms.iter().rev() {
                     self.budget.work(1)?;
                     pending.push(|| Step::Expr(arm.body, position))?;
+                    let span = self.ast().pat(arm.pat).span;
+                    pending.push(|| Step::Abandon(span))?;
                     if let Some(guard) = arm.guard {
                         pending.push(|| Step::Expr(guard, Position::Value))?;
                     }
@@ -399,8 +409,15 @@ impl<'a> Walker<'a> {
             }
             StmtKind::Expr(expr) => pending.push(|| Step::Expr(*expr, Position::Value))?,
             StmtKind::Loop(kind) => match kind {
-                ast::LoopKind::Iter { iterable, body, .. } => {
+                ast::LoopKind::Iter {
+                    pat,
+                    iterable,
+                    body,
+                    ..
+                } => {
                     pending.push(|| Step::Expr(*body, Position::Value))?;
+                    let span = self.ast().pat(*pat).span;
+                    pending.push(|| Step::Abandon(span))?;
                     pending.push(|| Step::Expr(*iterable, Position::Value))?;
                 }
                 ast::LoopKind::While { condition, body } => {

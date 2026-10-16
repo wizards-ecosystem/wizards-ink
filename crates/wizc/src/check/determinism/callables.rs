@@ -127,7 +127,13 @@ impl<'a> Checker<'a, '_> {
                     self.workspace
                         .context_push(self.budget, work.state.call_context, site)?;
                 work.defer(self.budget, Frame::ClosureCallDone { caller })?;
-                work.expr(self.budget, body)
+                work.expr(self.budget, body)?;
+                for param in params.iter().rev() {
+                    self.budget.work(1)?;
+                    let span = self.ast(module).pat(param.pattern).span;
+                    work.defer(self.budget, Frame::Cleanup(span))?;
+                }
+                Ok(())
             }
         }
     }
