@@ -125,11 +125,18 @@ fn capabilities_reports_callable_declarations_without_widening_entry_authority()
     assert_eq!(answer["callable"]["inferred"], serde_json::json!([]));
     assert_eq!(answer["callable"]["declared"], serde_json::json!(["io"]));
     assert_eq!(answer["callable"]["reserved"], serde_json::json!(["io"]));
+    let prelude = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../wizc/src/prelude.wzi"),
+    )
+    .unwrap();
     assert_eq!(
         rows.iter()
             .filter(|row| row["declared_at"]["file"] == "<prelude>")
             .count(),
-        6
+        prelude
+            .lines()
+            .filter(|line| line.starts_with("pub fn "))
+            .count()
     );
     assert_eq!(rows.iter().filter(|row| row["name"] == "choose").count(), 2);
     assert_eq!(value["tests"]["declarations"].as_array().unwrap().len(), 2);
