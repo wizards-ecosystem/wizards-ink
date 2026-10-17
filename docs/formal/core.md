@@ -26,8 +26,10 @@ evidence, [STATUS.md](../../STATUS.md) states what holds today, and the
 exercise. Existing pre-extension fixtures do not establish these transitions.
 
 The relation covers the shipped compiler:
-modules, nominal data, generics and derived traits, values and mutation, functions and `inout`, constants, effects and marks,
-resources, scopes, tasks, channels, cancellation, panic, resource-limit outcomes, driver
+modules, nominal data, generics and derived traits, fixed-width integers and raw floats,
+values and mutation, functions and two-phase `inout`, function types with effect rows,
+constants, effects and marks, interfaces and `try` conversion, resources, scopes, tasks,
+channels and moves between them, cancellation, panic, resource-limit outcomes, driver
 effects, and process termination. Future capability values, `Shared`, components,
 information-flow labels, refinements, tagged strings, and user trait implementations are outside this version.
 
@@ -71,17 +73,32 @@ ordinary-path cleanup type-parameter positions, and deterministic-scope requirem
 `[G-TYPE]` Closed Core types are:
 
 ```text
-tau ::= Int | Float | Bool | String | Unit | Never | Error
+tau ::= Int | Fixed(k) | Float | Raw(w) | Bool | String | Unit | Never | Error
       | Tuple(tau*)
       | DataType(d, tau*)
       | List(tau) | Map(tau, tau) | Set(tau) | Deque(tau) | Heap(tau)
-      | Fn(tau*; inout tau* -> tau)
+      | Fn(tau*; inout tau* -> tau ! phi)
       | Task(tau) | Channel(tau)
+
+k   ::= i8 | i16 | i32 | i128 | u8 | u16 | u32 | u64 | u128
+w   ::= binary32 | binary64
+phi ::= forwarded | row(A)
 ```
 
-`Error` is recovery-only. No successfully checked program contains it. Function types are
-structural in shipped source. Exact capture summaries remain attached to concrete
-function values and resolved call targets, not to stored `Fn` types.
+`Error` is recovery-only. No successfully checked program contains it. `Int` is the
+signed 64-bit domain, also spelled `Int64`; `Fixed(k)` is the integer domain of `k`, and
+`Byte` spells `Fixed(u8)`. `Float` is finite binary64; `Raw(w)` is an IEEE 754 value of
+width `w` including infinities, signed zeros and NaN payloads.
+
+A function type is structural except for its row `phi`, the authority a call through a
+value of that type may exercise. `forwarded` occurs only at the top of a declared
+function's or requirement's parameter type and makes that parameter a forwarded position
+of `[G-SUMMARY]`. Every other function type has `row(A)` for a finite set `A` of nominal
+authority ids: a bare type in a field, payload, result or type argument has `row({})`,
+and a row the checker infers for a body annotation is settled to the join of the
+authority of every function value that reaches it before Core. Exact capture summaries
+remain attached to concrete function values and resolved call targets; a stored `Fn`
+type carries only its row.
 
 ### 1.2 Capture summaries
 
@@ -91,7 +108,7 @@ function values and resolved call targets, not to stored `Fn` types.
 S = (A, O, P, Q, H, U)
 
 A : finite set of nominal authority ids
-O : finite set of (authority id, ambient | captured | supplied)
+O : finite set of (authority id, ambient | captured | supplied | retained)
 P : finite set of forwarded callable/capability parameter positions
 Q : finite set of type-parameter positions whose cleanup may run
 H : subset of {state, suspend, nondeterministic, terminate, nonportable}
@@ -102,8 +119,10 @@ Join is componentwise union and Boolean disjunction. `top(S)` holds exactly when
 true. Calling a known function substitutes actual summaries for positions in `P`, adds
 cleanup summaries selected by `Q`, and joins the result. Crossing a closure boundary
 changes a reachable origin's provenance to `captured`; a capability argument changes it
-to `supplied`. The source `uses` projection is canonical `(A, P, Q)` authority only.
-Behavior facets and `U` never disappear under projection.
+to `supplied`. A `retained` origin records authority held by a function value the body
+stores, returns or passes into a position whose row admits it; it is not in `A`, and
+calling the function does not exercise it. The source `uses` projection is canonical
+`(A, P, Q)` authority only. Behavior facets and `U` never disappear under projection.
 
 ### 1.3 Places, values, patterns, and terms
 
@@ -119,18 +138,22 @@ as a place. Index expressions are evaluated before the place is formed.
 `[G-VALUE]` Values are:
 
 ```text
-v ::= integer | finite-float | Boolean | string | ()
+v ::= integer | fixed(k, n) | finite-float | raw(w, bits) | Boolean | string | ()
     | tuple(v*) | ctor(d, c, v*)
     | list(v*) | map((v, v)*) | set(v*) | deque(v*) | heap(v*)
-    | closure(f, rho, S) | builtin(b)
+    | closure(f, env, S) | builtin(b)
     | task(i) | channel(i)
 ```
+
+`fixed(k, n)` holds an exact integer `n` inside the domain of `k`. `raw(w, bits)` holds the
+bit pattern of a width-`w` IEEE value; transport preserves every bit, and only arithmetic
+canonicalizes a NaN.
 
 Map and set sequences are insertion order. Set membership and map lookup use structural
 hash/equality, but iteration uses the stored sequence. A heap sequence is its canonical
 nondecreasing pop order; it is a semantic value, not an exposed backing-array layout.
-`rho` captures values and internal cells; cells are machine locations and cannot occur
-inside a guest value.
+A closure's `env` captures values and internal cells; cells are machine locations and
+cannot occur inside a guest value.
 
 `[G-PATTERN]` Patterns are:
 
@@ -141,8 +164,9 @@ q ::= _ | bind(x) | literal(v) | tuple(q*) | ctor(d, c, q*)
 
 `match(q, v)` is a partial function returning bindings. It tries `or` alternatives
 left-to-right, constructor and tuple fields left-to-right, and otherwise follows the
-structural/literal relation. A wildcard succeeds with no bindings. Exhaustiveness is a
-static requirement, so a checked match always selects an arm.
+structural/literal relation. A wildcard succeeds with no bindings. An integer literal or
+range is compared in the scrutinee's integer domain. Exhaustiveness is a static
+requirement of `match`, so a checked match always selects an arm.
 
 `[G-TERM]` Core terms are:
 
@@ -167,7 +191,8 @@ mode ::= ordinary | deterministic
 ```
 
 String interpolation, optional access, `try`, UFCS, labels/defaults, compound assignment,
-and collection constructor syntax elaborate into this grammar in section 4.
+ordering chains, `if let`/`while let`, struct updates, and collection constructor syntax
+elaborate into this grammar in section 4.
 
 ### 1.4 Signals and machine configuration
 
@@ -230,31 +255,37 @@ identity and makes allocation choices exact.
 
 ### 2.1 Structural predicates
 
-`[S-TRAITS]` `Show`, `Eq`, `Ord`, `Hash`, `Data`, and `Copy` are least fixed points over
-the following equations:
+`[S-TRAITS]` `Show`, `Eq`, `Ord`, `Hash`, `Data`, `Transfer`, and `Copy` are least fixed
+points over the following equations:
 
-- scalars have `Show`, `Eq`, `Ord`, `Data`, and `Copy`; `Int`, `Bool`, and `String` also
-  have `Hash`; `Float` does not;
+- `Int`, every `Fixed(k)`, `Bool`, and `String` have all seven; `Float` has all but
+  `Hash`; `Raw(w)` has only `Show`, `Data`, `Transfer`, and `Copy`;
 - tuples and transparent datatypes have a trait exactly when every reachable field has
-  it, except resources have none;
+  it, except that a resource has only `Transfer`, exactly when every reachable field has
+  `Transfer`;
 - `List`, `Deque`, and `Option` follow their element; `Result` follows both parameters;
 - `Map` follows key and value except it never has `Ord`; `Set` follows its element except
   it never has `Ord`; `Heap` follows its element except it never has `Ord` or `Hash`;
-- `Fn`, `Task`, and `Channel` have only `Copy`;
+- `Fn` and `Channel` have only `Copy`; `Task(tau)` has only `Copy`, exactly when `tau`
+  has it;
 - across its module boundary, an opaque non-resource has only `Copy`; an opaque resource
   has none;
-- `Ord` implies `Eq`, `Hash` implies `Eq`, and `Data` implies `Copy`.
+- `Ord` implies `Eq`, `Hash` implies `Eq`, and `Data` implies `Transfer` and `Copy`.
+
+`Task(tau)` and `Channel(tau)` are well formed only when `Transfer(tau)`.
 
 A public opaque non-resource is well formed only if its hidden representation satisfies
 `Copy` for every substitution admitted by its declared bounds. Within the defining module,
 and for a private opaque declaration everywhere it is accessible, structural modes follow
 the hidden representation normally.
 
-`Linear(tau)` holds for a resource datatype and recursively for every tuple, datatype,
-list, deque, map value, option, or result that can contain a linear value. A map key and a
-set element cannot be linear because both require `Hash + Copy`. `Task` and `Channel`
-payloads require `Data`, so identity-owned storage cannot contain functions, task/channel
-handles, or linear values.
+`Linear(tau)` holds for a resource datatype, for `Task(tau')` when `tau'` is linear, and
+recursively for every tuple, datatype, list, deque, map value, option, or result that can
+contain a linear value. A map key and a set element cannot be linear because both require
+`Hash + Copy`. Because `Task` and `Channel` payloads require `Transfer`, identity-owned
+storage cannot contain functions, task/channel handles, or linear values that lack
+`Transfer`; a `Data` payload crosses by copy, and a linear payload with `Transfer` crosses
+by move, with one owner at every instant.
 
 ### 2.2 Typing and ownership judgment
 
@@ -302,17 +333,28 @@ statically disjoint sibling fields remain independent. Every continuing back-edg
 normal exit restores the outer ownership map.
 
 `[S-CLOSURE]` A closure captures `FV(body) - parameters`. A nonescaping closure may retain
-ordinary captured cells in the current task. A stored/returned closure and a spawn thunk
-require every capture to satisfy `Copy`; capture copies its value at creation. Concrete
-closures retain exact `S`. Coercion to a structural `Fn` in a data position requires an
-authority-free summary and replaces its behavior facts with `U = true`; parameter
-position stays flow-sensitive while the callee only calls it.
+ordinary captured cells in the current task. A stored/returned closure requires every
+capture to satisfy `Copy`; capture copies its value at creation. A spawn thunk captures by
+`[S-SPAWN]`. Concrete closures retain exact `S`. A function value flowing into a position
+of type `Fn(...! row(A))` requires `U` false, no forwarded position in `P`, and the
+authority projection of its summary contained in `A`; a public function's declared
+ceiling, not its inferred authority, must be contained. Rows are ordered by inclusion,
+covariantly in a function type's result and contravariantly in its parameters; every other
+type constructor is invariant in its arguments. The enclosing function records the value's authority as `retained`. A
+call through a value of that type has summary `A` as `supplied` origins with every behavior
+facet, because the type does not say which function the value holds. A `forwarded`
+parameter stays flow-sensitive while the callee only calls it.
 
-`[S-CALL]` A resolved call checks the callee, value arguments, then inout-place index
-expressions in written argument order. Labels/defaults have already selected one parameter
-order. Inout places must have mutable/inout roots, be pairwise nonoverlapping, and not
-overlap `Reads(callee, value-args)`. Their values are borrowed for ownership checking, not
-moved. The result summary is the call-substitution operation from `[G-SUMMARY]`.
+`[S-CALL]` A resolved call checks the callee, value arguments, and inout-place index
+expressions in written argument order, and only then begins exclusive access to the inout
+places. Labels/defaults have already selected one parameter order. Inout places must have
+mutable/inout roots and be pairwise nonoverlapping. A value argument may read a place the
+call passes inout, because it is evaluated before access begins; a closure written in a
+value argument may run while the call holds the places, so its captured places must not
+overlap them. Each inout place must be live in the ownership map produced by the last
+argument, so a place an argument moved is rejected as a use after move. The places'
+values are borrowed for ownership checking, not moved. The result summary is the
+call-substitution operation from `[G-SUMMARY]`.
 
 `[S-PRIMITIVE]` A primitive call uses its inventory signature and bounds. Its summary is
 the descriptor's authority origins and behavior facets. Collection mutations with an
@@ -320,9 +362,12 @@ inout first parameter obey `[S-CALL]`. `panic` has `Never` but no authority face
 has `Never`, nominal `proc`, and `terminate`.
 
 `[S-SPAWN]` `spawn(e)` requires `depth > 0`, checks `e` as if inside a fresh closure, and
-requires all captures and result type to satisfy `Copy` and `Data` respectively. It has
-type `Task(tau)`. The spawned expression's summary joins the enclosing function summary.
-The new task is a distinct deterministic owner.
+requires its result type `tau` to satisfy `Transfer`. Each capture satisfies `Copy` and is
+copied, or is linear, satisfies `Transfer`, and is moved: the parent's place becomes
+`moved`. A linear capture without `Transfer` is rejected naming the part that cannot
+cross. It has type `Task(tau)`. The spawned expression's summary joins the enclosing
+function summary, and the enclosing function gains the `suspend` facet because its scope
+waits for the task. The new task is a distinct deterministic owner.
 
 `[S-SCOPE]` `scope(mode, e)` checks `e` at `depth + 1` and has its type and summary. For
 `deterministic`, `U`, `nondeterministic`, `terminate`, `time`, and `random` are forbidden;
@@ -337,8 +382,10 @@ and compatibility consumers must report the unknown top.
 
 `[S-CONFORM]` `C` is well formed when, for every conformance `c`:
 
-- ownership: the program declares `c`'s head datatype or `c`'s interface (standard types,
-  intrinsics and prelude interfaces are not program-declared);
+- ownership: the program declares `c`'s head datatype, `c`'s interface, or a nominal
+  datatype written directly as one of `c`'s interface arguments after aliases expand
+  (standard types, intrinsics and prelude interfaces are not program-declared, and a type
+  parameter or a standard container around a program type owns nothing);
 - coherence: no other conformance has `c`'s head and interface and interface arguments
   that unify with `c`'s once the two are renamed apart;
 - matching: every requirement `r` of `c`'s interface maps to exactly one function `f`
@@ -394,7 +441,9 @@ are evaluated before this relation is asked.
 - list/deque: concatenate element plans back-to-front;
 - map: concatenate value plans in reverse insertion order; keys need no plan;
 - option/result: the present payload plan;
-- moved leaf, scalar, set, function, task, or channel: empty.
+- task handle of a linear payload: the plan of the result no `join` took, when its task
+  has retired; otherwise empty, and `[R-JOIN]` closes the result at retirement;
+- moved leaf, scalar, set, function, task handle of a `Copy` payload, or channel: empty.
 
 Plans contain values, not places. Taking a plan from a place marks those leaves moved, so
 the plan cannot run twice. A generic function's `Q` positions are exactly the type
@@ -408,9 +457,11 @@ parameters for which this function may instantiate a nonempty plan.
 (value, inout-values')` or `panic(message)`. `delta` is closed by the generated inventory
 and these family definitions:
 
-- numeric conversion, checked integer arithmetic, finite-float arithmetic, total float
-  equality/order, shifts, and bit operations use the exact domains and exceptional cases
-  in [spec/03](../spec/03-types.md);
+- numeric conversion, integer arithmetic in `Int` and every `Fixed(k)` with its trapping,
+  checked, wrapping and saturating families, finite-float arithmetic, total float
+  equality/order, raw IEEE arithmetic in its own width with a canonical NaN result,
+  `to_bits`/`from_bits`/`total_key`, shifts, and the bit operators `& | ^ ~ << >>` use the
+  exact domains, trap messages and exceptional cases in [spec/03](../spec/03-types.md);
 - structural display/equality/order/hash recurse left-to-right over the type declaration;
   `Desc(x)` reverses only ordering; sorting is stable and key order is fixed by
   [spec/10](../spec/10-traits.md);
@@ -471,7 +522,8 @@ Elaboration is a total function `E(Psurface) = Pcore`. It runs after parsing, na
 resolution, overload selection, effect inference, and linear checking. A failed source
 node becomes `mark(expected-type)`; a successful checked node has exactly one row below.
 
-`[E-PROGRAM]` Imports resolve to module ids and disappear. Modules flatten into nominal
+`[E-PROGRAM]` Imports resolve to module ids and disappear; a bare import binds its last
+path segment exactly as the same import written with that `as` name. Modules flatten into nominal
 ids. Struct/resource/enum declarations populate `Delta`; opacity affects static access,
 not runtime layout. Functions populate `F`; tests become named roots; effects become
 nominal ids; constants populate `K` with the checker's acyclic dependency order. Generic
@@ -490,15 +542,17 @@ remains, and the call is an ordinary `[R-CALL]`. How a backend reaches `f` is no
 the relation: the backends pass a call's conformances after its arguments and call the
 implementation the conformance names, and must agree with this elaboration.
 
-`[E-TYPE]` A path type becomes its resolved nominal/intrinsic type; `T?` becomes
-`Option<T>`; tuples and structural functions map componentwise; a missing or rejected
-effect-typed function node becomes `Error`. Type arguments are already complete and
-direct.
+`[E-TYPE]` A path type becomes its resolved nominal/intrinsic type, with `Int64` as `Int`
+and `Byte` as `Fixed(u8)`; `T?` becomes `Option<T>`; tuples map componentwise; a function
+type maps componentwise and takes the row `[G-TYPE]` assigns to its position, a written
+row resolving to its canonical authority set; a missing or rejected node becomes `Error`.
+Type arguments are already complete and direct.
 
 `[E-PATTERN]` Missing patterns become `_`; wildcard recovery arguments elaborate then are
 discarded; resolved binding/constructor paths become `bind`/`ctor`; tuple, literal, range,
-and `or` patterns map componentwise. Labels reorder constructor fields before Core;
-`..` supplies wildcards.
+and `or` patterns map componentwise. Labels, on a struct or on a labeled enum variant,
+reorder constructor fields into declaration order before Core, and a label written alone
+is the binding of that field; a terminal `..` supplies wildcards.
 
 `[E-PLACE]` A resolved local name denotes `local(x)`. A resolved field or index whose base
 is a place extends it with `.field(i)` or `.index(E(index))`; index expressions elaborate
@@ -512,21 +566,26 @@ in temporaries are expressions, not places.
 | Surface/lowered form | Core result |
 | --- | --- |
 | missing, `???` | `mark(expected-type)` |
-| integer, finite float, Boolean | the corresponding value |
+| integer literal | `integer` in `Int`, or `fixed(k, n)` in the domain its context selects; the checker has proved `n` fits |
+| float literal | the finite `Float` value, or `raw(w, bits)` rounded once into the width its context selects |
+| Boolean | the corresponding value |
 | interpolated string | left-to-right `show/format` primitive calls joined as a string |
 | resolved name | `[E-PLACE]`, constant force, function closure, builtin, or constructor |
 | field / index | `[E-PLACE]` when place-rooted; otherwise `field(E(base), i)` / `index(E(base), E(index))` |
 | optional field/call | one `match` on the receiver: `None => None`, `Some(x) => Some(...)` |
 | method call | the resolved call with receiver inserted as argument zero; a call through an interface bound is `[E-REQUIRE]` |
-| call | `call` or `primitive`; labels/defaults reorder/fill arguments; `&` arguments become places |
+| call | `call` or `primitive`; labels/defaults reorder/fill arguments; `&` arguments become places; a labeled variant's constructor takes the struct construction rules and becomes `ctor` in declaration order |
+| struct update `T(..b, f: e, ...)` | `block` that binds a fresh `x = E(b)`, then binds each replacement `E(e)` left to right, then builds `ctor` in field order from the replacements and `move(local(x).field(i))` or `read(local(x).field(i))` for each kept field; replaced fields are never linear, so no old value needs cleanup |
 | range | `range(E(start), E(end), inclusive)` |
-| unary / ordinary binary | `unary` / `binary` with left-to-right operands |
+| unary / ordinary binary | `unary` / `binary` with left-to-right operands, in the operands' numeric domain for arithmetic and bit operators |
+| ordering chain `e1 op1 e2 ... opn en` | nested binds joined by `if`: bind `x1 = E(e1)` and `x2 = E(e2)`, then `if(binary(op1, x1, x2), rest, false)`, where `rest` binds `x3 = E(e3)` and tests `op2` on `x2, x3` the same way, ending in `true`; each operand is evaluated at most once, left to right, and none after a false comparison |
 | `&&`, `||` | `if(left, right/true, false/right)` with one evaluation of left |
 | `??` | `match(left) { Some(x) => x, None => right }` |
 | `if`, `match` | the corresponding Core term; absent `else` is `()` |
+| `if let q = e { a } else { b }` | `match(E(e)) { E(q) => E(a), _ => E(b) }`; an absent `else` is `()`; the checker rejects a `q` that matches every value (`irrefutable-let-pattern`) |
 | block | `block` with `()` as an absent tail |
 | closure | `closure` with the exact capture list and summary |
-| `try e` | `match(E(e)) { Ok(x) => x, Err(y) => return(Err(y)) }` |
+| `try e` | `match(E(e)) { Ok(x) => x, Err(y) => return(Err(c(y))) }`, where `c(y)` is `y` when the propagated error type equals the function's, and otherwise the call of `convert` from the one `ConvertsTo` conformance `[S-ENTAIL]` selects (a requirement call by `[E-REQUIRE]` for a type parameter), made only on the `Err` path |
 | `return`, `break`, `continue` | the corresponding signal term; bare return carries `()` |
 | `spawn e` | `spawn(closure-thunk(E(e)))` |
 | `scope` / `scope deterministic` | `scope(ordinary/deterministic, E(body))` |
@@ -538,12 +597,15 @@ becomes `evaluate`; `assert c, m` becomes `if(c, (), panic(m))`, with the compil
 standard comparison message when absent. The three loop surfaces elaborate explicitly:
 
 ```text
-for q in xs { body }  => loop(iterate(q, E(xs)), E(body))
-while c { body }      => loop(pretest(E(c)), E(body))
-loop { body }         => loop(infinite, E(body))
+for q in xs { body }        => loop(iterate(q, E(xs)), E(body))
+while c { body }            => loop(pretest(E(c)), E(body))
+while let q = e { body }    => loop(infinite, match(E(e)) { E(q) => E(body), _ => break })
+loop { body }               => loop(infinite, E(body))
 ```
 
-The Core loop kind records control intent and does not retain the surface keyword.
+The Core loop kind records control intent and does not retain the surface keyword. A
+`while let` evaluates `e` once per pass, its body follows the loop-body rules, and its
+pattern must be refutable, as for `if let`.
 
 `[E-FOR-INOUT]` Checked `for inout x in &p { body }` becomes
 `loop(iterate_inout(x, E-PLACE(p)), E(body))`. The surface binder is already proven to be
@@ -604,7 +666,10 @@ before that failure propagates.
 
 `[R-CONTROL]` `if(true,a,b) -> a`, `if(false,a,b) -> b`. A match chooses the first arm
 whose pattern succeeds and guard evaluates true, extends the environment with its
-bindings, and evaluates the body. `return`, `break`, and `continue` become their signal.
+bindings, abandons by `[R-DROP]` every linear part its wildcards matched, in reverse
+structural order, and evaluates the body. A `bind` statement, a parameter, a loop binder
+and a closure parameter abandon what their wildcards match in the same way when they
+bind, before the code after them runs. `return`, `break`, and `continue` become their signal.
 `loop(iterate(q, xs), body)` obtains the next item in the iterable's specified order,
 binds it, and runs the body. A body value or `continue` consumes one loop-back-edge fuel
 unit, checks cancellation, and advances. `break` returns `()`;
@@ -638,9 +703,13 @@ the collection and every pre-loop copy.
 
 ### 5.2 Calls, constants, and writeback
 
-`[R-CALL]` After callee and value arguments are values and place indices are fixed:
+`[R-CALL]` After callee, value arguments and defaults are values and place indices are
+fixed:
 
-1. take each inout place left-to-right, leaving a hole;
+1. check every inout place left-to-right, then take each one left-to-right, leaving a
+   hole; a place an argument made invalid, such as an index now out of range, panics at
+   its check, before any place is taken, and the evaluated arguments enter structural
+   cleanup, so nothing is written back;
 2. allocate a frame with value parameters, taken inout values, locals, return site,
    writeback places, and its static cleanup plan;
 3. perform the admission transition below, then evaluate the body if admitted;
@@ -725,7 +794,8 @@ Thus one failing `close` cannot skip a later one. When the last affected frame/s
 quiescent, the primary signal resumes propagation. Retiring each admitted call owner
 releases its permit once; exempt or refused owners release none.
 
-`[R-DROP]` Explicit abandonment (`let _`, wildcard, an unvisited part of a consuming
+`[R-DROP]` Explicit abandonment (`let _`, a wildcard, including those a terminal `..`
+supplies, an unvisited part of a consuming
 iterator, or a value displaced by `[R-MAP]`) invokes the same plan and transition, not a
 separate destructor path. Its owner is cleared before cleanup begins, so cleanup failure
 cannot cause a second cleanup of the same value. Assignment never supplies this transition
@@ -746,7 +816,8 @@ cancellation. Function entries obey `[R-CALL]`'s atomic ownership/admission boun
 is renewable scheduling state, not the immutable depth allowance; resumption never
 re-admits an already-live semantic call.
 
-`[R-SPAWN]` In an open lexical scope, `spawn(thunk)` copies the checked capture values,
+`[R-SPAWN]` In an open lexical scope, `spawn(thunk)` copies the checked `Copy` captures,
+moves the linear `Transfer` captures out of their places into the prepared child,
 allocates the least task id with its own count zero and the execution's immutable `L`,
 and admits its root thunk as part of atomic task registration. Only after reservation is
 the child recorded in spawn order and published in `ready`; then return `task(id)`.
@@ -765,10 +836,16 @@ the existing unwind, including first-primary/suppression rules inside cleanup. T
 is reachable at `L = 0`: exempt close for arguments already transferred into a refused
 host entry can attempt a spawn. Neither the refused host-entry body nor child thunk runs.
 
-`[R-JOIN]` Joining a retired successful task returns a semantic copy of its `Data` result.
+`[R-JOIN]` Joining a retired successful task returns its result: a semantic copy when the
+result type has `Copy`, and otherwise the result itself, which moves out of the task.
 Otherwise the caller joins the task's waiter list and blocks. Completion wakes joiners in
-FIFO order. Joining twice is allowed. A cancelled handle has no guest-observable result;
-its owning failed scope propagates first.
+FIFO order. A handle of a `Copy` result may be joined again and returns the same value; a
+handle of a linear result is linear, `join` consumes it, and a second join is rejected
+statically as a use after move. A linear result no join takes is closed by
+`[R-CLEAN]` when its handle is cleaned, or when its task retires if that is later. A
+joiner woken into cancellation, or one whose join fails, owns any result already
+delivered to it and closes it as it unwinds. A cancelled handle has no guest-observable
+result; its owning failed scope propagates first.
 
 ### 6.2 Scopes, failure, and cancellation
 
@@ -794,7 +871,10 @@ non-cancellation suppressed cleanup failures are attached to the scope's primary
 ### 6.3 Channels
 
 `[R-CHANNEL]` `channel(n)` panics for `n < 0`; otherwise it allocates the least channel id
-with capacity `n`, open, and empty FIFO structures.
+with capacity `n`, open, and empty FIFO structures. The channel, not a handle, owns each
+queued value. When the last value reaching channel `i` is cleaned or overwritten, `i`
+retires and the task performing that step abandons the queued values in FIFO order under
+`[R-DROP]` before its next step.
 
 `[R-SEND]` Sending to a closed channel panics. If a receiver waits, the value transfers
 atomically to the oldest receiver and both tasks become runnable. Otherwise, when queue
@@ -809,9 +889,13 @@ closed, return `None`. Otherwise enqueue the receiver and block.
 
 `[R-CLOSE-CHANNEL]` Closing marks the channel closed; closing again succeeds. It wakes all
 receivers: queued values are assigned FIFO, remaining receivers receive `None`. Waiting
-senders are woken to take the closed-channel panic. A cancellation racing a handoff is
-resolved by whichever whole machine transition occurs first, so a message is either
-fully transferred or remains owned by its sender.
+senders are woken to take the closed-channel panic and still own their values. A
+cancellation racing a handoff is resolved by whichever whole machine transition occurs
+first, so a message is either fully transferred or remains owned by its sender. A send,
+receive or join that fails or is cancelled while it holds a payload hands that payload to
+its task's unwind: a sender owns its value unless the send already completed, and a
+receiver owns a value already delivered to it. Every linear payload therefore has exactly
+one owner and one cleanup.
 
 `[R-DEADLOCK]` If `result` is absent, no task is runnable/current, at least one nonretired
 task is blocked, and no driver reply is pending, the root receives panic
@@ -899,6 +983,6 @@ propositions.
   runtime lands; current ambient primitives already exercise nominal authority.
 - Information flow is a separate per-value/program-counter relation under ADR-0084. No
   authority result in this Core is presented as flow evidence.
-- `Shared`, actors, components, refinements, tagged strings, user trait implementations,
-  and effect rows in stored function types are not shipped and have no placeholder rule.
+- `Shared`, actors, components, refinements, tagged strings, and user trait
+  implementations are not shipped and have no placeholder rule.
   Their ADR must extend this grammar and index before implementation can claim the gate.

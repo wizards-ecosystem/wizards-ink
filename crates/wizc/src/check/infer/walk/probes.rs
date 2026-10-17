@@ -143,6 +143,7 @@ impl<'a> Walk<'a> {
                         args,
                         receiver.map(|(expr, ty)| CallReceiver::Known(expr, ty)),
                         checked.call.span,
+                        None,
                     ),
                     ProbeReceiver::Method { expr, ty, optional } => walk.method_ufcs(
                         checked.call.expr,

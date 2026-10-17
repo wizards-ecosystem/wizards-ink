@@ -45,7 +45,7 @@ A type has a trait exactly when everything it is built from has it.
 | `Set<T>` | as `T` | as `T` | **✗** | as `T` | as `T` | as `T` | as `T` |
 | `Heap<T>` | as `T` | as `T` | **✗** | **✗** | as `T` | as `T` | as `T` |
 | tuple, `List<T>`, `Deque<T>`, ordinary struct, enum | as its parts | as its parts | as its parts | as its parts | as its parts | as its parts | as its parts |
-| `Desc<T>` | as `T` | as `T` | reverse of `T` | as `T` | as `T` | as `T` |
+| `Desc<T>` | as `T` | as `T` | reverse of `T` | as `T` | as `T` | as `T` | as `T` |
 
 `Float` is ordered but never hashable. Every Float is finite, so its numeric order is
 total. The two signed zeros are equal and compare equal, while `Show` preserves their
@@ -60,7 +60,7 @@ and no `Hash`: IEEE 754 comparison makes a NaN unequal to itself and unordered a
 everything, so a derived `==` would not be an equivalence and a derived order would not be
 total ([ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)).
 A raw float anywhere inside a type therefore rules out `==`, ordering, and keys for that
-type, while `Show`, `Data`, and `Copy` still hold. Code that needs identity compares
+type, while `Show`, `Data`, `Transfer`, and `Copy` still hold. Code that needs identity compares
 `to_bits()`, and code that needs an order sorts by `total_key()`
 ([chapter 3](03-types.md#raw-floats)).
 

@@ -208,14 +208,11 @@ follow the escaping-capture rules ([spec/05](../spec/05-functions.md)): captures
 values, so a spawned task can never share mutable state by accident.
 
 Every channel message and completed task result must satisfy the structural `Transfer`
-bound ([ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md)):
-`Data` crosses by copy, and a resource made of `Data` and transferable parts crosses by
-move. Functions, task and channel handles, capabilities, and values containing them
-cannot cross those identity-owned boundaries. A moved value has exactly one owner, so the
-edge from the store to it is a move, not a share, and the reference-counted language heap
-stays acyclic ([ADR-0071](../decisions/0071-identity-payloads-require-data.md)); it is a
-memory law, not a static deadlock claim. The all-blocked runtime detector remains the
-liveness backstop.
+bound ([ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md));
+[spec/11](../spec/11-concurrency.md#crossing-between-tasks) states which values cross by
+copy and which by move, and [memory.md](memory.md#cycles) why a moved value's one owner
+keeps the language heap acyclic. That is a memory law, not a static deadlock claim. The
+all-blocked runtime detector remains the liveness backstop.
 
 ## Shared state: actors, then an expert module
 

@@ -853,6 +853,8 @@ pub enum Builtin {
     ToBits,
     FromBits,
     TotalKey,
+    /// The set bits of an integer of any width, as an `Int`.
+    CountOnes,
     CheckedAddFloat,
     CheckedSubFloat,
     CheckedMulFloat,
@@ -1002,6 +1004,7 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
         | ToBits
         | FromBits
         | TotalKey
+        | CountOnes
         | CheckedAddFloat
         | CheckedSubFloat
         | CheckedMulFloat
@@ -1298,6 +1301,7 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         | B::ToBits
         | B::FromBits
         | B::TotalKey
+        | B::CountOnes
         | B::CheckedAddFloat
         | B::CheckedSubFloat
         | B::CheckedMulFloat

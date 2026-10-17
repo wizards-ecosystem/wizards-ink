@@ -6,6 +6,8 @@ pub(super) struct MethodInput {
     pub(super) base: ExprId,
     pub(super) name: ast::Name,
     pub(super) syntax: MethodSyntax,
+    /// The call's expected type, for `Enum.Variant(...)` and `module.f(...)`.
+    pub(super) expected: Option<Ty>,
 }
 
 impl MethodInput {
@@ -17,6 +19,7 @@ impl MethodInput {
             base: self.base,
             name: materialize::copy_name(budget, &self.name)?,
             syntax: self.syntax,
+            expected: materialize::copy_optional_ty(budget, self.expected.as_ref())?,
         })
     }
 }
@@ -80,6 +83,10 @@ impl<'a> Walk<'a> {
                                     id,
                                     materialize::copy_args(checker.budget, args)?,
                                     span,
+                                    materialize::copy_optional_ty(
+                                        checker.budget,
+                                        input.expected.as_ref(),
+                                    )?,
                                 )?;
                                 return Ok(());
                             }
@@ -114,6 +121,10 @@ impl<'a> Walk<'a> {
                                     materialize::copy_args(checker.budget, args)?,
                                     None,
                                     span,
+                                    materialize::copy_optional_ty(
+                                        checker.budget,
+                                        input.expected.as_ref(),
+                                    )?,
                                 )?;
                                 return Ok(());
                             }
@@ -137,6 +148,10 @@ impl<'a> Walk<'a> {
                                     materialize::copy_args(checker.budget, args)?,
                                     None,
                                     span,
+                                    materialize::copy_optional_ty(
+                                        checker.budget,
+                                        input.expected.as_ref(),
+                                    )?,
                                 )?;
                                 return Ok(());
                             }
@@ -170,7 +185,10 @@ impl<'a> Walk<'a> {
                                     idx,
                                     materialize::copy_args(checker.budget, args)?,
                                     span,
-                                    None,
+                                    materialize::copy_optional_ty(
+                                        checker.budget,
+                                        input.expected.as_ref(),
+                                    )?,
                                 )?;
                                 return Ok(());
                             }
@@ -205,7 +223,7 @@ impl<'a> Walk<'a> {
                             idx,
                             materialize::copy_args(checker.budget, args)?,
                             span,
-                            None,
+                            materialize::copy_optional_ty(checker.budget, input.expected.as_ref())?,
                         )?;
                         return Ok(());
                     }
@@ -305,6 +323,7 @@ impl<'a> Walk<'a> {
                                     materialize::copy_args(checker.budget, &input.call.args)?,
                                     Some(CallReceiver::Contextual(input.base)),
                                     input.call.span,
+                                    None,
                                 )?;
                             } else {
                                 walk.result(materialize::error_type(walk.budget)?)?;

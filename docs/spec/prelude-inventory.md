@@ -383,6 +383,16 @@ change until this file is regenerated and reviewed.
 | `prelude` | `contains` | `fn contains<T: Hash + Copy>(Set<T>, T) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `contains_key` | `fn contains_key<T: Hash + Copy, U>(Map<T, U>, T) -> Bool` | primitive | none | forwards cleanup U | checked with the concrete cleanup |
 | `prelude` | `count` | `fn count<T: Copy>(List<T>, fn(T) -> Bool) -> Int` | Wizzy | none | forwards callback | checked with the concrete callback |
+| `prelude` | `count_ones` | `fn count_ones(Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Int128) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Int16) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Int32) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Int8) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Uint128) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Uint16) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Uint32) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Uint64) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Uint8) -> Int` | primitive | none | none | allowed |
 | `prelude` | `decode_utf8` | `fn decode_utf8(Bytes) -> Result<String, Utf8Error>` | primitive | none | none | allowed |
 | `prelude` | `difference` | `fn difference<T: Hash + Copy>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none | allowed |
 | `prelude` | `encode_utf8` | `fn encode_utf8(String) -> Bytes` | primitive | none | none | allowed |

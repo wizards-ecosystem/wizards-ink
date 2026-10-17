@@ -176,7 +176,9 @@ impl<'a> Checker<'a, '_> {
                 before,
             },
         )?;
-        work.expr(self.budget, body)
+        work.expr(self.budget, body)?;
+        let span = self.ast(work.module).pat(pat).span;
+        work.defer(self.budget, Frame::Cleanup(span))
     }
 
     pub(super) fn finish_iter_body(

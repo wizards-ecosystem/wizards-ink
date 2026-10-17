@@ -118,7 +118,7 @@ fn an_undeclared_effect_is_an_error_with_a_one_keystroke_fix() {
     assert!(codes(include_str!("fixtures/embedded/programs/effects/an_undeclared_effect_is_an_error_with_a_one_keystroke_fix-01.wzi")).contains(&"missing-effect"));
     assert_eq!(
         fixed(include_str!(
-            "fixtures/embedded/programs/effects/an_undeclared_effect_is_an_error_with_a_one_keystroke_fix-02.wzi"
+            "fixtures/embedded/programs/effects/an_undeclared_effect_is_an_error_with_a_one_keystroke_fix-01.wzi"
         )),
         include_str!(
             "fixtures/embedded/programs/effects/an_undeclared_effect_is_an_error_with_a_one_keystroke_fix-03.wzi"
@@ -136,7 +136,7 @@ fn a_dead_permission_is_an_error_too() {
     );
     assert_eq!(
         fixed(include_str!(
-            "fixtures/embedded/programs/effects/a_dead_permission_is_an_error_too-02.wzi"
+            "fixtures/embedded/programs/effects/a_dead_permission_is_an_error_too-01.wzi"
         )),
         include_str!("fixtures/embedded/programs/effects/a_dead_permission_is_an_error_too-03.wzi")
     );
@@ -969,7 +969,7 @@ fn imported_effect_namespaces_expose_exactly_their_public_members() {
         "main",
         "main.wzi",
         include_str!(
-            "fixtures/embedded/programs/effects/imported_effect_namespaces_expose_exactly_their_public_members-04.wzi"
+            "fixtures/embedded/programs/effects/imported_effect_namespaces_expose_exactly_their_public_members-02.wzi"
         )
         .to_string(),
     ).unwrap();

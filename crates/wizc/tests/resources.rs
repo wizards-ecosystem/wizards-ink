@@ -33,6 +33,26 @@ fn a_rest_pattern_abandons_the_resources_it_omits() {
     );
 }
 
+/// A `_` abandons the resource it discards when its pattern binds (spec 12),
+/// at every binding site, before the arm or body runs; a panic later in the
+/// arm closes only what is still live.
+#[test]
+fn a_wildcard_abandons_what_it_discards_when_it_binds() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/a_wildcard_abandons_what_it_discards_when_it_binds-01.wzi"
+        )),
+        "closed match\nann matched\nclosed variant\nbob guarded\nclosed whole\nwhole arm\n\
+         closed let\ncy bound\nclosed param\nin owner_of\ndee\nclosed loop\nfay iterated\n\
+         closed closure\ngus\n"
+    );
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_wildcard_abandons_what_it_discards_when_it_binds-02.wzi"
+    ));
+    assert_eq!(out, "closed early\nann in arm\nheld\nclosed held\n");
+    assert!(panic.starts_with("panic: stop"), "{panic}");
+}
+
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }
@@ -918,7 +938,7 @@ fn deliberate_abandonment_and_generic_transfer_cleanup() {
         output(include_str!(
             "fixtures/embedded/programs/resources/audited_soundness_holes_stay_closed-04.wzi"
         )),
-        "got one\nclosed a\n"
+        "closed a\ngot one\n"
     );
     assert_eq!(
         output(include_str!(

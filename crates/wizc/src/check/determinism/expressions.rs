@@ -136,6 +136,11 @@ impl<'a> Checker<'a, '_> {
                         .return_frame_push(self.budget, work.state.returns)?;
                     work.defer(self.budget, Frame::ClosureDone { caller })?;
                     work.expr(self.budget, body)?;
+                    for param in params.iter().rev() {
+                        self.budget.work(1)?;
+                        let span = self.ast(module).pat(param.pattern).span;
+                        work.defer(self.budget, Frame::Cleanup(span))?;
+                    }
                 }
             }
             ExprKind::Try(inner) => {
@@ -385,6 +390,8 @@ impl<'a> Checker<'a, '_> {
             .ok_or_else(|| self.budget.overflow_error())?;
         work.defer(self.budget, Frame::MatchArmDone(state))?;
         work.expr(self.budget, body)?;
+        let span = self.ast(work.module).pat(pat).span;
+        work.defer(self.budget, Frame::Cleanup(span))?;
         if let Some(guard) = guard {
             work.expr(self.budget, guard)?;
         }

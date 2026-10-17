@@ -234,16 +234,21 @@ impl<'a> Interp<'a> {
         });
         let (ownership, result) = match self.depth.enter(CallAdmission::Guest) {
             Ok(ownership) => {
-                let mut leaves = VecDeque::new();
+                let mut bound = Vec::new();
+                let mut discards = false;
                 for (index, pattern) in patterns.iter().copied().enumerate() {
                     let value = self.read_slot(frame, index as u32);
-                    leaves.extend(self.pattern_leaves(frame, pattern, &value));
+                    let span = self.ast(frame.module).pat(pattern).span;
+                    let leaves = self.pattern_leaves(frame, pattern, &value);
+                    discards |=
+                        !leaves.is_empty() || self.tables(frame.module).drops.contains_key(&span);
+                    bound.push((leaves, span));
                     self.bind_irrefutable(frame, pattern, value);
                 }
-                let result = if leaves.is_empty() {
-                    self.eval_expr(frame, body)
+                let result = if discards {
+                    machine::evaluate_after(self, frame, bound, body)
                 } else {
-                    machine::evaluate_after(self, frame, leaves, body)
+                    self.eval_expr(frame, body)
                 };
                 (ownership, result)
             }

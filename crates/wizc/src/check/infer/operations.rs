@@ -72,6 +72,71 @@ impl Checker<'_> {
         }
     }
 
+    /// The open variables of a call's result that its expected type gives a
+    /// fixed-width or raw domain: `Option<?T>` against `Option<Uint8>` gives
+    /// `?T` the domain `Uint8`.
+    pub(super) fn literal_var_hints(
+        &mut self,
+        result: &Ty,
+        expected: Option<&Ty>,
+    ) -> CheckResult<Vec<(u32, Ty)>> {
+        let mut hints = Vec::new();
+        let Some(expected) = expected else {
+            return Ok(hints);
+        };
+        let mut pending = vec![(self.copy_ty(result)?, self.copy_ty(expected)?)];
+        while let Some((result, expected)) = pending.pop() {
+            self.budget.work(1)?;
+            let result = self.shallow(&result)?;
+            let expected = self.shallow(&expected)?;
+            let pairs: Vec<(&Ty, &Ty)> = match (&result, &expected) {
+                (Ty::Var(var), Ty::Fixed(_) | Ty::Raw(_)) => {
+                    hints.push((*var, self.copy_ty(&expected)?));
+                    continue;
+                }
+                (Ty::Enum(a, left), Ty::Enum(b, right)) if a == b => {
+                    left.iter().zip(right).collect()
+                }
+                (Ty::Struct(a, left), Ty::Struct(b, right)) if a == b => {
+                    left.iter().zip(right).collect()
+                }
+                (Ty::Tuple(left), Ty::Tuple(right)) if left.len() == right.len() => {
+                    left.iter().zip(right).collect()
+                }
+                (Ty::List(left), Ty::List(right))
+                | (Ty::Set(left), Ty::Set(right))
+                | (Ty::Deque(left), Ty::Deque(right))
+                | (Ty::Heap(left), Ty::Heap(right)) => vec![(&**left, &**right)],
+                (Ty::Map(lk, lv), Ty::Map(rk, rv)) => vec![(&**lk, &**rk), (&**lv, &**rv)],
+                _ => continue,
+            };
+            for (left, right) in pairs {
+                pending.push((self.copy_ty(left)?, self.copy_ty(right)?));
+            }
+        }
+        Ok(hints)
+    }
+
+    /// A numeric literal argument whose parameter is still an open variable
+    /// takes the domain the call's expected type gave that variable.
+    pub(super) fn literal_from_hints(
+        &mut self,
+        hints: &[(u32, Ty)],
+        parameter: &Ty,
+        value: ExprId,
+    ) -> CheckResult<()> {
+        if hints.is_empty() || !walk::numeric_literal(&self.ast.expr(value).kind) {
+            return Ok(());
+        }
+        let Ty::Var(var) = self.shallow(parameter)? else {
+            return Ok(());
+        };
+        if let Some((_, hint)) = hints.iter().find(|(open, _)| *open == var) {
+            self.unify_at(parameter, hint, self.ast.expr(value).span, "this value")?;
+        }
+        Ok(())
+    }
+
     /// Whether a type mentions a fixed-width or raw domain, whose literals
     /// need it as context.
     pub(super) fn names_numeric_domain(&self, ty: &Ty) -> CheckResult<bool> {

@@ -11,18 +11,19 @@ without an import: collections (`List`, `Map`, `Set`, `Deque`, `Heap`), `Option`
 common helpers. The numeric operations cover `Int`, `Float`, the fixed-width integers
 `Int8` to `Int128` and `Uint8` to `Uint128`, and the raw floats `Float32` and `Float64`: a
 conversion named after each type, such as `Uint8(n)`, with its `checked_` partner, the
-`checked_`, `wrapping_`, and `saturating_` arithmetic families, and `to_bits`,
-`from_bits`, and `total_key` for raw floats. `Bytes` is contiguous binary data indexed by
-`Byte`: `Bytes()`, `push`, `concat`, `len`, `get`, indexing and O(1) slicing, the endian
-reads and writes `read_T_E`, `write_T_E`, and `push_T_E` for every integer width but
-`Byte` and for both raw floats (for example `read_uint32_be` and `push_float64_le`, with
-no order suffix on `int8`), and the checked UTF-8 pair `encode_utf8` and `decode_utf8`,
-which returns `Result<String, Utf8Error>`. The helpers that take a callback (`map`,
-`filter`, `sort_by_key`, `count`, `all`, `pop_front_while`, and `pop_back_while`) are
-ordinary Wizzy functions in the prelude, so a callback passed to them may suspend like any
-other code. So are the collection helpers `sum`, `last`, `reversed`, `to_set`, `to_list`
-(a range's integers as a list), `insert_if_absent` (a map entry that starts a group), and
-`inner` (the value inside a `Desc`, which makes `Heap<Desc<T>>` a max-heap).
+`checked_`, `wrapping_`, and `saturating_` arithmetic families, `count_ones` on every
+integer, and `to_bits`, `from_bits`, and `total_key` for raw floats. `Bytes` is contiguous
+binary data indexed by `Byte`: `Bytes()`, `push`, `concat`, `len`, `get`, indexing and
+O(1) slicing, the endian reads and writes `read_T_E`, `write_T_E`, and `push_T_E` for
+every integer width but `Byte` and for both raw floats (for example `read_uint32_be` and
+`push_float64_le`, with no order suffix on `int8`), and the checked UTF-8 pair
+`encode_utf8` and `decode_utf8`, which returns `Result<String, Utf8Error>`. The helpers
+that take a callback (`map`, `filter`, `sort_by_key`, `count`, `all`, `pop_front_while`,
+and `pop_back_while`) are ordinary Wizzy functions in the prelude, so a callback passed to
+them may suspend like any other code. So are the collection helpers `sum`, `last`,
+`reversed`, `to_set`, `to_list` (a range's integers as a list), `insert_if_absent` (a map
+entry that starts a group), and `inner` (the value inside a `Desc`, which makes
+`Heap<Desc<T>>` a max-heap).
 
 The host modules are imported with `import std.<module>`, which binds `<module>`, or
 `import std.<module> as <name>` to bind another name. Each declares the

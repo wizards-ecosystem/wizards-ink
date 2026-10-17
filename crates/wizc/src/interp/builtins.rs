@@ -385,6 +385,10 @@ impl dyn Host + '_ {
                 };
                 plain(Value::integer(raw.total_key()))
             }
+            B::CountOnes => {
+                let value = args[0].as_integer().expect("an integer argument");
+                plain(Value::Int(i64::from(value.count_ones())))
+            }
             B::CheckedAddFloat
             | B::CheckedSubFloat
             | B::CheckedMulFloat
