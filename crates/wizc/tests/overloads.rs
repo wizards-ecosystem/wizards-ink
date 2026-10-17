@@ -440,7 +440,7 @@ fn a_type_parameter_is_one_variable_and_not_a_wildcard() {
         .is_empty(),
         "disjoint: {:?}",
         codes(
-            include_str!("fixtures/embedded/programs/overloads/a_type_parameter_is_one_variable_and_not_a_wildcard-02.wzi")
+            include_str!("fixtures/embedded/programs/overloads/a_type_parameter_is_one_variable_and_not_a_wildcard-01.wzi")
         )
     );
     assert!(

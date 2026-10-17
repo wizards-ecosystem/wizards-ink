@@ -226,7 +226,7 @@ fn assigning_unknown_name_suggests() {
     // Reading a name and assigning to it are the same mistake, and used to get
     // different help: only the reading side offered a spelling.
     for source in [
-        include_str!("fixtures/embedded/programs/check/assigning_unknown_name_suggests-02.wzi"),
+        include_str!("fixtures/embedded/programs/check/assigning_unknown_name_suggests-01.wzi"),
         include_str!("fixtures/embedded/programs/check/assigning_unknown_name_suggests-03.wzi"),
     ] {
         assert!(
@@ -1661,7 +1661,7 @@ fn a_float_literal_that_rounds_to_nothing_is_refused() {
     for source in ["5e-324", "1e-320", "0.0", "0e10", "0.000", "-0.0"] {
         let program = format!(
             include_str!(
-                "fixtures/embedded/templates/check/a_float_literal_that_rounds_to_nothing_is_refused-02.wzi"
+                "fixtures/embedded/templates/check/a_float_literal_that_rounds_to_nothing_is_refused-01.wzi"
             ),
             source = source
         );
@@ -1694,7 +1694,7 @@ fn an_escape_that_names_no_character_is_refused() {
     for escape in [r"\u{41x}", r"\u{}", r"\u{1234567}"] {
         let program = format!(
             include_str!(
-                "fixtures/embedded/templates/check/an_escape_that_names_no_character_is_refused-02.wzi"
+                "fixtures/embedded/templates/check/an_escape_that_names_no_character_is_refused-01.wzi"
             ),
             escape = escape
         );
@@ -1707,7 +1707,7 @@ fn an_escape_that_names_no_character_is_refused() {
     for escape in [r"\u{41}", r"\u{1F600}", r"\u{10FFFF}", r"\u{0}"] {
         let program = format!(
             include_str!(
-                "fixtures/embedded/templates/check/an_escape_that_names_no_character_is_refused-03.wzi"
+                "fixtures/embedded/templates/check/an_escape_that_names_no_character_is_refused-01.wzi"
             ),
             escape = escape
         );
@@ -1869,7 +1869,7 @@ fn a_format_spec_must_suit_its_type() {
     ] {
         let source = format!(
             include_str!(
-                "fixtures/embedded/templates/check/a_format_spec_must_suit_its_type-02.wzi"
+                "fixtures/embedded/templates/check/a_format_spec_must_suit_its_type-01.wzi"
             ),
             spec = spec
         );

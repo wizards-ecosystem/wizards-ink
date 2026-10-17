@@ -77,16 +77,21 @@ names.
 ## Wizzy Core
 
 **[formal/core.md](../formal/core.md).** The pre-extension relation gate is held. It covers
-the following behavior; the ADR-0137 budget amendment has its own conformance evidence,
-indexed beside it:
+the following behavior; the ADR-0137 budget amendment and the M1 surface forms
+([ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)) have their
+own rules and conformance fixtures, indexed beside it:
 
-- values, `let`/`var`, blocks, nominal data, generics, patterns, and derived operations;
-- by-value and `inout` parameters, second-class places, exclusivity, and COW values;
+- values, `let`/`var`, blocks, nominal data with labeled variants and struct updates,
+  generics, patterns with `if let` and `while let`, ordering chains, fixed-width integers,
+  raw floats, and derived operations;
+- by-value and two-phase `inout` parameters, second-class places, exclusivity, and COW
+  values;
 - nominal authority plus complete capture summaries, including provenance, forwarding,
-  cleanup type positions, behavior facets, and uncertainty;
+  cleanup type positions, behavior facets, uncertainty, and the rows function types carry;
+- interfaces, conformances, and `try` conversion through `ConvertsTo`;
 - resources, structural ownership, partial moves, normal cleanup, and re-entrant unwind;
-- `spawn`, scopes, deterministic scopes, tasks, channels, fuel scheduling, cancellation,
-  and child failure;
+- `spawn`, scopes, deterministic scopes, tasks, channels, derived `Transfer` and moves
+  between tasks, fuel scheduling, cancellation, and child failure;
 - one runtime-driver relation for host effects, simulation, replay, process termination,
   and `main` results.
 
@@ -95,9 +100,8 @@ Rust match and the indexed surface table make a new AST variant fail the gate un
 Core treatment and fixtures are added.
 
 Capability values, `Shared`, components, information-flow labels, refinements, tagged
-strings, user trait implementations, effect rows in stored function types, `Transfer`
-moves, and graph-domain handles remain outside this Core version. Each must extend the
-relation and index before it ships.
+strings, user trait implementations, and graph-domain handles remain outside this Core
+version. Each must extend the relation and index before it ships.
 
 ## Theorems
 
@@ -106,12 +110,12 @@ proposition and everything it quantifies over are closed; it is not a proof clai
 
 | Theorem | Statement | Status | Leans on |
 | --- | --- | --- | --- |
-| Type soundness | well-typed Core programs step, finish, or produce a defined signal | `specified` as [T1](../formal/core.md#8-stated-properties) | standard progress/preservation; marked recovery |
-| Authority/capture soundness | the full summary conservatively covers exercised nominal authority | `specified` as [T2](../formal/core.md#8-stated-properties) | Capless, Effekt capability passing |
-| Value semantics and exclusivity | COW/reuse preserves observations and inout holes cannot be read | `specified` as [T3/T4](../formal/core.md#8-stated-properties) | mutable value semantics, FBIP/Perceus |
-| Data-race freedom | shipped Core without `Shared` gives no two tasks the same mutable guest place | `specified` as [T5](../formal/core.md#8-stated-properties) | DRF-à-la-Mode as a proof template |
-| Production preemption | FIFO selects a continuously runnable task within one slice per predecessor | `specified` as [T6](../formal/core.md#8-stated-properties) | fuel-counted scheduling |
-| Scope and termination quiescence | results emerge only after structural children and cleanup plans retire | `specified` as [T7](../formal/core.md#8-stated-properties) | structured concurrency and shielded cleanup |
+| Type soundness | well-typed Core programs step, finish, or produce a defined signal | `specified` as [T1](../formal/core.md#8-stated-propositions) | standard progress/preservation; marked recovery |
+| Authority/capture soundness | the full summary conservatively covers exercised nominal authority | `specified` as [T2](../formal/core.md#8-stated-propositions) | Capless, Effekt capability passing |
+| Value semantics and exclusivity | COW/reuse preserves observations and inout holes cannot be read | `specified` as [T3/T4](../formal/core.md#8-stated-propositions) | mutable value semantics, FBIP/Perceus |
+| Data-race freedom | shipped Core without `Shared` gives no two tasks the same mutable guest place | `specified` as [T5](../formal/core.md#8-stated-propositions) | DRF-à-la-Mode as a proof template |
+| Production preemption | FIFO selects a continuously runnable task within one slice per predecessor | `specified` as [T6](../formal/core.md#8-stated-propositions) | fuel-counted scheduling |
+| Scope and termination quiescence | results emerge only after structural children and cleanup plans retire | `specified` as [T7](../formal/core.md#8-stated-propositions) | structured concurrency and shielded cleanup |
 | Manifest soundness | derived package capabilities conservatively describe runtime and public API reachability | not yet `specified`; package manifests and capability values are outside Core | capslock's caveats as the negative baseline |
 
 Memory-engine correctness (Perceus garbage freedom, drop-guided reuse, and TRMC) is

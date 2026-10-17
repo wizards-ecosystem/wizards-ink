@@ -215,46 +215,6 @@ fn v03_example_test_blocks_all_pass() {
 // ---- semantics probes beyond the corpus ----
 
 #[test]
-fn value_semantics_are_deep() {
-    let out = run_ok(include_str!(
-        "fixtures/embedded/programs/run/value_semantics_are_deep-01.wzi"
-    ));
-    assert_eq!(out, "[99, 2]\n[1, 2]\n");
-}
-
-#[test]
-fn inout_paths_reach_fields_indexes_and_slices() {
-    let out = run_ok(include_str!(
-        "fixtures/embedded/programs/run/inout_paths_reach_fields_indexes_and_slices-01.wzi"
-    ));
-    assert_eq!(out, "2 [1, 4, 4, 2, 5] 6\n");
-}
-
-#[test]
-fn slice_reads_and_writes() {
-    let out = run_ok(include_str!(
-        "fixtures/embedded/programs/run/slice_reads_and_writes-01.wzi"
-    ));
-    assert_eq!(out, "[2, 3, 4] [9, 3, 4, 5]\nwiz\n");
-}
-
-#[test]
-fn nonescaping_closures_share_mutations() {
-    let out = run_ok(include_str!(
-        "fixtures/embedded/programs/run/nonescaping_closures_share_mutations-01.wzi"
-    ));
-    assert_eq!(out, "[2, 4, 6] 6\n");
-}
-
-#[test]
-fn escaping_closures_snapshot_captures() {
-    let out = run_ok(include_str!(
-        "fixtures/embedded/programs/run/escaping_closures_snapshot_captures-01.wzi"
-    ));
-    assert_eq!(out, "10\n");
-}
-
-#[test]
 fn ordinary_arguments_snapshot_before_later_inout_and_callback_mutation() {
     for source in [
         include_str!(
@@ -287,22 +247,6 @@ fn later_argument_failure_keeps_evaluation_order_and_never_enters_the_callee() {
         assert_eq!(output, "2\n");
         assert!(result.unwrap_err().contains("later argument failed"));
     }
-}
-
-#[test]
-fn optional_chain_short_circuits_argument_evaluation() {
-    let out = run_ok(include_str!(
-        "fixtures/embedded/programs/run/optional_chain_short_circuits_argument_evaluation-01.wzi"
-    ));
-    assert_eq!(out, "true\n");
-}
-
-#[test]
-fn tuple_assignment_swaps() {
-    let out = run_ok(include_str!(
-        "fixtures/embedded/programs/run/tuple_assignment_swaps-01.wzi"
-    ));
-    assert_eq!(out, "2 1\n");
 }
 
 #[test]

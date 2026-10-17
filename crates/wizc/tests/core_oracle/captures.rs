@@ -1,10 +1,8 @@
 use super::core_reference::captures::{self, Case};
 use super::observations;
 
-const SNAPSHOT: &str =
-    include_str!("../fixtures/embedded/programs/run/escaping_closures_snapshot_captures-01.wzi");
-const SHARED: &str =
-    include_str!("../fixtures/embedded/programs/run/nonescaping_closures_share_mutations-01.wzi");
+const SNAPSHOT: &str = include_str!("../fixtures/embedded/programs/vm/closures_agree-02.wzi");
+const SHARED: &str = include_str!("../fixtures/embedded/programs/vm/closures_agree-01.wzi");
 const ARGUMENT: &str = include_str!(
     "../fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-03.wzi"
 );

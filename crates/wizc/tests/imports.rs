@@ -103,7 +103,7 @@ fn ambiguous_imported_variants_name_their_local_type_bindings() {
         module(
             "beta",
             include_str!(
-                "fixtures/embedded/programs/imports/ambiguous_imported_variants_name_their_bindings-03.wzi"
+                "fixtures/embedded/programs/imports/ambiguous_imported_variants_name_their_bindings-02.wzi"
             ),
         ),
     ];

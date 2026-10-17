@@ -1,0 +1,10 @@
+struct Route {
+    handler: fn() uses io
+}
+
+fn main() uses io {
+    let route = Route(handler: fn() { print("inside") })
+    scope deterministic {
+        route.handler()
+    }
+}
