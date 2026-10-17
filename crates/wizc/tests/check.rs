@@ -108,6 +108,26 @@ fn an_invalid_annotation_settles_its_binding() {
         )),
         ["cannot-infer"]
     );
+    // One unsettled value reports once, where it was introduced; its later
+    // uses are settled with it.
+    let diagnostics = wizc::check::check_program(
+        &[(
+            "main".to_string(),
+            &wizc::lower::lower(include_str!(
+                "fixtures/embedded/programs/check/an_invalid_annotation_settles_its_binding-04.wzi"
+            ))
+            .unwrap()
+            .module,
+        )],
+        0,
+    )
+    .unwrap();
+    let found: Vec<_> = diagnostics
+        .module_tables()
+        .iter()
+        .flat_map(|tables| tables.diagnostics.iter().map(|d| (d.code, d.span.start)))
+        .collect();
+    assert_eq!(found, [("cannot-infer", 28)]);
 }
 
 #[test]
