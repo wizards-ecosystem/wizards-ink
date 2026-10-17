@@ -1,0 +1,6 @@
+fn main() {
+    let empty = []
+    let _ = empty
+    let again = empty
+    let _ = again
+}
