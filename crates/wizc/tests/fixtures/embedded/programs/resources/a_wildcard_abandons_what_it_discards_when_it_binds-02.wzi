@@ -1,0 +1,15 @@
+struct Pair {
+    owner: String
+    ledger: Ledger
+}
+
+fn main() uses io {
+    match Pair(owner: "ann", ledger: Ledger(name: "early")) {
+        Pair(owner, ledger: _) => {
+            print("{owner} in arm")
+            let held = Ledger(name: "held")
+            print(held.name)
+            panic("stop")
+        }
+    }
+}

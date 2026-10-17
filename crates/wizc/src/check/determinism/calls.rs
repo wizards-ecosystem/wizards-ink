@@ -604,7 +604,13 @@ impl<'a> Checker<'a, '_> {
                 caller,
             },
         )?;
-        work.expr(self.budget, info.body)
+        work.expr(self.budget, info.body)?;
+        for param in info.params.iter().rev() {
+            self.budget.work(1)?;
+            let span = self.ast(info.module).pat(param.pattern).span;
+            work.defer(self.budget, Frame::Cleanup(span))?;
+        }
+        Ok(())
     }
 
     pub(super) fn finish_named(

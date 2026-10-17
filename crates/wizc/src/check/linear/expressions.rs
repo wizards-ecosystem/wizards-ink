@@ -303,6 +303,7 @@ impl<'a> Walk<'a> {
                 for param in params {
                     self.budget.work(1)?;
                     self.bind_pattern(param.pattern)?;
+                    self.discard_pattern(param.pattern, self.ast.pat(param.pattern).span)?;
                 }
                 if spawned {
                     for (index, _) in captures.iter().enumerate() {

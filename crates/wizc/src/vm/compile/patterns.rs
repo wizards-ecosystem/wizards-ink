@@ -143,6 +143,7 @@ impl<'a> Compiler<'a> {
     pub(super) fn bind(&mut self, pat: PatId, value: Reg, span: Span) {
         let start = self.here() as usize;
         self.pattern_walk(pat, value, &mut Vec::new(), span, Mode::Bind);
+        let discarded = self.ast(self.module()).pat(pat).span;
         let end = self.here() as usize;
         for pc in start..end {
             if let Op::Store(
@@ -167,6 +168,7 @@ impl<'a> Compiler<'a> {
                     });
             }
         }
+        self.abandon(discarded);
     }
 
     fn pattern_walk(
