@@ -9,6 +9,8 @@ change until this file is regenerated and reviewed.
 | --- | --- | --- | --- | --- | --- | --- |
 | `prelude` | `Bool` | `type Bool` | type | none | none | allowed |
 | `prelude` | `Byte` | `type Byte = Uint8` | type | none | none | allowed |
+| `prelude` | `Bytes` | `fn Bytes() -> Bytes` | primitive | none | none | allowed |
+| `prelude` | `Bytes` | `type Bytes` | type | none | none | allowed |
 | `prelude` | `Caps` | `pub opaque type Caps` | type | none | none | allowed |
 | `prelude` | `Channel` | `type Channel<T: Transfer>` | type | none | none | allowed |
 | `prelude` | `ConvertsTo` | `interface ConvertsTo<Target> { fn convert(Self) -> Target }` | interface | none | none | allowed |
@@ -165,6 +167,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `Uint8` | `fn Uint8(Uint32) -> Uint8` | primitive | none | none | allowed |
 | `prelude` | `Uint8` | `fn Uint8(Uint64) -> Uint8` | primitive | none | none | allowed |
 | `prelude` | `Uint8` | `type Uint8` | type | none | none | allowed |
+| `prelude` | `Utf8Error` | `type Utf8Error` | type | none | none | allowed |
 | `prelude` | `abs` | `fn abs(Float) -> Float` | primitive | none | none | allowed |
 | `prelude` | `abs` | `fn abs(Int) -> Int` | primitive | none | none | allowed |
 | `prelude` | `abs` | `fn abs(Int128) -> Int128` | primitive | none | none | allowed |
@@ -373,13 +376,16 @@ change until this file is regenerated and reviewed.
 | `prelude` | `checked_uint8` | `fn checked_uint8(Uint64) -> Option<Uint8>` | primitive | none | none | allowed |
 | `prelude` | `close` | `fn close<T>(Channel<T>) -> ()` | primitive | none | state | one sender/close owner per channel |
 | `prelude` | `code_point` | `fn code_point(String) -> Int` | primitive | none | none | allowed |
+| `prelude` | `concat` | `fn concat(Bytes, Bytes) -> Bytes` | primitive | none | none | allowed |
 | `prelude` | `concat` | `fn concat<T>(List<T>, List<T>) -> List<T>` | primitive | none | none | allowed |
 | `prelude` | `contains` | `fn contains(String, String) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `contains` | `fn contains<T: Eq>(List<T>, T) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `contains` | `fn contains<T: Hash + Copy>(Set<T>, T) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `contains_key` | `fn contains_key<T: Hash + Copy, U>(Map<T, U>, T) -> Bool` | primitive | none | forwards cleanup U | checked with the concrete cleanup |
 | `prelude` | `count` | `fn count<T: Copy>(List<T>, fn(T) -> Bool) -> Int` | Wizzy | none | forwards callback | checked with the concrete callback |
+| `prelude` | `decode_utf8` | `fn decode_utf8(Bytes) -> Result<String, Utf8Error>` | primitive | none | none | allowed |
 | `prelude` | `difference` | `fn difference<T: Hash + Copy>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none | allowed |
+| `prelude` | `encode_utf8` | `fn encode_utf8(String) -> Bytes` | primitive | none | none | allowed |
 | `prelude` | `ends_with` | `fn ends_with(String, String) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `exit` | `fn exit(Int) -> Never` | primitive | proc | terminate | forbidden |
 | `prelude` | `filled` | `fn filled<T: Copy>(Int, T) -> List<T>` | Wizzy | none | none | allowed |
@@ -388,6 +394,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `from_bits` | `fn from_bits(Uint32) -> Float32` | primitive | none | none | allowed |
 | `prelude` | `from_bits` | `fn from_bits(Uint64) -> Float64` | primitive | none | none | allowed |
 | `prelude` | `front` | `fn front<T: Copy>(Deque<T>) -> Option<T>` | primitive | none | none | allowed |
+| `prelude` | `get` | `fn get(Bytes, Int) -> Option<Uint8>` | primitive | none | none | allowed |
 | `prelude` | `get` | `fn get<T: Copy>(List<T>, Int) -> Option<T>` | primitive | none | none | allowed |
 | `prelude` | `index_of` | `fn index_of<T: Eq>(List<T>, T) -> Option<Int>` | primitive | none | none | allowed |
 | `prelude` | `inner` | `fn inner<T>(Desc<T>) -> T` | Wizzy | none | none | allowed |
@@ -406,6 +413,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `join` | `fn join<T>(Task<T>) -> T` | primitive | none | suspend, forwards cleanup on panic T | allowed |
 | `prelude` | `keys` | `fn keys<T: Hash + Copy, U>(Map<T, U>) -> List<T>` | primitive | none | forwards cleanup U | checked with the concrete cleanup |
 | `prelude` | `last` | `fn last<T: Copy>(List<T>) -> Option<T>` | Wizzy | none | forwards cleanup T | checked with the concrete cleanup |
+| `prelude` | `len` | `fn len(Bytes) -> Int` | primitive | none | none | allowed |
 | `prelude` | `len` | `fn len(String) -> Int` | primitive | none | none | allowed |
 | `prelude` | `len` | `fn len<T: Hash + Copy, U>(Map<T, U>) -> Int` | primitive | none | forwards cleanup U | checked with the concrete cleanup |
 | `prelude` | `len` | `fn len<T: Hash + Copy>(Set<T>) -> Int` | primitive | none | none | allowed |
@@ -450,10 +458,53 @@ change until this file is regenerated and reviewed.
 | `prelude` | `pop_front` | `fn pop_front<T>(inout Deque<T>) -> Option<T>` | primitive | none | none | allowed |
 | `prelude` | `pop_front_while` | `fn pop_front_while<T: Copy>(inout Deque<T>, fn(T) -> Bool) -> ()` | Wizzy | none | forwards callback | checked with the concrete callback |
 | `prelude` | `print` | `fn print(String) -> ()` | primitive | io | state | one runtime-driver owner |
+| `prelude` | `push` | `fn push(inout Bytes, Uint8) -> ()` | primitive | none | none | allowed |
 | `prelude` | `push` | `fn push<T: Ord>(inout Heap<T>, T) -> ()` | primitive | none | none | allowed |
 | `prelude` | `push` | `fn push<T>(inout List<T>, T) -> ()` | primitive | none | none | allowed |
 | `prelude` | `push_back` | `fn push_back<T>(inout Deque<T>, T) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_float32_be` | `fn push_float32_be(inout Bytes, Float32) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_float32_le` | `fn push_float32_le(inout Bytes, Float32) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_float64_be` | `fn push_float64_be(inout Bytes, Float64) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_float64_le` | `fn push_float64_le(inout Bytes, Float64) -> ()` | primitive | none | none | allowed |
 | `prelude` | `push_front` | `fn push_front<T>(inout Deque<T>, T) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_int128_be` | `fn push_int128_be(inout Bytes, Int128) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_int128_le` | `fn push_int128_le(inout Bytes, Int128) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_int16_be` | `fn push_int16_be(inout Bytes, Int16) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_int16_le` | `fn push_int16_le(inout Bytes, Int16) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_int32_be` | `fn push_int32_be(inout Bytes, Int32) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_int32_le` | `fn push_int32_le(inout Bytes, Int32) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_int64_be` | `fn push_int64_be(inout Bytes, Int) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_int64_le` | `fn push_int64_le(inout Bytes, Int) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_int8` | `fn push_int8(inout Bytes, Int8) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_uint128_be` | `fn push_uint128_be(inout Bytes, Uint128) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_uint128_le` | `fn push_uint128_le(inout Bytes, Uint128) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_uint16_be` | `fn push_uint16_be(inout Bytes, Uint16) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_uint16_le` | `fn push_uint16_le(inout Bytes, Uint16) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_uint32_be` | `fn push_uint32_be(inout Bytes, Uint32) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_uint32_le` | `fn push_uint32_le(inout Bytes, Uint32) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_uint64_be` | `fn push_uint64_be(inout Bytes, Uint64) -> ()` | primitive | none | none | allowed |
+| `prelude` | `push_uint64_le` | `fn push_uint64_le(inout Bytes, Uint64) -> ()` | primitive | none | none | allowed |
+| `prelude` | `read_float32_be` | `fn read_float32_be(Bytes, Int) -> Option<Float32>` | primitive | none | none | allowed |
+| `prelude` | `read_float32_le` | `fn read_float32_le(Bytes, Int) -> Option<Float32>` | primitive | none | none | allowed |
+| `prelude` | `read_float64_be` | `fn read_float64_be(Bytes, Int) -> Option<Float64>` | primitive | none | none | allowed |
+| `prelude` | `read_float64_le` | `fn read_float64_le(Bytes, Int) -> Option<Float64>` | primitive | none | none | allowed |
+| `prelude` | `read_int128_be` | `fn read_int128_be(Bytes, Int) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `read_int128_le` | `fn read_int128_le(Bytes, Int) -> Option<Int128>` | primitive | none | none | allowed |
+| `prelude` | `read_int16_be` | `fn read_int16_be(Bytes, Int) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `read_int16_le` | `fn read_int16_le(Bytes, Int) -> Option<Int16>` | primitive | none | none | allowed |
+| `prelude` | `read_int32_be` | `fn read_int32_be(Bytes, Int) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `read_int32_le` | `fn read_int32_le(Bytes, Int) -> Option<Int32>` | primitive | none | none | allowed |
+| `prelude` | `read_int64_be` | `fn read_int64_be(Bytes, Int) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `read_int64_le` | `fn read_int64_le(Bytes, Int) -> Option<Int>` | primitive | none | none | allowed |
+| `prelude` | `read_int8` | `fn read_int8(Bytes, Int) -> Option<Int8>` | primitive | none | none | allowed |
+| `prelude` | `read_uint128_be` | `fn read_uint128_be(Bytes, Int) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `read_uint128_le` | `fn read_uint128_le(Bytes, Int) -> Option<Uint128>` | primitive | none | none | allowed |
+| `prelude` | `read_uint16_be` | `fn read_uint16_be(Bytes, Int) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `read_uint16_le` | `fn read_uint16_le(Bytes, Int) -> Option<Uint16>` | primitive | none | none | allowed |
+| `prelude` | `read_uint32_be` | `fn read_uint32_be(Bytes, Int) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `read_uint32_le` | `fn read_uint32_le(Bytes, Int) -> Option<Uint32>` | primitive | none | none | allowed |
+| `prelude` | `read_uint64_be` | `fn read_uint64_be(Bytes, Int) -> Option<Uint64>` | primitive | none | none | allowed |
+| `prelude` | `read_uint64_le` | `fn read_uint64_le(Bytes, Int) -> Option<Uint64>` | primitive | none | none | allowed |
 | `prelude` | `receive` | `fn receive<T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend, forwards cleanup on panic T | one receiver owner per channel |
 | `prelude` | `remove` | `fn remove<T: Hash + Copy, U>(inout Map<T, U>, T) -> Option<U>` | primitive | none | none | allowed |
 | `prelude` | `remove` | `fn remove<T: Hash + Copy>(inout Set<T>, T) -> Bool` | primitive | none | none | allowed |
@@ -578,12 +629,35 @@ change until this file is regenerated and reviewed.
 | `prelude` | `wrapping_sub` | `fn wrapping_sub(Uint32, Uint32) -> Uint32` | primitive | none | none | allowed |
 | `prelude` | `wrapping_sub` | `fn wrapping_sub(Uint64, Uint64) -> Uint64` | primitive | none | none | allowed |
 | `prelude` | `wrapping_sub` | `fn wrapping_sub(Uint8, Uint8) -> Uint8` | primitive | none | none | allowed |
+| `prelude` | `write_float32_be` | `fn write_float32_be(inout Bytes, Int, Float32) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_float32_le` | `fn write_float32_le(inout Bytes, Int, Float32) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_float64_be` | `fn write_float64_be(inout Bytes, Int, Float64) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_float64_le` | `fn write_float64_le(inout Bytes, Int, Float64) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_int128_be` | `fn write_int128_be(inout Bytes, Int, Int128) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_int128_le` | `fn write_int128_le(inout Bytes, Int, Int128) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_int16_be` | `fn write_int16_be(inout Bytes, Int, Int16) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_int16_le` | `fn write_int16_le(inout Bytes, Int, Int16) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_int32_be` | `fn write_int32_be(inout Bytes, Int, Int32) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_int32_le` | `fn write_int32_le(inout Bytes, Int, Int32) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_int64_be` | `fn write_int64_be(inout Bytes, Int, Int) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_int64_le` | `fn write_int64_le(inout Bytes, Int, Int) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_int8` | `fn write_int8(inout Bytes, Int, Int8) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_uint128_be` | `fn write_uint128_be(inout Bytes, Int, Uint128) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_uint128_le` | `fn write_uint128_le(inout Bytes, Int, Uint128) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_uint16_be` | `fn write_uint16_be(inout Bytes, Int, Uint16) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_uint16_le` | `fn write_uint16_le(inout Bytes, Int, Uint16) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_uint32_be` | `fn write_uint32_be(inout Bytes, Int, Uint32) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_uint32_le` | `fn write_uint32_le(inout Bytes, Int, Uint32) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_uint64_be` | `fn write_uint64_be(inout Bytes, Int, Uint64) -> ()` | primitive | none | none | allowed |
+| `prelude` | `write_uint64_le` | `fn write_uint64_le(inout Bytes, Int, Uint64) -> ()` | primitive | none | none | allowed |
 | `std.env` | `args` | `fn args() -> List<String>` | primitive | env | state, nonportable | one runtime-driver owner |
 | `std.env` | `var` | `fn var(String) -> Option<String>` | primitive | env | state, nonportable | one runtime-driver owner |
 | `std.fs` | `Error` | `type Error` | type | none | none | allowed |
 | `std.fs` | `exists` | `fn exists(String) -> Bool` | primitive | fs.read | state, nonportable | one runtime-driver owner |
 | `std.fs` | `list_dir` | `fn list_dir(String) -> Result<List<String>, Error>` | primitive | fs.read | state, nonportable | one runtime-driver owner |
+| `std.fs` | `read_bytes` | `fn read_bytes(String) -> Result<Bytes, Error>` | primitive | fs.read | state, nonportable | one runtime-driver owner |
 | `std.fs` | `read_text` | `fn read_text(String) -> Result<String, Error>` | primitive | fs.read | state, nonportable | one runtime-driver owner |
+| `std.fs` | `write_bytes` | `fn write_bytes(String, Bytes) -> Result<(), Error>` | primitive | fs.write | state, nonportable | one runtime-driver owner |
 | `std.fs` | `write_text` | `fn write_text(String, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable | one runtime-driver owner |
 | `std.io` | `eprint` | `fn eprint(String) -> ()` | primitive | io | state | one runtime-driver owner |
 | `std.io` | `read_line` | `fn read_line() -> Option<String>` | primitive | io | state, suspend | one runtime-driver owner |

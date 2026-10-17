@@ -62,6 +62,14 @@ impl RuntimeDriver for FinishSpy<'_> {
         self.inner.fs_write_text(path, text)
     }
 
+    fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        self.inner.fs_read_bytes(path)
+    }
+
+    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.fs_write_bytes(path, bytes)
+    }
+
     fn fs_exists(&mut self, path: &str) -> bool {
         self.inner.fs_exists(path)
     }

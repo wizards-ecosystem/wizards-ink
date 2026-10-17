@@ -2227,6 +2227,7 @@ impl<'session, 'request> Projection<'session, 'request> {
                 | Ty::Raw(_)
                 | Ty::Bool
                 | Ty::Str
+                | Ty::Bytes
                 | Ty::Param(_)
                 | Ty::Var(_) => {}
             }
@@ -3760,6 +3761,7 @@ fn type_retirement_work(
             | Ty::Raw(_)
             | Ty::Bool
             | Ty::Str
+            | Ty::Bytes
             | Ty::Param(_)
             | Ty::Var(_) => 0,
         };
@@ -3820,6 +3822,7 @@ fn type_retirement_work(
             | Ty::Raw(_)
             | Ty::Bool
             | Ty::Str
+            | Ty::Bytes
             | Ty::Param(_)
             | Ty::Var(_) => {}
         }

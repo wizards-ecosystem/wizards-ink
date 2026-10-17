@@ -255,7 +255,11 @@ impl SimulationWorld {
     }
 
     fn populate(&self, driver: &mut SimulationDriver) {
-        driver.files.clone_from(&self.files);
+        driver.files = self
+            .files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_bytes().to_vec()))
+            .collect();
         driver.directories.clone_from(&self.directories);
         driver.stdin = self.stdin.clone().into();
         driver.env.clone_from(&self.env);
@@ -1178,6 +1182,13 @@ fn copy_target(
             path: bounds::text(path)?,
             text: bounds::text(text)?,
         },
+        HostRequest::ReadBytes { path } => HostRequest::ReadBytes {
+            path: bounds::text(path)?,
+        },
+        HostRequest::WriteBytes { path, bytes } => HostRequest::WriteBytes {
+            path: bounds::text(path)?,
+            bytes: bounds::bytes(bytes)?,
+        },
         HostRequest::ListDirectory { path } => HostRequest::ListDirectory {
             path: bounds::text(path)?,
         },
@@ -1324,12 +1335,12 @@ fn execute(
                     path: bounds::text(path)?,
                     before: before
                         .get(path)
-                        .map(|value| bounds::text(value))
+                        .map(|value| bounds::file_text(value))
                         .transpose()?,
                     after: driver
                         .files
                         .get(path)
-                        .map(|value| bounds::text(value))
+                        .map(|value| bounds::file_text(value))
                         .transpose()?,
                 })
             })();
@@ -1346,14 +1357,27 @@ fn execute(
     stdin.extend(driver.stdin.drain(..));
     let applied_faults = driver.applied_faults();
     let record = driver.take_matrix_record();
+    let files = match bounds::file_texts(&std::mem::take(&mut driver.files)) {
+        Ok(files) => files,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    let fault_files = match record
+        .fault_files
+        .as_ref()
+        .map(bounds::file_texts)
+        .transpose()
+    {
+        Ok(files) => files,
+        Err(reason) => return Ok(Err(reason)),
+    };
     Ok(Ok((
         CaseFacts {
             failure,
             stdout: std::mem::take(&mut driver.stdout),
             stderr: std::mem::take(&mut driver.stderr),
             host_occurrences: record.host_occurrences,
-            files: std::mem::take(&mut driver.files),
-            fault_files: record.fault_files,
+            files,
+            fault_files,
             stdin,
             now_ms: driver.now_ms,
             fault_stdin: record.fault_stdin,

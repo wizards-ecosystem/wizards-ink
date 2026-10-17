@@ -3497,6 +3497,7 @@ fn same_ty(meter: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, Compiler
                 | (Ty::Float, Ty::Float)
                 | (Ty::Bool, Ty::Bool)
                 | (Ty::Str, Ty::Str)
+                | (Ty::Bytes, Ty::Bytes)
                 | (Ty::Never, Ty::Never)
                 | (Ty::Error, Ty::Error) => {}
                 (Ty::Param(before), Ty::Param(after)) | (Ty::Var(before), Ty::Var(after)) => {

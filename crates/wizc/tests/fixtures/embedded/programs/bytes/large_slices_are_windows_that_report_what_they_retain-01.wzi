@@ -1,0 +1,18 @@
+fn filled(count: Int) -> Bytes {
+    var out = Bytes()
+    for n in 0..count {
+        out.push(Uint8(n % 256))
+    }
+    out
+}
+
+fn main() uses io {
+    let data = filled(65536)
+    var sum = 0
+    for start in 0..1000 {
+        let window = data[start * 16..start * 16 + 16]
+        sum += Int(window[15])
+    }
+    let tail = data[65532..65536]
+    print("{sum} {tail} {tail.read_uint32_be(0)}")
+}

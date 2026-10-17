@@ -305,7 +305,8 @@ impl<'world> Solver<'world> {
                     | Ty::Fixed(_)
                     | Ty::Raw(_)
                     | Ty::Bool
-                    | Ty::Str => {}
+                    | Ty::Str
+                    | Ty::Bytes => {}
                 }
             }
         }
@@ -710,7 +711,8 @@ impl<'world> Solver<'world> {
                 | Ty::Fixed(_)
                 | Ty::Raw(_)
                 | Ty::Bool
-                | Ty::Str => {}
+                | Ty::Str
+                | Ty::Bytes => {}
             }
         }
 

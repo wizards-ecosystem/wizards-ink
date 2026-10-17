@@ -37,6 +37,8 @@ pub fn stop_runtime_counters() {
 pub struct Decision {
     /// `threaded`: a `&` argument, moved out of its place and put back.
     /// `written`: an assignment through a path, which threads the same way.
+    /// `sliced`: a list or `Bytes` slice, a window that shares its source's
+    /// storage and keeps all of it alive while the window lives.
     /// `sent`: a channel send's payload. `captured`: a value a spawned task
     /// takes with it.
     pub kind: &'static str,
@@ -189,6 +191,14 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                         )?;
                     }
                 }
+                Op::ReadPath(_, Operand { place, .. })
+                    if matches!(
+                        program.paths[place.path as usize].last(),
+                        Some(Proj::Slice(_))
+                    ) =>
+                {
+                    add("sliced", place.path, *span, None, None)?
+                }
                 Op::WritePath(
                     Place { root: _, path },
                     Operand {
@@ -336,6 +346,9 @@ pub fn render(report: &[FnMemory]) -> String {
                 ("threaded", None) => "moved out and put back".to_string(),
                 ("sent", _) => format!("sent to another task, {crossed}"),
                 ("captured", _) => format!("taken by a spawned task, {crossed}"),
+                ("sliced", _) => {
+                    "a window over shared storage, which it keeps alive while it lives".to_string()
+                }
                 _ => "written through".to_string(),
             };
             let hops = match decision.hops {
@@ -355,7 +368,9 @@ pub fn render(report: &[FnMemory]) -> String {
          per hop that something else really does share. A sent or taken value\n\
          crosses to another task by value: a copy shares its storage until either\n\
          side writes, and runtime observations count each crossing as a move or\n\
-         a copy.\n\n\
+         a copy. A sliced value is made in O(1) and keeps its source's whole\n\
+         storage alive while it lives; the runtime counters report the bytes a\n\
+         `Bytes` slice retains and the bytes a separating write copies.\n\n\
          WIR-M borrows read-only arguments, transfers last uses, and releases dead\n\
          registers on their exact CFG edge. Raw non-atomic headers answer uniqueness;\n\
          dead exact-type cells may be reused only by the same active frame; large\n\

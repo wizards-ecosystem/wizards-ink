@@ -1,0 +1,104 @@
+// A small archive format, written and read back: a magic number, a version and an
+// entry count, then each entry as a length-prefixed UTF-8 name and payload.
+
+struct Entry {
+    name: String
+    payload: Bytes
+}
+
+enum ArchiveError {
+    BadMagic
+    Truncated(at: Int)
+    BadName(at: Int)
+}
+
+fn magic() -> Bytes {
+    "WZPK".encode_utf8()
+}
+
+fn write_archive(entries: List<Entry>) -> Bytes {
+    var out = magic()
+    out.push_uint16_le(1)
+    out.push_uint16_le(Uint16(entries.len()))
+    for entry in entries {
+        let name = entry.name.encode_utf8()
+        out.push(Uint8(name.len()))
+        out = out.concat(name)
+        out.push_uint32_le(Uint32(entry.payload.len()))
+        out = out.concat(entry.payload)
+    }
+    out
+}
+
+/// `count` bytes from `at`: a slice of the archive, not a copy.
+fn take(data: Bytes, at: Int, count: Int) -> Result<Bytes, ArchiveError> {
+    if at + count > data.len() {
+        return Err(Truncated(at: at))
+    }
+    Ok(data[at..at + count])
+}
+
+fn length(data: Bytes, at: Int) -> Result<Int, ArchiveError> {
+    match data.read_uint32_le(at) {
+        Some(length) => Ok(Int(length))
+        None => Err(Truncated(at: at))
+    }
+}
+
+fn read_archive(data: Bytes) -> Result<List<Entry>, ArchiveError> {
+    if data.len() < 8 || data[0..4] != magic() {
+        return Err(BadMagic)
+    }
+    let count = Int(data.read_uint16_le(6) ?? 0)
+    var entries = List<Entry>()
+    var at = 8
+    for _ in 0..count {
+        let name_length = Int((try take(data, at, 1))[0])
+        let name = match (try take(data, at + 1, name_length)).decode_utf8() {
+            Ok(name) => name
+            Err(error) => return Err(BadName(at: at + 1 + error.at))
+        }
+        at += 1 + name_length
+        let size = try length(data, at)
+        entries.push(Entry(name: name, payload: try take(data, at + 4, size)))
+        at += 4 + size
+    }
+    Ok(entries)
+}
+
+test "an archive reads back exactly what was written" {
+    let entry = Entry(name: "caf\u{e9}", payload: "\u{1f600}".encode_utf8())
+    let archive = write_archive([entry])
+    let back = read_archive(archive).unwrap()
+    assert back.len() == 1
+    assert back[0].name == "caf\u{e9}"
+    assert back[0].payload == "\u{1f600}".encode_utf8()
+    assert read_archive(archive[0..archive.len() - 1]) == Err(Truncated(at: 18))
+}
+
+fn main() uses io {
+    var pixels = Bytes()
+    pixels.push(0x00)
+    pixels.push(0x7f)
+    pixels.push(0xff)
+    let entries = [
+        Entry(name: "readme.txt", payload: "Hello, Wizzy!".encode_utf8()),
+        Entry(name: "pixels.raw", payload: pixels),
+    ]
+    let archive = write_archive(entries)
+    print("{archive.len()} bytes, header {archive[0..8]}")
+    match read_archive(archive) {
+        Ok(entries) => {
+            for entry in entries {
+                print("{entry.name}: {entry.payload.len()} bytes {entry.payload}")
+            }
+        }
+        Err(error) => print("unreadable: {error}")
+    }
+
+    var renamed = archive
+    renamed[9] = 0xff
+    print("{read_archive(archive[0..30])}")
+    print("{read_archive(renamed)}")
+    print("{read_archive("WZIP".encode_utf8())}")
+}

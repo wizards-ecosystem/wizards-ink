@@ -67,6 +67,7 @@ fn prepaid_leaf<M: Producer>(ty: &Ty, materializer: &M) -> Result<Option<Prepaid
         Ty::Raw(kind) => Ty::Raw(*kind),
         Ty::Bool => Ty::Bool,
         Ty::Str => Ty::Str,
+        Ty::Bytes => Ty::Bytes,
         Ty::Never => Ty::Never,
         Ty::Error => Ty::Error,
         Ty::Param(index) => Ty::Param(*index),
@@ -121,6 +122,7 @@ impl Ty {
             | Ty::Raw(_)
             | Ty::Bool
             | Ty::Str
+            | Ty::Bytes
             | Ty::Never
             | Ty::Error
             | Ty::Param(_)
@@ -153,6 +155,7 @@ pub(super) fn retirement_work_for<M: Producer>(
             | Ty::Float
             | Ty::Bool
             | Ty::Str
+            | Ty::Bytes
             | Ty::Never
             | Ty::Error
             | Ty::Param(_)
@@ -376,6 +379,7 @@ pub(super) fn rebuild_nominals<'a, M: Producer>(
                             | Ty::Raw(_)
                             | Ty::Bool
                             | Ty::Str
+                            | Ty::Bytes
                             | Ty::Never
                             | Ty::Error
                             | Ty::Param(_)
@@ -475,6 +479,7 @@ fn compare<M: Producer>(
                 | (Ty::Float, Ty::Float)
                 | (Ty::Bool, Ty::Bool)
                 | (Ty::Str, Ty::Str)
+                | (Ty::Bytes, Ty::Bytes)
                 | (Ty::Never, Ty::Never)
                 | (Ty::Error, Ty::Error) => {}
                 (Ty::Error, _) | (_, Ty::Error) if lenient => {}
@@ -644,6 +649,7 @@ pub(super) fn write_to<M: Producer>(
                 }
                 Ty::Bool => materializer.append(out.as_mut(), &mut text_capacity, "Bool")?,
                 Ty::Str => materializer.append(out.as_mut(), &mut text_capacity, "String")?,
+                Ty::Bytes => materializer.append(out.as_mut(), &mut text_capacity, "Bytes")?,
                 Ty::Never => materializer.append(out.as_mut(), &mut text_capacity, "Never")?,
                 Ty::Error => materializer.append(out.as_mut(), &mut text_capacity, "{error}")?,
                 Ty::Var(_) => materializer.append(out.as_mut(), &mut text_capacity, "_")?,

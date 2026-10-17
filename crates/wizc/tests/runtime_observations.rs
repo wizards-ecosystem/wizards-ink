@@ -163,7 +163,7 @@ fn stream_fixture_preserves_guest_io_and_records_sourced_host_outcomes() {
             if present {
                 driver
                     .files
-                    .insert("input".to_owned(), "private host contents".to_owned());
+                    .insert("input".to_owned(), b"private host contents".to_vec());
             }
             driver
         };
@@ -647,6 +647,12 @@ impl RuntimeDriver for Witness {
     }
     fn fs_write_text(&mut self, p: &str, v: &str) -> std::io::Result<()> {
         self.inner.fs_write_text(p, v)
+    }
+    fn fs_read_bytes(&mut self, p: &str) -> std::io::Result<Vec<u8>> {
+        self.inner.fs_read_bytes(p)
+    }
+    fn fs_write_bytes(&mut self, p: &str, v: &[u8]) -> std::io::Result<()> {
+        self.inner.fs_write_bytes(p, v)
     }
     fn fs_exists(&mut self, v: &str) -> bool {
         self.inner.fs_exists(v)

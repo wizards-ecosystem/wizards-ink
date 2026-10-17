@@ -1,0 +1,24 @@
+fn filled(count: Int) -> Bytes {
+    var out = Bytes()
+    for n in 0..count {
+        out.push(Uint8(n % 251))
+    }
+    out
+}
+
+fn total(data: Bytes) -> Int {
+    var sum = 0
+    for byte in data {
+        sum += Int(byte)
+    }
+    sum
+}
+
+fn main() uses io {
+    var data = filled(4096)
+    let before = data
+    data[0] = 9
+    data.write_uint32_be(4, 0xdeadbeef)
+    print("{total(data)} {data[0..8]}")
+    print("{total(before)} {before[0..8]}")
+}

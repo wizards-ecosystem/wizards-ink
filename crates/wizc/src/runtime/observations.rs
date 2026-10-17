@@ -58,6 +58,8 @@ pub enum HostOperation {
     EnvVar,
     ReadText,
     WriteText,
+    ReadBytes,
+    WriteBytes,
     Exists,
     ListDirectory,
     Now,
@@ -1005,6 +1007,17 @@ impl RuntimeDriver for ObservedDriver<'_> {
             self,
             WriteText,
             self.inner.fs_write_text(path, text),
+            io_outcome
+        )
+    }
+    fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        host!(self, ReadBytes, self.inner.fs_read_bytes(path), io_outcome)
+    }
+    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        host!(
+            self,
+            WriteBytes,
+            self.inner.fs_write_bytes(path, bytes),
             io_outcome
         )
     }

@@ -87,6 +87,7 @@ impl fmt::Debug for Ty {
                         Ty::Raw(kind) => write!(f, "Raw({kind:?})")?,
                         Ty::Bool => f.write_str("Bool")?,
                         Ty::Str => f.write_str("Str")?,
+                        Ty::Bytes => f.write_str("Bytes")?,
                         Ty::Never => f.write_str("Never")?,
                         Ty::Error => f.write_str("Error")?,
                         Ty::Tuple(items) => fields(

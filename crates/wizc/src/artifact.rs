@@ -169,8 +169,8 @@ fn portable_signatures(
 }
 
 /// Portable v1 carries `Int`, `Bool`, `String` and unit only. A function that
-/// computes in a fixed-width integer or raw float domain is refused by name,
-/// before any instruction could be narrowed into one v1 does carry.
+/// computes in a fixed-width integer, raw float or `Bytes` domain is refused
+/// by name, before any instruction could be narrowed into one v1 does carry.
 fn refuse_domains(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
@@ -199,7 +199,7 @@ fn refuse_domains(
             .expr_tys
             .iter()
             .filter(|(expr, _)| inside(unit.ast.expr(**expr).span))
-            .filter_map(|(expr, ty)| Some((unit.ast.expr(*expr).span.start, numeric_domain(ty)?)))
+            .filter_map(|(expr, ty)| Some((unit.ast.expr(*expr).span.start, uncarried_domain(ty)?)))
             .min_by_key(|(start, _)| *start);
         if let Some((_, domain)) = found {
             let name = &program.bodies[body.0 as usize].name;
@@ -212,12 +212,13 @@ fn refuse_domains(
     Ok(())
 }
 
-fn numeric_domain(ty: &Ty) -> Option<&'static str> {
+fn uncarried_domain(ty: &Ty) -> Option<&'static str> {
     let mut pending = vec![ty];
     while let Some(ty) = pending.pop() {
         match ty {
             Ty::Fixed(kind) => return Some(kind.name()),
             Ty::Raw(kind) => return Some(kind.name()),
+            Ty::Bytes => return Some("Bytes"),
             _ => pending.extend(ty.children()),
         }
     }

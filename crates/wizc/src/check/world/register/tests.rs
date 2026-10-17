@@ -534,7 +534,7 @@ fn last_admission_cancellation_and_panic_leave_the_whole_registration_unpublishe
         )
         .unwrap();
     assert_eq!(counted_world.modules.len(), module_id.0 as usize + 1);
-    assert_eq!(counted_world.structs.len(), 3);
+    assert_eq!(counted_world.structs.len(), 4);
     assert_eq!(counted_world.enums.len(), 6);
     assert_eq!(counted_world.fns.len(), 1);
     assert_eq!(counted_world.consts.len(), 1);

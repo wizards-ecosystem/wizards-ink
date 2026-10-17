@@ -110,8 +110,8 @@ Condition-form and bare `for` are outside the grammar. They are not aliases,
 compatibility forms, or special migration cases in the parser.
 
 `for x in e` iterates a `List<T>`, `Set<T>`, or `Deque<T>` (binding each element by
-value), a range, or a `Map<K, V>` (binding `(key, value)` in insertion order; see tuple
-note below). Set iteration is insertion order; deque iteration is front to back. Loops
+value), `Bytes` (binding each `Byte` in order), a range, or a `Map<K, V>` (binding
+`(key, value)` in insertion order; see tuple note below). Set iteration is insertion order; deque iteration is front to back. Loops
 are statements and evaluate to `()`.
 
 The binder is a **pattern**, not a name, and it destructures whatever it is given,
@@ -167,7 +167,7 @@ owns every remaining one. A copy of the List made before the loop remains an unc
 COW snapshot.
 
 This form is List-only. Ordinary `for pattern in value` remains the one consuming/read-only
-iteration form for List, Map, Set, Deque, and Range. Mutating iteration adds no reference
+iteration form for List, Map, Set, Deque, Bytes, and Range. Mutating iteration adds no reference
 or iterator type; it is the per-element ownership threading specified by
 [ADR-0106](../decisions/0106-mutating-iteration-is-an-exclusive-element-projection.md).
 

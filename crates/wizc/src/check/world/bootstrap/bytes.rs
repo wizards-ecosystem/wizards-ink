@@ -1,0 +1,71 @@
+use super::*;
+use crate::bytes::{ENCODED, Operation, orders};
+use crate::numeric::{IntKind, Target};
+
+/// `Bytes`: construction, `Byte` access, the encoded numbers at every width
+/// and order, and checked UTF-8 in both directions ([ADR-0134]).
+pub(super) fn append<M: BootstrapProducer>(
+    meter: &M,
+    output: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    use Builtin as B;
+    let option = EnumId(0);
+    let result = EnumId(1);
+    let utf8_error = StructId(2);
+    let bytes = || leaf(meter, || Ty::Bytes);
+    let byte = || leaf(meter, || Ty::Fixed(IntKind::U8));
+    append_sequence![meter, &mut *output, &mut *capacity; signature(meter, "Bytes", 0, sequence![meter; ], bytes()?, B::BytesNew)?,
+signature(meter, "len", 0, sequence![meter; bytes()?], leaf(meter, || Ty::Int)?, B::BytesLen)?,
+signature(meter, "get", 0, sequence![meter; bytes()?, leaf(meter, || Ty::Int)?], nominal(meter, option, sequence![meter; byte()?], Ty::Enum)?, B::BytesGet)?,
+signature(meter, "push", 0, sequence![meter; bytes()?, byte()?], tuple(meter, sequence![meter; ])?, B::BytesPush)?,
+signature(meter, "concat", 0, sequence![meter; bytes()?, bytes()?], bytes()?, B::BytesConcat)?,
+signature(meter, "encode_utf8", 0, sequence![meter; leaf(meter, || Ty::Str)?], bytes()?, B::StrEncodeUtf8)?,
+signature(meter, "decode_utf8", 0, sequence![meter; bytes()?], nominal(meter, result, sequence![meter; leaf(meter, || Ty::Str)?, nominal(meter, utf8_error, sequence![meter; ], Ty::Struct)?], Ty::Enum)?, B::BytesDecodeUtf8)?];
+
+    for target in ENCODED {
+        let value = || {
+            leaf(meter, || match target {
+                Target::Int(kind) => Ty::integer(kind),
+                Target::Raw(kind) => Ty::Raw(kind),
+                Target::Float => unreachable!("finite Float has no byte encoding"),
+            })
+        };
+        for &endian in orders(target) {
+            for operation in [Operation::Read, Operation::Write, Operation::Push] {
+                let name = crate::bytes::name(operation, target, endian);
+                let kind = B::BytesNumber(operation, target, endian);
+                let sig = match operation {
+                    Operation::Read => signature(
+                        meter,
+                        name,
+                        0,
+                        sequence![meter; bytes()?, leaf(meter, || Ty::Int)?],
+                        nominal(meter, option, sequence![meter; value()?], Ty::Enum)?,
+                        kind,
+                    )?,
+                    Operation::Write => signature(
+                        meter,
+                        name,
+                        0,
+                        sequence![meter; bytes()?, leaf(meter, || Ty::Int)?, value()?],
+                        tuple(meter, sequence![meter; ])?,
+                        kind,
+                    )?,
+                    Operation::Push => signature(
+                        meter,
+                        name,
+                        0,
+                        sequence![meter; bytes()?, value()?],
+                        tuple(meter, sequence![meter; ])?,
+                        kind,
+                    )?,
+                };
+                meter.work(1)?;
+                meter.grow(output, capacity, 1)?;
+                output.push(sig);
+            }
+        }
+    }
+    meter.poll()
+}

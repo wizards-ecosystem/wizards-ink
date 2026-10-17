@@ -87,6 +87,7 @@ enum TyParts {
     Raw,
     Bool,
     Str,
+    Bytes,
     Never,
     Error,
     Tuple(Vec<Ty>),
@@ -117,6 +118,7 @@ impl TyParts {
                 Ty::Raw(_) => Self::Raw,
                 Ty::Bool => Self::Bool,
                 Ty::Str => Self::Str,
+                Ty::Bytes => Self::Bytes,
                 Ty::Never => Self::Never,
                 Ty::Error => Self::Error,
                 Ty::Tuple(items) => Self::Tuple(ptr::read(items)),
@@ -174,6 +176,7 @@ impl Unifier {
                     | (Ty::Float, Ty::Float)
                     | (Ty::Bool, Ty::Bool)
                     | (Ty::Str, Ty::Str)
+                    | (Ty::Bytes, Ty::Bytes)
             )
             || matches!((&left, &right), (Ty::Param(x), Ty::Param(y)) if x == y)
             || matches!((&left, &right), (Ty::Fixed(x), Ty::Fixed(y)) if x == y)
@@ -255,7 +258,8 @@ impl Unifier {
                     (Ty::Int, Ty::Int)
                     | (Ty::Float, Ty::Float)
                     | (Ty::Bool, Ty::Bool)
-                    | (Ty::Str, Ty::Str) => {
+                    | (Ty::Str, Ty::Str)
+                    | (Ty::Bytes, Ty::Bytes) => {
                         retire_shells(materializer, 2)?;
                         drop(left);
                         drop(right);

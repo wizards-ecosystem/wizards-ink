@@ -91,6 +91,14 @@ fn matrix(
     .unwrap()
 }
 
+/// The simulated files, which this workload only ever writes as text.
+fn texts(files: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, String> {
+    files
+        .iter()
+        .map(|(path, bytes)| (path.clone(), String::from_utf8(bytes.clone()).unwrap()))
+        .collect()
+}
+
 fn expected_files(scenario: Scenario) -> BTreeMap<String, String> {
     let mut files = scenario.world().files;
     for request in scenario.requests() {
@@ -383,7 +391,7 @@ fn review_direct(scenario: Scenario, run: &DirectRun) -> Model {
     oracle::review_trace(
         scenario,
         run.driver.host_occurrences(),
-        &run.driver.files,
+        &texts(&run.driver.files),
         &run.driver.stdout,
         &run.driver.stderr,
         run.failure.is_some() || run.refusal.is_some(),
@@ -398,9 +406,9 @@ fn retain_direct(name: &str, run: &DirectRun) {
             "failure": run.failure.as_ref().map(Panic::to_json),
             "stdout": run.driver.stdout,
             "stderr": run.driver.stderr,
-            "files": run.driver.files,
+            "files": texts(&run.driver.files),
             "hostOccurrences": run.driver.host_occurrences(),
-            "faultFiles": run.driver.fault_files(),
+            "faultFiles": run.driver.fault_files().map(texts),
             "appliedFaults": run.driver.applied_faults(),
             "coverage": run.coverage,
             "refusal": run.refusal,
@@ -446,10 +454,10 @@ fn panic_and_live_lease_cancellation_preserve_attempts_and_committed_release() {
                 }));
             assert_eq!(run.coverage.cleanups.len(), review.leases.len());
             if scenario == Scenario::PanicAfterPublication {
-                assert_eq!(run.driver.files, expected_files(scenario));
+                assert_eq!(texts(&run.driver.files), expected_files(scenario));
                 assert_eq!(review.states["alpha"].terminal, Terminal::Published);
             } else {
-                assert_eq!(run.driver.files, scenario.world().files);
+                assert_eq!(texts(&run.driver.files), scenario.world().files);
                 assert_eq!(review.leases.len(), 1);
                 assert_eq!(
                     review.states.values().next().unwrap().terminal,
@@ -484,7 +492,7 @@ fn ordinary_and_cleanup_depth_refusals_have_distinct_real_obligations() {
                 panic!("expected declared depth refusal")
             };
             assert_eq!((limit.limit, limit.attempted), (32, 33));
-            assert_eq!(run.driver.files, scenario.world().files);
+            assert_eq!(texts(&run.driver.files), scenario.world().files);
             let review = review_direct(scenario, &run);
             assert!(review.violations.is_empty(), "{:?}", review.violations);
             assert_eq!(review.leases.len(), 1);
@@ -644,7 +652,10 @@ fn bounded_reports_and_execution_never_certify_omitted_publication() {
                 marker_succeeded: true
             }
         );
-        assert_eq!(run.driver.files, Scenario::BoundedCleanup.world().files);
+        assert_eq!(
+            texts(&run.driver.files),
+            Scenario::BoundedCleanup.world().files
+        );
     });
 }
 
@@ -670,7 +681,10 @@ fn typed_output_failure_gates_future_publication_and_preserves_prior_commit() {
             vec![],
         );
         assert!(baseline.failure.is_none());
-        assert_eq!(baseline.driver.files, expected_files(Scenario::Warm));
+        assert_eq!(
+            texts(&baseline.driver.files),
+            expected_files(Scenario::Warm)
+        );
         let release = baseline.driver.host_occurrences().iter().find(|occurrence| {
             matches!(&occurrence.request, HostRequest::WriteText { path, .. } if path == "releases/alpha")
         }).unwrap();
@@ -711,7 +725,7 @@ fn typed_output_failure_gates_future_publication_and_preserves_prior_commit() {
                     }
                 );
                 assert_eq!(review.states["alpha"].terminal, Terminal::Abandoned);
-                assert_eq!(run.driver.files, Scenario::Warm.world().files);
+                assert_eq!(texts(&run.driver.files), Scenario::Warm.world().files);
                 assert!(!run.driver.host_occurrences().iter().any(|occurrence| {
                     matches!(&occurrence.request, HostRequest::WriteText { path, .. } if path == "releases/alpha")
                 }));
@@ -777,7 +791,7 @@ fn typed_output_failure_gates_future_publication_and_preserves_prior_commit() {
                 assert_eq!(review.states["alpha"].terminal, Terminal::Published);
                 assert_eq!(
                     run.driver.files["releases/alpha"],
-                    Scenario::Warm.requests()[0].manifest
+                    Scenario::Warm.requests()[0].manifest.as_bytes()
                 );
             }
         }

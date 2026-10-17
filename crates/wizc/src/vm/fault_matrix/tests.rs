@@ -31,6 +31,23 @@ fn simulation_consumes_every_field_and_replays_host_results() {
 }
 
 #[test]
+fn matrix_reports_text_files_and_refuses_a_binary_one() {
+    let world = SimulationWorld::from_json(r#"{"files":{"/a":"first"}}"#).unwrap();
+    let mut driver = world.driver(29, ExecutionProfile::default());
+    assert_eq!(driver.fs_read_bytes("/a").unwrap(), b"first");
+    driver.fs_write_bytes("/b", &[0xff]).unwrap();
+    assert_eq!(
+        bounds::file_texts(&driver.files),
+        Err(AggregateReason::BinaryFile)
+    );
+    driver.fs_write_bytes("/b", "caf\u{e9}".as_bytes()).unwrap();
+    let texts = bounds::file_texts(&driver.files).unwrap();
+    assert_eq!(texts["/a"], "first");
+    assert_eq!(texts["/b"], "caf\u{e9}");
+    assert_eq!(AggregateReason::BinaryFile.code(), "matrix-binary-file");
+}
+
+#[test]
 fn invalid_worlds_and_unknown_fields_are_refused() {
     for text in [
         r#"{"seed":1}"#,
@@ -69,7 +86,7 @@ fn fault_occurrences_are_structured_and_worlds_are_fresh() {
     assert!(injected.fs_write_text("/a", "one").is_err());
     assert_eq!(injected.applied_faults(), 1);
     assert!(injected.host_occurrences()[1].injected);
-    assert_eq!(injected.files["/a"], "one");
+    assert_eq!(injected.files["/a"], b"one");
     assert!(
         world
             .driver(1, ExecutionProfile::default())
@@ -118,7 +135,7 @@ fn exact_fault_targets_preserve_broad_selectors_and_bind_typed_occurrences() {
     assert!(exact.fs_write_text("/a", "one").is_err());
     assert_eq!(exact.applied_faults(), 1);
     assert_eq!(exact.host_occurrences()[2].request, target.request);
-    assert_eq!(exact.files["/a"], "one");
+    assert_eq!(exact.files["/a"], b"one");
 
     let mut broad = world.driver(1, ExecutionProfile::default());
     broad.script_fault(ScriptedFault::new(
@@ -207,7 +224,7 @@ fn inferred_directories_and_missing_parents_match_host_boundaries() {
     driver.fs_write_text("/work/new", "valid").unwrap();
     driver.fs_write_text("relative", "valid").unwrap();
     assert_eq!(driver.fs_list_dir("/work").unwrap(), ["nested", "new"]);
-    assert_eq!(driver.files["/work/nested/a"], "value");
+    assert_eq!(driver.files["/work/nested/a"], b"value");
 }
 
 #[test]

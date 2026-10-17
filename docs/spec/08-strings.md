@@ -202,7 +202,7 @@ represented as a one-character `String`; there is no `Char` type. Core functions
 `repeat(n)`, `is_ascii_digit()`, `is_ascii_alpha()`, `is_ascii_alphanumeric()`,
 `is_ascii_space()`,
 `parse_int()` (→ `Result<Int, ParseError>`), `parse_float()`
-(→ `Result<Float, ParseError>`).
+(→ `Result<Float, ParseError>`), and `encode_utf8()` (→ `Bytes`).
 Float parsing returns `Err(ParseError)` for NaN, either infinity, and a finite spelling
 whose magnitude overflows binary64; those are not Float values.
 
@@ -221,6 +221,24 @@ unqualified `is_digit` followed by `code_point() - 48` is only correct for ASCII
 `repeat(n)` repeats the whole string and panics on a negative count or when the result is
 too large to represent or reserve. Size multiplication and reservation are checked before
 any bytes are copied.
+
+### Text and bytes convert explicitly
+
+A `String` and its encoding are different types ([chapter 3](03-types.md#bytes)), and
+both directions are named:
+
+```wzi
+let data = "caf\u{e9}".encode_utf8()     // Bytes[63 61 66 c3 a9]
+data.decode_utf8()                       // Ok("caf\u{e9}")
+data[0..4].decode_utf8()                 // Err(Utf8Error(at: 3))
+```
+
+- `encode_utf8()` cannot fail: every `String` is valid UTF-8, and its encoding has
+  `byte_count()` bytes.
+- `decode_utf8()` checks the whole input and returns `Err(Utf8Error(at: n))` when it is not
+  valid UTF-8, where `n` is the offset of the first invalid or incomplete sequence. It never
+  substitutes a replacement character, so a decoded `String` is exactly the text the bytes
+  encode.
 
 ### Characters and code points
 

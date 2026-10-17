@@ -87,6 +87,8 @@ pub enum HostRequest {
     ReadLine,
     ReadText { path: String },
     WriteText { path: String, text: String },
+    ReadBytes { path: String },
+    WriteBytes { path: String, bytes: Vec<u8> },
     ListDirectory { path: String },
 }
 
@@ -98,6 +100,10 @@ impl HostRequest {
             Self::ReadLine => "stdin.read_line".to_string(),
             Self::ReadText { path } => format!("fs.read:{path:?}"),
             Self::WriteText { path, text } => format!("fs.write:{path:?}:{text:?}"),
+            Self::ReadBytes { path } => format!("fs.read_bytes:{path:?}"),
+            Self::WriteBytes { path, bytes } => {
+                format!("fs.write_bytes:{path:?}:{}", hex(bytes))
+            }
             Self::ListDirectory { path } => format!("fs.list_dir:{path:?}"),
         }
     }
@@ -169,6 +175,8 @@ pub trait RuntimeDriver {
     fn env_var(&mut self, name: &str) -> Option<String>;
     fn fs_read_text(&mut self, path: &str) -> io::Result<String>;
     fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()>;
+    fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>>;
+    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()>;
     fn fs_exists(&mut self, path: &str) -> bool;
     fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>>;
     fn now_ms(&mut self) -> i64;
@@ -283,6 +291,22 @@ impl RuntimeDriver for ProductionDriver<'_> {
         result
     }
 
+    fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        let result = std::fs::read(path);
+        self.event(format!("fs.read_bytes:{path:?}=>{}", bytes_result(&result)));
+        result
+    }
+
+    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        let result = std::fs::write(path, bytes);
+        self.event(format!(
+            "fs.write_bytes:{path:?}:{}=>{}",
+            hex(bytes),
+            io_result(&result)
+        ));
+        result
+    }
+
     fn fs_exists(&mut self, path: &str) -> bool {
         let exists = std::path::Path::new(path).exists();
         self.event(format!("fs.exists:{path:?}=>{exists}"));
@@ -351,7 +375,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
 pub struct SimulationDriver {
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
-    pub files: BTreeMap<String, String>,
+    pub files: BTreeMap<String, Vec<u8>>,
     pub directories: BTreeSet<String>,
     pub stdin: VecDeque<String>,
     pub stdout: String,
@@ -373,7 +397,7 @@ pub struct SimulationDriver {
     fault_counts: BTreeMap<String, u64>,
     host_occurrences: Vec<HostOccurrence>,
     host_counts: BTreeMap<String, u64>,
-    fault_files: Option<BTreeMap<String, String>>,
+    fault_files: Option<BTreeMap<String, Vec<u8>>>,
     fault_stdin: Option<Vec<String>>,
     fault_now_ms: Option<i64>,
     task_priorities: BTreeMap<usize, u64>,
@@ -384,7 +408,7 @@ pub struct SimulationDriver {
 
 pub(crate) struct MatrixRecord {
     pub host_occurrences: Vec<HostOccurrence>,
-    pub fault_files: Option<BTreeMap<String, String>>,
+    pub fault_files: Option<BTreeMap<String, Vec<u8>>>,
     pub fault_stdin: Option<Vec<String>>,
     pub fault_now_ms: Option<i64>,
     pub decisions: Vec<usize>,
@@ -473,7 +497,7 @@ impl SimulationDriver {
         &self.host_occurrences
     }
 
-    pub fn fault_files(&self) -> Option<&BTreeMap<String, String>> {
+    pub fn fault_files(&self) -> Option<&BTreeMap<String, Vec<u8>>> {
         self.fault_files.as_ref()
     }
 
@@ -651,6 +675,51 @@ impl SimulationDriver {
         false
     }
 
+    fn read_file(&mut self, request: &str, host: HostRequest, path: String) -> io::Result<Vec<u8>> {
+        match self.fault(request, host) {
+            Some(error) => Err(error),
+            None if self.is_directory(&path) => {
+                Err(io::Error::new(io::ErrorKind::IsADirectory, path))
+            }
+            None if self.file_ancestor(&path) => {
+                Err(io::Error::new(io::ErrorKind::NotADirectory, path))
+            }
+            None => self
+                .files
+                .get(&path)
+                .cloned()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path)),
+        }
+    }
+
+    fn write_file(
+        &mut self,
+        request: &str,
+        host: HostRequest,
+        path: String,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        match self.fault(request, host) {
+            Some(error) => Err(error),
+            None if self.is_directory(&path) => {
+                Err(io::Error::new(io::ErrorKind::IsADirectory, path))
+            }
+            None if self.file_ancestor(&path) => {
+                Err(io::Error::new(io::ErrorKind::NotADirectory, path))
+            }
+            None if path
+                .rsplit_once('/')
+                .is_some_and(|(parent, _)| !parent.is_empty() && !self.is_directory(parent)) =>
+            {
+                Err(io::Error::new(io::ErrorKind::NotFound, path))
+            }
+            None => {
+                self.files.insert(path, bytes.to_vec());
+                Ok(())
+            }
+        }
+    }
+
     fn path(path: &str) -> String {
         let normalized = path.replace('\\', "/");
         let trimmed = normalized.trim_end_matches('/');
@@ -744,20 +813,14 @@ impl RuntimeDriver for SimulationDriver {
         let path = Self::path(path);
         let host = HostRequest::ReadText { path: path.clone() };
         let request = host.operation();
-        let result = match self.fault(&request, host) {
-            Some(error) => Err(error),
-            None if self.is_directory(&path) => {
-                Err(io::Error::new(io::ErrorKind::IsADirectory, path))
-            }
-            None if self.file_ancestor(&path) => {
-                Err(io::Error::new(io::ErrorKind::NotADirectory, path))
-            }
-            None => self
-                .files
-                .get(&path)
-                .cloned()
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path)),
-        };
+        let result = self.read_file(&request, host, path).and_then(|bytes| {
+            String::from_utf8(bytes).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "stream did not contain valid UTF-8",
+                )
+            })
+        });
         self.host_result(&result);
         self.event(format!("{request}=>{}", io_result(&result)));
         result
@@ -770,25 +833,30 @@ impl RuntimeDriver for SimulationDriver {
             text: text.to_string(),
         };
         let request = host.operation();
-        let result = match self.fault(&request, host) {
-            Some(error) => Err(error),
-            None if self.is_directory(&path) => {
-                Err(io::Error::new(io::ErrorKind::IsADirectory, path))
-            }
-            None if self.file_ancestor(&path) => {
-                Err(io::Error::new(io::ErrorKind::NotADirectory, path))
-            }
-            None if path
-                .rsplit_once('/')
-                .is_some_and(|(parent, _)| !parent.is_empty() && !self.is_directory(parent)) =>
-            {
-                Err(io::Error::new(io::ErrorKind::NotFound, path))
-            }
-            None => {
-                self.files.insert(path, text.to_string());
-                Ok(())
-            }
+        let result = self.write_file(&request, host, path, text.as_bytes());
+        self.host_result(&result);
+        self.event(format!("{request}=>{}", io_result(&result)));
+        result
+    }
+
+    fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        let path = Self::path(path);
+        let host = HostRequest::ReadBytes { path: path.clone() };
+        let request = host.operation();
+        let result = self.read_file(&request, host, path);
+        self.host_result(&result);
+        self.event(format!("{request}=>{}", bytes_result(&result)));
+        result
+    }
+
+    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        let path = Self::path(path);
+        let host = HostRequest::WriteBytes {
+            path: path.clone(),
+            bytes: bytes.to_vec(),
         };
+        let request = host.operation();
+        let result = self.write_file(&request, host, path, bytes);
         self.host_result(&result);
         self.event(format!("{request}=>{}", io_result(&result)));
         result
@@ -974,6 +1042,18 @@ fn directory_entry_name(name: std::ffi::OsString) -> io::Result<String> {
     })
 }
 
+/// Bytes in a trace or request, as `Bytes` shows them.
+fn hex(bytes: &[u8]) -> String {
+    crate::interp::value::WzBytes::new(bytes.to_vec()).to_string()
+}
+
+fn bytes_result(result: &io::Result<Vec<u8>>) -> String {
+    match result {
+        Ok(bytes) => format!("Ok({})", hex(bytes)),
+        Err(error) => format!("Err({:?}, {:?})", error.kind(), error.to_string()),
+    }
+}
+
 fn io_result<T: std::fmt::Debug>(result: &io::Result<T>) -> String {
     match result {
         Ok(value) => format!("Ok({value:?})"),
@@ -1102,9 +1182,9 @@ mod tests {
             .directories
             .extend(["/work".to_string(), "/work/nested".to_string()]);
         driver.files.extend([
-            ("/work/zeta".to_string(), String::new()),
-            ("/work/alpha".to_string(), String::new()),
-            ("/work/nested/hidden".to_string(), String::new()),
+            ("/work/zeta".to_string(), Vec::new()),
+            ("/work/alpha".to_string(), Vec::new()),
+            ("/work/nested/hidden".to_string(), Vec::new()),
         ]);
         assert_eq!(
             driver.fs_list_dir("\\work\\").expect("directory"),
@@ -1142,7 +1222,7 @@ mod tests {
         driver
             .fs_write_text("/second", "three")
             .expect("the one-shot fault retired");
-        assert_eq!(driver.files["/second"], "three");
+        assert_eq!(driver.files["/second"], b"three");
     }
 
     #[test]
@@ -1152,7 +1232,7 @@ mod tests {
         recorded.env.insert("MODE".to_string(), "test".to_string());
         recorded
             .files
-            .insert("/input".to_string(), "hello".to_string());
+            .insert("/input".to_string(), b"hello".to_vec());
         let _ = recorded.args();
         let _ = recorded.env_var("MODE");
         let _ = recorded.fs_read_text("/input");
@@ -1164,9 +1244,7 @@ mod tests {
         let mut replay = SimulationDriver::replay(recording.clone());
         replay.args = vec!["app".to_string()];
         replay.env.insert("MODE".to_string(), "test".to_string());
-        replay
-            .files
-            .insert("/input".to_string(), "hello".to_string());
+        replay.files.insert("/input".to_string(), b"hello".to_vec());
         let _ = replay.args();
         let _ = replay.env_var("MODE");
         let _ = replay.fs_read_text("/input");
@@ -1182,7 +1260,7 @@ mod tests {
             .insert("MODE".to_string(), "changed".to_string());
         changed
             .files
-            .insert("/input".to_string(), "hello".to_string());
+            .insert("/input".to_string(), b"hello".to_vec());
         let _ = changed.args();
         let _ = changed.env_var("MODE");
         assert!(

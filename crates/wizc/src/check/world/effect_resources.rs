@@ -90,6 +90,7 @@ impl World {
                     | Ty::Raw(_)
                     | Ty::Bool
                     | Ty::Str
+                    | Ty::Bytes
                     | Ty::Never
                     | Ty::Error
                     | Ty::Fn(..)

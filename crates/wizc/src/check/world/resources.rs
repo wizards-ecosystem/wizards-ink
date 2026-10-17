@@ -139,6 +139,7 @@ impl ResourceShapes {
                     | Ty::Raw(_)
                     | Ty::Bool
                     | Ty::Str
+                    | Ty::Bytes
                     | Ty::Var(_)
                     | Ty::Chan(_)
                     | Ty::Fn(..) => {

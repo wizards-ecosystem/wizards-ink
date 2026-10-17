@@ -123,7 +123,8 @@ fn formula_for<'a>(
                 | Ty::Fixed(_)
                 | Ty::Raw(_)
                 | Ty::Bool
-                | Ty::Str => {}
+                | Ty::Str
+                | Ty::Bytes => {}
             }
         }
         budget.poll()?;
@@ -535,7 +536,8 @@ fn type_kind(workspace: &Workspace<'_>, ty: TypeRef<'_>) -> TypeKind {
         | Ty::Fixed(_)
         | Ty::Raw(_)
         | Ty::Bool
-        | Ty::Str => TypeKind::Other,
+        | Ty::Str
+        | Ty::Bytes => TypeKind::Other,
     }
 }
 

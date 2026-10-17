@@ -20,6 +20,9 @@ pub enum AggregateReason {
     CleanupSteps,
     ReportBytes,
     ReportAllocation,
+    /// The matrix reports files as text, and a case left a file whose bytes
+    /// are not UTF-8.
+    BinaryFile,
 }
 
 impl AggregateReason {
@@ -30,6 +33,7 @@ impl AggregateReason {
             Self::CleanupSteps => "matrix-aggregate-cleanup-limit",
             Self::ReportBytes => "matrix-aggregate-report-bytes",
             Self::ReportAllocation => "matrix-aggregate-report-allocation",
+            Self::BinaryFile => "matrix-binary-file",
         }
     }
 }
@@ -164,6 +168,27 @@ pub(crate) fn text(value: &str) -> Result<String, AggregateReason> {
     Ok(copy)
 }
 
+pub(crate) fn bytes(value: &[u8]) -> Result<Vec<u8>, AggregateReason> {
+    let mut copy = Vec::new();
+    copy.try_reserve_exact(value.len())
+        .map_err(|_| AggregateReason::ReportAllocation)?;
+    copy.extend_from_slice(value);
+    Ok(copy)
+}
+
+pub(crate) fn file_text(value: &[u8]) -> Result<String, AggregateReason> {
+    text(std::str::from_utf8(value).map_err(|_| AggregateReason::BinaryFile)?)
+}
+
+pub(crate) fn file_texts(
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<BTreeMap<String, String>, AggregateReason> {
+    files
+        .iter()
+        .map(|(path, value)| Ok((text(path)?, file_text(value)?)))
+        .collect()
+}
+
 #[derive(Default)]
 pub(super) struct Weight(usize);
 
@@ -246,7 +271,13 @@ impl Payload for HostRequest {
         match self {
             Self::Stdout { text } | Self::Stderr { text } => text.extra(weight),
             Self::ReadLine => Ok(()),
-            Self::ReadText { path } | Self::ListDirectory { path } => path.extra(weight),
+            Self::ReadText { path } | Self::ReadBytes { path } | Self::ListDirectory { path } => {
+                path.extra(weight)
+            }
+            Self::WriteBytes { path, bytes } => {
+                path.extra(weight)?;
+                bytes.extra(weight)
+            }
             Self::WriteText { path, text } => {
                 path.extra(weight)?;
                 text.extra(weight)
@@ -335,6 +366,7 @@ impl Payload for crate::vm::coverage::HostResult {
         match self {
             Self::Unit => Ok(()),
             Self::Text { value } => value.extra(weight),
+            Self::Bytes { value } => value.extra(weight),
             Self::Line { value } => value.extra(weight),
             Self::Directory { entries } => entries.extra(weight),
             Self::Error {
@@ -445,9 +477,9 @@ pub(super) fn recording_extra(facts: &CaseFacts) -> Result<usize, AggregateReaso
     Ok(weight.0)
 }
 
-pub(super) fn changed_paths<'a>(
-    before: &'a BTreeMap<String, String>,
-    after: &'a BTreeMap<String, String>,
+pub(super) fn changed_paths<'a, V: PartialEq>(
+    before: &'a BTreeMap<String, V>,
+    after: &'a BTreeMap<String, V>,
 ) -> impl Iterator<Item = &'a String> {
     let mut old = before.keys().peekable();
     let mut new = after.keys().peekable();

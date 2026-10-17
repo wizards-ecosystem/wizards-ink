@@ -148,6 +148,7 @@ pub struct World {
     pub prelude_module: Option<ModuleId>,
     pub range: StructId,
     pub caps: StructId,
+    pub utf8_error: StructId,
     pub option: EnumId,
     pub result: EnumId,
     pub parse_error: EnumId,
@@ -195,6 +196,7 @@ impl std::fmt::Debug for World {
             .field("prelude_module", &self.prelude_module)
             .field("range", &self.range)
             .field("caps", &self.caps)
+            .field("utf8_error", &self.utf8_error)
             .field("option", &self.option)
             .field("result", &self.result)
             .field("parse_error", &self.parse_error)
@@ -912,6 +914,15 @@ pub enum Builtin {
     StrToLower,
     StrParseInt,
     StrParseFloat,
+    BytesNew,
+    BytesLen,
+    BytesGet,
+    BytesPush,
+    BytesConcat,
+    /// A number encoded at an offset in one byte order ([ADR-0134]).
+    BytesNumber(crate::bytes::Operation, Target, crate::bytes::Endian),
+    StrEncodeUtf8,
+    BytesDecodeUtf8,
     StrCodePoint,
     IntCharacter,
     StrRepeat,
@@ -929,6 +940,8 @@ pub enum Builtin {
     ResIsErr,
     FsReadText,
     FsWriteText,
+    FsReadBytes,
+    FsWriteBytes,
     FsExists,
     FsListDir,
     EnvArgs,
@@ -950,10 +963,21 @@ pub enum Builtin {
 pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
     use Builtin::*;
     match kind {
-        ListPush | ListPop | ListSwap | ListSort | MapRemove | SetAdd | SetRemove
-        | DequePushFront | DequePushBack | DequePopFront | DequePopBack | HeapPush | HeapPop => {
-            true
-        }
+        ListPush
+        | ListPop
+        | ListSwap
+        | ListSort
+        | MapRemove
+        | SetAdd
+        | SetRemove
+        | DequePushFront
+        | DequePushBack
+        | DequePopFront
+        | DequePopBack
+        | HeapPush
+        | HeapPop
+        | BytesPush
+        | BytesNumber(crate::bytes::Operation::Write | crate::bytes::Operation::Push, ..) => true,
         ListNew
         | MapNew
         | SetNew
@@ -1033,6 +1057,13 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
         | StrToLower
         | StrParseInt
         | StrParseFloat
+        | BytesNew
+        | BytesLen
+        | BytesGet
+        | BytesConcat
+        | BytesNumber(crate::bytes::Operation::Read, ..)
+        | StrEncodeUtf8
+        | BytesDecodeUtf8
         | OptUnwrap
         | OptUnwrapOr
         | OptIsSome
@@ -1043,6 +1074,8 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
         | ResIsErr
         | FsReadText
         | FsWriteText
+        | FsReadBytes
+        | FsWriteBytes
         | FsExists
         | FsListDir
         | EnvArgs
@@ -1148,10 +1181,12 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
 
     match kind {
         B::Print => driver(&["io"], state, D::OneDriverOwner),
-        B::FsReadText | B::FsExists | B::FsListDir => {
+        B::FsReadText | B::FsReadBytes | B::FsExists | B::FsListDir => {
             driver(&["fs.read"], state_nonportable, D::OneDriverOwner)
         }
-        B::FsWriteText => driver(&["fs.write"], state_nonportable, D::OneDriverOwner),
+        B::FsWriteText | B::FsWriteBytes => {
+            driver(&["fs.write"], state_nonportable, D::OneDriverOwner)
+        }
         B::EnvArgs | B::EnvVar => driver(&["env"], state_nonportable, D::OneDriverOwner),
         B::IoReadLine => driver(&["io"], state_suspend, D::OneDriverOwner),
         B::IoEprint => driver(&["io"], state, D::OneDriverOwner),
@@ -1301,6 +1336,14 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         | B::StrParseFloat
         | B::StrCodePoint
         | B::IntCharacter
+        | B::BytesNew
+        | B::BytesLen
+        | B::BytesGet
+        | B::BytesPush
+        | B::BytesConcat
+        | B::BytesNumber(..)
+        | B::StrEncodeUtf8
+        | B::BytesDecodeUtf8
         | B::OptUnwrap => pure(&[]),
         B::ListLen | B::DequeLen | B::HeapLen | B::OptUnwrapOr | B::OptIsSome | B::OptIsNone => {
             pure_cleanup(&[], &[0])
@@ -1370,6 +1413,7 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Float64",
     "Bool",
     "String",
+    "Bytes",
     "List",
     "Map",
     "Set",
@@ -1378,6 +1422,7 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Option",
     "Result",
     "ParseError",
+    "Utf8Error",
     "Desc",
     "Task",
     "Channel",
@@ -1404,6 +1449,7 @@ pub const PRELUDE_TYPE_NAMES: &[&str] = &[
     "Float64",
     "Bool",
     "String",
+    "Bytes",
     "Range",
     "List",
     "Map",
@@ -1413,6 +1459,7 @@ pub const PRELUDE_TYPE_NAMES: &[&str] = &[
     "Option",
     "Result",
     "ParseError",
+    "Utf8Error",
     "Desc",
     "Task",
     "Channel",
@@ -3354,6 +3401,7 @@ impl World {
                     "Float" => Some(Ty::Float),
                     "Bool" => Some(Ty::Bool),
                     "String" => Some(Ty::Str),
+                    "Bytes" => Some(Ty::Bytes),
                     _ => IntKind::named(name)
                         .map(Ty::integer)
                         .or_else(|| FloatKind::named(name).map(Ty::Raw)),
@@ -3363,14 +3411,14 @@ impl World {
                     return bootstrap::materialize::leaf(meter, || ty);
                 }
                 match name {
-                    "Range" | "Caps" => {
+                    "Range" | "Caps" | "Utf8Error" => {
                         if !type_arity(meter, args.len(), 0, name, span, diagnostics)? {
                             return invalid_type(meter, args);
                         }
-                        let id = if name == "Range" {
-                            self.range
-                        } else {
-                            self.caps
+                        let id = match name {
+                            "Range" => self.range,
+                            "Caps" => self.caps,
+                            _ => self.utf8_error,
                         };
                         return bootstrap::materialize::nominal(meter, id, args, Ty::Struct);
                     }
@@ -3964,6 +4012,7 @@ fn copy_ty_for_world<M: bootstrap::materialize::BootstrapProducer>(
         Ty::Raw(kind) => leaf(meter, || Ty::Raw(*kind)),
         Ty::Bool => leaf(meter, || Ty::Bool),
         Ty::Str => leaf(meter, || Ty::Str),
+        Ty::Bytes => leaf(meter, || Ty::Bytes),
         Ty::Never => leaf(meter, || Ty::Never),
         Ty::Error => leaf(meter, || Ty::Error),
         Ty::Param(index) => leaf(meter, || Ty::Param(*index)),
@@ -4108,6 +4157,8 @@ fn is_std_builtin(kind: Builtin) -> bool {
         kind,
         Builtin::FsReadText
             | Builtin::FsWriteText
+            | Builtin::FsReadBytes
+            | Builtin::FsWriteBytes
             | Builtin::FsExists
             | Builtin::FsListDir
             | Builtin::EnvArgs

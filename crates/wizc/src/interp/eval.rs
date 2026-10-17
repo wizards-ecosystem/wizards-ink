@@ -14,10 +14,10 @@ use crate::execution::{
     TaskKey,
 };
 use crate::interp::value::{
-    Capture, ClosureValue, Heap, MapKey, Value, ValueProjection, WzList, WzMap, checked_float,
-    cleanup_plan, cleanup_values, compare_values, float_binary, format_value, iter_advance,
-    iter_element, iter_len, numeric_binary, numeric_unary, range_slice_bounds, render_display,
-    slice_list, take_iter_element, take_list_slice, values_equal,
+    Capture, ClosureValue, Heap, MapKey, Value, ValueProjection, WzBytes, WzList, WzMap,
+    checked_float, cleanup_plan, cleanup_values, compare_values, float_binary, format_value,
+    iter_advance, iter_element, iter_len, numeric_binary, numeric_unary, range_slice_bounds,
+    render_display, slice_list, take_iter_element, take_list_slice, values_equal,
 };
 use crate::interp::{CallAdmission, ModuleUnit, Panic, StackEntry};
 use crate::numeric::NumOp;
@@ -87,6 +87,8 @@ enum Proj {
 enum PlaceValue<'a> {
     Value(&'a Value),
     Window(&'a WzList, usize, usize),
+    Bytes(&'a WzBytes, usize, usize),
+    Byte(u8),
 }
 
 impl PlaceValue<'_> {
@@ -94,6 +96,8 @@ impl PlaceValue<'_> {
         match self {
             Self::Value(value) => value.clone(),
             Self::Window(items, start, end) => Value::List(items.slice(start, end)),
+            Self::Bytes(bytes, start, end) => Value::Bytes(bytes.slice(start, end)),
+            Self::Byte(byte) => Value::byte(byte),
         }
     }
 }
@@ -940,6 +944,20 @@ impl<'a> Interp<'a> {
                     let (a, b) = self.slice_bounds(range, end - start, module, span)?;
                     PlaceValue::Window(items, start + a, start + b)
                 }
+                (Proj::ListIdx(index), PlaceValue::Value(Value::Bytes(bytes))) => {
+                    self.project_byte(bytes, 0, bytes.len(), *index, module, span)?
+                }
+                (Proj::ListIdx(index), PlaceValue::Bytes(bytes, start, end)) => {
+                    self.project_byte(bytes, start, end, *index, module, span)?
+                }
+                (Proj::Slice(range), PlaceValue::Value(Value::Bytes(bytes))) => {
+                    let (start, end) = self.slice_bounds(range, bytes.len(), module, span)?;
+                    PlaceValue::Bytes(bytes, start, end)
+                }
+                (Proj::Slice(range), PlaceValue::Bytes(bytes, start, end)) => {
+                    let (a, b) = self.slice_bounds(range, end - start, module, span)?;
+                    PlaceValue::Bytes(bytes, start + a, start + b)
+                }
                 _ => unreachable!("place projection survived checking"),
             };
         }
@@ -958,6 +976,26 @@ impl<'a> Interp<'a> {
         let len = end - start;
         match usize::try_from(index).ok().filter(|&index| index < len) {
             Some(index) => Ok(PlaceValue::Value(&items[start + index])),
+            None => Err(self.panic_at(
+                module,
+                span,
+                format!("index {index} is out of bounds (length {len})"),
+            )),
+        }
+    }
+
+    fn project_byte<'v>(
+        &self,
+        bytes: &WzBytes,
+        start: usize,
+        end: usize,
+        index: i64,
+        module: ModuleId,
+        span: Span,
+    ) -> Flow<PlaceValue<'v>> {
+        let len = end - start;
+        match usize::try_from(index).ok().filter(|&index| index < len) {
+            Some(index) => Ok(PlaceValue::Byte(bytes.as_slice()[start + index])),
             None => Err(self.panic_at(
                 module,
                 span,
@@ -1136,7 +1174,55 @@ impl<'a> Interp<'a> {
                 let (start, end) = self.slice_bounds(range, items.len(), module, span)?;
                 self.edit_window(items, (start, end), rest, new, module, span)
             }
+            (Proj::ListIdx(_) | Proj::Slice(_), Value::Bytes(bytes)) => {
+                let len = bytes.len();
+                self.edit_bytes(bytes, (0, len), projs, new, module, span)
+            }
             _ => unreachable!("place projection survived checking"),
+        }
+    }
+
+    /// A write through a byte place changes the bytes in place once shared
+    /// storage has separated; a take copies them, since a byte owns nothing.
+    fn edit_bytes(
+        &self,
+        bytes: &mut WzBytes,
+        window: (usize, usize),
+        projs: &[Proj],
+        new: &mut Option<Value>,
+        module: ModuleId,
+        span: Span,
+    ) -> Flow<Option<Value>> {
+        let (start, end) = window;
+        match projs {
+            [] => match new.take() {
+                Some(Value::Bytes(segment)) => {
+                    bytes.replace_range(start..end, segment.as_slice());
+                    Ok(None)
+                }
+                Some(_) => unreachable!("slice assignment type survived checking"),
+                None => Ok(Some(Value::Bytes(bytes.slice(start, end)))),
+            },
+            [Proj::ListIdx(index)] => {
+                let len = end - start;
+                let Some(index) = usize::try_from(*index).ok().filter(|&index| index < len) else {
+                    return Err(self.panic_at(
+                        module,
+                        span,
+                        format!("index {index} is out of bounds (length {len})"),
+                    ));
+                };
+                let old = bytes.as_slice()[start + index];
+                if let Some(value) = new.take() {
+                    bytes.as_mut_slice()[start + index] = value.as_byte();
+                }
+                Ok(Some(Value::byte(old)))
+            }
+            [Proj::Slice(range), rest @ ..] => {
+                let (a, b) = self.slice_bounds(range, end - start, module, span)?;
+                self.edit_bytes(bytes, (start + a, start + b), rest, new, module, span)
+            }
+            _ => unreachable!("a byte has no place below it"),
         }
     }
 

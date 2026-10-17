@@ -126,8 +126,10 @@ locals, checked integer arithmetic, comparisons, branches, direct functions with
 arguments, console output, and panic. It rejects floating point, generic signatures,
 default arguments, constants, closures/captures, resources, aggregates, projection,
 formatting, iteration, indirect calls, `inout`, and structured concurrency with a typed
-error. Unsupported instructions confined to uncalled bodies do not contaminate an
-otherwise portable artifact.
+error. A called function that computes in a fixed-width integer, raw float, or `Bytes`
+domain is refused by name before its instructions are translated: "body `header` computes
+in Bytes, which portable bytecode v1 does not carry". Unsupported instructions confined to
+uncalled bodies do not contaminate an otherwise portable artifact.
 
 A capability-taking entry, `fn main(caps: Caps)`
 ([spec/09](../spec/09-modules.md)), is refused here with its own build error rather than

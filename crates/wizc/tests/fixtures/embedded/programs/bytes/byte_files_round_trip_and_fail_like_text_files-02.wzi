@@ -1,0 +1,8 @@
+import std.fs
+
+fn main() uses fs.read, io {
+    match fs.read_bytes("image.bin") {
+        Ok(image) => print("read {image.len()}")
+        Err(error) => print("failed {error}")
+    }
+}

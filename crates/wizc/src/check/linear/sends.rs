@@ -81,7 +81,7 @@ impl<'a> Walk<'a> {
     }
 
     /// Whether a value of `ty` can hold any number of values: a collection,
-    /// or a nominal type that contains one or contains itself.
+    /// `Bytes`, or a nominal type that contains one or contains itself.
     fn unbounded(&self, ty: &'a Ty) -> Result<bool> {
         let mut frames: Vec<(&'a [Ty], usize)> = owned_vec(self.budget)?;
         let mut frame_capacity = 0;
@@ -97,7 +97,12 @@ impl<'a> Walk<'a> {
             while let Some((ty, frame)) = pop_scalar(self.budget, &mut pending)? {
                 self.budget.work(1)?;
                 match ty {
-                    Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Deque(_) | Ty::Heap(_) => {
+                    Ty::List(_)
+                    | Ty::Map(..)
+                    | Ty::Set(_)
+                    | Ty::Deque(_)
+                    | Ty::Heap(_)
+                    | Ty::Bytes => {
                         return Ok(true);
                     }
                     Ty::Tuple(parts) => {
