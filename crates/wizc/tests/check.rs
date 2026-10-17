@@ -85,6 +85,31 @@ fn a_conditional_pattern_must_be_refutable() {
     assert_eq!(codes, ["type-mismatch", "type-mismatch", "unknown-name"]);
 }
 
+/// An annotation naming a type that does not exist, or one a rejected import
+/// marks, reports once: the binding takes the error type, so the value it
+/// annotates draws no `cannot-infer`. A value nothing settles still does.
+#[test]
+fn an_invalid_annotation_settles_its_binding() {
+    assert_eq!(
+        check_codes(include_str!(
+            "fixtures/embedded/programs/check/an_invalid_annotation_settles_its_binding-01.wzi"
+        )),
+        ["unknown-type", "unknown-type"]
+    );
+    assert_eq!(
+        check_codes(include_str!(
+            "fixtures/embedded/programs/check/an_invalid_annotation_settles_its_binding-02.wzi"
+        )),
+        ["unknown-type"]
+    );
+    assert_eq!(
+        check_codes(include_str!(
+            "fixtures/embedded/programs/check/an_invalid_annotation_settles_its_binding-03.wzi"
+        )),
+        ["cannot-infer"]
+    );
+}
+
 #[test]
 fn list_extrema_require_an_ordered_element() {
     assert_code(
