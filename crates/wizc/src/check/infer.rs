@@ -775,7 +775,7 @@ impl<'a> Checker<'a> {
     ) -> CheckResult<Ty> {
         let args = materialize::copy_args(self.budget, args)?;
         walk::Walk::run(self, |walk| {
-            walk.function_call(expr, target, args, receiver, span)
+            walk.function_call(expr, target, args, receiver, span, None)
         })
     }
 

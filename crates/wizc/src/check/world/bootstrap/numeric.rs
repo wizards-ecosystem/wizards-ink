@@ -116,6 +116,15 @@ pub(super) fn append<M: BootstrapProducer>(
                 push(meter, output, capacity, sig)?;
             }
         }
+        let sig = signature(
+            meter,
+            "count_ones",
+            0,
+            types(meter, &[value])?,
+            ty(meter, count)?,
+            B::CountOnes,
+        )?;
+        push(meter, output, capacity, sig)?;
         if kind == IntKind::I64 {
             continue;
         }

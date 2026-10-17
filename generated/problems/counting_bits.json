@@ -20,11 +20,12 @@
     "space": "O(n)"
   },
   "achieved": {
-    "approach": "The same recurrence, checked against a direct pop count",
+    "approach": "The same recurrence, checked against `count_ones`",
     "time": "O(n)",
     "space": "O(n)",
     "machinery": [
       "`&` on Int",
+      "`count_ones` on Int",
       "List<Int> table",
       "A self-referential append, evaluated before the push takes the list"
     ]
@@ -36,23 +37,9 @@
       "note": "The recurrence is `counts[n & (n - 1)] + 1` in both, pushed straight onto the table it reads."
     },
     "rust": {
-      "grade": "worse",
-      "note": "Rust writes the same `n & (n - 1)`, and `count_ones` makes the checking pop count a single call rather than a loop."
+      "grade": "comparable",
+      "note": "Rust writes the same `n & (n - 1)`, and both check the table against `count_ones`."
     }
   },
-  "bucket_three": [
-    {
-      "kind": "standard_library",
-      "summary": "Integers have no population count, so checking the table needs a hand-written loop.",
-      "evidence": "`popcount` clears the lowest set bit until none remain, where Rust calls `n.count_ones()`.",
-      "checks": {
-        "absent": [
-          {
-            "scope": "prelude",
-            "name": "count_ones"
-          }
-        ]
-      }
-    }
-  ]
+  "bucket_three": []
 }

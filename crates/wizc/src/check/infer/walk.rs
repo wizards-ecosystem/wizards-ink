@@ -5,6 +5,7 @@ mod constructors;
 mod control;
 mod direct;
 mod expr;
+pub(super) use expr::numeric_literal;
 mod method_choice;
 mod method_probes;
 mod methods;

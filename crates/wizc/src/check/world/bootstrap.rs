@@ -276,6 +276,7 @@ fn prelude_values<M: Producer>(
         "to_bits",
         "from_bits",
         "total_key",
+        "count_ones",
         "push",
         "pop",
         "len",
