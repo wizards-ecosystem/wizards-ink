@@ -534,6 +534,11 @@ impl FixedInt {
         u128::from(self.low) | (u128::from(self.high) << 64)
     }
 
+    /// The set bits of the value's pattern in its own width.
+    pub fn count_ones(self) -> u32 {
+        self.bits().count_ones()
+    }
+
     fn signed_value(self) -> i128 {
         let shift = 128 - self.kind.bits();
         ((self.bits() << shift) as i128) >> shift

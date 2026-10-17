@@ -86,7 +86,8 @@ the sign bit on a signed type and with zero on an unsigned one. A count that is 
 or not less than the width, panics: `1 << 64` on an `Int` panics with
 `shift count 64 is outside 0..63`, and `b << 8` on a `Uint8` with
 `shift count 8 is outside 0..7`. Precedence is in
-[chapter 4](04-expressions-and-control-flow.md).
+[chapter 4](04-expressions-and-control-flow.md). `x.count_ones()` is the number of set bits
+in that pattern, as an `Int`: `Int8(-1).count_ones()` is 8.
 
 `Int` also keeps its named functions `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl`, and
 `shr` ([ADR-0073](../decisions/0073-bitwise-int-uses-the-fixed-width-pattern.md)); they

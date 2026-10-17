@@ -14,6 +14,10 @@ fn not_bits(a: Int, b: Int) -> Int {
     ~a
 }
 
+fn ones(a: Int, b: Int) -> Int {
+    a.count_ones()
+}
+
 fn left(a: Int, b: Int) -> Int {
     a << b
 }

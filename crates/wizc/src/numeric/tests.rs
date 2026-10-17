@@ -369,3 +369,24 @@ fn a_narrow_domain_round_trips_through_one_machine_word() {
     assert_eq!(IntKind::U8.max().word(), 255);
     assert_eq!(IntKind::U64.max().word(), -1);
 }
+
+#[test]
+fn a_population_count_counts_the_pattern_in_its_own_width() {
+    for kind in IntKind::ALL {
+        let bits = kind.bits();
+        assert_eq!(int(kind, 0).count_ones(), 0, "{kind:?}");
+        assert_eq!(
+            kind.max().count_ones(),
+            if kind.signed() { bits - 1 } else { bits }
+        );
+        assert_eq!(
+            kind.min().count_ones(),
+            u32::from(kind.signed()),
+            "{kind:?}"
+        );
+        if kind.signed() {
+            assert_eq!(int(kind, -1).count_ones(), bits, "{kind:?}");
+        }
+    }
+    assert_eq!(int(IntKind::U8, 0b1011_0001).count_ones(), 4);
+}
