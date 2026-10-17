@@ -62,7 +62,7 @@ impl<'a> ProgramView<'a> {
         let key = project::file_key_with_request(request, file)?;
         for (index, module) in self.modules().enumerate() {
             meter.work(1)?;
-            if module.is_prelude() {
+            if module.is_standard() {
                 continue;
             }
             let matches = if let Some(indices) = self.indices {
@@ -118,7 +118,7 @@ impl<'a> ProgramView<'a> {
         let mut capacity = 0;
         for module in self.modules() {
             meter.work(1)?;
-            if module.is_prelude() {
+            if module.is_standard() {
                 continue;
             }
             let required = files
@@ -145,7 +145,7 @@ impl<'a> ProgramView<'a> {
         let key = project::file_key_with_budget(meter, file)?;
         for module in self.modules() {
             meter.work(1)?;
-            if module.is_prelude() {
+            if module.is_standard() {
                 continue;
             }
             let candidate = project::file_key_with_budget(meter, &module.path)?;

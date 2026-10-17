@@ -101,15 +101,27 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
     let units: Vec<ModuleUnit> = session.modules.iter().map(|m| m.unit()).collect();
     let program = crate::vm::compile(&session.checked, &units)?;
 
+    // A derived codec is generated from its declaration and decides nothing
+    // the program wrote, like the standard sources.
+    let world = &session.checked.world;
+    let derived: Vec<usize> = program
+        .fns
+        .iter()
+        .enumerate()
+        .filter(|(id, _)| world.is_derived(crate::check::types::FnId(*id as u32)))
+        .map(|(_, body)| body.0 as usize)
+        .collect();
     let mut out = Vec::new();
-    for body in &program.bodies {
-        let world = &session.checked.world;
-        if world.is_prelude(body.module) {
+    for (body_index, body) in program.bodies.iter().enumerate() {
+        if world.is_prelude(body.module) || derived.contains(&body_index) {
             continue;
         }
         let Some(index) = session.index_of_module(body.module) else {
             continue;
         };
+        if session.modules[index].is_standard() {
+            continue;
+        }
         let mut decisions = Vec::new();
         let mut add = |kind, path: u32, span, callee, crossing| -> Result<(), ExplainError> {
             decisions.push(Decision {

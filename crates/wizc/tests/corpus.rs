@@ -105,16 +105,20 @@ fn parse_failures(version: &str) -> Vec<String> {
     failures
 }
 
+/// Each example loaded as the compiler loads a program, so the standard
+/// modules it imports come with it.
 fn check_failures(version: &str) -> Vec<String> {
     let mut failures = Vec::new();
     for path in corpus(version) {
         let source = std::fs::read_to_string(&path).expect("readable example");
-        let lowered = lower::lower(&source).unwrap();
-        for d in &lowered.diagnostics {
+        let name = path.file_stem().unwrap().to_string_lossy().to_string();
+        let file = format!("{name}.wzi");
+        let module = wizc::project::analyze_source(&name, &file, source).unwrap();
+        for d in module.syntax_diagnostics() {
             failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
         }
-        let name = path.file_stem().unwrap().to_string_lossy().to_string();
-        let checked = wizc::check::check_program(&[(name, &lowered.module)], 0).unwrap();
+        let modules = wizc::project::with_prelude(vec![module]).unwrap();
+        let checked = wizc::project::check_modules(&modules, 0).unwrap();
         for tables in checked.module_tables() {
             for d in &tables.diagnostics {
                 failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));

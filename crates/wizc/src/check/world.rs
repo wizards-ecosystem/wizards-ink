@@ -2249,6 +2249,12 @@ impl World {
         self.prelude_module == Some(module)
     }
 
+    /// Whether the compiler supplied `module` from its standard sources: the
+    /// prelude or `std.json`. Tools report on what the program wrote.
+    pub fn is_standard_module(&self, module: ModuleId) -> bool {
+        self.is_prelude(module) || self.json_module == Some(module)
+    }
+
     pub fn publish_prelude(&mut self, module_id: ModuleId) {
         ordinary(self.publish_prelude_with(&Ordinary, module_id));
     }

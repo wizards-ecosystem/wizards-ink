@@ -200,7 +200,7 @@ impl Session {
         let mut capacity = 0;
         for (module, revision) in self.modules.iter().zip(&self.revisions) {
             meter.work(1)?;
-            if module.is_prelude() {
+            if module.is_standard() {
                 continue;
             }
             admit_aggregate_owner(meter)?;

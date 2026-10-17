@@ -275,7 +275,7 @@ impl ModuleIndex {
             && snapshot_text_eq(meter, &self.module.source, &module.source)?
             && text_eq(meter, &self.module.name, &module.name)?
             && text_eq(meter, &self.module.path, &module.path)?
-            && self.module.is_prelude() == module.is_prelude())
+            && self.module.is_standard() == module.is_standard())
     }
 
     pub(super) fn validate_file(
@@ -286,7 +286,7 @@ impl ModuleIndex {
         use crate::compiler_control::materialize::text_eq;
         if text_eq(meter, &self.module.path, &module.path)?
             && text_eq(meter, &self.module.name, &module.name)?
-            && self.module.is_prelude() == module.is_prelude()
+            && self.module.is_standard() == module.is_standard()
         {
             Ok(())
         } else {

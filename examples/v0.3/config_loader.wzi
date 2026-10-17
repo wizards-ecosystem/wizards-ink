@@ -1,0 +1,80 @@
+// Config loader: a service reads its settings from a JSON document. A field
+// takes the document's spelling with `as "key"`, an optional field the document
+// leaves out reads as `None`, and a document that does not fit says where.
+
+import std.json
+
+struct Config {
+    service: String as "service_name"
+    port: Uint16
+    workers: Int?
+    log: Log
+    upstreams: List<Upstream>
+}
+
+enum Log {
+    Quiet
+    File(path: String)
+    Console(level: Level)
+}
+
+enum Level {
+    Info
+    Debug
+}
+
+struct Upstream {
+    host: String
+    weight: Int?
+}
+
+let received =
+    raw"""
+    {
+        "service_name": "billing",
+        "port": 8443,
+        "log": {"File": {"path": "/var/log/billing.log"}},
+        "upstreams": [
+            {"host": "10.0.0.1", "weight": 3},
+            {"host": "10.0.0.2"}
+        ]
+    }
+    """
+
+let mistyped =
+    raw"""
+    {"service_name": "billing", "port": 70000, "log": {"Quiet": null}, "upstreams": []}
+    """
+
+fn load(text: String) -> Result<Config, json.Error> {
+    json.parse(text)
+}
+
+fn workers(config: Config) -> Int {
+    config.workers ?? 4
+}
+
+fn describe(log: Log) -> String {
+    match log {
+        Quiet => "nowhere"
+        File(path) => "to {path}"
+        Console(level) => "to the console at {level}"
+    }
+}
+
+fn main() uses io {
+    for text in [received, mistyped] {
+        match load(text) {
+            Ok(config) => {
+                let count = workers(config)
+                print("{config.service} listens on {config.port} with {count} workers")
+                print("logging {describe(config.log)}")
+                for upstream in config.upstreams {
+                    print("  {upstream.host} weight {upstream.weight ?? 1}")
+                }
+                print(json.write(Config(..config, workers: Some(count))))
+            }
+            Err(error) => print("bad config: {error.message()}")
+        }
+    }
+}

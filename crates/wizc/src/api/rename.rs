@@ -440,7 +440,7 @@ impl Session {
             }
             for (index, module) in self.modules.iter().enumerate() {
                 meter.work(1)?;
-                if module.is_prelude() {
+                if module.is_standard() {
                     continue;
                 }
                 meter.work(u64_len(meter, module.path.len())?)?;
@@ -1137,7 +1137,7 @@ impl Session {
         let collected = (|| {
             for index in 0..self.modules.len() {
                 meter.work(1)?;
-                if self.modules[index].is_prelude() {
+                if self.modules[index].is_standard() {
                     continue;
                 }
                 self.collect_module_occurrences(meter, index, &declarations, &mut out)?;
@@ -2625,7 +2625,7 @@ impl Session {
     ) -> Result<Option<usize>, CompilerError> {
         for (index, data) in self.modules.iter().enumerate() {
             meter.work(1)?;
-            if !data.is_prelude() && text_eq(meter, &data.name, name)? {
+            if !data.is_standard() && text_eq(meter, &data.name, name)? {
                 return Ok(Some(index));
             }
         }
@@ -2644,7 +2644,7 @@ impl Session {
         };
         for (target, data) in self.modules.iter().enumerate() {
             meter.work(1)?;
-            if !data.is_prelude() && text_eq(meter, &data.name, &module.text)? {
+            if !data.is_standard() && text_eq(meter, &data.name, &module.text)? {
                 return self.local_interface(meter, target, &name.text);
             }
         }
@@ -3022,7 +3022,7 @@ fn virtual_project_entry(
         let mut key_bytes = 0u64;
         for (index, module) in modules.iter().enumerate() {
             meter.work(1)?;
-            if module.is_prelude() {
+            if module.is_standard() {
                 continue;
             }
             key_bytes = key_bytes
@@ -5242,7 +5242,7 @@ mod tests {
         let mut recovered = 0;
         let mut rejected = 0;
         for (index, module) in session.modules.iter().enumerate() {
-            if module.is_prelude() {
+            if module.is_standard() {
                 continue;
             }
             let module_id = module_id(meter, index).unwrap();
@@ -5467,7 +5467,7 @@ mod tests {
         session
             .modules
             .iter()
-            .filter(|module| !module.is_prelude())
+            .filter(|module| !module.is_standard())
             .map(|module| {
                 let mut source = module.source.clone();
                 let mut edits: Vec<_> = change

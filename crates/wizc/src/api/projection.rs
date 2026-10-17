@@ -736,7 +736,7 @@ impl<'session, 'request> Projection<'session, 'request> {
             return Ok(None);
         };
         self.request.control().work(1)?;
-        if self.session.modules[index].is_prelude() {
+        if self.session.modules[index].is_standard() {
             return Ok(None);
         }
         self.locate(index, span).map(Some)
@@ -3389,7 +3389,8 @@ impl<'session, 'request> Projection<'session, 'request> {
         let mut rows_capacity = 0;
         for (index, info) in world.fns.iter().enumerate() {
             meter.work(1)?;
-            if world.is_prelude(info.module) {
+            let id = FnId(u32::try_from(index).map_err(|_| meter.overflow_error())?);
+            if world.is_standard_module(info.module) || world.is_derived(id) {
                 continue;
             }
             let CallableFacts {
