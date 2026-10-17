@@ -82,6 +82,7 @@ Ok(())
                         materialize::copy_args(checker.budget, &state.call.args)?,
                         None,
                         state.call.span,
+                        None,
                     )?;
                     return Ok(());
                 }
@@ -204,6 +205,7 @@ Ok(())
                         .receiver
                         .map(|(expr, ty)| CallReceiver::Known(expr, ty)),
                     span,
+                    None,
                 )?;
                 return Ok(());
             }
@@ -259,6 +261,7 @@ Ok(())
                             materialize::copy_args(checker.budget, &state.call.args)?,
                             Some(CallReceiver::Known(expr, ty)),
                             span,
+                            None,
                         )?;
                     } else {
                         self.builtin_after_first(checker, state.call, state.name, id, first_ty)?;
@@ -510,7 +513,9 @@ Ok(())
                 .for_checking();
             let result = (|| {
                 match found.functions() {
-                    [id] => walk.function_call(expr, CallTarget::Fn(*id), args, None, span)?,
+                    [id] => {
+                        walk.function_call(expr, CallTarget::Fn(*id), args, None, span, None)?
+                    }
                     [] => {
                         let shown = checker.show(&first_ty)?;
                         shown.retire_in(checker.budget, |shown| {

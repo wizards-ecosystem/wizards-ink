@@ -2103,7 +2103,8 @@ fn beyond(bound: &str, step_down: bool) -> String {
 
 /// Every domain holds exactly its bounds, in a binding, a parameter, a field,
 /// a struct update, a labeled variant, a result, an operand, a comparison chain,
-/// a generic constructor's payload and a pattern ([ADR-0157]).
+/// a generic constructor's payload, plain or qualified, a generic struct's
+/// fields, a generic function's argument and a pattern ([ADR-0157]).
 #[test]
 fn integer_literals_take_their_domain_from_context_and_fit_it_exactly() {
     for (name, min, max) in DOMAINS {
@@ -2131,7 +2132,7 @@ fn integer_literals_take_their_domain_from_context_and_fit_it_exactly() {
                     .iter()
                     .filter(|code| *code == "int-literal-range")
                     .count(),
-                12,
+                18,
                 "{name} {outside}: {codes:?}"
             );
         }

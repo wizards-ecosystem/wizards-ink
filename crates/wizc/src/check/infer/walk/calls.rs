@@ -18,6 +18,8 @@ struct FunctionCall {
     params: Vec<ParamView>,
     ret: Ty,
     generic_args: Vec<Ty>,
+    /// Open variables the call's expected type gives a numeric domain.
+    hints: Vec<(u32, Ty)>,
     filled: Vec<Option<ArgSource>>,
     seen_label: bool,
     next: usize,
@@ -52,6 +54,7 @@ impl<'a> Walk<'a> {
                 args,
                 Some(CallReceiver::Known(base, ty)),
                 span,
+                None,
             )?;
             if inout && !optional {
                 walk.discard()?;
@@ -182,6 +185,9 @@ impl<'a> Walk<'a> {
                     checker.error("ref-not-inout", span, "`&` is only for inout parameters")?;
                 }
                 let expected = checker.copy_ty(&param.ty)?;
+                if !arg.is_ref {
+                    checker.literal_from_hints(&state.hints, &expected, value)?;
+                }
                 let nonescaping = param.nonescaping;
                 let is_ref = arg.is_ref;
                 state.filled[parameter] = Some(ArgSource::Given(index as u32));
@@ -223,6 +229,7 @@ impl<'a> Walk<'a> {
         args: Vec<ast::Arg>,
         receiver: Option<CallReceiver>,
         span: Span,
+        expected: Option<Ty>,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let params: Vec<ParamView>;
@@ -369,6 +376,7 @@ impl<'a> Walk<'a> {
                 _ => unreachable!("check_fn_call handles fns, builtins and requirements"),
             }
 
+            let hints = checker.literal_var_hints(&ret, expected.as_ref())?;
             let filled = materialize::sequence(checker.budget, &params, |_| Ok(None))?;
             checker.budget.work(1)?;
             checker.budget.nodes(1)?;
@@ -381,6 +389,7 @@ impl<'a> Walk<'a> {
                 params,
                 ret,
                 generic_args,
+                hints,
                 filled,
                 seen_label: false,
                 next: 0,

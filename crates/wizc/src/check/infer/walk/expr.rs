@@ -115,6 +115,7 @@ impl<'a> Walk<'a> {
                         access_span,
                         open_paren_span,
                     },
+                    expected,
                 })?;
             }
             ExprKind::Call {
@@ -647,6 +648,6 @@ Ok(())
     }
 }
 
-pub(super) fn numeric_literal(kind: &ExprKind) -> bool {
+pub(in crate::check::infer) fn numeric_literal(kind: &ExprKind) -> bool {
     matches!(kind, ExprKind::Int(_) | ExprKind::Float(_))
 }

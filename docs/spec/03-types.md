@@ -56,8 +56,10 @@ these operations constructs a non-finite Float first.
 
 An integer literal is an exact number until its context selects its type: an annotation,
 a parameter or field type, a function's result type, the other operand of an operator or
-comparison chain, or the expected type of an enum constructor, so `Some(5)` written where
-an `Option<Uint8>` is expected holds a `Uint8`.
+comparison chain, or the expected type of a constructor or generic function call, so
+`Some(5)` written where an `Option<Uint8>` is expected holds a `Uint8`, and so do
+`Option.Some(5)`, `Pair(first: 5, second: 6)` as a `Pair<Uint8>`, and `same(5)` for
+`fn same<T>(value: T) -> T` where a `Uint8` is expected.
 A literal with no such context is an `Int`. The value must fit the type it gets, or the
 literal is `int-literal-range`; a `-` written flush against the digits is part of the
 literal, so `-128` is the smallest `Int8`. There are no type suffixes. Integer literals are
