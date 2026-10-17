@@ -49,64 +49,64 @@ program shapes, aggregate memory bounds or other target platforms.
 | Rule | Family | Fixtures |
 | --- | --- | --- |
 | `G-PROGRAM` | closed program | `crates/wizc/tests/project.rs`, `crates/wizc/tests/vm.rs` |
-| `G-TYPE` | types | `crates/wizc/tests/check.rs`, `crates/wizc/tests/traits.rs` |
-| `G-SUMMARY` | capture summaries | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/authority.rs` |
+| `G-TYPE` | types | `crates/wizc/tests/check.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/tests/scalar_oracle.rs`, `crates/wizc/tests/float.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-01.wzi` |
+| `G-SUMMARY` | capture summaries | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/authority.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-02.wzi` |
 | `G-PLACE` | places | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/check.rs`, `crates/wizc/tests/core_oracle.rs` |
-| `G-VALUE` | values | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/memory.rs`, `crates/wizc/src/vm/memory/oracle.rs` |
-| `G-PATTERN` | patterns | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
+| `G-VALUE` | values | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/memory.rs`, `crates/wizc/src/vm/memory/oracle.rs`, `crates/wizc/tests/scalar_oracle.rs`, `crates/wizc/tests/float.rs` |
+| `G-PATTERN` | patterns | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/fixtures/embedded/programs/vm/labeled_variants_agree-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-01.wzi` |
 | `G-TERM` | terms | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs` |
 | `G-SIGNAL` | abrupt results | `crates/wizc/tests/run.rs`, `crates/wizc/tests/termination.rs`, `crates/wizc/tests/call_depth_oracle.rs` |
 | `G-MACHINE` | machine configuration | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_oracle.rs`, `crates/wizc/tests/call_depth_children.rs` |
-| `S-TRAITS` | structural predicates | `crates/wizc/tests/traits.rs`, `crates/wizc/tests/resources.rs` |
+| `S-TRAITS` | structural predicates | `crates/wizc/tests/traits.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/fixtures/embedded/programs/traits/transfer_is_derived_structurally-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/check/raw_floats_have_no_equality_order_or_hash-01.wzi` |
 | `S-JUDGMENT` | typing/ownership judgment | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
 | `S-VALUE` | value typing and moves | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
 | `S-BIND` | bindings/assignment | `crates/wizc/tests/check.rs`, `crates/wizc/tests/in_place.rs` |
 | `S-CONTROL` | branches and loops | `crates/wizc/tests/check.rs`, `crates/wizc/tests/range.rs` |
 | `S-FOR-INOUT` | mutating-iteration typing and ownership | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
-| `S-CLOSURE` | capture and escape | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/resources.rs` |
-| `S-CALL` | calls and exclusivity | `crates/wizc/tests/check.rs`, `crates/wizc/tests/overloads.rs` |
+| `S-CLOSURE` | capture and escape | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/rows_are_ordered_by_inclusion-01.wzi` |
+| `S-CALL` | calls and exclusivity | `crates/wizc/tests/check.rs`, `crates/wizc/tests/overloads.rs`, `crates/wizc/tests/fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-01.wzi` |
 | `S-PRIMITIVE` | primitive typing | `crates/wizc/tests/prelude.rs`, `crates/wizc/tests/traits.rs` |
-| `S-SPAWN` | spawned typing | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/traits.rs` |
+| `S-SPAWN` | spawned typing | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/linear/tests.rs`, `crates/wizc/tests/fixtures/embedded/programs/traits/transfer_is_derived_structurally-03.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-10.wzi` |
 | `S-SCOPE` | deterministic scope checks | `crates/wizc/tests/determinism.rs` |
 | `S-MARK` | unknown recovery | `crates/wizc/tests/holes.rs`, `crates/wizc/tests/resilience.rs` |
-| `S-CONFORM` | conformance well-formedness | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs` |
+| `S-CONFORM` | conformance well-formedness | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs`, `crates/wizc/tests/fixtures/embedded/programs/interfaces/a_try_converts_across_modules_and_import_aliases-01.wzi` |
 | `S-ENTAIL` | interface bound entailment | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs` |
 | `S-FREE` | lexical captures | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/concurrency.rs` |
 | `S-READS` | exclusivity reads | `crates/wizc/tests/check.rs` |
 | `S-OVERLAP` | place overlap | `crates/wizc/tests/check.rs` |
-| `S-CLEANUP-PLAN` | structural cleanup plans | `crates/wizc/tests/resources.rs` |
-| `P-PURE` | pure primitives | `crates/wizc/tests/float.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/tests/differential.rs`, `crates/wizc/tests/scalar_oracle.rs` |
+| `S-CLEANUP-PLAN` | structural cleanup plans | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-14.wzi` |
+| `P-PURE` | pure primitives | `crates/wizc/tests/float.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/tests/differential.rs`, `crates/wizc/tests/scalar_oracle.rs`, `crates/wizc/tests/fixtures/embedded/programs/scalar_oracle/fixed_width_values_move_like_int-01.wzi` |
 | `P-DRIVER` | runtime-driver requests/replay | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_children.rs` |
 | `P-HOST` | guest host-result mapping | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/termination.rs` |
-| `E-PROGRAM` | items/modules/generics | `crates/wizc/tests/project.rs`, `crates/wizc/tests/check.rs` |
-| `E-TYPE` | type elaboration | `crates/wizc/tests/check.rs` |
-| `E-PATTERN` | pattern elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
+| `E-PROGRAM` | items/modules/generics | `crates/wizc/tests/project.rs`, `crates/wizc/tests/check.rs`, `crates/wizc/tests/imports.rs`, `crates/wizc/tests/fixtures/embedded/programs/imports/an_implicit_binding_answers_like_a_written_one-01.wzi` |
+| `E-TYPE` | type elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-01.wzi` |
+| `E-PATTERN` | pattern elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/fixtures/embedded/programs/vm/labeled_variants_agree-02.wzi` |
 | `E-PLACE` | place/read/move elaboration | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/core_oracle.rs` |
-| `E-EXPR` | expression elaboration | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs` |
-| `E-STMT` | statement elaboration | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs` |
+| `E-EXPR` | expression elaboration | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs`, `crates/wizc/tests/fixtures/embedded/programs/vm/an_ordering_chain_evaluates_each_operand_once-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/vm/conditional_patterns_bind_only_when_they_match-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/vm/struct_updates_agree-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-01.wzi` |
+| `E-STMT` | statement elaboration | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_while_let_drain_cleans_up_and_cancels_like_a_loop-01.wzi` |
 | `E-FOR-INOUT` | mutating-iteration elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
 | `E-SUGAR` | resolved surface sugar | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
 | `E-REQUIRE` | requirement-call elaboration | `crates/wizc/tests/traits.rs` |
 | `R-CONTEXT` | evaluation contexts | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `R-LOCAL` | local reductions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs`, `crates/wizc/src/vm/memory/oracle.rs` |
 | `R-MAP` | map collision reduction and cleanup | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/determinism.rs` |
-| `R-CONTROL` | control transitions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/range.rs`, `crates/wizc/tests/core_oracle.rs`, `crates/wizc/tests/call_depth_oracle.rs` |
+| `R-CONTROL` | control transitions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/range.rs`, `crates/wizc/tests/core_oracle.rs`, `crates/wizc/tests/call_depth_oracle.rs`, `crates/wizc/tests/fixtures/embedded/programs/resources/a_wildcard_abandons_what_it_discards_when_it_binds-01.wzi` |
 | `R-FOR-INOUT` | exclusive element take/writeback | `crates/wizc/tests/vm.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/guest_depth_boundaries.rs` |
-| `R-CALL` | calls/writeback | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs`, `crates/wizc/tests/call_depth_oracle.rs`, `crates/wizc/tests/call_depth_defaults.rs`, `crates/wizc/tests/call_depth_artifact.rs` |
+| `R-CALL` | calls/writeback | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs`, `crates/wizc/tests/call_depth_oracle.rs`, `crates/wizc/tests/call_depth_defaults.rs`, `crates/wizc/tests/call_depth_artifact.rs`, `crates/wizc/tests/fixtures/embedded/programs/vm/two_phase_calls_agree-01.wzi` |
 | `R-CONST` | constant forcing/cache | `crates/wizc/tests/const_stack.rs`, `crates/wizc/tests/call_depth_defaults.rs` |
 | `R-CLEAN` | normal cleanup | `crates/wizc/tests/resources.rs`, `crates/wizc/src/vm/memory/oracle.rs`, `crates/wizc/tests/call_depth_defaults.rs`, `crates/wizc/tests/call_depth_children.rs` |
 | `R-UNWIND` | re-entrant unwind | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/termination.rs`, `crates/wizc/tests/call_depth_oracle.rs`, `crates/wizc/tests/call_depth_children.rs` |
-| `R-DROP` | explicit abandonment | `crates/wizc/tests/resources.rs` |
+| `R-DROP` | explicit abandonment | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/fixtures/embedded/programs/resources/a_wildcard_abandons_what_it_discards_when_it_binds-02.wzi`, `crates/wizc/tests/fixtures/embedded/programs/resources/a_rest_pattern_abandons_the_resources_it_omits-01.wzi` |
 | `R-SCHEDULE` | scheduler/fuel | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_children.rs` |
-| `R-SPAWN` | task creation | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/call_depth_children.rs` |
-| `R-JOIN` | task joining | `crates/wizc/tests/concurrency.rs` |
+| `R-SPAWN` | task creation | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/call_depth_children.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-11.wzi` |
+| `R-JOIN` | task joining | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/traits/transfer_is_derived_structurally-05.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-13.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-15.wzi` |
 | `R-SCOPE` | structured scope | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/core_oracle/suspension.rs` |
 | `R-CHILD-FAIL` | child failure | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/call_depth_children.rs` |
 | `R-CANCEL` | cancellation/cleanup shield | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/resources.rs` |
-| `R-CHANNEL` | channel creation | `crates/wizc/tests/concurrency.rs` |
-| `R-SEND` | channel send | `crates/wizc/tests/concurrency.rs` |
-| `R-RECEIVE` | channel receive | `crates/wizc/tests/concurrency.rs` |
-| `R-CLOSE-CHANNEL` | channel close | `crates/wizc/tests/concurrency.rs` |
+| `R-CHANNEL` | channel creation | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-06.wzi` |
+| `R-SEND` | channel send | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-05.wzi` |
+| `R-RECEIVE` | channel receive | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-08.wzi` |
+| `R-CLOSE-CHANNEL` | channel close | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-04.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-09.wzi` |
 | `R-DEADLOCK` | all-blocked failure | `crates/wizc/tests/concurrency.rs` |
 | `R-TERMINATE` | machine termination | `crates/wizc/tests/termination.rs`, `crates/wizc/tests/call_depth_oracle.rs` |
 | `R-MAIN` | entry result | `crates/wizc/tests/termination.rs`, `crates/wzi/tests/cli.rs`, `crates/wizc/tests/call_depth_oracle.rs`, `crates/wizc/tests/call_depth_portable.rs` |
@@ -120,9 +120,9 @@ variant therefore fails compilation until its stable key is mapped here.
 
 | Surface key | Rules | Fixtures |
 | --- | --- | --- |
-| `item.import` | `E-PROGRAM` | `crates/wizc/tests/project.rs` |
+| `item.import` | `E-PROGRAM` | `crates/wizc/tests/project.rs`, `crates/wizc/tests/imports.rs` |
 | `item.struct` | `E-PROGRAM`, `G-TYPE` | `crates/wizc/tests/check.rs` |
-| `item.enum` | `E-PROGRAM`, `G-TYPE` | `crates/wizc/tests/check.rs` |
+| `item.enum` | `E-PROGRAM`, `G-TYPE` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-01.wzi` |
 | `item.function` | `E-PROGRAM`, `S-CLOSURE` | `crates/wizc/tests/run.rs` |
 | `item.constant` | `E-PROGRAM`, `R-CONST` | `crates/wizc/tests/const_stack.rs` |
 | `item.test` | `E-PROGRAM` | `crates/wizc/tests/run.rs` |
@@ -134,25 +134,25 @@ variant therefore fails compilation until its stable key is mapped here.
 | `expr.break` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `expr.continue` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `expr.return` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs`, `crates/wizc/tests/core_oracle.rs` |
-| `expr.int` | `E-EXPR`, `G-VALUE` | `crates/wizc/tests/run.rs` |
-| `expr.float` | `E-EXPR`, `P-PURE` | `crates/wizc/tests/float.rs` |
+| `expr.int` | `E-EXPR`, `G-VALUE`, `P-PURE` | `crates/wizc/tests/run.rs`, `crates/wizc/tests/scalar_oracle.rs` |
+| `expr.float` | `E-EXPR`, `P-PURE` | `crates/wizc/tests/float.rs`, `crates/wizc/tests/fixtures/embedded/programs/check/raw_float_literals_must_fit_their_width-01.wzi` |
 | `expr.bool` | `E-EXPR`, `G-VALUE` | `crates/wizc/tests/run.rs` |
 | `expr.string` | `E-EXPR`, `E-SUGAR` | `crates/wizc/tests/run.rs` |
 | `expr.name` | `E-EXPR`, `R-LOCAL` | `crates/wizc/tests/run.rs` |
 | `expr.field` | `E-EXPR`, `R-LOCAL` | `crates/wizc/tests/vm.rs` |
 | `expr.method_call` | `E-EXPR`, `E-SUGAR`, `R-CALL` | `crates/wizc/tests/vm.rs` |
-| `expr.call` | `E-EXPR`, `R-CALL` | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs` |
+| `expr.call` | `E-EXPR`, `R-CALL` | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs`, `crates/wizc/tests/fixtures/embedded/programs/vm/struct_updates_agree-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/vm/labeled_variants_agree-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/vm/two_phase_calls_agree-01.wzi` |
 | `expr.index` | `E-EXPR`, `R-LOCAL` | `crates/wizc/tests/vm.rs` |
 | `expr.range` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/range.rs`, `crates/wizc/tests/core_oracle.rs` |
-| `expr.unary` | `E-EXPR`, `P-PURE` | `crates/wizc/tests/differential.rs` |
-| `expr.binary` | `E-EXPR`, `P-PURE`, `R-CONTROL` | `crates/wizc/tests/differential.rs` |
-| `expr.chain` | `E-EXPR`, `P-PURE`, `R-CONTROL` | `crates/wizc/tests/differential.rs` |
+| `expr.unary` | `E-EXPR`, `P-PURE` | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/scalar_oracle.rs` |
+| `expr.binary` | `E-EXPR`, `P-PURE`, `R-CONTROL` | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/scalar_oracle.rs` |
+| `expr.chain` | `E-EXPR`, `P-PURE`, `R-CONTROL` | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/fixtures/embedded/programs/vm/an_ordering_chain_evaluates_each_operand_once-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/native_agreement/an_ordering_chain_runs_natively_like_the_vm-01.wzi` |
 | `expr.if` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs` |
-| `expr.match` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/vm.rs` |
+| `expr.match` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/vm.rs`, `crates/wizc/tests/fixtures/embedded/programs/vm/conditional_patterns_bind_only_when_they_match-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/native_agreement/conditional_patterns_run_natively_like_the_vm-01.wzi` |
 | `expr.block` | `E-EXPR`, `R-CONTEXT` | `crates/wizc/tests/run.rs` |
 | `expr.closure` | `E-EXPR`, `S-CLOSURE` | `crates/wizc/tests/effects.rs` |
-| `expr.try` | `E-EXPR`, `E-SUGAR`, `R-CONTROL` | `crates/wizc/tests/run.rs` |
-| `expr.spawn` | `E-EXPR`, `S-SPAWN`, `R-SPAWN` | `crates/wizc/tests/concurrency.rs` |
+| `expr.try` | `E-EXPR`, `E-SUGAR`, `R-CONTROL`, `E-REQUIRE` | `crates/wizc/tests/run.rs`, `crates/wizc/tests/fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-01.wzi` |
+| `expr.spawn` | `E-EXPR`, `S-SPAWN`, `R-SPAWN` | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-10.wzi` |
 | `expr.scope` | `E-EXPR`, `S-SCOPE`, `R-SCOPE` | `crates/wizc/tests/determinism.rs` |
 | `expr.list` | `E-EXPR`, `G-VALUE` | `crates/wizc/tests/run.rs` |
 | `expr.map` | `E-EXPR`, `G-VALUE`, `R-MAP` | `crates/wizc/tests/resources.rs` |
@@ -165,21 +165,21 @@ variant therefore fails compilation until its stable key is mapped here.
 | `loop.iter` | `E-STMT`, `R-CONTROL` | `crates/wizc/tests/range.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `loop.inout_iter` | `E-FOR-INOUT`, `S-FOR-INOUT`, `R-FOR-INOUT` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/resources.rs` |
 | `loop.while` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs` |
-| `loop.infinite` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/vm.rs`, `crates/wizc/tests/concurrency.rs` |
+| `loop.infinite` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/vm.rs`, `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_while_let_drain_cleans_up_and_cancels_like_a_loop-01.wzi` |
 | `pat.missing` | `E-PATTERN`, `S-MARK` | `crates/wizc/tests/resilience.rs` |
-| `pat.wildcard` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
-| `pat.path` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
+| `pat.wildcard` | `E-PATTERN`, `G-PATTERN`, `R-DROP` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/fixtures/embedded/programs/resources/a_wildcard_abandons_what_it_discards_when_it_binds-01.wzi` |
+| `pat.path` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/fixtures/embedded/programs/vm/labeled_variants_agree-02.wzi` |
 | `pat.tuple` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
-| `pat.int` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
+| `pat.int` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/scalar_oracle.rs` |
 | `pat.bool` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
 | `pat.string` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
-| `pat.range` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
+| `pat.range` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/scalar_oracle.rs` |
 | `pat.or` | `E-PATTERN`, `G-PATTERN` | `crates/wizc/tests/check.rs` |
 | `type.missing` | `E-TYPE`, `S-MARK` | `crates/wizc/tests/resilience.rs` |
-| `type.path` | `E-TYPE`, `G-TYPE` | `crates/wizc/tests/check.rs` |
+| `type.path` | `E-TYPE`, `G-TYPE` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/scalar_oracle.rs` |
 | `type.tuple` | `E-TYPE`, `G-TYPE` | `crates/wizc/tests/check.rs` |
 | `type.optional` | `E-TYPE`, `E-SUGAR` | `crates/wizc/tests/check.rs` |
-| `type.function` | `E-TYPE`, `G-TYPE` | `crates/wizc/tests/effects.rs` |
+| `type.function` | `E-TYPE`, `G-TYPE`, `G-SUMMARY` | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/rows_are_ordered_by_inclusion-01.wzi` |
 
 ## Specified propositions
 
@@ -188,7 +188,7 @@ variant therefore fails compilation until its stable key is mapped here.
 | `T1` | `specified` | `G-TYPE`, `G-TERM`, `G-SIGNAL`, `G-MACHINE`, `S-JUDGMENT`, `R-CONTEXT`, `R-LOCAL`, `R-CONTROL`, `R-CALL` | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/vm.rs` |
 | `T2` | `specified` | `G-SUMMARY`, `S-CALL`, `S-PRIMITIVE`, `S-MARK`, `P-DRIVER` | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/authority.rs` |
 | `T3` | `specified` | `G-VALUE`, `G-PLACE`, `R-CALL` | `crates/wizc/tests/memory.rs`, `crates/wizc/tests/in_place.rs`, `crates/wizc/src/vm/memory/oracle.rs` |
-| `T4` | `specified` | `S-READS`, `S-OVERLAP`, `S-CALL`, `S-FOR-INOUT`, `R-CALL`, `R-FOR-INOUT` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
-| `T5` | `specified` | `S-TRAITS`, `S-SPAWN`, `R-SPAWN`, `R-CHANNEL` | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/traits.rs` |
+| `T4` | `specified` | `S-READS`, `S-OVERLAP`, `S-CALL`, `S-FOR-INOUT`, `R-CALL`, `R-FOR-INOUT` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/fixtures/embedded/programs/vm/two_phase_calls_agree-01.wzi` |
+| `T5` | `specified` | `S-TRAITS`, `S-SPAWN`, `R-SPAWN`, `R-JOIN`, `R-CHANNEL`, `R-SEND`, `R-RECEIVE`, `R-CLOSE-CHANNEL` | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/traits/transfer_is_derived_structurally-01.wzi` |
 | `T6` | `specified` | `R-SCHEDULE` | `crates/wizc/tests/concurrency.rs` |
 | `T7` | `specified` | `R-CALL`, `R-CLEAN`, `R-UNWIND`, `R-SCOPE`, `R-CHILD-FAIL`, `R-CANCEL`, `R-TERMINATE`, `R-MAIN` | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/termination.rs` |

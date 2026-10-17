@@ -627,7 +627,7 @@ fn the_formatter_never_writes_into_a_comment_or_moves_one_up() {
             "fixtures/embedded/programs/properties/the_formatter_never_writes_into_a_comment_or_moves_one_up-01.wzi"
         ),
         include_str!(
-            "fixtures/embedded/programs/properties/the_formatter_never_writes_into_a_comment_or_moves_one_up-02.wzi"
+            "fixtures/embedded/layout-inputs/properties/the_formatter_never_writes_into_a_comment_or_moves_one_up-02.wzi"
         ),
         include_str!(
             "fixtures/embedded/programs/properties/the_formatter_never_writes_into_a_comment_or_moves_one_up-03.wzi"

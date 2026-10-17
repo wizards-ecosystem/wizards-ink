@@ -188,11 +188,9 @@ data**. The rule (Flix's, proven livable):
   `on_click: fn() -> Unit uses net` (parenthesised when there is more than one:
   `uses (net, fs.write)`, so its comma cannot be read as a parameter separator).
   This is the only place effect syntax is hand-adjacent. `wzi fix` does not write rows
-  yet; the diagnostic names the row to write.
-  Rows are ordered by inclusion, covariantly in a result and contravariantly in a
-  parameter, and the order is applied where a function value flows, never inside other
-  type constructors. Behavior facets remain exact for a concrete value and become unknown,
-  recorded as every facet, when a structural annotation erases them.
+  yet; the diagnostic names the row to write. How rows are ordered, and what a structural
+  annotation does to behavior facets, is
+  [spec/13](../spec/13-effects.md#a-function-type-carries-a-row).
 - Interface requirements may carry `uses` ceilings that every conformance must fit
   ([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md)): an
   implementation is held under its requirement's ceiling where its conformance is declared

@@ -161,6 +161,21 @@ fn agree(label: &str, source: &str) -> String {
     walked.0
 }
 
+fn agree_ok(label: &str, source: &str) -> String {
+    let (walked, compiled) = both(
+        vec![("main".to_string(), source.to_string())],
+        vec!["main".to_string()],
+    );
+    assert_eq!(walked, compiled, "{label}: backends diverged");
+    assert!(
+        walked.1.is_empty(),
+        "{label} panicked:
+{}",
+        walked.1
+    );
+    walked.0
+}
+
 #[cfg(not(target_family = "wasm"))]
 fn native_run(source: &str, native_body: &str, complete: bool) -> (String, String) {
     native_run_mode(source, native_body, complete, false).0
@@ -1324,7 +1339,7 @@ fn callable_fields_and_optional_short_circuit_agree() {
 
 #[test]
 fn value_semantics_agree() {
-    let out = agree(
+    let out = agree_ok(
         "deep value semantics",
         include_str!("fixtures/embedded/programs/vm/value_semantics_agree-01.wzi"),
     );
@@ -1333,7 +1348,7 @@ fn value_semantics_agree() {
 
 #[test]
 fn inout_paths_agree() {
-    let out = agree(
+    let out = agree_ok(
         "inout paths",
         include_str!("fixtures/embedded/programs/vm/inout_paths_agree-01.wzi"),
     );
@@ -1468,7 +1483,7 @@ fn public_fs_error_variants_agree() {
 
 #[test]
 fn slices_agree() {
-    let out = agree(
+    let out = agree_ok(
         "slices",
         include_str!("fixtures/embedded/programs/vm/slices_agree-01.wzi"),
     );
@@ -1862,21 +1877,21 @@ fn string_range_failures_agree() {
 #[test]
 fn closures_agree() {
     assert_eq!(
-        agree(
+        agree_ok(
             "non-escaping closures share",
             include_str!("fixtures/embedded/programs/vm/closures_agree-01.wzi"),
         ),
         "[2, 4, 6] 6\n"
     );
     assert_eq!(
-        agree(
+        agree_ok(
             "escaping closures snapshot",
             include_str!("fixtures/embedded/programs/vm/closures_agree-02.wzi"),
         ),
         "10\n"
     );
     assert_eq!(
-        agree(
+        agree_ok(
             "nested closures",
             include_str!("fixtures/embedded/programs/vm/closures_agree-03.wzi"),
         ),
@@ -1886,7 +1901,7 @@ fn closures_agree() {
 
 #[test]
 fn optional_chains_agree() {
-    let out = agree(
+    let out = agree_ok(
         "optional chains short-circuit",
         include_str!("fixtures/embedded/programs/vm/optional_chains_agree-01.wzi"),
     );
@@ -1904,7 +1919,7 @@ fn optional_field_chains_agree() {
 
 #[test]
 fn tuple_assignment_agrees() {
-    let out = agree(
+    let out = agree_ok(
         "tuple assignment",
         include_str!("fixtures/embedded/programs/vm/tuple_assignment_agrees-01.wzi"),
     );
