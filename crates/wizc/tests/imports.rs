@@ -182,6 +182,58 @@ fn program_loading_follows_the_path_not_the_alias() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `import std.json` loads the module from the compiler's own source, once,
+/// however many modules import it, by module or by a type inside it. A
+/// project module whose file calls itself `std.json` is an ordinary module
+/// and never the standard one.
+#[test]
+fn a_standard_import_loads_the_compiler_source_once() {
+    let main = module(
+        "main",
+        include_str!(
+            "fixtures/embedded/programs/imports/a_standard_import_loads_the_compiler_source_once-01.wzi"
+        ),
+    );
+    let shapes = module(
+        "shapes",
+        include_str!(
+            "fixtures/embedded/programs/imports/a_standard_import_loads_the_compiler_source_once-02.wzi"
+        ),
+    );
+    let impostor = project::analyze_source(
+        "std.json",
+        "std.json.wzi",
+        include_str!(
+            "fixtures/embedded/programs/imports/a_standard_import_loads_the_compiler_source_once-03.wzi"
+        )
+        .to_string(),
+    )
+    .unwrap();
+    assert!(!impostor.is_standard());
+    let crowded = project::with_prelude(vec![main.clone(), shapes.clone(), impostor]).unwrap();
+    let standard: Vec<&str> = crowded
+        .iter()
+        .filter(|module| module.is_standard())
+        .map(|module| module.name.as_str())
+        .collect();
+    assert_eq!(standard, ["<prelude>", "std.json"]);
+    assert_eq!(codes(&crowded), ["noncanonical-name"]);
+    let loaded = project::with_prelude(vec![main, shapes]).unwrap();
+    assert_eq!(loaded.len(), 4);
+    let checked = project::check_modules(&loaded, 0).unwrap();
+    let units: Vec<_> = loaded.iter().map(|module| module.unit()).collect();
+    let mut out = Vec::new();
+    wizc::vm::run_main(
+        &checked,
+        &units,
+        vec!["main".into()],
+        wizc::interp::eval::TEST_SEED,
+        &mut out,
+    )
+    .expect("the program runs");
+    assert_eq!(String::from_utf8(out).unwrap(), "{\"x\":1,\"y\":0}\n");
+}
+
 /// Without `as` an import binds its last path segment ([ADR-0136]); with an
 /// `as` that repeats the segment it binds the same and draws a warning whose
 /// machine fix removes the clause. A target that does not resolve binds a mark,

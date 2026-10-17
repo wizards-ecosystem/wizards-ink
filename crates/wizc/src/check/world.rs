@@ -1,6 +1,7 @@
 mod bootstrap;
 mod conformances;
 mod declarations;
+mod derived;
 mod effect_resources;
 mod functions;
 mod imports;
@@ -146,6 +147,9 @@ pub struct World {
     /// The prelude's own module, which is part of every program and part of
     /// nobody's program: tools report on what was written, not on this.
     pub prelude_module: Option<ModuleId>,
+    /// `std.json`, when the program imports it: standard source like the
+    /// prelude, and the module `import std.json` names.
+    pub json_module: Option<ModuleId>,
     pub range: StructId,
     pub caps: StructId,
     pub option: EnumId,
@@ -193,6 +197,7 @@ impl std::fmt::Debug for World {
             .field("prelude_values", &self.prelude_values)
             .field("prelude_fns", &self.prelude_fns)
             .field("prelude_module", &self.prelude_module)
+            .field("json_module", &self.json_module)
             .field("range", &self.range)
             .field("caps", &self.caps)
             .field("option", &self.option)
@@ -2349,7 +2354,7 @@ impl World {
         let mut functions_capacity = 0;
         let mut consts = bootstrap::materialize::vector(meter)?;
         let mut consts_capacity = 0;
-        for (index, item) in module.items.iter().enumerate() {
+        for (index, item) in module.written_items().iter().enumerate() {
             meter.work(1)?;
             match item {
                 ast::Item::Struct(def) => {
@@ -2544,6 +2549,16 @@ impl World {
                     };
                     meter.work(1)?;
                     drop(key);
+                    // `std.json`'s conformance functions are not module values.
+                    let id = match id {
+                        None if def.conformance.is_some()
+                            && self.json_module == Some(module_id) =>
+                        {
+                            meter.work(1)?;
+                            self.fn_sites.get(&(module_id, def.site)).copied()
+                        }
+                        id => id,
+                    };
                     let Some(id) = id else { continue };
                     let info = &self.fns[id.0 as usize];
                     let scope = TypeLoweringScope {

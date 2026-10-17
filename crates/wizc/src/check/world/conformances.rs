@@ -80,6 +80,7 @@ impl TypeNames for RequirementNames<'_> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Head {
     Int,
+    Fixed(crate::numeric::IntKind),
     Float,
     Bool,
     Str,
@@ -114,6 +115,8 @@ pub struct ConformanceInfo {
     pub args: Vec<Ty>,
     /// One function per requirement, in requirement order.
     pub implementations: Vec<Option<FnId>>,
+    /// Written by the compiler: the JSON codec lowering derives for a type.
+    pub derived: bool,
 }
 
 /// One interface bound on a type parameter, which is also one dictionary the
@@ -245,6 +248,7 @@ impl Head {
     pub(crate) fn of(ty: &Ty) -> Option<Head> {
         Some(match ty {
             Ty::Int => Head::Int,
+            Ty::Fixed(kind) => Head::Fixed(*kind),
             Ty::Float => Head::Float,
             Ty::Bool => Head::Bool,
             Ty::Str => Head::Str,
@@ -290,6 +294,7 @@ impl Head {
         let mut next = || Box::new(args.next().unwrap_or(Ty::Error));
         Ok(match self {
             Head::Int => Ty::Int,
+            Head::Fixed(kind) => Ty::Fixed(kind),
             Head::Float => Ty::Float,
             Head::Bool => Ty::Bool,
             Head::Str => Ty::Str,
@@ -1442,7 +1447,7 @@ impl World {
             },
             None => false,
         };
-        if !receives {
+        if !receives && self.json_module != Some(scope.module_id) {
             diagnostics.error(
                 meter,
                 "requirement-receiver",
@@ -1796,6 +1801,23 @@ impl World {
                     continue;
                 };
                 let id = ConformanceId(meter.index(index)?);
+                if !info.derived
+                    && Some(interface) == self.json_interface()
+                    && Some(module_id) != self.json_module
+                {
+                    let (conforming, _) = self.pair_text(meter, info, head, interface)?;
+                    meter.staged_diagnostic(
+                        staged,
+                        "derived-conformance",
+                        info.span,
+                        format_args!(
+                            "`{conforming}` cannot be conformed to `Json` by hand: the compiler derives each type's one JSON encoding from its declaration, so convert to a type whose encoding is the one you need, such as `json.Value`"
+                        ),
+                    )?;
+                    meter.work(1)?;
+                    drop(conforming);
+                    continue;
+                }
                 let owns_type = head
                     .owner(self)
                     .is_some_and(|module| self.declared_by_program(module));

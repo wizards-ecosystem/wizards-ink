@@ -1,0 +1,3 @@
+pub fn write(value: Int) -> String {
+    "not std.json"
+}

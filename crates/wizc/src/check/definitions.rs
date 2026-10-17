@@ -128,7 +128,7 @@ impl super::Checked {
             let mut import_capacity = 0;
             for source in sources {
                 budget.work(1)?;
-                for item in &source.ast.items {
+                for item in source.ast.written_items() {
                     budget.work(1)?;
                     let span = match item {
                         Item::Import(item) => item.span,
@@ -217,8 +217,9 @@ impl WorldReuse<'_> {
         &self,
         budget: &dyn Budget,
         entry: usize,
-        prelude: usize,
+        standard: super::StandardModules,
     ) -> Result<Option<Arc<super::world::World>>, CompilerError> {
+        let prelude = standard.prelude;
         use crate::compiler_control::materialize::text_eq;
         budget.work(1)?;
         let Some(bound) = self.checked.execution_modules() else {
@@ -229,6 +230,8 @@ impl WorldReuse<'_> {
             || self.checked.entry.0 as usize != entry + super::world::STD_MODULES
             || self.checked.world.prelude_module.map(|v| v.0 as usize)
                 != Some(prelude + super::world::STD_MODULES)
+            || self.checked.world.json_module.map(|v| v.0 as usize)
+                != standard.json.map(|json| json + super::world::STD_MODULES)
         {
             return Ok(None);
         }
@@ -313,7 +316,7 @@ impl WorldReuse<'_> {
             }
         }
         let mut cursor = 0;
-        for (a, b) in old.items.iter().zip(&new.items) {
+        for (a, b) in old.written_items().iter().zip(new.written_items()) {
             budget.work(1)?;
             let (Item::Fn(a), Item::Fn(b)) = (a, b) else {
                 continue;

@@ -53,11 +53,12 @@ fn analyze_temporary_modules(
     let mut capacity = 0;
     let prepared = (|| -> Result<(), CompilerError> {
         request.reserve_vec(&mut analyzed, &mut capacity, modules.len())?;
-        for module in modules {
+        for mut module in modules {
             request.control().charge_work(1)?;
-            let is_prelude = module.is_prelude();
+            let is_standard = module.is_standard();
             project::admit_module_data_owner(request)?;
-            let module = analyze(&module.name, &module.path, module.source, is_prelude)?;
+            let source = std::mem::take(&mut module.source);
+            let module = analyze(module.input_name(), &module.path, source, is_standard)?;
             request.control().charge_work(1)?;
             analyzed.push(module);
         }
@@ -354,7 +355,7 @@ impl Session {
                 || !Arc::ptr_eq(&public.lexed, &admitted.lexed)
                 || !Arc::ptr_eq(&public.parsed, &admitted.parsed)
                 || !Arc::ptr_eq(&public.lowered, &admitted.lowered)
-                || public.is_prelude() != admitted.is_prelude()
+                || public.is_standard() != admitted.is_standard()
             {
                 return Err(request.fail(CompilerError::Invalidated).into());
             }
@@ -374,7 +375,7 @@ impl Session {
                                 &name,
                                 &path,
                                 source,
-                                module.is_prelude(),
+                                module.is_standard(),
                             )?;
                             crate::compiler_control::materialize::retire_owned_text(meter, name)?;
                             crate::compiler_control::materialize::retire_owned_text(meter, path)?;

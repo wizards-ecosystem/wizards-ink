@@ -273,7 +273,10 @@ impl DefinitionKeys {
                     }
                 }
             };
+            // A derived codec's signature is not the program's text: its
+            // block's declaration and its name identify it.
             let dispatch = match definition.and_then(|definition| definition.params.first()) {
+                Some(_) if world.is_derived(crate::check::types::FnId(index as u32)) => "",
                 Some(param) => source_slice(budget, source.text, source.ast.ty(param.ty).span)?,
                 None => "",
             };

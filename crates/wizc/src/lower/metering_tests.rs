@@ -317,7 +317,7 @@ fn draining_children_matches_copied_lowering_and_removes_only_temporary_storage(
             with_test_meter(CompilerLimits::V1, source, |meter, _| {
                 let mut lowerer = Lowerer::new(source, &lexed, &parsed.tree, meter)?;
                 lowerer.copied_children_storage = copied.then_some(0);
-                lowerer.module(parsed.tree.root)?;
+                lowerer.module_from(parsed.tree.root, 0)?;
                 let removed = lowerer.copied_children_storage.unwrap_or(0);
                 Ok((lowerer.module, lowerer.diagnostics, removed))
             })

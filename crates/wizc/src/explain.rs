@@ -1079,6 +1079,19 @@ See docs/spec/10-traits.md and
 docs/decisions/0158-a-local-interface-argument-owns-its-conformance.md.",
     ),
     (
+        "derived-conformance",
+        "\
+A conformance to `std.json`'s `Json` is written by hand. The compiler derives every
+type's JSON encoding from its declaration, and each type has exactly one: `as \"key\"`
+on a field is the only thing a declaration can change about it.
+
+A program that needs another shape for a document converts its value into a type
+whose encoding is that shape, such as a struct declared for the purpose or
+`json.Value`, with an ordinary function.
+
+See docs/spec/10-traits.md and docs/decisions/0159-json-preserves-optional-states.md.",
+    ),
+    (
         "missing-conversion",
         "\
 `try` propagates an error out of a function whose error type is another type, and the
@@ -2116,6 +2129,37 @@ A struct, or a labeled enum variant, declares one field name twice.
 
 Fields are matched by name (at construction, in patterns, and in `.` access)
 so two with one name would make every mention ambiguous.
+
+See docs/spec/03-types.md.",
+    ),
+    (
+        "duplicate-external-name",
+        "\
+Two fields of one struct, or two labels of one variant, would be written under the
+same external name. A field's external name is its `as \"key\"` when it has one,
+and its own name otherwise:
+
+    struct User {
+        name: String as \"id\"
+        id: Int                    // error: `name` is already written as `id`
+    }
+
+A JSON object has one value per key, so the second field could never be read back.
+Give one of them its own external name.
+
+See docs/spec/03-types.md and docs/decisions/0159-json-preserves-optional-states.md.",
+    ),
+    (
+        "external-name",
+        "\
+`as` after a field's type takes the name a format writes the field under, as a plain
+string with at least one character:
+
+    struct User {
+        name: String as \"user_name\"
+    }
+
+The name is part of the declaration, so it cannot interpolate a value.
 
 See docs/spec/03-types.md.",
     ),

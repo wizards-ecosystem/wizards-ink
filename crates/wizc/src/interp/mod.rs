@@ -609,6 +609,7 @@ const TRACE_ENDS: usize = 8;
 
 fn locate(units: &[ModuleUnit], module: ModuleId, span: Span) -> String {
     let unit = unit_of(units, module);
+    let span = unit.ast.shown_span(span);
     let index = line_index::LineIndex::new(unit.source);
     let pos = index.line_col(line_index::TextSize::new(span.start));
     format!("{}:{}:{}", unit.path, pos.line + 1, pos.col + 1)

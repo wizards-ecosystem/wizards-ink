@@ -152,7 +152,7 @@ fn empty_analysis_retains_the_full_dag_and_exact_materialization_bill() {
     assert_eq!(expected.name, "empty");
     assert_eq!(expected.path, "empty.wzi");
     assert_eq!(expected.source, "");
-    assert!(!expected.is_prelude());
+    assert!(!expected.is_standard());
     let cold_first_usage = cold.control().usage();
     assert_analysis_dag(&analysis_phase(&db, first));
     assert!(Arc::ptr_eq(&cold.analyze(&db, spare).unwrap(), &expected));
@@ -299,7 +299,7 @@ fn every_real_module_input_field_selects_its_own_analysis() {
             ),
             (name, path, text)
         );
-        assert!(!actual.is_prelude());
+        assert!(!actual.is_standard());
         fresh.try_publish().unwrap();
         drop(request);
     }

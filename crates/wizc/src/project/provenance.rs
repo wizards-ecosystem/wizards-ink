@@ -50,7 +50,7 @@ impl ModuleData {
         path: String,
         source: String,
         identity: AnalysisIdentity,
-        prelude: bool,
+        standard: Option<&'static crate::standard::StandardSource>,
     ) -> Self {
         Self {
             name,
@@ -60,7 +60,7 @@ impl ModuleData {
             parsed: Arc::clone(&identity.parsed),
             lowered: Arc::clone(&identity.lowered),
             execution_identity: Arc::new(identity),
-            prelude,
+            standard,
         }
     }
 

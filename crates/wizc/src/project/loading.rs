@@ -760,23 +760,98 @@ pub(crate) fn append_prelude_with_analyzer_capacity(
     append_prelude(request, modules, capacity, analyze)
 }
 
+/// Appends the prelude, unless the program has it, and every standard module
+/// a loaded module imports, each once: a standard module's own imports are
+/// followed too.
 fn append_prelude(
     request: &CompilerRequest,
     modules: &mut Vec<ModuleData>,
     capacity: &mut u64,
     analyze: &mut impl FnMut(&str, &str, String, bool) -> Result<ModuleData, CompilerError>,
 ) -> Result<(), CompilerError> {
-    for module in modules.iter() {
+    if !has_standard(request, modules, PRELUDE)? {
+        append_standard(
+            request,
+            modules,
+            capacity,
+            analyze,
+            &crate::standard::PRELUDE_SOURCE,
+        )?;
+    }
+    let mut index = 0;
+    while index < modules.len() {
         request.control().charge_work(1)?;
-        if module.is_prelude() {
-            return Ok(());
+        for import in standard_imports(request, modules[index].ast())? {
+            if !has_standard(request, modules, import.name)? {
+                append_standard(request, modules, capacity, analyze, import)?;
+            }
+        }
+        index += 1;
+    }
+    request.poll()
+}
+
+fn has_standard(
+    request: &CompilerRequest,
+    modules: &[ModuleData],
+    name: &str,
+) -> Result<bool, CompilerError> {
+    for module in modules {
+        request.control().charge_work(1)?;
+        if module.is_standard()
+            && crate::compiler_control::materialize::text_eq(request.control(), &module.name, name)?
+        {
+            return Ok(true);
         }
     }
-    let source = include_str!("../prelude.wzi");
-    request.admit_source(PRELUDE, source)?;
-    let source = copy_owned_text(request.control(), source)?;
-    let module = analyze_owned_module(request, analyze, PRELUDE, PRELUDE, source, true)?;
+    Ok(false)
+}
+
+fn append_standard(
+    request: &CompilerRequest,
+    modules: &mut Vec<ModuleData>,
+    capacity: &mut u64,
+    analyze: &mut impl FnMut(&str, &str, String, bool) -> Result<ModuleData, CompilerError>,
+    standard: &'static crate::standard::StandardSource,
+) -> Result<(), CompilerError> {
+    request.admit_source(standard.path, standard.text)?;
+    let source = copy_owned_text(request.control(), standard.text)?;
+    let module =
+        analyze_owned_module(request, analyze, standard.name, standard.path, source, true)?;
     push(request, modules, capacity, module)
+}
+
+/// The standard modules written in Wizzy that `module` imports, by module
+/// or by a type inside one.
+fn standard_imports(
+    request: &CompilerRequest,
+    module: &crate::ast::Module,
+) -> Result<Vec<&'static crate::standard::StandardSource>, CompilerError> {
+    let control = request.control();
+    let mut found = Vec::new();
+    let mut capacity = 0;
+    for item in &module.items {
+        control.charge_work(1)?;
+        let crate::ast::Item::Import(import) = item else {
+            continue;
+        };
+        let [root, name, ..] = import.path.as_slice() else {
+            continue;
+        };
+        if !crate::compiler_control::materialize::text_eq(control, &root.text, "std")? {
+            continue;
+        }
+        let Some(source) = crate::standard::imported(control, &name.text)? else {
+            continue;
+        };
+        let required = found
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| control.stop_error(control.budget_error()))?;
+        control.reserve_vec(&mut found, &mut capacity, required)?;
+        found.push(source);
+    }
+    Ok(found)
 }
 
 fn read_source(

@@ -1,0 +1,14 @@
+import std.json.Value
+
+pub struct Point {
+    x: Int
+    y: Int
+}
+
+pub fn unit() -> Point {
+    Point(x: 1, y: 0)
+}
+
+pub fn blank() -> Value {
+    Value.Null
+}

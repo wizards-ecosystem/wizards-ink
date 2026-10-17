@@ -1,0 +1,1168 @@
+// std.json: JSON documents, read and written in Wizzy. A type's codec is its
+// conformance to `Json`: this module writes the conformances of the standard
+// types, and the compiler derives one for every struct and enum built from
+// types that have one.
+
+/// A parsed JSON document. A number keeps the text of its token, so an
+/// integer is never rounded through `Float` before a typed read checks it.
+pub enum Value {
+    Null
+    Bool(Bool)
+    Number(String)
+    Text(String)
+    Array(List<Value>)
+    Object(List<Member>)
+}
+
+/// One `"key": value` entry of an object, in document order.
+pub struct Member {
+    key: String
+    value: Value
+}
+
+/// Why a document could not be read: where, as a path into the document
+/// (`users[3].name`) or a line and column for malformed text, and what was
+/// wrong there.
+pub struct Error {
+    path: String
+    problem: String
+}
+
+/// The error as one line: `users[3].name: expected String, found Int`.
+pub fn message(error: Error) -> String {
+    if error.path.len() == 0 {
+        return error.problem
+    }
+    "{error.path}: {error.problem}"
+}
+
+/// A type with one JSON encoding. This module writes the conformances of the
+/// standard types and the compiler derives the others; a program writes none.
+pub interface Json {
+    fn encode(value: Self, out: inout Writer)
+    fn decode(document: Value, at: Path) -> Result<Self, Error>
+    fn absent(at: Path) -> Result<Self, Error>
+    fn emits_null() -> Bool
+}
+
+/// Reads `text` as a JSON document of type `T`.
+pub fn parse<T: Json>(text: String) -> Result<T, Error> {
+    let document = try read(text)
+    decode(document, Path(text: ""))
+}
+
+/// The JSON encoding of `value`.
+pub fn write<T: Json>(value: T) -> String {
+    var out = Writer(parts: List<String>(), first: true)
+    value.encode(&out)
+    out.parts.join("")
+}
+
+/// Where a typed read is in its document.
+pub opaque struct Path {
+    text: String
+}
+
+pub fn key(at: Path, name: String) -> Path {
+    if at.text.len() == 0 {
+        return Path(text: name)
+    }
+    Path(text: "{at.text}.{name}")
+}
+
+pub fn index(at: Path, position: Int) -> Path {
+    Path(text: "{at.text}[{position}]")
+}
+
+/// What a type without a missing-field reading answers for an absent key.
+pub fn missing<T>(at: Path) -> Result<T, Error> {
+    Err(Error(path: at.text, problem: "missing"))
+}
+
+pub fn expected(at: Path, wanted: String, found: Value) -> Error {
+    Error(path: at.text, problem: "expected {wanted}, found {kind(found)}")
+}
+
+fn problem(at: Path, text: String) -> Error {
+    Error(path: at.text, problem: text)
+}
+
+fn kind(document: Value) -> String {
+    match document {
+        Null => "null"
+        Bool(_) => "Bool"
+        Number(token) => if integral_token(token) { "Int" } else { "Float" }
+        Text(_) => "String"
+        Array(_) => "array"
+        Object(_) => "object"
+    }
+}
+
+fn integral_token(token: String) -> Bool {
+    !token.contains(".") && !token.contains("e") && !token.contains("E")
+}
+
+/// A document being written.
+pub opaque struct Writer {
+    parts: List<String>
+    /// Whether the innermost open array or object has no entry yet.
+    first: Bool
+}
+
+fn emit(out: inout Writer, part: String) {
+    out.parts.push(part)
+}
+
+fn separate(out: inout Writer) {
+    if !out.first {
+        out.emit(",")
+    }
+    out.first = false
+}
+
+pub fn value<T: Json>(out: inout Writer, item: T) {
+    item.encode(&out)
+}
+
+pub fn open_object(out: inout Writer) {
+    out.emit("{{")
+    out.first = true
+}
+
+pub fn close_object(out: inout Writer) {
+    out.emit("}}")
+    out.first = false
+}
+
+pub fn member<T: Json>(out: inout Writer, name: String, item: T) {
+    out.separate()
+    out.emit(quoted(name))
+    out.emit(":")
+    item.encode(&out)
+}
+
+pub fn open_array(out: inout Writer) {
+    out.emit("[")
+    out.first = true
+}
+
+pub fn close_array(out: inout Writer) {
+    out.emit("]")
+    out.first = false
+}
+
+pub fn element<T: Json>(out: inout Writer, item: T) {
+    out.separate()
+    item.encode(&out)
+}
+
+/// Opens `{"name":`, the one-key object a variant is written as.
+pub fn open_variant(out: inout Writer, name: String) {
+    out.open_object()
+    out.separate()
+    out.emit(quoted(name))
+    out.emit(":")
+}
+
+/// The payload of a variant that has none.
+pub fn null(out: inout Writer) {
+    out.emit("null")
+}
+
+fn number(out: inout Writer, token: String) {
+    out.emit(token)
+}
+
+fn quoted(raw: String) -> String {
+    var plain = true
+    for c in raw.chars() {
+        if escape(c) != c {
+            plain = false
+            break
+        }
+    }
+    if plain {
+        return "\"{raw}\""
+    }
+    var parts = List<String>()
+    parts.push("\"")
+    for c in raw.chars() {
+        parts.push(escape(c))
+    }
+    parts.push("\"")
+    parts.join("")
+}
+
+fn escape(c: String) -> String {
+    match c {
+        "\"" => "\\\""
+        "\\" => "\\\\"
+        "\n" => "\\n"
+        "\r" => "\\r"
+        "\t" => "\\t"
+        _ => {
+            let point = c.code_point()
+            if point < 32 {
+                return "\\u{hex4(point)}"
+            }
+            c
+        }
+    }
+}
+
+fn hex4(point: Int) -> String {
+    let digits = "0123456789abcdef".chars()
+    var out = List<String>()
+    var shift = 12
+    while shift >= 0 {
+        out.push(digits[(point >> shift) & 15])
+        shift -= 4
+    }
+    out.join("")
+}
+
+struct Reader {
+    chars: List<String>
+    at: Int
+}
+
+let max_depth = 512
+
+fn read(text: String) -> Result<Value, Error> {
+    var reader = Reader(chars: text.chars(), at: 0)
+    reader.skip_space()
+    let document = try reader.read_value(0)
+    reader.skip_space()
+    if reader.at < reader.chars.len() {
+        return Err(reader.fail("unexpected `{reader.chars[reader.at]}` after the document"))
+    }
+    Ok(document)
+}
+
+fn fail(reader: Reader, text: String) -> Error {
+    var line = 1
+    var column = 1
+    var index = 0
+    while index < reader.at && index < reader.chars.len() {
+        if reader.chars[index] == "\n" {
+            line += 1
+            column = 1
+        } else {
+            column += 1
+        }
+        index += 1
+    }
+    Error(path: "", problem: "line {line}, column {column}: {text}")
+}
+
+fn current(reader: Reader) -> String {
+    reader.chars.get(reader.at) ?? ""
+}
+
+fn skip_space(reader: inout Reader) {
+    loop {
+        let c = reader.current()
+        if c != " " && c != "\n" && c != "\r" && c != "\t" {
+            break
+        }
+        reader.at += 1
+    }
+}
+
+fn read_value(reader: inout Reader, depth: Int) -> Result<Value, Error> {
+    if depth > max_depth {
+        return Err(reader.fail("the document nests deeper than {max_depth} levels"))
+    }
+    let c = reader.current()
+    match c {
+        "{{" => reader.read_object(depth + 1)
+        "[" => reader.read_array(depth + 1)
+        "\"" => {
+            let text = try reader.read_string()
+            Ok(Text(text))
+        }
+        "t" => reader.read_word("true", Bool(true))
+        "f" => reader.read_word("false", Bool(false))
+        "n" => reader.read_word("null", Null)
+        "" => Err(reader.fail("the document ends where a value belongs"))
+        _ => {
+            if c == "-" || c.is_ascii_digit() {
+                return reader.read_number()
+            }
+            Err(reader.fail("unexpected `{c}` where a value belongs"))
+        }
+    }
+}
+
+fn read_word(reader: inout Reader, word: String, document: Value) -> Result<Value, Error> {
+    for c in word.chars() {
+        if reader.current() != c {
+            return Err(reader.fail("expected `{word}`"))
+        }
+        reader.at += 1
+    }
+    Ok(document)
+}
+
+fn read_object(reader: inout Reader, depth: Int) -> Result<Value, Error> {
+    reader.at += 1
+    var members = List<Member>()
+    var seen = Set<String>()
+    reader.skip_space()
+    if reader.current() == "}}" {
+        reader.at += 1
+        return Ok(Object(members))
+    }
+    loop {
+        reader.skip_space()
+        if reader.current() != "\"" {
+            return Err(reader.fail("expected a string key"))
+        }
+        let start = reader.at
+        let name = try reader.read_string()
+        if seen.contains(name) {
+            reader.at = start
+            return Err(reader.fail("the key `{name}` appears twice in one object"))
+        }
+        seen.add(name)
+        reader.skip_space()
+        if reader.current() != ":" {
+            return Err(reader.fail("expected `:` after a key"))
+        }
+        reader.at += 1
+        reader.skip_space()
+        let item = try reader.read_value(depth)
+        members.push(Member(key: name, value: item))
+        reader.skip_space()
+        if reader.current() != "," {
+            break
+        }
+        reader.at += 1
+    }
+    if reader.current() == "" {
+        return Err(reader.fail("the document ends inside an object"))
+    }
+    if reader.current() != "}}" {
+        return Err(reader.fail("expected `,` or `}}` in an object"))
+    }
+    reader.at += 1
+    Ok(Object(members))
+}
+
+fn read_array(reader: inout Reader, depth: Int) -> Result<Value, Error> {
+    reader.at += 1
+    var items = List<Value>()
+    reader.skip_space()
+    if reader.current() == "]" {
+        reader.at += 1
+        return Ok(Array(items))
+    }
+    loop {
+        reader.skip_space()
+        let item = try reader.read_value(depth)
+        items.push(item)
+        reader.skip_space()
+        if reader.current() != "," {
+            break
+        }
+        reader.at += 1
+    }
+    if reader.current() == "" {
+        return Err(reader.fail("the document ends inside an array"))
+    }
+    if reader.current() != "]" {
+        return Err(reader.fail("expected `,` or `]` in an array"))
+    }
+    reader.at += 1
+    Ok(Array(items))
+}
+
+fn read_string(reader: inout Reader) -> Result<String, Error> {
+    reader.at += 1
+    var parts = List<String>()
+    loop {
+        let c = reader.current()
+        if c == "\"" || c == "" {
+            break
+        }
+        if c.code_point() < 32 {
+            return Err(reader.fail("a control character must be escaped inside a string"))
+        }
+        reader.at += 1
+        if c == "\\" {
+            let escaped = try reader.read_escape()
+            parts.push(escaped)
+        } else {
+            parts.push(c)
+        }
+    }
+    if reader.current() == "" {
+        return Err(reader.fail("the document ends inside a string"))
+    }
+    reader.at += 1
+    Ok(parts.join(""))
+}
+
+fn read_escape(reader: inout Reader) -> Result<String, Error> {
+    let c = reader.current()
+    match c {
+        "\"" => reader.escaped("\"")
+        "\\" => reader.escaped("\\")
+        "/" => reader.escaped("/")
+        "b" => reader.escaped(character(8) ?? "")
+        "f" => reader.escaped(character(12) ?? "")
+        "n" => reader.escaped("\n")
+        "r" => reader.escaped("\r")
+        "t" => reader.escaped("\t")
+        "u" => {
+            reader.at += 1
+            let high = try reader.read_hex4()
+            if high < 0xD800 || high > 0xDFFF {
+                return Ok(character(high) ?? "")
+            }
+            if high > 0xDBFF || reader.current() != "\\" {
+                return Err(reader.fail("a surrogate escape must be a high one followed by a low one"))
+            }
+            reader.at += 1
+            if reader.current() != "u" {
+                return Err(reader.fail("a surrogate escape must be a high one followed by a low one"))
+            }
+            reader.at += 1
+            let low = try reader.read_hex4()
+            if low < 0xDC00 || low > 0xDFFF {
+                return Err(reader.fail("a surrogate escape must be a high one followed by a low one"))
+            }
+            let point = 0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00)
+            Ok(character(point) ?? "")
+        }
+        "" => Err(reader.fail("the document ends inside a string"))
+        _ => Err(reader.fail("`\\{c}` is not an escape"))
+    }
+}
+
+fn escaped(reader: inout Reader, text: String) -> Result<String, Error> {
+    reader.at += 1
+    Ok(text)
+}
+
+fn read_hex4(reader: inout Reader) -> Result<Int, Error> {
+    var value = 0
+    for _ in 0..4 {
+        let digit = hex_digit(reader.current()) ?? return Err(reader.fail("expected four hexadecimal digits after `\\u`"))
+        value = value * 16 + digit
+        reader.at += 1
+    }
+    Ok(value)
+}
+
+fn hex_digit(c: String) -> Int? {
+    if c.len() != 1 {
+        return None
+    }
+    let point = c.code_point()
+    if point >= 48 && point <= 57 {
+        return Some(point - 48)
+    }
+    if point >= 97 && point <= 102 {
+        return Some(point - 87)
+    }
+    if point >= 65 && point <= 70 {
+        return Some(point - 55)
+    }
+    None
+}
+
+fn read_number(reader: inout Reader) -> Result<Value, Error> {
+    let start = reader.at
+    if reader.current() == "-" {
+        reader.at += 1
+    }
+    if reader.current() == "0" {
+        reader.at += 1
+    } else if !reader.digits() {
+        return Err(reader.fail("expected a digit"))
+    }
+    if reader.current() == "." {
+        reader.at += 1
+        if !reader.digits() {
+            return Err(reader.fail("expected a digit after `.`"))
+        }
+    }
+    let e = reader.current()
+    if e == "e" || e == "E" {
+        reader.at += 1
+        let sign = reader.current()
+        if sign == "+" || sign == "-" {
+            reader.at += 1
+        }
+        if !reader.digits() {
+            return Err(reader.fail("expected a digit in the exponent"))
+        }
+    }
+    Ok(Number(reader.chars[start..reader.at].join("")))
+}
+
+fn digits(reader: inout Reader) -> Bool {
+    let start = reader.at
+    while reader.current().is_ascii_digit() {
+        reader.at += 1
+    }
+    reader.at > start
+}
+
+/// An object's members by key, read for a struct or a labeled variant.
+pub opaque struct Fields {
+    members: Map<String, Value>
+    at: Path
+}
+
+pub fn fields(document: Value, at: Path, wanted: String) -> Result<Fields, Error> {
+    match document {
+        Object(members) => {
+            var by_key = Map<String, Value>()
+            for entry in members {
+                by_key[entry.key] = entry.value
+            }
+            Ok(Fields(members: by_key, at: at))
+        }
+        _ => Err(at.expected(wanted, document))
+    }
+}
+
+/// The struct or labeled variant read from `fields`.
+pub fn done<T>(fields: Fields, value: T) -> Result<T, Error> {
+    Ok(value)
+}
+
+/// The field written under `name`, or what its type reads when the object
+/// has no such key.
+pub fn field<T: Json>(fields: Fields, name: String) -> Result<T, Error> {
+    let at = fields.at.key(name)
+    match fields.members[name] {
+        Some(document) => decode(document, at)
+        None => absent(at)
+    }
+}
+
+/// The one-key object a variant is read from: `at` is where its payload is,
+/// `outer` where the object is.
+pub opaque struct Tagged {
+    name: String
+    payload: Value
+    at: Path
+    outer: Path
+    wanted: String
+}
+
+pub fn tagged(document: Value, at: Path, wanted: String) -> Result<Tagged, Error> {
+    match document {
+        Object(members) if members.len() == 1 => {
+            let entry = members[0]
+            Ok(
+                Tagged(
+                    name: entry.key,
+                    payload: entry.value,
+                    at: at.key(entry.key),
+                    outer: at,
+                    wanted: wanted,
+                ),
+            )
+        }
+        _ => Err(at.expected("a one-key object naming a {wanted} variant", document))
+    }
+}
+
+pub fn name(tagged: Tagged) -> String {
+    tagged.name
+}
+
+/// The answer for a variant name the type does not have.
+pub fn refuse<T>(tagged: Tagged) -> Result<T, Error> {
+    Err(Error(path: tagged.outer.text, problem: "`{tagged.name}` is not a variant of {tagged.wanted}"))
+}
+
+/// The variant read from `tagged`.
+pub fn done<T>(tagged: Tagged, value: T) -> Result<T, Error> {
+    Ok(value)
+}
+
+/// A variant without a payload, written with `null`.
+pub fn unit(tagged: Tagged) -> Result<(), Error> {
+    match tagged.payload {
+        Null => Ok(())
+        _ => Err(tagged.at.expected("null", tagged.payload))
+    }
+}
+
+/// A variant's one positional payload.
+pub fn payload<T: Json>(tagged: Tagged) -> Result<T, Error> {
+    decode(tagged.payload, tagged.at)
+}
+
+/// A variant's positional payloads: an array of exactly `count`.
+pub fn items(tagged: Tagged, count: Int) -> Result<Items, Error> {
+    match tagged.payload {
+        Array(values) if values.len() == count => Ok(Items(values: values, at: tagged.at))
+        _ => Err(tagged.at.expected("an array of {count}", tagged.payload))
+    }
+}
+
+/// A labeled variant's payloads: an object.
+pub fn labels(tagged: Tagged) -> Result<Fields, Error> {
+    tagged.payload.fields(tagged.at, "object")
+}
+
+pub opaque struct Items {
+    values: List<Value>
+    at: Path
+}
+
+pub fn item<T: Json>(items: Items, position: Int) -> Result<T, Error> {
+    decode(items.values[position], items.at.index(position))
+}
+
+/// An integer token's sign and magnitude, exactly. A fraction or an exponent
+/// is accepted only when the number it writes is whole.
+fn whole(document: Value, at: Path, wanted: String) -> Result<(Bool, Uint128), Error> {
+    let token = match document {
+        Number(token) => token
+        _ => return Err(at.expected(wanted, document))
+    }
+    let chars = token.chars()
+    var index = 0
+    let negative = chars[0] == "-"
+    if negative {
+        index = 1
+    }
+    var digits = List<String>()
+    while index < chars.len() && chars[index].is_ascii_digit() {
+        digits.push(chars[index])
+        index += 1
+    }
+    var fraction = 0
+    if index < chars.len() && chars[index] == "." {
+        index += 1
+        while index < chars.len() && chars[index].is_ascii_digit() {
+            digits.push(chars[index])
+            fraction += 1
+            index += 1
+        }
+    }
+    var exponent = 0
+    if index < chars.len() {
+        index += 1
+        var sign = 1
+        if chars[index] == "+" || chars[index] == "-" {
+            if chars[index] == "-" {
+                sign = -1
+            }
+            index += 1
+        }
+        while index < chars.len() {
+            if exponent > 100000 {
+                return Err(range(at, token, wanted))
+            }
+            exponent = exponent * 10 + chars[index].code_point() - 48
+            index += 1
+        }
+        exponent = exponent * sign
+    }
+    var shift = exponent - fraction
+    while shift < 0 {
+        let last = digits.last() ?? "0"
+        if last != "0" {
+            return Err(at.problem("expected {wanted}, found {token}"))
+        }
+        let _ = digits.pop()
+        shift += 1
+    }
+    var magnitude: Uint128 = 0
+    for d in digits {
+        magnitude = try scaled(magnitude, Uint128(d.code_point() - 48), at, token, wanted)
+    }
+    while shift > 0 && magnitude != 0 {
+        magnitude = try scaled(magnitude, 0, at, token, wanted)
+        shift -= 1
+    }
+    Ok((negative, magnitude))
+}
+
+fn scaled(
+    magnitude: Uint128,
+    digit: Uint128,
+    at: Path,
+    token: String,
+    wanted: String,
+) -> Result<Uint128, Error> {
+    let tens = magnitude.checked_mul(10) ?? return Err(range(at, token, wanted))
+    match tens.checked_add(digit) {
+        Some(next) => Ok(next)
+        None => Err(range(at, token, wanted))
+    }
+}
+
+fn signed(document: Value, at: Path, wanted: String) -> Result<Int128, Error> {
+    let (negative, magnitude) = try whole(document, at, wanted)
+    if !negative || magnitude == 0 {
+        return match magnitude.checked_int128() {
+            Some(n) => Ok(n)
+            None => Err(range(at, "{magnitude}", wanted))
+        }
+    }
+    match (magnitude - 1).checked_int128() {
+        Some(below) => Ok(-below - 1)
+        None => Err(range(at, "-{magnitude}", wanted))
+    }
+}
+
+fn unsigned(document: Value, at: Path, wanted: String) -> Result<Uint128, Error> {
+    let (negative, magnitude) = try whole(document, at, wanted)
+    if negative && magnitude != 0 {
+        return Err(range(at, "-{magnitude}", wanted))
+    }
+    Ok(magnitude)
+}
+
+fn range(at: Path, value: String, wanted: String) -> Error {
+    at.problem("{value} does not fit in {wanted}")
+}
+
+conform Value to Json {
+    fn encode(value: Value, out: inout Writer) {
+        match value {
+            Null => out.null()
+            Bool(flag) => out.emit("{flag}")
+            Number(token) => out.number(token)
+            Text(text) => out.emit(quoted(text))
+            Array(items) => {
+                out.open_array()
+                for item in items {
+                    out.element(item)
+                }
+                out.close_array()
+            }
+            Object(members) => {
+                out.open_object()
+                for entry in members {
+                    out.member(entry.key, entry.value)
+                }
+                out.close_object()
+            }
+        }
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Value, Error> {
+        Ok(document)
+    }
+
+    fn absent(at: Path) -> Result<Value, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        true
+    }
+}
+
+conform Bool to Json {
+    fn encode(value: Bool, out: inout Writer) {
+        out.emit("{value}")
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Bool, Error> {
+        match document {
+            Bool(flag) => Ok(flag)
+            _ => Err(at.expected("Bool", document))
+        }
+    }
+
+    fn absent(at: Path) -> Result<Bool, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform String to Json {
+    fn encode(value: String, out: inout Writer) {
+        out.emit(quoted(value))
+    }
+
+    fn decode(document: Value, at: Path) -> Result<String, Error> {
+        match document {
+            Text(text) => Ok(text)
+            _ => Err(at.expected("String", document))
+        }
+    }
+
+    fn absent(at: Path) -> Result<String, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform Float to Json {
+    fn encode(value: Float, out: inout Writer) {
+        out.number("{value}")
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Float, Error> {
+        match document {
+            Number(token) => match token.parse_float() {
+                Ok(x) => Ok(x)
+                Err(_) => Err(range(at, token, "Float"))
+            }
+            _ => Err(at.expected("Float", document))
+        }
+    }
+
+    fn absent(at: Path) -> Result<Float, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform Int to Json {
+    fn encode(value: Int, out: inout Writer) {
+        out.number("{value}")
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Int, Error> {
+        let n = try signed(document, at, "Int")
+        match n.checked_int() {
+            Some(v) => Ok(v)
+            None => Err(range(at, "{n}", "Int"))
+        }
+    }
+
+    fn absent(at: Path) -> Result<Int, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform Int8 to Json {
+    fn encode(value: Int8, out: inout Writer) {
+        out.number("{value}")
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Int8, Error> {
+        let n = try signed(document, at, "Int8")
+        match n.checked_int8() {
+            Some(v) => Ok(v)
+            None => Err(range(at, "{n}", "Int8"))
+        }
+    }
+
+    fn absent(at: Path) -> Result<Int8, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform Int16 to Json {
+    fn encode(value: Int16, out: inout Writer) {
+        out.number("{value}")
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Int16, Error> {
+        let n = try signed(document, at, "Int16")
+        match n.checked_int16() {
+            Some(v) => Ok(v)
+            None => Err(range(at, "{n}", "Int16"))
+        }
+    }
+
+    fn absent(at: Path) -> Result<Int16, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform Int32 to Json {
+    fn encode(value: Int32, out: inout Writer) {
+        out.number("{value}")
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Int32, Error> {
+        let n = try signed(document, at, "Int32")
+        match n.checked_int32() {
+            Some(v) => Ok(v)
+            None => Err(range(at, "{n}", "Int32"))
+        }
+    }
+
+    fn absent(at: Path) -> Result<Int32, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform Int128 to Json {
+    fn encode(value: Int128, out: inout Writer) {
+        out.number("{value}")
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Int128, Error> {
+        signed(document, at, "Int128")
+    }
+
+    fn absent(at: Path) -> Result<Int128, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform Uint8 to Json {
+    fn encode(value: Uint8, out: inout Writer) {
+        out.number("{value}")
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Uint8, Error> {
+        let n = try unsigned(document, at, "Uint8")
+        match n.checked_uint8() {
+            Some(v) => Ok(v)
+            None => Err(range(at, "{n}", "Uint8"))
+        }
+    }
+
+    fn absent(at: Path) -> Result<Uint8, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform Uint16 to Json {
+    fn encode(value: Uint16, out: inout Writer) {
+        out.number("{value}")
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Uint16, Error> {
+        let n = try unsigned(document, at, "Uint16")
+        match n.checked_uint16() {
+            Some(v) => Ok(v)
+            None => Err(range(at, "{n}", "Uint16"))
+        }
+    }
+
+    fn absent(at: Path) -> Result<Uint16, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform Uint32 to Json {
+    fn encode(value: Uint32, out: inout Writer) {
+        out.number("{value}")
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Uint32, Error> {
+        let n = try unsigned(document, at, "Uint32")
+        match n.checked_uint32() {
+            Some(v) => Ok(v)
+            None => Err(range(at, "{n}", "Uint32"))
+        }
+    }
+
+    fn absent(at: Path) -> Result<Uint32, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform Uint64 to Json {
+    fn encode(value: Uint64, out: inout Writer) {
+        out.number("{value}")
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Uint64, Error> {
+        let n = try unsigned(document, at, "Uint64")
+        match n.checked_uint64() {
+            Some(v) => Ok(v)
+            None => Err(range(at, "{n}", "Uint64"))
+        }
+    }
+
+    fn absent(at: Path) -> Result<Uint64, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform Uint128 to Json {
+    fn encode(value: Uint128, out: inout Writer) {
+        out.number("{value}")
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Uint128, Error> {
+        unsigned(document, at, "Uint128")
+    }
+
+    fn absent(at: Path) -> Result<Uint128, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform List<T: Json> to Json {
+    fn encode(value: List<T>, out: inout Writer) {
+        out.open_array()
+        for item in value {
+            out.element(item)
+        }
+        out.close_array()
+    }
+
+    fn decode(document: Value, at: Path) -> Result<List<T>, Error> {
+        match document {
+            Array(values) => {
+                var out = List<T>()
+                var position = 0
+                for entry in values {
+                    let item: T = try decode(entry, at.index(position))
+                    out.push(item)
+                    position += 1
+                }
+                Ok(out)
+            }
+            _ => Err(at.expected("List", document))
+        }
+    }
+
+    fn absent(at: Path) -> Result<List<T>, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+/// A map key. An object's keys are strings, so only `String` conforms.
+interface Key {
+    fn key_text(key: Self) -> String
+    fn from_key(text: String) -> Self
+}
+
+conform String to Key {
+    fn key_text(key: String) -> String {
+        key
+    }
+
+    fn from_key(text: String) -> String {
+        text
+    }
+}
+
+conform Map<K: Key + Hash + Copy, V: Json + Copy> to Json {
+    fn encode(value: Map<K, V>, out: inout Writer) {
+        out.open_object()
+        for (name, item) in value {
+            out.member(name.key_text(), item)
+        }
+        out.close_object()
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Map<K, V>, Error> {
+        match document {
+            Object(members) => {
+                var out = Map<K, V>()
+                for entry in members {
+                    let item: V = try decode(entry.value, at.key(entry.key))
+                    let name: K = from_key(entry.key)
+                    out[name] = item
+                }
+                Ok(out)
+            }
+            _ => Err(at.expected("Map", document))
+        }
+    }
+
+    fn absent(at: Path) -> Result<Map<K, V>, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform Option<T: Json> to Json {
+    fn encode(value: T?, out: inout Writer) {
+        match value {
+            None => out.null()
+            Some(inner) => {
+                if emits_null() {
+                    out.open_variant("Some")
+                    out.value(inner)
+                    out.close_object()
+                } else {
+                    out.value(inner)
+                }
+            }
+        }
+    }
+
+    fn decode(document: Value, at: Path) -> Result<T?, Error> {
+        if document == Null {
+            return Ok(None)
+        }
+        if !emits_null() {
+            let inner: T = try decode(document, at)
+            return Ok(Some(inner))
+        }
+        match document {
+            Object(members) if members.len() == 1 && members[0].key == "Some" => {
+                let inner: T = try decode(members[0].value, at.key("Some"))
+                Ok(Some(inner))
+            }
+            _ => Err(at.expected("null or a one-key object `Some`", document))
+        }
+    }
+
+    fn absent(at: Path) -> Result<T?, Error> {
+        Ok(None)
+    }
+
+    fn emits_null() -> Bool {
+        true
+    }
+}

@@ -117,6 +117,13 @@ fn module_value(
     let name = meter.copy_text(&texts.name)?;
     let path = meter.copy_text(&texts.path)?;
     let source = meter.copy_text(&texts.text)?;
+    let standard = match texts.is_standard {
+        true => match crate::standard::named(meter, &texts.name)? {
+            Some(standard) => Some(standard),
+            None => return Err(meter.stop_error(CompilerError::Invalidated)),
+        },
+        false => None,
+    };
     meter.poll()?;
     Ok(ModuleData::from_analysis(
         name,
@@ -130,7 +137,7 @@ fn module_value(
             Arc::clone(parsed(parse)),
             Arc::clone(lowered(lower)),
         ),
-        texts.is_prelude,
+        standard,
     ))
 }
 

@@ -39,18 +39,42 @@ leaves that representation for the VM, the portable image, or Cranelift. This pa
 what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements
 today.
 
-### Planned M1 standard-source loading
+### Standard sources
 
-The embedded standard-source registry is specified for the ordinary Wizzy `std.json`
-implementation and is not yet implemented. It enters with that consumer, resolves
-standard module identities through the compiler's normal source-loading boundary, and
-uses the same checking, query identity, budgets and cancellation contracts as ordinary
-source. Parsing, writing, escaping and path-aware errors remain library source. Private
-derived codecs use checked calls and the existing witness machinery; they expose neither
-general reflection nor an encoding-mode configuration surface.
-[ADR-0159](../decisions/0159-json-preserves-optional-states.md) owns the encoding contract.
-This boundary supports later implementation of the compiler in Wizzy without moving
-production self-hosting into M1.
+The compiler carries a table of standard sources: the prelude and `std.json`, each a
+Wizzy file embedded in the compiler (`crates/wizc/src/standard.rs`). A module the table
+supplies is marked as standard where it enters the incremental database, and the mark is
+set only from the table, so a host path or a module's name cannot claim it. The loader
+appends the prelude to every program, and then each standard module a loaded module
+imports, once; from there the source is lexed, parsed, lowered, checked and run exactly as
+a project file is, under the same query identity, budgets and cancellation. `import
+std.json` resolves to the module the loader added, never to a project module.
+
+`std.json` is ordinary library source: the parser, the writer, escaping and path-aware
+errors are Wizzy, and its codecs for the standard types are conformances to its own
+interface `Json` ([ADR-0159](../decisions/0159-json-preserves-optional-states.md)). Its
+requirements are callable only inside `std.json`, two of them dispatch on the bound in
+scope rather than on a receiver (`decode` and `emits_null`, which says whether a codec
+can write `null`), and its conformance functions are reached only through their
+conformances, never by name.
+
+Lowering generates the codec of every struct and enum that is not a resource or opaque:
+Wizzy source text for a `conform Type to json.Json` block, built from the declaration and
+lowered by the ordinary lexer, parser and lowering after the written items. The generated
+text sits in a region after the module's own text, so each derived node has a span of its
+own; `ast::Module::derived` records where it starts, tools read `written_items()`, and
+a runtime trace shows a derived span at the declaration it came from. The derived bodies
+reach `std.json` only by dot calls on values of its types, resolved where those types are
+declared, so they need no import and nothing the module declares can stand in for them.
+After signatures are lowered, the world registers a type's block only when the program
+imports `std.json` and every field and payload of the type has a codec with the type's
+parameters bounded by `Json`; a type that refers to itself holds unless something else
+refuses it. The derived functions take their signatures from the requirements, and their
+identity and reuse read the declaration's text, so editing a declaration re-derives and
+re-checks its codec. A derived call is an ordinary call through the existing interface
+dictionaries on the tree walker, the VM and the native tier; there is no reflection and no
+encoding setting. This boundary is also how a later compiler written in Wizzy can load
+its own library.
 
 ### Ownership declarations
 

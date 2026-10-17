@@ -1,0 +1,10 @@
+import std.json
+
+enum Shape {
+    Dot
+    Line((Int, Int))
+}
+
+fn main() uses io {
+    print(json.write(Shape.Line((1, 2))))
+}

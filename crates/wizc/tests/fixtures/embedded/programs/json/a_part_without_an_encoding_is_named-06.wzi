@@ -1,0 +1,11 @@
+import std.json
+
+struct Mailbox {
+    inbox: Channel<Int>
+}
+
+fn send(box: Mailbox) -> String {
+    json.write(box)
+}
+
+fn main() {}

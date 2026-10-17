@@ -84,6 +84,7 @@ fn build<M: BootstrapProducer>(meter: &M) -> Result<World, M::Error> {
         prelude_values,
         prelude_fns: dictionary(meter)?,
         prelude_module: None,
+        json_module: None,
         range: StructId(0),
         caps: StructId(1),
         option: EnumId(0),

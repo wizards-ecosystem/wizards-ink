@@ -634,6 +634,7 @@ impl<'s> Parser<'s, '_, '_> {
             self.expect(T::Ident)?;
             self.expect(T::Colon)?;
             self.type_ref()?;
+            self.external_name()?;
             self.close(f, FieldDef)?;
             if !self.at(T::Newline)? && !self.at(T::Comma)? && !self.at(T::RBrace)? {
                 self.err_here(
@@ -645,6 +646,25 @@ impl<'s> Parser<'s, '_, '_> {
         }
         self.expect(T::RBrace)?;
         self.close(m, StructItem)?;
+        Ok(())
+    }
+
+    /// `as "key"` after a field's type: the name a format writes it under.
+    fn external_name(&mut self) -> Result<(), CompilerError> {
+        if !self.eat(T::As)? {
+            return Ok(());
+        }
+        if self.at(T::StringOpen)? {
+            self.string_expr()?;
+        } else {
+            self.err_here(
+                "expected",
+                format_args!(
+                    "{}",
+                    "expected the field's external name as a string after `as`"
+                ),
+            )?;
+        }
         Ok(())
     }
 
@@ -680,6 +700,7 @@ impl<'s> Parser<'s, '_, '_> {
                         self.expect(T::Ident)?;
                         self.expect(T::Colon)?;
                         self.type_ref()?;
+                        self.external_name()?;
                         self.close(f, FieldDef)?;
                     } else {
                         self.type_ref()?;

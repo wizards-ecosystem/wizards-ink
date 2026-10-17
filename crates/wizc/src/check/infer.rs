@@ -127,7 +127,7 @@ pub(in crate::check) fn check_fn_body_recording_in(
     lookups: Option<&super::definitions::LookupRecorder>,
 ) -> CheckResult<ModuleTables> {
     let info = world.fn_info(fn_id);
-    let generics = fn_generic_names(budget, ast, info.body, info.span)?;
+    let generics = fn_generic_names(budget, ast, info.body)?;
     let bounds = info.bounds.copy_in(budget)?;
     let mut checker = Checker::new(
         budget,
@@ -141,6 +141,7 @@ pub(in crate::check) fn check_fn_body_recording_in(
         bounds,
     )?;
     checker.lookup_dependencies = lookups;
+    checker.derived_body = world.is_derived(fn_id);
     checker.witnesses = &info.witnesses;
     checker.params = &info.params;
     let ret = checker.copy_ty(&info.ret)?;
@@ -372,13 +373,11 @@ fn fn_generic_names(
     budget: &dyn Budget,
     ast: &ast::Module,
     body: ExprId,
-    span: Span,
 ) -> CheckResult<Vec<String>> {
     for item in &ast.items {
         budget.work(1)?;
         if let ast::Item::Fn(def) = item
             && def.body == body
-            && def.span == span
         {
             let leading: &[ast::GenericParam] =
                 match def.conformance.map(|item| &ast.items[item as usize]) {
@@ -588,6 +587,10 @@ macro_rules! inference_checker {
         struct Checker<'a> {
             $( $input: &'a $input_ty, )*
             lookup_dependencies: Option<&'a super::definitions::LookupRecorder>,
+            /// A derived codec's body: its dot calls resolve where their
+            /// receivers' types are declared, so nothing the module itself
+            /// declares can stand in for `std.json`'s functions.
+            derived_body: bool,
             resources: InferenceResources,
             table_storage: &'a TableStorage,
             $( $field: $ty, )*
@@ -723,6 +726,7 @@ impl<'a> Checker<'a> {
         let resources = InferenceResources::new(&u, &tables, &bodies, &probes);
         Ok(Checker {
             lookup_dependencies: None,
+            derived_body: false,
             budget,
             world,
             module_id,
@@ -981,15 +985,19 @@ impl<'a> Checker<'a> {
                 return Ok(found);
             }
         }
+        let module = match self.world.json_module {
+            Some(json) if self.derived_body => json,
+            _ => self.module_id,
+        };
         if !matches!(receiver, Ty::Error)
             && let Some(lookups) = self.lookup_dependencies
         {
-            lookups.receiver(self.budget, self.module_id, name, receiver_use)?;
+            lookups.receiver(self.budget, module, name, receiver_use)?;
         }
         let found = self
             .world
             .ufcs_candidates_for_use_in(
-                self.module_id,
+                module,
                 name,
                 &receiver,
                 receiver_use,
@@ -1096,7 +1104,11 @@ impl<'a> Checker<'a> {
         let mut capacity = 0;
         for (bound, witness) in self.witnesses.iter().enumerate() {
             self.budget.work(1)?;
-            if witness.param != param {
+            if witness.param != param
+                || !self
+                    .world
+                    .requirements_callable_in(witness.interface, self.module_id)
+            {
                 continue;
             }
             let info = self.world.interface_info(witness.interface);
@@ -1128,6 +1140,52 @@ impl<'a> Checker<'a> {
         Ok(found)
     }
 
+    /// The requirements named `name` that take no conforming value, which a
+    /// bound in scope supplies: a call of one dispatches on the bound alone.
+    /// Only `std.json` declares such requirements.
+    fn receiverless_requirements(&self, name: &str) -> CheckResult<Vec<CallTarget>> {
+        let mut found = Vec::new();
+        let mut capacity = 0;
+        for (bound, witness) in self.witnesses.iter().enumerate() {
+            self.budget.work(1)?;
+            if !self
+                .world
+                .requirements_callable_in(witness.interface, self.module_id)
+            {
+                continue;
+            }
+            let info = self.world.interface_info(witness.interface);
+            for (index, requirement) in info.requirements.iter().enumerate() {
+                self.budget.work(1)?;
+                let receives = requirement
+                    .params
+                    .first()
+                    .is_some_and(|first| first.ty == Ty::Param(info.generics));
+                if receives
+                    || !crate::compiler_control::materialize::text_eq(
+                        self.budget,
+                        &requirement.name,
+                        name,
+                    )?
+                {
+                    continue;
+                }
+                let required = found
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| self.budget.overflow_error())?;
+                reserve_vec(self.budget, &mut found, &mut capacity, required)?;
+                self.budget.nodes(1)?;
+                found.push(CallTarget::Requirement {
+                    interface: witness.interface,
+                    requirement: index as u32,
+                    bound: bound as u32,
+                });
+            }
+        }
+        Ok(found)
+    }
+
     /// Whether a call by `name` with these arguments can reach a requirement
     /// of a bound in scope: a bound requires the name, and the call's first
     /// argument is unlabelled or labelled as that requirement's receiver.
@@ -1137,6 +1195,12 @@ impl<'a> Checker<'a> {
         };
         for witness in self.witnesses {
             self.budget.work(1)?;
+            if !self
+                .world
+                .requirements_callable_in(witness.interface, self.module_id)
+            {
+                continue;
+            }
             for requirement in &self.world.interface_info(witness.interface).requirements {
                 self.budget.work(1)?;
                 if !crate::compiler_control::materialize::text_eq(

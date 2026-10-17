@@ -177,6 +177,17 @@ fn cancellation_during_an_update_closes_its_base() {
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
+/// Cancellation that reaches a task while a derived JSON codec is reading
+/// closes the resource the task held, exactly once.
+#[test]
+fn cancellation_during_a_json_read_closes_what_its_task_held() {
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/cancellation_during_a_json_read_closes_what_its_task_held-01.wzi"
+    ));
+    assert_eq!(out, "closed task\n");
+    assert!(panic.starts_with("panic: stop"), "{panic}");
+}
+
 /// A channel drain written as `while let` ends when the channel does, and a
 /// cancelled `while let` closes the resource its pass held before the failure
 /// re-raises ([ADR-0136]).

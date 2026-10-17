@@ -1206,7 +1206,7 @@ impl Session {
         let mut interfaces = Vec::new();
         let mut interfaces_capacity = 0;
         let collected = (|| -> Result<(), CompilerError> {
-            for item in &module.items {
+            for item in module.written_items() {
                 meter.work(1)?;
                 match item {
                     ast::Item::Import(import) => {
@@ -1520,6 +1520,8 @@ impl Session {
                 )?;
                 interfaces.sort_unstable_by_key(|id| id.0);
             }
+            // A derived codec is generated from its declaration, so it has no
+            // reference of its own to rename.
             let mut next = 0;
             for ty in 0..module.types.len() {
                 meter.work(1)?;
@@ -1528,17 +1530,26 @@ impl Session {
                     next += 1;
                     continue;
                 }
+                if module.is_derived_span(module.ty(ty).span) {
+                    continue;
+                }
                 self.collect_type(meter, index, ty, out)?;
             }
             for pat in 0..module.pats.len() {
                 meter.work(1)?;
-                let pat = u32::try_from(pat).map_err(|_| meter.overflow_error())?;
-                self.collect_pattern(meter, index, PatId(pat), out)?;
+                let pat = PatId(u32::try_from(pat).map_err(|_| meter.overflow_error())?);
+                if module.is_derived_span(module.pat(pat).span) {
+                    continue;
+                }
+                self.collect_pattern(meter, index, pat, out)?;
             }
             for expr in 0..module.exprs.len() {
                 meter.work(1)?;
-                let expr = u32::try_from(expr).map_err(|_| meter.overflow_error())?;
-                self.collect_expr(meter, index, ExprId(expr), out)?;
+                let expr = ExprId(u32::try_from(expr).map_err(|_| meter.overflow_error())?);
+                if module.is_derived_span(module.expr(expr).span) {
+                    continue;
+                }
+                self.collect_expr(meter, index, expr, out)?;
             }
             meter.poll()
         })();
@@ -2497,7 +2508,7 @@ impl Session {
         // A conformance's parameters are in scope in its functions, and an
         // interface's in its requirements: the innermost scope comes first.
         let mut scopes: [Option<(Span, &[ast::GenericParam])>; 2] = [None, None];
-        for item in &module.items {
+        for item in module.written_items() {
             meter.work(1)?;
             let candidate = match item {
                 ast::Item::Struct(def) if contains(def.span) => Some((def.span, &def.generics[..])),
@@ -2569,7 +2580,7 @@ impl Session {
         index: usize,
         name: &str,
     ) -> Result<Option<Identity>, CompilerError> {
-        for item in &self.modules[index].lowered.module.items {
+        for item in self.modules[index].lowered.module.written_items() {
             meter.work(1)?;
             let ast::Item::Import(import) = item else {
                 continue;
@@ -2593,7 +2604,7 @@ impl Session {
         index: usize,
         name: &str,
     ) -> Result<Option<Identity>, CompilerError> {
-        for item in &self.modules[index].lowered.module.items {
+        for item in self.modules[index].lowered.module.written_items() {
             meter.work(1)?;
             if let ast::Item::Interface(def) = item
                 && !def.name.text.is_empty()
@@ -2648,7 +2659,7 @@ impl Session {
         index: usize,
         name: &str,
     ) -> Result<Option<Identity>, CompilerError> {
-        for item in &self.modules[index].lowered.module.items {
+        for item in self.modules[index].lowered.module.written_items() {
             meter.work(1)?;
             let ast::Item::Import(import) = item else {
                 continue;
@@ -2697,7 +2708,7 @@ impl Session {
         name: &str,
     ) -> Result<Option<TypeDef>, CompilerError> {
         let mut imported = false;
-        for item in &self.modules[index].lowered.module.items {
+        for item in self.modules[index].lowered.module.written_items() {
             meter.work(1)?;
             let ast::Item::Import(import) = item else {
                 continue;
@@ -2733,7 +2744,7 @@ impl Session {
         index: usize,
         span: Span,
     ) -> Result<NameClass, CompilerError> {
-        for item in &self.modules[index].lowered.module.items {
+        for item in self.modules[index].lowered.module.written_items() {
             meter.work(1)?;
             let ast::Item::Import(import) = item else {
                 continue;
@@ -5235,7 +5246,7 @@ mod tests {
                 continue;
             }
             let module_id = module_id(meter, index).unwrap();
-            for item in &module.ast().items {
+            for item in module.ast().written_items() {
                 let (kind, name, expected) = match item {
                     ast::Item::Struct(def) => (
                         DeclarationKind::Struct,

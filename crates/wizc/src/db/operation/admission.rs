@@ -87,7 +87,7 @@ impl Request {
             source,
             &texts.path,
             &texts.name,
-            texts.is_prelude,
+            texts.is_standard,
         )?;
         let bound = self.bind(db)?;
         bound
@@ -104,9 +104,9 @@ impl Request {
         path: &str,
         text: &str,
         name: &str,
-        is_prelude: bool,
+        is_standard: bool,
     ) -> Result<ModuleHandle, CompilerError> {
-        let admitted = self.module_admission(path, text, name, is_prelude)?;
+        let admitted = self.module_admission(path, text, name, is_standard)?;
         let bound = self.bind(db)?;
         retain_admitted_module(bound.store(), self.control(), bound.root(), &admitted)
             .map(|(module, _)| module)
@@ -153,7 +153,7 @@ impl Request {
             source,
             &texts.path,
             &texts.name,
-            texts.is_prelude,
+            texts.is_standard,
         )
     }
 
@@ -168,7 +168,7 @@ impl Request {
                 &module.path,
                 &module.source,
                 &module.name,
-                module.is_prelude(),
+                module.is_standard(),
             )
         };
         let implicit_prelude = implicit_prelude.map(admission).transpose()?;
@@ -191,11 +191,11 @@ impl Request {
         path: &str,
         text: &str,
         name: &str,
-        is_prelude: bool,
+        is_standard: bool,
     ) -> Result<AdmittedModule, CompilerError> {
         let source = self.source_admission(path, text)?;
         self.module_registry()?
-            .admit(self.control(), source, path, name, is_prelude)
+            .admit(self.control(), source, path, name, is_standard)
     }
 }
 
@@ -213,7 +213,7 @@ fn retain_admitted_module(
         &module.name,
         &module.original_path,
         source,
-        module.is_prelude,
+        module.is_standard,
     )?;
     Ok((handle, source))
 }

@@ -103,7 +103,7 @@ impl ModuleData {
             parsed: self.parsed.clone(),
             lowered: self.lowered.clone(),
             execution_identity: self.execution_identity.clone(),
-            prelude: self.prelude,
+            standard: self.standard,
         })
     }
 }

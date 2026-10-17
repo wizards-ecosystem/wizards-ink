@@ -4,6 +4,7 @@ use crate::check::transaction::retire::{
     Publication, Retirement, Transferred, add, finish, prepare_transfer, try_admit_fixed,
 };
 use crate::check::transaction::{Append, Appended, ControlledSnapshot, Snapshot, TransferredVec};
+use crate::check::types::materialize::Controlled;
 use crate::check::types::{InterfaceId, ModuleId, Ty, Unifier, WithParams, display_prepaid_in};
 use crate::check::world::{BoundScope, BoundWitness, Entailment, World};
 use crate::compiler_control::CompilerError;
@@ -609,9 +610,18 @@ impl Context<'_> {
         if !args.is_empty() {
             append_text(self.budget, &mut wanted, &mut capacity, ">")?;
         }
+        let refusal = match self.world.json_interface() {
+            Some(json) if json == interface && !matches!(subject, Ty::Param(_)) => {
+                let mut seen = Vec::new();
+                Some(self.json_refusal(subject, None, &mut seen)?)
+            }
+            _ => None,
+        };
         let shown = display_prepaid_in(subject, &named, self.budget)?;
         let diagnostic = shown.retire_in(self.budget, |shown| {
-            let detail = if matches!(subject, Ty::Param(_)) {
+            let detail = if let Some(refusal) = refusal {
+                refusal
+            } else if matches!(subject, Ty::Param(_)) {
                 format_text(
                     self.budget,
                     format_args!("`{shown}` is a type parameter without a `{wanted}` bound"),
@@ -634,6 +644,174 @@ impl Context<'_> {
         self.budget.work(1)?;
         drop(wanted);
         diagnostic
+    }
+
+    /// What keeps `ty` from having a JSON encoding, named down to the part
+    /// that has none: `at` says how the part was reached, as `App.run`.
+    fn json_refusal(
+        &self,
+        ty: &Ty,
+        at: Option<String>,
+        seen: &mut Vec<crate::check::world::Head>,
+    ) -> Result<String, CompilerError> {
+        let named = WithParams {
+            names: self.world,
+            params: self.names,
+        };
+        let part = match at {
+            Some(at) => at,
+            None => {
+                let shown = display_prepaid_in(ty, &named, self.budget)?;
+                shown.retire_in(self.budget, |shown| {
+                    format_text(self.budget, format_args!("`{shown}`"))
+                })?
+            }
+        };
+        let has_codec = |ty: &Ty| -> Result<bool, CompilerError> {
+            let Some(json) = self.world.json_interface() else {
+                return Ok(false);
+            };
+            let answer = self.world.entails_in(
+                self.budget,
+                ty,
+                json,
+                &[],
+                BoundScope {
+                    traits: self.bounds,
+                    interfaces: self.witnesses,
+                },
+            )?;
+            Ok(!matches!(answer, Entailment::Missing))
+        };
+        let kind = match ty {
+            Ty::Fn(..) => "a function",
+            Ty::Task(_) => "a task handle",
+            Ty::Chan(_) => "a channel",
+            Ty::Param(_) => {
+                return format_text(
+                    self.budget,
+                    format_args!("{part} is a type parameter without a `Json` bound"),
+                );
+            }
+            Ty::Raw(_) => {
+                return format_text(
+                    self.budget,
+                    format_args!(
+                        "{part} is a raw float, which has no JSON encoding until it is converted to a finite `Float`"
+                    ),
+                );
+            }
+            Ty::Tuple(_) => {
+                return format_text(
+                    self.budget,
+                    format_args!(
+                        "{part} is a tuple, which has no JSON encoding: a struct names the parts an object writes"
+                    ),
+                );
+            }
+            Ty::Map(key, value) => {
+                if !matches!(**key, Ty::Str) {
+                    return format_text(
+                        self.budget,
+                        format_args!(
+                            "{part} has keys that are not `String`, and the keys of a JSON object are strings"
+                        ),
+                    );
+                }
+                if !has_codec(value)? {
+                    return self.json_refusal(value, None, seen);
+                }
+                return format_text(
+                    self.budget,
+                    format_args!(
+                        "{part} has values that are not `Copy`, and reading a map copies its values in"
+                    ),
+                );
+            }
+            Ty::List(element) => {
+                if !has_codec(element)? {
+                    return self.json_refusal(element, None, seen);
+                }
+                "a list"
+            }
+            Ty::Struct(id, args) => {
+                let info = self.world.struct_info(*id);
+                if info.is_resource {
+                    return format_text(
+                        self.budget,
+                        format_args!(
+                            "{part} is a resource, which is not data and has no JSON encoding"
+                        ),
+                    );
+                }
+                if info.is_opaque {
+                    return format_text(
+                        self.budget,
+                        format_args!(
+                            "{part} is opaque, and its representation has no JSON encoding"
+                        ),
+                    );
+                }
+                let head = crate::check::world::Head::Struct(*id);
+                if !seen.contains(&head) {
+                    seen.push(head);
+                    for arg in args {
+                        if !has_codec(arg)? {
+                            return self.json_refusal(arg, None, seen);
+                        }
+                    }
+                    for (field, field_ty) in &info.fields {
+                        let actual = field_ty.instantiate_for(&Controlled(self.budget), args)?;
+                        if !has_codec(&actual)? {
+                            let at =
+                                format_text(self.budget, format_args!("`{}.{field}`", info.name))?;
+                            return self.json_refusal(&actual, Some(at), seen);
+                        }
+                    }
+                }
+                "a struct"
+            }
+            Ty::Enum(id, args) => {
+                let info = self.world.enum_info(*id);
+                if info.is_opaque {
+                    return format_text(
+                        self.budget,
+                        format_args!(
+                            "{part} is opaque, and its representation has no JSON encoding"
+                        ),
+                    );
+                }
+                let head = crate::check::world::Head::Enum(*id);
+                if !seen.contains(&head) {
+                    seen.push(head);
+                    for arg in args {
+                        if !has_codec(arg)? {
+                            return self.json_refusal(arg, None, seen);
+                        }
+                    }
+                    for (variant, payload) in &info.variants {
+                        for part_ty in payload {
+                            let actual = part_ty.instantiate_for(&Controlled(self.budget), args)?;
+                            if !has_codec(&actual)? {
+                                let at = format_text(
+                                    self.budget,
+                                    format_args!("the payload of `{}.{variant}`", info.name),
+                                )?;
+                                return self.json_refusal(&actual, Some(at), seen);
+                            }
+                        }
+                    }
+                }
+                "an enum"
+            }
+            _ => {
+                return format_text(self.budget, format_args!("{part} has no JSON encoding"));
+            }
+        };
+        format_text(
+            self.budget,
+            format_args!("{part} is {kind}, which has no JSON encoding"),
+        )
     }
 
     fn check_format(

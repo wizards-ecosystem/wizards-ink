@@ -70,7 +70,7 @@ use crate::check;
 #[cfg(all(not(target_family = "wasm"), windows))]
 pub(super) use crate::compiler_control::materialize::retire_text as charge_text_retirement_walk;
 use crate::compiler_control::materialize::{
-    Budget, append_owned_text, copy_owned_text, format_owned_text, retire_text,
+    Budget, append_owned_text, copy_owned_text, format_owned_text, retire_text, text_eq,
 };
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES,
@@ -751,7 +751,9 @@ pub struct ModuleData {
     pub parsed: Arc<Parsed>,
     pub(crate) lowered: Arc<Lowered>,
     execution_identity: Arc<AnalysisIdentity>,
-    prelude: bool,
+    /// The standard source the compiler supplied this module from, rather
+    /// than a file: the prelude or a module such as `std.json`.
+    standard: Option<&'static crate::standard::StandardSource>,
 }
 
 impl ModuleData {
@@ -768,7 +770,19 @@ impl ModuleData {
     }
 
     pub fn is_prelude(&self) -> bool {
-        self.prelude
+        self.standard.is_some_and(|source| source.name == PRELUDE)
+    }
+
+    /// Whether the compiler supplied this module from its embedded standard
+    /// sources, as it supplies the prelude.
+    pub fn is_standard(&self) -> bool {
+        self.standard.is_some()
+    }
+
+    /// The name this module's input is analyzed under: a standard source's
+    /// own, whatever `name` has since been set to.
+    pub(crate) fn input_name(&self) -> &str {
+        self.standard.map_or(&self.name, |source| source.name)
     }
 
     pub fn syntax_diagnostics(&self) -> Vec<Diagnostic> {
@@ -794,6 +808,20 @@ fn prelude_position(
     for (index, module) in modules.iter().enumerate() {
         budget.work(1)?;
         if module.is_prelude() {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+fn standard_position(
+    budget: &dyn Budget,
+    modules: &[ModuleData],
+    name: &str,
+) -> Result<Option<usize>, CompilerError> {
+    for (index, module) in modules.iter().enumerate() {
+        budget.work(1)?;
+        if module.is_standard() && text_eq(budget, &module.name, name)? {
             return Ok(Some(index));
         }
     }
@@ -923,21 +951,25 @@ fn check_modules_inner_with_inference(
             (prelude_index, Some(prelude))
         }
     };
+    let standard = check::StandardModules {
+        prelude,
+        json: standard_position(budget, modules, crate::standard::JSON.name)?,
+    };
     let result = match inference {
         Some(inference) => check::check_loaded_program_recording(
             budget,
             refs.as_slice(),
             entry,
-            prelude,
+            standard,
             inference,
         ),
-        None => check::check_loaded_program(budget, refs.as_slice(), entry, prelude),
+        None => check::check_loaded_program(budget, refs.as_slice(), entry, standard),
     };
     let checked = refs.finish_checked(budget, result)?;
     let checked = checked.with_filename_diagnostics(budget, |diagnostics| {
         for (index, module) in modules.iter().enumerate() {
             budget.work(1)?;
-            if module.is_prelude() {
+            if module.is_standard() {
                 continue;
             }
             append_filename_diagnostic(budget, diagnostics, index, &module.path)?;

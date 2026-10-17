@@ -120,7 +120,7 @@ impl<S: BuildHasher> TargetRegistry<S> {
             state.write_u64(self.text_fingerprint(budget, text)?);
         }
         budget.work(1)?;
-        state.write_u8(u8::from(module.is_prelude));
+        state.write_u8(u8::from(module.is_standard));
         Ok(())
     }
 
@@ -214,7 +214,7 @@ fn copy_module(budget: &dyn Budget, key: &AdmittedModule) -> Result<AdmittedModu
             file: key.source.file.clone(),
             text: key.source.text.clone(),
         },
-        is_prelude: key.is_prelude,
+        is_standard: key.is_standard,
     })
 }
 
@@ -294,7 +294,7 @@ fn module_eq(
         }
     }
     budget.work(1)?;
-    Ok(left.is_prelude == right.is_prelude)
+    Ok(left.is_standard == right.is_standard)
 }
 
 #[cfg(test)]

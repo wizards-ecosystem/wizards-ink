@@ -19,7 +19,7 @@ pub(super) fn check_module(
         diagnostics,
     };
     let result = (|| {
-        for item in &module.items {
+        for item in module.written_items() {
             budget.work(1)?;
             match item {
                 ast::Item::Import(import) => {

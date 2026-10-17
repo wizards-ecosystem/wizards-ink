@@ -2,13 +2,14 @@
 //! admitted, owned by the root of the use or the request that admitted them.
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
-use crate::project::PRELUDE;
+use crate::standard::StandardSource;
 
 use super::Db;
 use super::accounting::{ModuleHandle, ProgramHandle, SourceHandle};
 use super::operation;
 
-pub(super) const PRELUDE_SOURCE: &str = include_str!("../prelude.wzi");
+#[cfg(test)]
+pub(super) const PRELUDE_SOURCE: &str = crate::standard::PRELUDE_SOURCE.text;
 
 /// A source input: the source version its path and text name, which is a
 /// canonical file and its exact text.
@@ -28,7 +29,7 @@ impl SourceFile {
 }
 
 /// A module input: the module version its name, its path spelling, its source
-/// and whether it is the prelude name.
+/// and whether it is a standard source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ModuleFile(pub(super) ModuleHandle);
 
@@ -47,9 +48,19 @@ impl ModuleFile {
 
     /// The prelude, which checks every program that has none of its own.
     pub(crate) fn prelude(request: &CompilerRequest, db: &dyn Db) -> Result<Self, CompilerError> {
+        Self::standard(request, db, &crate::standard::PRELUDE_SOURCE)
+    }
+
+    /// A standard source. Its text comes from the compiler, never from the
+    /// caller, so nothing outside it can claim to be one.
+    pub(crate) fn standard(
+        request: &CompilerRequest,
+        db: &dyn Db,
+        source: &'static StandardSource,
+    ) -> Result<Self, CompilerError> {
         operation::require_detached(request)?;
         request
-            .retain_module_input(db, PRELUDE, PRELUDE_SOURCE, PRELUDE, true)
+            .retain_module_input(db, source.path, source.text, source.name, true)
             .map(Self)
     }
 }

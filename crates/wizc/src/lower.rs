@@ -10,6 +10,7 @@ use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::{Child, NodeId, SyntaxTree};
 
 mod build;
+mod derive;
 mod finish;
 mod items;
 mod patterns;
@@ -39,17 +40,18 @@ pub(crate) fn lower_with_meter(
     meter: &PhaseMeter<'_>,
 ) -> Result<Lowered, CompilerError> {
     let mut lowerer = Lowerer::new(source, lexed, tree, meter)?;
-    lowerer.module(tree.root)?;
+    let next_item = lowerer.module_from(tree.root, 0)?;
     #[cfg(debug_assertions)]
     assert!(
         crate::ast::invariants::check(source, &lowerer.module, meter)?,
         "arena AST invariant"
     );
+    let (module, diagnostics) = derive::codecs(lowerer, next_item)?;
     meter.nodes(1)?;
     meter.poll()?;
     Ok(Lowered {
-        module: lowerer.module,
-        diagnostics: lowerer.diagnostics,
+        module,
+        diagnostics,
     })
 }
 
@@ -96,6 +98,33 @@ impl<'s, 'm, 'db> Lowerer<'s, 'm, 'db> {
             finish_fault: None,
             capacity: build::Capacities::default(),
         })
+    }
+
+    /// The same lowering, continued over another text: the module, its
+    /// diagnostics and what their storage has reserved carry over.
+    fn resume<'t>(
+        self,
+        source: &'t str,
+        lexed: &'t Lexed,
+        tree: &'t SyntaxTree,
+    ) -> Lowerer<'t, 'm, 'db> {
+        Lowerer {
+            source,
+            lexed,
+            tree,
+            meter: self.meter,
+            module: self.module,
+            diagnostics: self.diagnostics,
+            closure_owner: self.closure_owner,
+            next_closure: self.next_closure,
+            pending: self.pending,
+            completed: self.completed,
+            #[cfg(test)]
+            copied_children_storage: self.copied_children_storage,
+            #[cfg(test)]
+            finish_fault: self.finish_fault,
+            capacity: self.capacity,
+        }
     }
 
     fn span(&self, node: NodeId) -> Result<Span, CompilerError> {
@@ -621,7 +650,7 @@ mod tests {
         let module = lower_ok(
             "import std.fs as files\n\nstruct Point {\n    x: Float\n    y: Float\n}\n\nenum Shape {\n    Circle(Float)\n    Empty\n}\n\nlet LIMIT = 100\n\nfn main() uses io {\n    print(\"hi\")\n}\n\ntest \"t\" {\n    assert true\n}\n",
         );
-        assert_eq!(module.items.len(), 6);
+        assert_eq!(module.written_items().len(), 6);
         let Item::Struct(s) = &module.items[1] else {
             panic!()
         };

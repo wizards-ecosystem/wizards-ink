@@ -7,8 +7,10 @@ Decisions: [ADR-0024](../decisions/0024-derived-traits.md),
 [ADR-0071](../decisions/0071-identity-payloads-require-data.md),
 [ADR-0077](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md),
 [ADR-0082](../decisions/0082-linearity-is-structural.md),
-[ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md), and
-[ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md).
+[ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md),
+[ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md),
+[ADR-0027](../decisions/0027-serialization.md), and
+[ADR-0159](../decisions/0159-json-preserves-optional-states.md).
 
 Wizzy has seven traits. Nobody implements them, and there is no
 `trait` or `impl` keyword: they are **derived structurally** by the compiler, and their
@@ -375,14 +377,77 @@ through a bound, `<I: Iterator<T>>`, with `let item = items.next() ?? break` ins
 collection conforms to `Iterator`. A program that declares its own `Iterator` uses its own,
 because a module's declaration shadows the prelude's.
 
-### Planned derived JSON
+### Derived JSON
 
-`Json` remains accepted M1 work, not an implemented bound. It has one encoding per
-admitted type. `None` is `null`; `Some(value)` is the payload when the inner codec
-cannot emit `null`, and `{"Some": payload}` otherwise. Thus nested optionals retain
-all their states without a mode setting. Integers remain exact, `Bytes` uses octet
-arrays, and raw floats need explicit finite conversion. Ordinary Wizzy `std.json`
-parsing and writing use private checked codecs; external field names are consumed at
-introduction, duplicate names are rejected, unknown fields are ignored, and missing
-optional fields read as `None`. [ADR-0027](../decisions/0027-serialization.md) and
-[ADR-0159](../decisions/0159-json-preserves-optional-states.md) own that contract.
+`std.json` reads and writes JSON documents for every type that has an encoding
+([ADR-0027](../decisions/0027-serialization.md),
+[ADR-0159](../decisions/0159-json-preserves-optional-states.md)). The encoding is derived
+from the type's declaration, and each type has exactly one:
+
+```wzi
+import std.json
+
+struct User {
+    id: Int
+    name: String as "user_name"
+    email: String?
+}
+
+fn load(text: String) -> Result<User, json.Error> {
+    json.parse(text)
+}
+
+fn save(user: User) -> String {
+    json.write(user)
+}
+```
+
+`json.parse<T>(text) -> Result<T, json.Error>` reads a document as `T`, and
+`json.write<T>(value) -> String` writes one. Both are bounded by `std.json`'s public
+interface `Json`, which generic code writes as `<T: json.Json>`. A type has `Json`
+exactly when every part of it has it:
+
+| Type | Encoding |
+| --- | --- |
+| `Bool`, `String` | `true`/`false`, a string with JSON escapes |
+| `Int`, `Int8` to `Int128`, `Uint8` to `Uint128` | an integer number token with the exact value |
+| `Float` | a number token: the shortest text that reads back as the same `Float` |
+| `List<T>` | an array |
+| `Map<String, V>`, with `V: Copy` | an object, in the map's order |
+| struct | an object of its fields under their external names, in declaration order |
+| enum | a one-key object `{"Variant": payload}` |
+| `Option<T>` | `null` for `None`; see below for `Some` |
+| `json.Value` | the document it holds |
+
+An enum's payload is `null` for a variant without one, the value for one positional
+payload, an array for several, and an object of external names for a labeled variant:
+`Shape.Rect(1, 2)` is `{"Rect":[1,2]}` and `Role.Member(team: "core")` is
+`{"Member":{"team":"core"}}`. `None` is `null`. `Some(value)` is the encoding of `value`
+when `T`'s encoding never produces `null`, and `{"Some": value}` when it can, so every
+optional layer keeps its states: as `Option<Option<Int>>`, `None` is `null`,
+`Some(None)` is `{"Some":null}`, and `Some(Some(1))` is `{"Some":1}`. Which form a layer
+takes depends on its type, never on the value or a setting.
+
+Reading follows the same shapes. An integer is read from its token exactly, never through
+`Float`: a fraction or exponent is accepted only when the number it writes is whole, and
+a value outside the type's range is an error. Unknown object keys are ignored, a missing
+key reads as `None` for an optional field and is an error for any other, and a duplicate
+key in one object is a syntax error. An error carries a path into the document or a line
+and column in the text, and `json.message(error)` joins them:
+`users[1].user_name: expected String, found Int`, `tiny: 256 does not fit in Uint8`,
+`line 1, column 6: the document ends inside an array`.
+
+A function, a task or channel handle, a resource, an opaque type, a tuple, a raw
+`Float32` or `Float64`, and a map whose keys are not `String` have no encoding, and
+asking for one is `missing-bound` naming the part, as in "`App.run` is a function,
+which has no JSON encoding". A raw float is converted to a finite `Float` first, with `Float(x)` or
+`x.checked_float()` ([chapter 3](03-types.md#raw-floats)). The encoding is not
+configurable: `as "key"` on a field is the only thing a declaration changes about it
+([chapter 3](03-types.md#structs)), and a hand-written conformance to `Json` is
+`derived-conformance`. A program that needs another shape converts its value into a type
+whose encoding is that shape, such as `json.Value`, with an ordinary function.
+
+The codec a type carries is a conformance to `Json` that the compiler generates as
+ordinary Wizzy source from the declaration and checks like any other. Its requirements
+are private to `std.json`: no other module calls them, so the only way in is
+`json.parse` and `json.write`.

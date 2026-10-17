@@ -299,10 +299,15 @@ impl Coordinates {
         reserve_vec(budget, &mut modules, &mut capacity, sources.len())?;
         for (index, source) in sources.iter().enumerate() {
             budget.work(1)?;
+            // Derived source follows the module's text, and the module owns it.
+            let length = match &source.ast.derived {
+                Some(derived) => derived.text.end as usize,
+                None => source.text.len(),
+            };
             modules.push(ModuleCoordinates::new(
                 budget,
                 &keys.modules[STD_MODULES + index],
-                source.text.len(),
+                length,
             )?);
         }
         let outcome = (|| {
@@ -314,7 +319,12 @@ impl Coordinates {
                 }
                 Ok::<_, CompilerError>(())
             };
+            // A derived function or codec block has no source of its own: its
+            // nodes belong to the declaration it is derived from.
             for (index, info) in world.fns.iter().enumerate() {
+                if world.is_derived(crate::check::types::FnId(index as u32)) {
+                    continue;
+                }
                 add(info.module, &keys.functions[index], info.span)?;
             }
             for (index, info) in world.consts.iter().enumerate() {
@@ -333,6 +343,9 @@ impl Coordinates {
                 add(info.module, &keys.interfaces[index], info.span)?;
             }
             for (index, info) in world.conformances.iter().enumerate() {
+                if info.derived {
+                    continue;
+                }
                 add(info.module, &keys.conformances[index], info.span)?;
             }
             for (index, module) in modules.iter_mut().enumerate() {

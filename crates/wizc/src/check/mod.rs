@@ -410,17 +410,28 @@ pub(crate) fn check_program_with_prelude(
     }
     let prelude_index = all.as_slice().len();
     all.push(budget, crate::project::PRELUDE, prelude)?;
-    let result = check_all(budget, all.as_slice(), entry, prelude_index, None);
+    let standard = StandardModules {
+        prelude: prelude_index,
+        json: None,
+    };
+    let result = check_all(budget, all.as_slice(), entry, standard, None);
     all.finish_checked(budget, result)
+}
+
+/// Where the standard sources sit among a program's modules.
+#[derive(Clone, Copy)]
+pub(crate) struct StandardModules {
+    pub(crate) prelude: usize,
+    pub(crate) json: Option<usize>,
 }
 
 pub(crate) fn check_loaded_program(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
     entry: usize,
-    prelude_index: usize,
+    standard: StandardModules,
 ) -> Result<PreparedChecked, CompilerError> {
-    check_all(budget, modules, entry, prelude_index, None)
+    check_all(budget, modules, entry, standard, None)
 }
 
 pub use definitions::{
@@ -436,26 +447,27 @@ pub(crate) fn check_loaded_program_recording(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
     entry: usize,
-    prelude_index: usize,
+    standard: StandardModules,
     inference: &mut InferenceRequest<'_>,
 ) -> Result<PreparedChecked, CompilerError> {
-    check_all(budget, modules, entry, prelude_index, Some(inference))
+    check_all(budget, modules, entry, standard, Some(inference))
 }
 
 fn check_all(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
     entry: usize,
-    prelude_index: usize,
+    standard: StandardModules,
     mut inference: Option<&mut InferenceRequest<'_>>,
 ) -> Result<PreparedChecked, CompilerError> {
     budget.work(1)?;
-    if prelude_index >= modules.len() {
+    let prelude_index = standard.prelude;
+    if prelude_index >= modules.len() || standard.json.is_some_and(|json| json >= modules.len()) {
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
     let checked_producer = output::prepare_checked(budget)?;
     let reused = match inference.as_ref().and_then(|v| v.previous_world.as_ref()) {
-        Some(previous) => previous.prepare(budget, entry, prelude_index)?,
+        Some(previous) => previous.prepare(budget, entry, standard)?,
         None => None,
     };
     let reuses_declarations = reused.is_some();
@@ -477,6 +489,16 @@ fn check_all(
         (world, tables, storage, ids)
     } else {
         let mut world = World::new_in(budget)?;
+        // Registration reads it: a conformance `std.json` writes is reached
+        // through its conformance, not by name.
+        world.json_module = standard
+            .json
+            .map(|json| {
+                u32::try_from(json + world::STD_MODULES)
+                    .map(ModuleId)
+                    .map_err(|_| budget.overflow_error())
+            })
+            .transpose()?;
         let mut tables = transaction::TransferredVec::new(budget)?;
         let mut table_storage = transaction::TransferredVec::new(budget)?;
         let mut ids = transaction::TransferredVec::new(budget)?;
@@ -579,6 +601,7 @@ fn check_all(
             world.check_public_signatures_in(budget, *id, &mut table.diagnostics, storage)?;
             world.check_conformances_in(budget, *id, &mut table.diagnostics, storage)?;
         }
+        world.register_derived_codecs_in(budget, modules, ids.as_slice())?;
 
         world.publish_prelude_in(budget, ids.as_slice()[prelude_index])?;
 

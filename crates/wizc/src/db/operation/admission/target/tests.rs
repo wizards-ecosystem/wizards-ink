@@ -133,7 +133,7 @@ fn one_module_target(text: &str) -> AdmittedProgram {
                 file: Arc::from("f"),
                 text: Arc::from(text),
             },
-            is_prelude: false,
+            is_standard: false,
         }]),
         entry: 0,
         implicit_prelude: None,

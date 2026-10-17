@@ -42,6 +42,7 @@ fn conform(
         interface: Some(interface),
         args,
         implementations: Vec::new(),
+        derived: false,
     });
     id
 }

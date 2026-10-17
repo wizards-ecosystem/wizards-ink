@@ -33,6 +33,28 @@ impl<'a> Walk<'a> {
                     }
                     return Ok(());
                 }
+                if !checker.const_mode && !checker.binds_local(&name)? {
+                    let found = checker.receiverless_requirements(&name)?;
+                    match found.as_slice() {
+                        [] => {}
+                        [target] => {
+                            walk.function_call(expr, *target, args, None, span)?;
+                            return Ok(());
+                        }
+                        _ => {
+                            checker.error(
+                                "ambiguous-call",
+                                span,
+                                format_args!(
+                                    "`{name}` is a requirement of more than one bound here, and nothing it is passed chooses between them"
+                                ),
+                            )?;
+                            walk.result(materialize::error_type(walk.budget)?)?;
+                            walk.ignored_arguments(args)?;
+                            return Ok(());
+                        }
+                    }
+                }
                 // A requirement of a bound in scope is a candidate for a call
                 // with an argument it could dispatch on, nearest when that
                 // argument is the bounded parameter: the overload path asks

@@ -45,6 +45,11 @@ pub struct Name {
 #[derive(Clone, Debug, Default)]
 pub struct Module {
     pub items: Vec<Item>,
+    /// The items the compiler derived after the written ones: the JSON codec
+    /// of each struct and enum ([ADR-0159]).
+    ///
+    /// [ADR-0159]: ../../../docs/decisions/0159-json-preserves-optional-states.md
+    pub derived: Option<Derived>,
     pub exprs: Vec<Expr>,
     pub pats: Vec<Pat>,
     pub types: Vec<TypeRef>,
@@ -56,6 +61,61 @@ pub struct Module {
 }
 
 impl Module {
+    /// The items written in the source, without the derived ones.
+    pub fn written_items(&self) -> &[Item] {
+        match &self.derived {
+            Some(derived) => &self.items[..derived.first_item as usize],
+            None => &self.items,
+        }
+    }
+
+    /// The items the compiler derived from the written ones.
+    pub fn derived_items(&self) -> &[Item] {
+        &self.items[self.written_items().len()..]
+    }
+
+    /// Whether `span` is in the derived source, which has no place in the
+    /// module's text.
+    pub fn is_derived_span(&self, span: Span) -> bool {
+        self.derived
+            .is_some_and(|derived| span.start >= derived.text.start)
+    }
+
+    /// Where `span` is shown: a span in derived source is shown at the name
+    /// of the declaration it was derived from, since that text is not the
+    /// program's.
+    pub fn shown_span(&self, span: Span) -> Span {
+        let Some(derived) = &self.derived else {
+            return span;
+        };
+        if span.start < derived.text.start {
+            return span;
+        }
+        for item in self.derived_items() {
+            let Item::Conform(block) = item else {
+                continue;
+            };
+            if block.span.start > span.start || span.end > block.span.end {
+                continue;
+            }
+            let Some(target) = block.target.first() else {
+                break;
+            };
+            for written in self.written_items() {
+                let name = match written {
+                    Item::Struct(def) => &def.name,
+                    Item::Enum(def) => &def.name,
+                    _ => continue,
+                };
+                if name.text == target.text {
+                    return name.span;
+                }
+            }
+            break;
+        }
+        Span::new(derived.text.start, derived.text.start)
+    }
+
     pub fn expr(&self, id: ExprId) -> &Expr {
         &self.exprs[id.0 as usize]
     }
@@ -145,6 +205,15 @@ impl Module {
     pub fn ty(&self, id: TypeId) -> &TypeRef {
         &self.types[id.0 as usize]
     }
+}
+
+/// Where derived items sit: their first index in [`Module::items`], and the
+/// span of the generated source they were lowered from, which follows the
+/// module's text.
+#[derive(Clone, Copy, Debug)]
+pub struct Derived {
+    pub first_item: u32,
+    pub text: Span,
 }
 
 #[derive(Clone, Debug)]
@@ -275,6 +344,8 @@ pub struct StructDef {
 pub struct Field {
     pub name: Name,
     pub ty: TypeId,
+    /// `as "key"`: the name a format such as JSON writes the field under.
+    pub external: Option<Name>,
 }
 
 #[derive(Clone, Debug)]
@@ -296,6 +367,8 @@ pub struct Variant {
     pub payload: Vec<TypeId>,
     /// One label per payload entry for a labeled variant; empty when positional.
     pub labels: Vec<Name>,
+    /// Each label's `as "key"`, beside it in `labels`.
+    pub externals: Vec<Option<Name>>,
 }
 
 #[derive(Clone, Debug)]

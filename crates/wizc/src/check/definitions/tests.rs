@@ -2785,7 +2785,9 @@ fn world_reuse_proof_has_exact_and_abnormal_boundaries() {
         fallback: None,
     };
     let run = |budget: &dyn Budget| {
-        let world = previous.prepare(budget, 0, modules.len() - 1)?.unwrap();
+        let world = previous
+            .prepare(budget, 0, prelude_only(modules.len() - 1))?
+            .unwrap();
         assert!(Arc::ptr_eq(&world, &checked.world));
         world.prepare_drop(&crate::check::types::materialize::Controlled(budget))?;
         budget.work(2)?;
@@ -2867,7 +2869,7 @@ fn changed_parameter_escape_property_refuses_world_reuse_at_identical_coordinate
     };
     assert!(
         previous
-            .prepare(&budget, 0, modules.len() - 1)
+            .prepare(&budget, 0, prelude_only(modules.len() - 1))
             .unwrap()
             .is_none()
     );
@@ -4182,4 +4184,11 @@ fn initial_catalog_request_replacements_preserve_versions_on_all_abnormal_exits(
     retire::finish(&setup, unbound, Ok(())).unwrap();
     retire::finish(&setup, coordinates, Ok(())).unwrap();
     retire::finish(&setup, data, Ok(())).unwrap();
+}
+
+fn prelude_only(prelude: usize) -> crate::check::StandardModules {
+    crate::check::StandardModules {
+        prelude,
+        json: None,
+    }
 }

@@ -4,6 +4,7 @@ use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerUsage};
 use crate::db::{ArenaCounts, Database};
 use crate::project;
+use crate::project::PRELUDE;
 
 fn request() -> CompilerRequest {
     CompilerRequest::new(Default::default())
@@ -28,7 +29,7 @@ fn request_for(usage: CompilerUsage) -> CompilerRequest {
 }
 
 fn assert_prelude(module: &project::ModuleData) {
-    assert!(module.is_prelude());
+    assert!(module.is_standard());
     assert_eq!(module.name, PRELUDE);
     assert_eq!(module.path, PRELUDE);
     assert_eq!(module.source, PRELUDE_SOURCE);
@@ -197,7 +198,7 @@ fn ordinary_construction_never_confers_prelude_origin() {
     assert_ne!(ordinary, prelude);
     let first = request();
     let plain = first.analyze(&db, ordinary).unwrap();
-    assert!(!plain.is_prelude());
+    assert!(!plain.is_standard());
     let analyzed = first.analyze(&db, prelude).unwrap();
     assert_prelude(&analyzed);
     assert!(!Arc::ptr_eq(&plain, &analyzed));

@@ -136,7 +136,7 @@ impl World {
         let mut staged_conformances: Vec<ConformanceInfo> = vector(meter)?;
         let mut conformances_capacity = 0;
         let mut staged_effects = effects::EffectDeclarations::new_for(meter)?;
-        for (index, item) in module.items.iter().enumerate() {
+        for (index, item) in module.written_items().iter().enumerate() {
             meter.work(1)?;
             match item {
                 ast::Item::Struct(def) => {
@@ -347,6 +347,7 @@ impl World {
                             interface: None,
                             args: vector(meter)?,
                             implementations: vector(meter)?,
+                            derived: false,
                         })
                     })?;
                     push_staged(
@@ -536,6 +537,13 @@ impl World {
         let site_entry = record(meter, || Ok((site, id)))?;
         push_staged(meter, sites, site_capacity, site_entry)?;
         meter.work(1)?;
+        // `std.json`'s conformances are codecs, reached only through their
+        // conformances: several of them share each requirement's signature.
+        if conformance.is_some() && self.json_module == Some(module_id) {
+            drop(key);
+            push_staged(meter, functions, function_capacity, value)?;
+            return Ok(());
+        }
         meter.work(meter.add(key.len(), 1)?)?;
         match info.values.get_mut(&key) {
             Some(ValueDef::Fns(set)) => set.push_for(meter, || id)?,

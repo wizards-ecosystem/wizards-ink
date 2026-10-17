@@ -5,8 +5,9 @@ Decisions: [ADR-0052](../decisions/0052-imports-name-their-binding.md),
 [ADR-0075](../decisions/0075-naming-grammar-and-semantic-renames.md),
 [ADR-0081](../decisions/0081-opaque-types-seal-construction.md),
 [ADR-0093](../decisions/0093-an-import-may-name-a-type.md),
-[ADR-0102](../decisions/0102-editor-buffers-are-program-inputs.md), and
-[ADR-0105](../decisions/0105-entry-errors-are-host-outcomes.md).
+[ADR-0102](../decisions/0102-editor-buffers-are-program-inputs.md),
+[ADR-0105](../decisions/0105-entry-errors-are-host-outcomes.md), and
+[ADR-0159](../decisions/0159-json-preserves-optional-states.md).
 
 ## Project layout
 
@@ -223,7 +224,16 @@ Each standard module declares the nominal effect identities its primitives carry
 compiler has builtin primitive descriptors but no closed list of user-declarable effect
 names ([chapter 13](13-effects.md)).
 
-`std.http`, `std.json`, `std.net`, `std.process` are later; their sketches live in
+`std.json` is a standard module written in Wizzy rather than built into the compiler. The
+compiler carries its source, as it carries the prelude's, and `import std.json` (or an
+import of a type inside it, such as `import std.json.Value`) adds that source to the
+program once, however many modules import it. It is loaded, analyzed and checked like a
+project module, under the same budgets and cancellation, and nothing outside the compiler
+can supply it: a project file named `std.json.wzi` is an ordinary module, and an import
+path that starts with `std.` never names one. Its interface and codecs are described in
+[chapter 10](10-traits.md#derived-json).
+
+`std.http`, `std.net`, `std.process` are later; their sketches live in
 [examples/future/](../../examples/future/), and each arrives together with its effect
 namespace.
 

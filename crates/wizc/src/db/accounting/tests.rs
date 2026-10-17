@@ -76,7 +76,7 @@ impl Fixture {
         name: &str,
         path: &str,
         source: SourceHandle,
-        is_prelude: bool,
+        is_standard: bool,
     ) -> ModuleHandle {
         self.store
             .retain_module(
@@ -85,7 +85,7 @@ impl Fixture {
                 &Arc::from(name),
                 &Arc::from(path),
                 source,
-                is_prelude,
+                is_standard,
             )
             .unwrap()
     }
@@ -250,7 +250,7 @@ fn graph_of(fixture: &Fixture, file: &str, source_text: &str) -> Graph {
             parsed,
             lowered,
         ),
-        false,
+        None,
     );
     let analyze = fixture.phase(
         PhaseKey::Analyze { module, source },

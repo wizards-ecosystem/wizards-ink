@@ -1,0 +1,43 @@
+import std.json
+
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name) => print("closed {name}")
+    }
+}
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+fn worker() -> Int uses io {
+    let ledger = Ledger(name: "task")
+    var points = List<Point>()
+    for i in 0..200 {
+        points.push(Point(x: i, y: -i))
+    }
+    let text = json.write(points)
+    loop {
+        let read: Result<List<Point>, json.Error> = json.parse(text)
+        let _ = read
+    }
+    close(ledger)
+    0
+}
+
+fn boom() -> Int {
+    panic("stop")
+}
+
+fn main() uses io {
+    scope {
+        let a = spawn worker()
+        let _ = spawn boom()
+        let _ = a.join()
+    }
+}

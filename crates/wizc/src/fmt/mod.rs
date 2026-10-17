@@ -773,13 +773,21 @@ impl<'a> Builder<'a> {
                 self.meter.work(1)?;
                 match kid {
                     Kid::Tok(index) => {
-                        let is_colon = self.kind(index) == T::Colon;
-                        let doc = self.tok(index)?;
-                        parts.push(self.meter, doc)?;
-                        if is_colon {
+                        let kind = self.kind(index);
+                        if kind == T::As {
                             let space = self.arena.text(" ")?;
                             parts.push(self.meter, space)?;
                         }
+                        let doc = self.tok(index)?;
+                        parts.push(self.meter, doc)?;
+                        if matches!(kind, T::Colon | T::As) {
+                            let space = self.arena.text(" ")?;
+                            parts.push(self.meter, space)?;
+                        }
+                    }
+                    Kid::Node(n) if self.tree.kind(n) == K::StringExpr => {
+                        let doc = self.expr(n, false)?;
+                        parts.push(self.meter, doc)?;
                     }
                     Kid::Node(n) => {
                         let doc = self.type_ref(n)?;

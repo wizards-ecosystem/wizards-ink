@@ -56,7 +56,7 @@ pub(super) struct ModuleRecord {
     name: TextHandle,
     original_path: TextHandle,
     source: SourceHandle,
-    is_prelude: bool,
+    is_standard: bool,
 }
 
 /// The analysis of one module version.
@@ -106,7 +106,7 @@ pub(super) struct ModuleTexts {
     pub(super) name: Arc<str>,
     pub(super) path: Arc<str>,
     pub(super) text: Arc<str>,
-    pub(super) is_prelude: bool,
+    pub(super) is_standard: bool,
     pub(super) source: SourceHandle,
 }
 
@@ -515,7 +515,7 @@ impl Arenas {
         name: &Arc<str>,
         original_path: &Arc<str>,
         source: SourceHandle,
-        is_prelude: bool,
+        is_standard: bool,
     ) -> Result<ModuleHandle, CompilerError> {
         let name_fingerprint = self.texts.fingerprint(budget, name)?;
         let found_name = self.texts.find(budget, name_fingerprint, name)?;
@@ -528,7 +528,7 @@ impl Arenas {
                     name,
                     original_path,
                     source,
-                    is_prelude,
+                    is_standard,
                 },
             )?
         {
@@ -551,7 +551,7 @@ impl Arenas {
                 name,
                 original_path,
                 source,
-                is_prelude,
+                is_standard,
             },
         )?;
         taking.hand_on();
@@ -748,7 +748,7 @@ impl Arenas {
             name,
             path,
             text,
-            is_prelude: record.is_prelude,
+            is_standard: record.is_standard,
             source: record.source,
         })
     }
@@ -984,10 +984,10 @@ impl ArenaStore {
         name: &Arc<str>,
         original_path: &Arc<str>,
         source: SourceHandle,
-        is_prelude: bool,
+        is_standard: bool,
     ) -> Result<ModuleHandle, CompilerError> {
         let mut arenas = self.lease(budget)?;
-        let module = arenas.intern_module(budget, name, original_path, source, is_prelude)?;
+        let module = arenas.intern_module(budget, name, original_path, source, is_standard)?;
         arenas.adopt(budget, root, Owned::Module(module))?;
         Ok(module)
     }
@@ -1049,16 +1049,20 @@ impl ArenaStore {
         Ok((file, text))
     }
 
+    /// Whether `module` is the prelude: the embedded standard source with
+    /// the prelude's name.
     pub(super) fn is_prelude(
         &self,
         budget: &dyn Budget,
         module: ModuleHandle,
     ) -> Result<bool, CompilerError> {
-        Ok(self
-            .lease(budget)?
-            .modules
-            .resolve(budget, module)?
-            .is_prelude)
+        let arenas = self.lease(budget)?;
+        let record = *arenas.modules.resolve(budget, module)?;
+        if !record.is_standard {
+            return Ok(false);
+        }
+        let name = arenas.texts.resolve(budget, record.name)?;
+        crate::compiler_control::materialize::text_eq(budget, name, crate::project::PRELUDE)
     }
 
     pub(super) fn module_source(

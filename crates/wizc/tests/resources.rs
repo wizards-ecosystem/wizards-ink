@@ -1211,6 +1211,32 @@ fn a_call_depth_panic_closes_transferred_arguments() {
     assert!(panic.contains("suppressed panic: close failed"), "{panic}");
 }
 
+/// A derived JSON codec that reaches the call-depth limit fails like any
+/// other call: the resource its caller held is closed, and the trace shows
+/// the codec at the declaration it was derived from.
+#[test]
+fn a_json_codec_at_the_call_depth_limit_closes_what_its_caller_held() {
+    let profile = wizc::execution::ExecutionOptions {
+        max_call_depth: 4_000,
+    }
+    .validate()
+    .expect("a supported call-depth budget");
+    let (out, panic) = run_both_with_profile(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_json_codec_at_the_call_depth_limit_closes_what_its_caller_held-01.wzi"
+        ),
+        Some(profile),
+    );
+    assert_eq!(out, "closed held\n");
+    assert!(
+        panic
+            .starts_with("resource limit reached: guest-call-depth (limit 4000, attempted 4001)\n"),
+        "{panic}"
+    );
+    let declaration = format!("main.wzi:{}:8", LEDGER.lines().count() + 3);
+    assert!(panic.contains(&declaration), "{declaration} in {panic}");
+}
+
 #[test]
 fn a_trapping_store_closes_what_it_leaves() {
     let (out, panic) = run_both(include_str!(

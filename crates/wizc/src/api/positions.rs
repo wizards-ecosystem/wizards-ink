@@ -400,14 +400,20 @@ pub(super) fn module_indices(
             let owned = module.copy_with_meter(meter)?;
             let file = crate::project::file_key_with_budget(meter, &module.path)?;
             let positions = Index::new(meter, &module.source)?;
+            // Derived source has no position in the file, so nothing indexes it.
+            let ast = module.ast();
+            let placed = |span: Span| match &ast.derived {
+                Some(derived) if span.start >= derived.text.start => Span::new(0, 0),
+                _ => span,
+            };
             let expressions = Ranges::new(
                 meter,
-                module.ast().exprs.iter().map(|expr| expr.span),
+                ast.exprs.iter().map(|expr| placed(expr.span)),
                 u32::try_from(module.source.len()).map_err(|_| meter.overflow_error())?,
             )?;
             let patterns = Ranges::new(
                 meter,
-                module.ast().pats.iter().map(|pat| pat.span),
+                ast.pats.iter().map(|pat| placed(pat.span)),
                 u32::try_from(module.source.len()).map_err(|_| meter.overflow_error())?,
             )?;
             admit_aggregate_owner(meter)?;

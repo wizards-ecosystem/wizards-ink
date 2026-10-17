@@ -229,6 +229,23 @@ moved base is `use-after-move`, and replacing a linear field the base still hold
 when nothing else holds the base's storage, the update writes into it in place, which
 `wzi explain-memory` reports and nothing else can observe.
 
+A field may name the key a format writes it under, its *external name*, with
+`as "key"` after its type ([ADR-0027](../decisions/0027-serialization.md)):
+
+```wzi
+struct User {
+    id: Int
+    name: String as "user_name"
+}
+```
+
+The external name is a plain string with at least one character (`external-name`), and
+a field without one is written under its own name. Two fields of one struct, or two
+labels of one variant, written under the same external name are
+`duplicate-external-name`. Nothing in the language reads an external name except a
+format: derived JSON ([chapter 10](10-traits.md#derived-json)) writes and reads `name`
+as `"user_name"`, and code still calls the field `name`.
+
 An `opaque` modifier on a struct, enum, or resource seals its construction and
 representation outside the defining module while leaving a `pub opaque` type usable in
 public signatures. The defining module retains the transparent operations. See
@@ -268,7 +285,8 @@ order, evaluated in the order written. Its first-class constructor has the posit
 structural type `fn(String, String) -> AppError`, so a call through a stored constructor
 value is positional, like a struct constructor's. Derived traits compare and hash the
 payload in declaration order, and `Show` prints the labels:
-`InvalidConfig(path: "app.toml", reason: "no port")`.
+`InvalidConfig(path: "app.toml", reason: "no port")`. A label takes an external name
+with `as "key"` exactly as a struct field does.
 
 A variant declared in the current module,
 in the prelude, or in an enum imported by name may be bare in expressions and patterns

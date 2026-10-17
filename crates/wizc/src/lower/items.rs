@@ -1,8 +1,13 @@
 use super::*;
 
 impl Lowerer<'_, '_, '_> {
-    pub(super) fn module(&mut self, root: NodeId) -> Result<(), CompilerError> {
-        let mut next_item = 0u32;
+    /// Lowers the items under `root`, numbering them from `next_item`, and
+    /// answers the next number.
+    pub(super) fn module_from(
+        &mut self,
+        root: NodeId,
+        mut next_item: u32,
+    ) -> Result<u32, CompilerError> {
         let mut saw_main = false;
         for child in self.nodes(root, |_| true)? {
             self.meter.work(1)?;
@@ -51,7 +56,7 @@ impl Lowerer<'_, '_, '_> {
                 _ => unreachable!("only item nodes reach item lowering"),
             }
         }
-        Ok(())
+        Ok(next_item)
     }
 
     fn interface_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
@@ -222,9 +227,16 @@ impl Lowerer<'_, '_, '_> {
                 continue;
             };
             let ty = self.lower_type_opt(self.type_child(field)?, self.span(field)?)?;
+            let external = self.external_name(field)?;
             self.meter.nodes(1)?;
-            push(self.meter, &mut fields, &mut capacity, Field { name, ty })?;
+            push(
+                self.meter,
+                &mut fields,
+                &mut capacity,
+                Field { name, ty, external },
+            )?;
         }
+        self.check_external_names(fields.iter().map(|field| (&field.name, &field.external)))?;
         let span = self.span(node)?;
         let docs = self.docs(node)?;
         let is_resource = self
@@ -259,6 +271,8 @@ impl Lowerer<'_, '_, '_> {
             let mut payload_capacity = 0;
             let mut labels = Vec::new();
             let mut labels_capacity = 0;
+            let mut externals = Vec::new();
+            let mut externals_capacity = 0;
             let mut positional = false;
             for child in self.nodes(variant, |kind| is_type_kind(kind) || kind == N::FieldDef)? {
                 self.meter.work(1)?;
@@ -267,6 +281,13 @@ impl Lowerer<'_, '_, '_> {
                         continue;
                     };
                     push(self.meter, &mut labels, &mut labels_capacity, label)?;
+                    let external = self.external_name(child)?;
+                    push(
+                        self.meter,
+                        &mut externals,
+                        &mut externals_capacity,
+                        external,
+                    )?;
                     self.lower_type_opt(self.type_child(child)?, self.span(child)?)?
                 } else {
                     positional = true;
@@ -284,7 +305,9 @@ impl Lowerer<'_, '_, '_> {
                     ),
                 )?;
                 labels.clear();
+                externals.clear();
             }
+            self.check_external_names(labels.iter().zip(&externals))?;
             self.meter.nodes(1)?;
             push(
                 self.meter,
@@ -294,6 +317,7 @@ impl Lowerer<'_, '_, '_> {
                     name,
                     payload,
                     labels,
+                    externals,
                 },
             )?;
         }
@@ -435,6 +459,74 @@ impl Lowerer<'_, '_, '_> {
             is_pub,
             span,
         }))
+    }
+
+    /// A field's `as "key"`: a plain string, with no holes.
+    fn external_name(&mut self, field: NodeId) -> Result<Option<Name>, CompilerError> {
+        let Some(string) = self.node_of(field, N::StringExpr)? else {
+            return Ok(None);
+        };
+        let span = self.span(string)?;
+        let mut text = String::new();
+        let mut capacity = 0;
+        for part in self.string_parts(string)? {
+            self.meter.work(1)?;
+            match part {
+                StrPart::Text(part) => self.meter.append_text(&mut text, &mut capacity, &part)?,
+                StrPart::Hole { .. } => {
+                    self.error(
+                        "external-name",
+                        span,
+                        format_args!("an external name is a plain string: no `{{}}` holes"),
+                    )?;
+                    return Ok(None);
+                }
+            }
+        }
+        if text.is_empty() {
+            self.error(
+                "external-name",
+                span,
+                format_args!("an external name is not empty"),
+            )?;
+            return Ok(None);
+        }
+        Ok(Some(Name { text, span }))
+    }
+
+    /// Two fields a format would write under one name.
+    fn check_external_names<'n>(
+        &mut self,
+        fields: impl Iterator<Item = (&'n Name, &'n Option<Name>)> + Clone,
+    ) -> Result<(), CompilerError> {
+        for (index, (name, external)) in fields.clone().enumerate() {
+            let written = external.as_ref().unwrap_or(name);
+            for (earlier, earlier_external) in fields.clone().take(index) {
+                self.meter.work(1)?;
+                // Two fields of one name are `duplicate-field` already.
+                if external.is_none() && earlier_external.is_none() {
+                    continue;
+                }
+                let other = earlier_external.as_ref().unwrap_or(earlier);
+                if !crate::compiler_control::materialize::text_eq(
+                    self.meter,
+                    &other.text,
+                    &written.text,
+                )? {
+                    continue;
+                }
+                self.error(
+                    "duplicate-external-name",
+                    written.span,
+                    format_args!(
+                        "`{}` and `{}` would both be written as `{}`: give one of them its own name with `as \"key\"`",
+                        earlier.text, name.text, written.text
+                    ),
+                )?;
+                break;
+            }
+        }
+        Ok(())
     }
 
     fn test_item(&mut self, node: NodeId) -> Result<(), CompilerError> {

@@ -57,8 +57,8 @@ pub(crate) fn reanalyze_source(
     source: String,
 ) -> Result<ModuleData, CompilerError> {
     db.with_database(|db| {
-        if module.is_prelude() {
-            prelude(request, db, role)
+        if module.is_standard() {
+            analyze(request, db, role, module.input_name(), path, source, true)
         } else {
             analyze(request, db, role, name, path, source, false)
         }
@@ -71,11 +71,14 @@ pub(crate) fn input(
     name: &str,
     path: &str,
     source: String,
-    is_prelude: bool,
+    is_standard: bool,
 ) -> Result<ModuleFile, CompilerError> {
     crate::db::operation::require_detached(request)?;
-    if is_prelude {
-        return ModuleFile::prelude(request, db);
+    if is_standard {
+        let Some(source) = crate::standard::named(request.control(), name)? else {
+            return Err(request.control().stop_error(CompilerError::Invalidated));
+        };
+        return ModuleFile::standard(request, db, source);
     }
     ModuleFile::new(request, db, path, &source, name)
 }
@@ -87,9 +90,9 @@ pub(super) fn analyze(
     name: &str,
     path: &str,
     source: String,
-    is_prelude: bool,
+    is_standard: bool,
 ) -> Result<ModuleData, CompilerError> {
-    let input = input(request, db, name, path, source, is_prelude)?;
+    let input = input(request, db, name, path, source, is_standard)?;
     analyze_input(request, db, role, input)
 }
 
@@ -205,10 +208,10 @@ fn check_modules_in_database(
         let input = input(
             request,
             db,
-            &module.name,
+            module.input_name(),
             &module.path,
             request.control().copy_text(&module.source)?,
-            module.is_prelude(),
+            module.is_standard(),
         )?;
         request.analyze_in(db, input, role)?;
     }
@@ -279,6 +282,65 @@ mod request_tests {
             assert_eq!(request.usage(), stopped);
             assert_eq!(request.try_publish(), Err(error));
         }
+    }
+
+    /// Loading a program that imports a standard module analyzes its embedded
+    /// source under the program's request: the exact budget reproduces the
+    /// same bill, one unit less of work or storage refuses, and a cancelled
+    /// request stops before charging anything.
+    #[test]
+    fn a_standard_import_loads_under_the_request_budget() {
+        let load = |request: &CompilerRequest| {
+            let main = analyze_source_with_request(
+                request,
+                &RootDatabase::default(),
+                "main",
+                "main.wzi",
+                "import std.json\n".to_string(),
+            )?;
+            with_prelude_with_request(request, &RootDatabase::default(), vec![main])
+        };
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let loaded = load(&measured).unwrap();
+        let names: Vec<&str> = loaded.iter().map(|module| module.name.as_str()).collect();
+        assert_eq!(names, ["main", "<prelude>", "std.json"]);
+        assert!(loaded[2].is_standard() && !loaded[2].is_prelude());
+        let usage = measured.usage();
+        measured.try_publish().unwrap();
+        drop(loaded);
+
+        let request_for = |work: u64, storage: u64| {
+            CompilerRequest::new(
+                CompilerLimits {
+                    work,
+                    storage,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            )
+        };
+        let exact = request_for(usage.work, usage.storage);
+        let loaded = load(&exact).unwrap();
+        assert_eq!(exact.usage(), usage);
+        exact.try_publish().unwrap();
+        drop(loaded);
+        for request in [
+            request_for(usage.work - 1, usage.storage),
+            request_for(usage.work, usage.storage - 1),
+        ] {
+            let error = load(&request).err().unwrap();
+            assert!(
+                matches!(error, CompilerError::BudgetExceeded { .. }),
+                "{error:?}"
+            );
+            assert_eq!(request.try_publish(), Err(error));
+        }
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(load(&cancelled).err(), Some(CompilerError::Cancelled));
+        assert_eq!(cancelled.usage(), CompilerUsage::default());
     }
 
     #[test]

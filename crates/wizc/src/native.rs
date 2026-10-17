@@ -4626,7 +4626,13 @@ impl NativeProgram {
                 prepared.push(None);
                 continue;
             }
+            // A complete body is entered with every parameter as a scalar,
+            // including one no instruction reads, such as a dictionary a
+            // receiverless requirement's implementation ignores.
             let scalar_complete = native.iter().all(|supported| *supported)
+                && kinds[..body.param_count() as usize]
+                    .iter()
+                    .all(Option::is_some)
                 && body.cells.is_empty()
                 && body.code.iter().copied().all(|op| {
                     native_regs(op, program)

@@ -72,6 +72,7 @@ fn canonical_item_and_pattern_scans_have_exact_work_boundaries() {
         fields: vec![ast::Field {
             name: name("x", 2),
             ty: ast::TypeId(0),
+            external: None,
         }],
         is_pub: false,
         span: Span::new(0, 3),
@@ -239,6 +240,7 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
         fields: vec![ast::Field {
             name: name("BadField", 8),
             ty: ast::TypeId(0),
+            external: None,
         }],
         is_pub: false,
         span: Span::new(5, 9),
@@ -252,6 +254,7 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
             name: name("bad_case", 10),
             payload: Vec::new(),
             labels: Vec::new(),
+            externals: Vec::new(),
         }],
         is_pub: false,
         span: Span::new(9, 11),

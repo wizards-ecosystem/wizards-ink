@@ -1,0 +1,25 @@
+import std.json
+
+struct Point {
+    x: Int
+}
+
+conform Point to json.Json {
+    fn encode(value: Point, out: inout json.Writer) {
+        out.member("x", value.x)
+    }
+
+    fn decode(document: json.Value, at: json.Path) -> Result<Point, json.Error> {
+        Ok(Point(x: 0))
+    }
+
+    fn absent(at: json.Path) -> Result<Point, json.Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+fn main() {}

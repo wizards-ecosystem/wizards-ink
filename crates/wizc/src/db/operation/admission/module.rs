@@ -13,7 +13,7 @@ pub(in crate::db) struct AdmittedModule {
     pub(in crate::db) name: Arc<str>,
     pub(in crate::db) original_path: Arc<str>,
     pub(in crate::db) source: AdmittedSource,
-    pub(in crate::db) is_prelude: bool,
+    pub(in crate::db) is_standard: bool,
 }
 
 pub(in crate::db::operation) struct ModuleRegistry<S = RandomState> {
@@ -31,7 +31,7 @@ struct FileEntry {
 
 struct Identity {
     name: Arc<str>,
-    is_prelude: bool,
+    is_standard: bool,
     versions: Vec<Version>,
     versions_capacity: u64,
 }
@@ -89,7 +89,7 @@ impl<S: BuildHasher> ModuleRegistry<S> {
         budget: &dyn Budget,
         file: u32,
         name: &str,
-        is_prelude: bool,
+        is_standard: bool,
     ) -> Result<Option<usize>, CompilerError> {
         for (index, identity) in self.files[file as usize].identities.iter().enumerate() {
             budget.work(1)?;
@@ -97,7 +97,7 @@ impl<S: BuildHasher> ModuleRegistry<S> {
                 continue;
             }
             budget.work(1)?;
-            if identity.is_prelude == is_prelude {
+            if identity.is_standard == is_standard {
                 return Ok(Some(index));
             }
         }
@@ -110,12 +110,12 @@ impl<S: BuildHasher> ModuleRegistry<S> {
         source: &AdmittedSource,
         path: &str,
         name: &str,
-        is_prelude: bool,
+        is_standard: bool,
     ) -> Result<Found, CompilerError> {
         let fingerprint = fingerprint(budget, &self.hasher, &source.file)?;
         let file = self.find_file(budget, fingerprint, &source.file)?;
         let identity = match file {
-            Some(file) => self.find_identity(budget, file, name, is_prelude)?,
+            Some(file) => self.find_identity(budget, file, name, is_standard)?,
             None => None,
         };
         let mut original_path = None;
@@ -148,10 +148,10 @@ impl<S: BuildHasher> ModuleRegistry<S> {
         source: AdmittedSource,
         path: &str,
         name: &str,
-        is_prelude: bool,
+        is_standard: bool,
     ) -> Result<AdmittedModule, CompilerError> {
         budget.work(1)?;
-        let found = self.find(budget, &source, path, name, is_prelude)?;
+        let found = self.find(budget, &source, path, name, is_standard)?;
         if found.identity.is_none() {
             budget.charge(CompilerUsage {
                 modules: 1,
@@ -175,7 +175,7 @@ impl<S: BuildHasher> ModuleRegistry<S> {
             name: name_text,
             original_path: path_text,
             source,
-            is_prelude,
+            is_standard,
         };
         if found.matched {
             budget.poll()?;
@@ -190,7 +190,7 @@ impl<S: BuildHasher> ModuleRegistry<S> {
             record(budget, 2)?;
             let mut identity = Identity {
                 name: admitted.name.clone(),
-                is_prelude,
+                is_standard,
                 versions: Vec::new(),
                 versions_capacity: 0,
             };

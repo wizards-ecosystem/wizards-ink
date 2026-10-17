@@ -678,6 +678,227 @@ fn a_serializer_and_decoder_conform_explicitly() {
         "missing-bound",
         "no conformance of `Point` to `Serialize` holds",
     );
+    // The derived codecs answer the same program through `std.json`, and keep
+    // each state of an optional layer apart ([ADR-0159]).
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-03.wzi"
+            ),
+            &[]
+        ),
+        concat!(
+            "{\"x\":3,\"y\":4}\n",
+            "[{\"x\":3,\"y\":4},{\"x\":5,\"y\":6}]\n",
+            "decoded (3, 4)\n",
+            "null\n",
+            "{\"Some\":null}\n",
+            "{\"Some\":1}\n",
+            "true\n",
+            "expected Point, found Int\n",
+        )
+    );
+}
+
+/// Each type has one JSON encoding ([ADR-0159]). The program compares what a
+/// derived codec writes with a document written by hand, then reads the
+/// document back to the same value: structs with external names, labeled,
+/// positional and payload-free variants, a recursive generic, the edges of
+/// every integer width, three optional layers, maps, floats and escapes.
+#[test]
+fn a_derived_codec_writes_one_encoding_and_reads_it_back() {
+    let out = run_everywhere(
+        include_str!("fixtures/embedded/programs/json/derived_codecs_write_one_encoding-01.wzi"),
+        &[],
+    );
+    let expected = [
+        r#"user: {"id":7,"user_name":"Ada","email":null,"roles":[{"Admin":null},{"Member":{"team_name":"core"}},{"Guest":3},{"Pair":[1,true]}]}"#,
+        r#"team: {"users":[{"id":7,"user_name":"Ada","email":"ada@example.org","roles":[]}]}"#,
+        r#"tree: {"value":"root","children":[{"value":"leaf","children":[]}]}"#,
+        r#"low: {"small":-128,"tiny":0,"word":0,"count":-9223372036854775808,"wide":-170141183460469231731687303715884105728,"widest":0}"#,
+        r#"high: {"small":127,"tiny":255,"word":4294967295,"count":9223372036854775807,"wide":170141183460469231731687303715884105727,"widest":340282366920938463463374607431768211455}"#,
+        r#"unset: {"one":null,"two":null,"three":null}"#,
+        r#"inner: {"one":null,"two":{"Some":null},"three":{"Some":{"Some":null}}}"#,
+        r#"set: {"one":1,"two":{"Some":2},"three":{"Some":{"Some":3}}}"#,
+        "none: null",
+        r#"some none: {"Some":null}"#,
+        r#"some one: {"Some":1}"#,
+        r#"sample: {"celsius":-0.0,"labels":{"b":[1,2],"a":[]}}"#,
+        "floats: [0.5,1e21,5e-324]",
+        r#"text: "quote \" slash \\ line \n tab \t bell \u0007 accent é""#,
+    ];
+    assert_eq!(out.lines().collect::<Vec<_>>(), expected);
+}
+
+/// A document that does not fit its type is an error naming where: a path
+/// into the document for a value, a line and column for malformed text.
+/// Unknown fields are ignored, a missing optional field reads as `None`, and
+/// an integer is checked exactly against its width.
+#[test]
+fn a_document_that_does_not_fit_is_refused_at_its_path() {
+    let out = run_everywhere(
+        include_str!("fixtures/embedded/programs/json/derived_codecs_read_with_paths-01.wzi"),
+        &[],
+    );
+    let expected = [
+        r#"unknown fields: User(id: 1, name: "a", email: None, roles: [])"#,
+        "mismatch: users[1].user_name: expected String, found Int",
+        "missing: id: missing",
+        "overflow: tiny: 256 does not fit in Uint8",
+        "wide overflow: wide: 170141183460469231731687303715884105728 does not fit in Int128",
+        "negative unsigned: word: -1 does not fit in Uint32",
+        "fraction: tiny: expected Uint8, found 1.5",
+        "whole exponents: Limits(small: -128, tiny: 255, word: 1000, count: 0, wide: 1, widest: 340282366920938463463374607431768211455)",
+        "malformed tag: two: expected null or a one-key object `Some`, found object",
+        "untagged inner: two: expected null or a one-key object `Some`, found Int",
+        "missing optionals: Layers(one: None, two: None, three: None)",
+        "unknown variant: roles[0]: `Owner` is not a variant of Role",
+        "short payload: roles[0].Pair: expected an array of 2, found array",
+        "two keys: roles[0]: expected a one-key object naming a Role variant, found object",
+        "unit payload: roles[0].Admin: expected null, found Int",
+        "labeled payload: roles[0].Member.team_name: missing",
+        "trailing comma: line 1, column 4: unexpected `]` where a value belongs",
+        "unfinished: line 1, column 6: the document ends inside an array",
+        "after the document: line 1, column 5: unexpected `x` after the document",
+        "on the second line: line 2, column 3: unexpected `@` where a value belongs",
+        "repeated key: line 1, column 10: the key `a` appears twice in one object",
+        "escapes: é😀 /",
+        "bad escape: line 1, column 3: `\\q` is not an escape",
+        "lone surrogate: line 1, column 8: a surrogate escape must be a high one followed by a low one",
+        "raw control: line 1, column 3: a control character must be escaped inside a string",
+        "leading zero: line 1, column 3: expected `,` or `]` in an array",
+        "deep: line 1, column 514: the document nests deeper than 512 levels",
+        "float range: 1e400 does not fit in Float",
+        "float: -0.0025",
+    ];
+    assert_eq!(out.lines().collect::<Vec<_>>(), expected);
+}
+
+/// A type has a JSON encoding when every part of it has one, and a refusal
+/// names the part that has none. No program writes a `Json` conformance,
+/// external names are plain and distinct, and the codecs requirements are
+/// called by `std.json` alone.
+#[test]
+fn a_part_without_an_encoding_is_named() {
+    let refusals = [
+        (
+            include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-01.wzi"
+            ),
+            "missing-bound",
+            "but `App.run` is a function, which has no JSON encoding",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-02.wzi"
+            ),
+            "missing-bound",
+            "but `Reading.celsius` is a raw float, which has no JSON encoding until it is converted to a finite `Float`",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-03.wzi"
+            ),
+            "missing-bound",
+            "but the payload of `Shape.Line` is a tuple",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-04.wzi"
+            ),
+            "missing-bound",
+            "but `Index.pages` has keys that are not `String`",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-05.wzi"
+            ),
+            "missing-bound",
+            "but `Conn` is a resource, which is not data and has no JSON encoding",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-06.wzi"
+            ),
+            "missing-bound",
+            "but `Mailbox.inbox` is a channel, which has no JSON encoding",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-07.wzi"
+            ),
+            "missing-bound",
+            "but `T` is a type parameter without a `Json` bound",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-08.wzi"
+            ),
+            "derived-conformance",
+            "`Point` cannot be conformed to `Json` by hand",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-09.wzi"
+            ),
+            "duplicate-external-name",
+            "`name` and `id` would both be written as `id`",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-10.wzi"
+            ),
+            "duplicate-external-name",
+            "`x` and `y` would both be written as `at`",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-11.wzi"
+            ),
+            "external-name",
+            "an external name is not empty",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-12.wzi"
+            ),
+            "unknown-name",
+            "cannot find `emits_null`",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-13.wzi"
+            ),
+            "missing-bound",
+            "but `fn() -> Int` is a function, which has no JSON encoding",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-14.wzi"
+            ),
+            "missing-bound",
+            "but `Handler.run` is a function, which has no JSON encoding",
+        ),
+    ];
+    for (program, code, says) in refusals {
+        let found = all_refusals(program);
+        assert_eq!(found.len(), 1, "{found:?}\n{program}");
+        assert_eq!(found[0].0, code, "{found:?}");
+        assert!(found[0].1.contains(says), "{}", found[0].1);
+    }
+}
+
+/// Every diagnostic a single-module program draws: syntax, lowering and
+/// checking alike.
+fn all_refusals(main: &str) -> Vec<(&'static str, String)> {
+    let module = project::analyze_source("main", "main.wzi", main.to_string()).unwrap();
+    let mut found: Vec<_> = module
+        .syntax_diagnostics()
+        .into_iter()
+        .map(|diagnostic| (diagnostic.code, diagnostic.message))
+        .collect();
+    found.extend(refusals(main, &[]));
+    found
 }
 
 const SINK: &str = include_str!("fixtures/embedded/programs/interfaces/sink-01.wzi");

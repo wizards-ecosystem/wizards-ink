@@ -522,7 +522,7 @@ fn call_store(
                 "ordinary.wzi".into(),
                 "a".into(),
                 identity,
-                false,
+                None,
             );
             meter
                 .finish(

@@ -1,0 +1,9 @@
+import std.json
+
+struct Index {
+    pages: Map<Int, String>
+}
+
+fn main() uses io {
+    print(json.write(Index(pages: Map<Int, String>())))
+}

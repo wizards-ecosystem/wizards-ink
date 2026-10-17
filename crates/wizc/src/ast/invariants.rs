@@ -14,6 +14,13 @@ struct Arena<'a> {
 impl Arena<'_> {
     fn span(&self, span: Span) -> Result<bool, CompilerError> {
         self.budget.work(1)?;
+        // Derived source follows the module's text and is checked against its
+        // own text where it is lowered.
+        if let Some(derived) = self.module.derived
+            && span.start >= derived.text.start
+        {
+            return Ok(span.start <= span.end && span.end <= derived.text.end);
+        }
         Ok(crate::syntax::invariants::span(self.source, span))
     }
 
@@ -150,8 +157,7 @@ impl Arena<'_> {
                     && self.optional_type(item.ret)?
                     && self.uses(&item.uses)?
                     && self.expr(item.body)?
-                    && (item.sig_end as usize <= self.source.len()
-                        && self.source.is_char_boundary(item.sig_end as usize))
+                    && self.span(Span::new(item.sig_end, item.sig_end))?
                     && item.conformance.is_none_or(|index| {
                         matches!(
                             self.module.items.get(index as usize),

@@ -1,11 +1,11 @@
 ---
 title: Standard library
-description: The prelude, the five host modules and the effect each one carries, and what the library does not contain yet.
+description: The prelude, the five host modules and the effect each one carries, std.json, and what the library does not contain yet.
 sidebar:
   order: 4
 ---
 
-The standard library today is a prelude plus five host modules. The prelude is available
+The standard library today is a prelude, five host modules, and `std.json`. The prelude is available
 without an import: collections (`List`, `Map`, `Set`, `Deque`, `Heap`), `Option` and
 `Result`, strings, numeric operations, ranges, channels, and the common helpers. The
 numeric operations cover `Int`, `Float`, the fixed-width integers `Int8` to `Int128` and
@@ -32,11 +32,29 @@ effect its operations carry, which is what appears in a `uses` clause and in the
 | `std.time`   | The clock and sleeping                               | `time`                |
 | `std.random` | Seedable random draws, replayable by the runner      | `random`              |
 
+`std.json` reads and writes JSON. It is written in Wizzy, needs no effect, and is
+imported like the host modules, `import std.json`:
+
+| Operation | What it does |
+| --- | --- |
+| `json.parse<T>(text) -> Result<T, json.Error>` | Reads a document as `T` |
+| `json.write<T>(value) -> String` | Writes `value` as a document |
+| `json.message(error) -> String` | The error as one line: `users[1].user_name: expected String, found Int` |
+| `json.Value` | A document of any shape, with each number kept as its token's text |
+
+Every struct and enum whose parts have an encoding gets one from its declaration, with
+`as "key"` on a field naming the key it is written under. Integers keep their exact value
+at every width, `None` is `null`, and an optional value whose own encoding can be `null`
+is written `{"Some": value}`. Functions, task and channel handles, resources, opaque types,
+tuples, raw floats and maps with non-`String` keys have no encoding. Generic code that
+writes or reads a `T` bounds it with `T: json.Json`. The encodings, reading rules and
+errors are specified in [chapter 10 of the specification](../spec/10-traits/#derived-json).
+
 The exact signature of every prelude function and module operation, with its effect and
 behavior facts, is in the generated [prelude inventory](../spec/prelude-inventory/),
 which a test keeps equal to the compiler's own tables.
 
 Not in the library today: resource types such as file handles (`fs.read_text` opens and
-closes in one call), networking, HTTP, JSON, process control, package APIs, and a secure
+closes in one call), networking, HTTP, process control, package APIs, and a secure
 random source. Each arrives with its effect namespace at the milestone named on the
 [roadmap](../../project/roadmap/).

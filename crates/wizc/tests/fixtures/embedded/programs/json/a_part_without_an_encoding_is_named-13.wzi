@@ -1,0 +1,15 @@
+import std.json
+
+struct Box<T> {
+    value: T
+}
+
+struct App {
+    handler: Box<fn() -> Int>
+}
+
+fn send(app: App) -> String {
+    json.write(app)
+}
+
+fn main() {}

@@ -1535,14 +1535,15 @@ pub(super) fn check_named_body(
     )
 }
 
-/// The `try` expressions of `module`, in source order.
+/// The `try` expressions written in `module`, in source order.
 fn tries(module: &project::ModuleData) -> Vec<ExprId> {
-    module
-        .ast()
-        .exprs
+    let ast = module.ast();
+    ast.exprs
         .iter()
         .enumerate()
-        .filter(|(_, expr)| matches!(expr.kind, ExprKind::Try(_)))
+        .filter(|(_, expr)| {
+            matches!(expr.kind, ExprKind::Try(_)) && !ast.is_derived_span(expr.span)
+        })
         .map(|(index, _)| ExprId(index as u32))
         .collect()
 }

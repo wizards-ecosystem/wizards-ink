@@ -117,7 +117,7 @@ impl World {
         bank: &M::Diagnostics,
     ) -> Result<(), M::Error> {
         let mut declared = Declared::new(meter)?;
-        for item in &module.items {
+        for item in module.written_items() {
             meter.work(1)?;
             let ast::Item::Import(import) = item else {
                 continue;
@@ -249,15 +249,30 @@ impl World {
             [root, name] if meter.text_eq(&root.text, "std")? => {
                 match self.std_module_id_with(meter, &name.text)? {
                     Some(id) => id,
+                    None if let Some(json) = self.json_module
+                        && meter.text_eq(&name.text, "json")? =>
+                    {
+                        json
+                    }
                     None => {
                         let name = &name.text;
-                        meter.diagnostic(
-                            diagnostics,
-                            bank,
-                            "unknown-module",
-                            import.span,
-                            format_args!("`std.{name}` does not exist yet \u{2014} std has fs, env, io, time, random"),
-                        )?;
+                        if meter.text_eq(name, "json")? {
+                            meter.diagnostic(
+                                diagnostics,
+                                bank,
+                                "unknown-module",
+                                import.span,
+                                format_args!("`std.json` was not loaded with this program: a program's loader adds the standard modules its imports name"),
+                            )?;
+                        } else {
+                            meter.diagnostic(
+                                diagnostics,
+                                bank,
+                                "unknown-module",
+                                import.span,
+                                format_args!("`std.{name}` does not exist yet \u{2014} std has fs, env, io, time, random, json"),
+                            )?;
+                        }
                         return Ok(None);
                     }
                 }
