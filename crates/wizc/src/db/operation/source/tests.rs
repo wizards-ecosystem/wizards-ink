@@ -139,7 +139,6 @@ fn source_admission_charges_and_stops_with_the_registry_mutex_unlocked() {
 #[test]
 fn reentrant_and_concurrent_source_registry_leases_invalidate_the_request() {
     use std::sync::mpsc;
-    use std::time::Duration;
 
     let reentrant = Request::new(CompilerProfile::default());
     let lease = reentrant.source_registry().unwrap();
@@ -157,10 +156,10 @@ fn reentrant_and_concurrent_source_registry_leases_invalidate_the_request() {
     let worker = std::thread::spawn(move || {
         let lease = shared.source_registry().unwrap();
         entered_tx.send(()).unwrap();
-        release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        release_rx.recv().unwrap();
         drop(lease);
     });
-    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    entered_rx.recv().unwrap();
     assert_eq!(
         concurrent.source_admission("main.wzi", "").unwrap_err(),
         CompilerError::Invalidated

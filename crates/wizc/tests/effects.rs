@@ -3,6 +3,7 @@
 
 use wizc::api::Session;
 use wizc::check::Checked;
+use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::project;
 
 fn check(source: &str) -> (Checked, String) {
@@ -1100,19 +1101,20 @@ fn the_fixpoint_is_not_quadratic_in_call_depth() {
         }
         source
     }
-    fn checked_in(source: &str) -> std::time::Duration {
-        let started = std::time::Instant::now();
-        clean(source);
-        started.elapsed()
+    fn work(source: &str) -> u64 {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let session = Session::from_buffer_with_request(&request, "main.wzi", source).unwrap();
+        assert!(session.diagnostics().unwrap().is_empty());
+        request.usage().work
     }
-    checked_in(&chain(300));
-    let shallow = checked_in(&chain(300));
-    let deep = checked_in(&chain(600));
-    // Doubling the depth doubles linear work and quadruples quadratic work; the bound
-    // sits between them so machine speed and scheduling cannot decide the result.
+    let base = work(&chain(1));
+    let shallow = work(&chain(300));
+    let deep = work(&chain(600));
+    // Each stretch adds 300 levels: linear work adds the same amount twice, and
+    // quadratic work adds three times as much the second time.
     assert!(
-        deep < shallow * 3 + std::time::Duration::from_millis(250),
-        "300-deep chain took {shallow:?}, 600-deep chain took {deep:?}"
+        deep - shallow < (shallow - base) * 2,
+        "work at 1, 300 and 600 levels: {base}, {shallow}, {deep}"
     );
 }
 

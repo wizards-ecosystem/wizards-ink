@@ -197,6 +197,7 @@ fn exercise() {
     let units = units(&modules);
 
     let mut walked = Vec::new();
+    // The runtime has no work meter; a superlinear walk of this width takes minutes.
     let started = Instant::now();
     interp::run_main(
         &checked,
@@ -252,6 +253,7 @@ fn exercise_shared_failure() {
     let units = units(&modules);
 
     let mut walked = Vec::new();
+    // The runtime has no work meter; a superlinear walk of this width takes minutes.
     let started = Instant::now();
     interp::run_main(
         &checked,

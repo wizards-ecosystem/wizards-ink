@@ -523,7 +523,7 @@ impl Budget for Blocking<'_> {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         if !self.blocked.replace(true) {
             self.entered.send(()).unwrap();
-            self.resume.recv_timeout(Duration::from_secs(10)).unwrap();
+            self.resume.recv().unwrap();
         }
         self.control.charge(usage)
     }
@@ -565,20 +565,21 @@ fn a_release_from_another_thread_waits_for_the_lease_and_then_lands() {
             .unwrap();
         held
     });
-    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    ready.recv().unwrap();
 
     let (finished, finish) = mpsc::channel();
     let releaser = std::thread::spawn(move || {
         drop(dropped);
         finished.send(()).unwrap();
     });
+    // A release that does not wait lands inside this window; the window is the property.
     assert!(
         finish.recv_timeout(Duration::from_millis(200)).is_err(),
         "the release must wait for the lease"
     );
     assert_eq!(store.counts().roots, 2);
     release.send(()).unwrap();
-    finish.recv_timeout(Duration::from_secs(10)).unwrap();
+    finish.recv().unwrap();
     releaser.join().unwrap();
     let held = worker.join().unwrap();
     assert_eq!((store.counts().roots, store.counts().sources), (1, 1));
