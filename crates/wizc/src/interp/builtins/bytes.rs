@@ -72,6 +72,14 @@ impl dyn Host + '_ {
                 left.extend(right.as_slice());
                 plain(Value::Bytes(left))
             }
+            B::ListToBytes => {
+                let Value::List(items) = &args[0] else {
+                    unreachable!()
+                };
+                plain(Value::Bytes(WzBytes::new(
+                    items.iter().map(Value::as_byte).collect(),
+                )))
+            }
             B::BytesNumber(Operation::Read, target, endian) => {
                 let (Value::Bytes(bytes), Value::Int(at)) = (&args[0], &args[1]) else {
                     unreachable!()

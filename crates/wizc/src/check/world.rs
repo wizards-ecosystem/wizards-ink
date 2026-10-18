@@ -921,6 +921,7 @@ pub enum Builtin {
     BytesGet,
     BytesPush,
     BytesConcat,
+    ListToBytes,
     /// A number encoded at an offset in one byte order ([ADR-0134]).
     BytesNumber(crate::bytes::Operation, Target, crate::bytes::Endian),
     StrEncodeUtf8,
@@ -1064,6 +1065,7 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
         | BytesLen
         | BytesGet
         | BytesConcat
+        | ListToBytes
         | BytesNumber(crate::bytes::Operation::Read, ..)
         | StrEncodeUtf8
         | BytesDecodeUtf8
@@ -1345,6 +1347,7 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         | B::BytesGet
         | B::BytesPush
         | B::BytesConcat
+        | B::ListToBytes
         | B::BytesNumber(..)
         | B::StrEncodeUtf8
         | B::BytesDecodeUtf8

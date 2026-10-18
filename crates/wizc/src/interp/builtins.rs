@@ -985,6 +985,7 @@ impl dyn Host + '_ {
             | B::BytesGet
             | B::BytesPush
             | B::BytesConcat
+            | B::ListToBytes
             | B::BytesNumber(..)
             | B::StrEncodeUtf8
             | B::BytesDecodeUtf8

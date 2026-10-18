@@ -56,4 +56,5 @@ fn main() uses io {
     seen[utf8[0..3]] = 1
     seen["caf".encode_utf8()] = 2
     print("{seen.len()} {seen}")
+    print("{to_bytes([0xde, 0xad]).read_uint16_be(0)} {to_bytes([])}")
 }

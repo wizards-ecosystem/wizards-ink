@@ -73,7 +73,8 @@ fn bytes_mean_the_same_on_every_backend() {
          Ok(\"caf\u{e9} \u{1f600}\") Err(Utf8Error(at: 3)) Ok(\"\u{e9}\")\n\
          invalid at 0\n\
          Ok(\"\u{1f600}\") Ok(\"\")\n\
-         1 [Bytes[63 61 66]: 2]\n",
+         1 [Bytes[63 61 66]: 2]\n\
+         Some(57005) Bytes[]\n",
         None,
     );
 }
@@ -373,4 +374,18 @@ fn native_code_falls_back_to_the_vm_for_bytes_by_name() {
         refusal.contains("total has a loop with a generic VM operation"),
         "{refusal}"
     );
+}
+
+#[test]
+fn a_byte_vector_is_a_list_of_byte_literals() {
+    let session = session(include_str!(
+        "fixtures/embedded/programs/bytes/a_byte_vector_is_a_list_of_byte_literals-01.wzi"
+    ));
+    let codes: Vec<&str> = session
+        .diagnostics()
+        .unwrap()
+        .iter()
+        .map(|entry| entry.diagnostic.code)
+        .collect();
+    assert_eq!(codes, ["int-literal-range"]);
 }

@@ -77,10 +77,7 @@ test "an archive reads back exactly what was written" {
 }
 
 fn main() uses io {
-    var pixels = Bytes()
-    pixels.push(0x00)
-    pixels.push(0x7f)
-    pixels.push(0xff)
+    let pixels = to_bytes([0x00, 0x7f, 0xff])
     let entries = [
         Entry(name: "readme.txt", payload: "Hello, Wizzy!".encode_utf8()),
         Entry(name: "pixels.raw", payload: pixels),

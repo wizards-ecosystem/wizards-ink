@@ -20,6 +20,7 @@ signature(meter, "len", 0, sequence![meter; bytes()?], leaf(meter, || Ty::Int)?,
 signature(meter, "get", 0, sequence![meter; bytes()?, leaf(meter, || Ty::Int)?], nominal(meter, option, sequence![meter; byte()?], Ty::Enum)?, B::BytesGet)?,
 signature(meter, "push", 0, sequence![meter; bytes()?, byte()?], tuple(meter, sequence![meter; ])?, B::BytesPush)?,
 signature(meter, "concat", 0, sequence![meter; bytes()?, bytes()?], bytes()?, B::BytesConcat)?,
+signature(meter, "to_bytes", 0, sequence![meter; unary(meter, byte()?, Ty::List)?], bytes()?, B::ListToBytes)?,
 signature(meter, "encode_utf8", 0, sequence![meter; leaf(meter, || Ty::Str)?], bytes()?, B::StrEncodeUtf8)?,
 signature(meter, "decode_utf8", 0, sequence![meter; bytes()?], nominal(meter, result, sequence![meter; leaf(meter, || Ty::Str)?, nominal(meter, utf8_error, sequence![meter; ], Ty::Struct)?], Ty::Enum)?, B::BytesDecodeUtf8)?];
 

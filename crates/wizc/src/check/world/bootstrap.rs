@@ -341,6 +341,7 @@ fn prelude_values<M: Producer>(
         "parse_int",
         "parse_float",
         "Bytes",
+        "to_bytes",
         "encode_utf8",
         "decode_utf8",
         "unwrap",

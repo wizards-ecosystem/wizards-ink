@@ -581,6 +581,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `swap` | `fn swap<T>(inout List<T>, Int, Int) -> ()` | primitive | none | none | allowed |
 | `prelude` | `to_bits` | `fn to_bits(Float32) -> Uint32` | primitive | none | none | allowed |
 | `prelude` | `to_bits` | `fn to_bits(Float64) -> Uint64` | primitive | none | none | allowed |
+| `prelude` | `to_bytes` | `fn to_bytes(List<Uint8>) -> Bytes` | primitive | none | none | allowed |
 | `prelude` | `to_list` | `fn to_list(Range) -> List<Int>` | Wizzy | none | none | allowed |
 | `prelude` | `to_lower` | `fn to_lower(String) -> String` | primitive | none | none | allowed |
 | `prelude` | `to_set` | `fn to_set<T: Hash + Copy>(List<T>) -> Set<T>` | Wizzy | none | none | allowed |
