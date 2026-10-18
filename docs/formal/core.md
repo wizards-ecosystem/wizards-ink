@@ -406,6 +406,21 @@ and compatibility consumers must report the unknown top.
   `Gamma |- theta(beta) : j<theta(rho*)>` for every interface bound `(beta : j<rho*>)` of
   `c`. No part of the judgment depends on the module that asks.
 
+`[S-DERIVE]` When the program contains `std.json`, its interface `Json` has, besides the
+conformances `std.json` declares for the standard types, one derived conformance for each
+struct or enum `d` that is not a resource or opaque and is declared in a module importing
+`std.json`. Its head is `d`, each parameter of `d` carries `d`'s declared bounds and the
+interface bound `Json`, and its functions are the codec `std.json` would have `d` write
+by hand (`[E-DERIVE]`). The derived set is the greatest set `D` of such conformances in
+which, for every member, every field and payload type `tau` of `d` has
+`Gamma_d |- tau : Json` by `[S-ENTAIL]` with `D` in `C`, where `Gamma_d` binds `d`'s
+parameters to their bounds; a type that refers to itself therefore holds unless some
+other part refuses it. Derived conformances satisfy `[S-CONFORM]`: the program declares
+`d`, and no conformance to `Json` is written outside `std.json`. A requirement of an
+interface `std.json` declares whose parameters do not include `Self` is called only
+inside `std.json`, through the one bound in scope that supplies it, and has that bound's
+type as `Self`.
+
 Coherence under `[S-CONFORM]` makes the conformance unique. A call to a function with
 interface bounds requires `[S-ENTAIL]` for each instantiated bound, with every type argument
 the bound names settled where the call is written. A function with an interface bound is
@@ -541,6 +556,20 @@ parameters to the head's arguments. `[S-CONFORM]` makes `c` unique, so no user d
 remains, and the call is an ordinary `[R-CALL]`. How a backend reaches `f` is not part of
 the relation: the backends pass a call's conformances after its arguments and call the
 implementation the conformance names, and must agree with this elaboration.
+
+`[E-DERIVE]` A derived conformance's functions elaborate as written functions do. For a
+struct `d(f_1: tau_1 .. f_n: tau_n)` with external names `k_1 .. k_n` (a field's
+`as "key"`, or its name), `encode(v, out)` is the sequence `open_object(out)`,
+`member(out, k_i, v.f_i)` for `i` in order, `close_object(out)`, and
+`decode(doc, at)` reads `fields(doc, at, "d")`, then `field(fields, k_i)` at `tau_i` for
+each `i` in order, and returns `d(f_1: .., f_n: ..)`; any `Err` is returned at once, as
+`try` does. For an enum, `encode` matches the variant and writes `open_variant(out,
+"V")`, then `null`, the one payload, an array of the payloads, or an object of the
+labels' external names, then `close_object(out)`; `decode` reads `tagged(doc, at, "d")`
+and matches the variant name, reading the payload in the same form, and an unknown name
+is `refuse`. `absent(at)` is `missing(at)` and `emits_null()` is `false`. Every call above
+is an ordinary call of a public `std.json` function or, through a bound, an
+`[E-REQUIRE]` requirement call; no reflection or encoding setting remains.
 
 `[E-TYPE]` A path type becomes its resolved nominal/intrinsic type, with `Int64` as `Int`
 and `Byte` as `Fixed(u8)`; `T?` becomes `Option<T>`; tuples map componentwise; a function

@@ -71,6 +71,7 @@ program shapes, aggregate memory bounds or other target platforms.
 | `S-MARK` | unknown recovery | `crates/wizc/tests/holes.rs`, `crates/wizc/tests/resilience.rs` |
 | `S-CONFORM` | conformance well-formedness | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs`, `crates/wizc/tests/fixtures/embedded/programs/interfaces/a_try_converts_across_modules_and_import_aliases-01.wzi` |
 | `S-ENTAIL` | interface bound entailment | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs` |
+| `S-DERIVE` | derived JSON conformances | `crates/wizc/tests/traits.rs`, `crates/wizc/tests/fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-14.wzi`, `crates/wizc/tests/fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-15.wzi`, `crates/wizc/tests/fixtures/embedded/programs/json/a_program_without_std_json_derives_nothing-02.wzi` |
 | `S-FREE` | lexical captures | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/concurrency.rs` |
 | `S-READS` | exclusivity reads | `crates/wizc/tests/check.rs` |
 | `S-OVERLAP` | place overlap | `crates/wizc/tests/check.rs` |
@@ -87,6 +88,7 @@ program shapes, aggregate memory bounds or other target platforms.
 | `E-FOR-INOUT` | mutating-iteration elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
 | `E-SUGAR` | resolved surface sugar | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs` |
 | `E-REQUIRE` | requirement-call elaboration | `crates/wizc/tests/traits.rs` |
+| `E-DERIVE` | derived codec elaboration | `crates/wizc/tests/traits.rs`, `crates/wizc/src/lower/derive/tests.rs`, `crates/wizc/tests/fixtures/embedded/programs/json/derived_codecs_write_one_encoding-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/json/derived_codecs_read_with_paths-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-03.wzi` |
 | `R-CONTEXT` | evaluation contexts | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `R-LOCAL` | local reductions | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs`, `crates/wizc/src/vm/memory/oracle.rs` |
 | `R-MAP` | map collision reduction and cleanup | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/determinism.rs` |
