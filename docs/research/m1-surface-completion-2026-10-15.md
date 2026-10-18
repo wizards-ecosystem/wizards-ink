@@ -61,10 +61,17 @@ treated as fully native and the native lowering panicked.
   left pending, hold edges on G-046 for the surface rows and on G-028 for G-031, is not yet
   applied to the roadmap. The rows above were implemented as prototyping under the
   program map and cannot be declared until it is.
-- The numeric spellings to freeze, the `for`-over-`Iterator` question (a record
-  superseding ADR-0061 decision 3), which task closes resources left in a channel whose
-  last handle drops inside `scope deterministic`, and whether a JSON encoding may depend
-  on the declaring module importing `std.json`, which amends ADR-0027's structural rule
-  and needs its own record.
+- Inside `scope deterministic`, a channel left holding an effectful payload and a task
+  whose effectful result may be dropped unjoined are reported, because the task that runs
+  the close depends on the schedule, and `join` is itself a cancellation point, so even a
+  joined task is refused when its result's close uses authority. The alternative is a
+  runtime change in which a scope keeps its children's results and closes them in its own
+  task at exit; that fixes where the close runs and admits joins, at the cost of longer
+  resource lifetimes and different memory-gate numbers. The conservative rule is what
+  ships; the alternative is the decision.
+- The numeric spellings are frozen as spec 03 lists them, `for` does not consume an
+  `Iterator` conformer, and a JSON encoding depends on the declaring module importing
+  `std.json` ([ADR-0161](../decisions/0161-json-encodings-are-derived-where-std-json-is-imported.md));
+  each stands until a program shows otherwise.
 - Load-sensitive tests that failed under concurrent builds and passed alone.
 - The status, roadmap, decision-status and claims sentences each row's evidence supports.
