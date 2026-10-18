@@ -102,7 +102,7 @@ impl<'a> Checker<'a, '_> {
             None if self.ty_may_hold_channel(&ty)? => self.workspace.value_unknown(self.budget)?,
             None => None,
         };
-        self.enter_value_cleanup(Site::new(module, at), ty, value, &drop.moved, work)
+        self.enter_value_cleanup(Site::new(module, at), ty, value, &drop.moved, unwind, work)
     }
 
     pub(super) fn enter_value_cleanup(
@@ -111,6 +111,7 @@ impl<'a> Checker<'a, '_> {
         ty: Ty,
         stored: ValueId,
         moved: &[Vec<u32>],
+        cancelled: bool,
         work: &mut Traversal<'a>,
     ) -> Result<(), CompilerError> {
         let cleanup_params = self.world.cleanup_params_in(self.budget, &ty)?;
@@ -126,6 +127,12 @@ impl<'a> Checker<'a, '_> {
         for index in (0..leaves.len).rev() {
             self.budget.work(1)?;
             let leaf = self.workspace.cleanup_leaf(leaves, index);
+            if !leaf.imprecise
+                && self.workspace.path_crosses_task(self.budget, leaf.path)?
+                && self.record_abandoned(site, leaf.close, cancelled, work)?
+            {
+                continue;
+            }
             let actual = if leaf.imprecise {
                 self.workspace.value_unknown(self.budget)?
             } else {

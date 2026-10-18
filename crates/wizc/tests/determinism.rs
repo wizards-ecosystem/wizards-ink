@@ -261,6 +261,95 @@ fn duplicate_map_key_cleanup_has_the_task_owner_that_runs_it() {
     assert!(found.contains(&"nondeterministic-channel"), "{found:?}");
 }
 
+/// A loop body is walked until the channels its bindings can hold stop
+/// growing, so a binding reassigned in one turn is seen by the next; a loop
+/// that never settles is widened to unknown and refused.
+#[test]
+fn channel_bindings_reach_a_fixed_point_in_a_loop() {
+    let carried = include_str!(
+        "fixtures/embedded/programs/determinism/channel_bindings_reach_a_fixed_point_in_a_loop-01.wzi"
+    );
+    assert_eq!(codes(carried), ["nondeterministic-channel"]);
+
+    let single = include_str!(
+        "fixtures/embedded/programs/determinism/channel_bindings_reach_a_fixed_point_in_a_loop-02.wzi"
+    );
+    assert!(codes(single).is_empty(), "{:?}", codes(single));
+    assert_eq!(run(single), "");
+
+    let unsettled = include_str!(
+        "fixtures/embedded/programs/determinism/channel_bindings_reach_a_fixed_point_in_a_loop-03.wzi"
+    );
+    let found = codes(unsettled);
+    assert!(
+        found.contains(&"deterministic-channel-unknown"),
+        "{found:?}"
+    );
+
+    // A turn that does not settle is discarded with what it reported: the
+    // scope inside is reported once, for each channel the last turn sees.
+    let rewalked = include_str!(
+        "fixtures/embedded/programs/determinism/channel_bindings_reach_a_fixed_point_in_a_loop-04.wzi"
+    );
+    assert_eq!(
+        codes(rewalked),
+        ["nondeterministic-channel", "nondeterministic-channel"]
+    );
+}
+
+/// A receive cancelled after delivery closes the value in the receiver, so
+/// its cleanup belongs to the receiving task like a cancelled send's does to
+/// the sender: here it gives the spawned receiver a runtime-driver operation.
+#[test]
+fn a_cancelled_receive_closes_its_delivery_in_the_receiver() {
+    let source = include_str!(
+        "fixtures/embedded/programs/determinism/a_cancelled_receive_closes_its_delivery_in_the_receiver-01.wzi"
+    );
+    let found = diagnostics(source);
+    assert!(
+        found
+            .iter()
+            .any(|(code, message)| *code == "nondeterministic-driver"
+                && message.starts_with(
+                    "runtime-driver operations belong to both the scope body and spawn `main@"
+                )),
+        "{found:?}"
+    );
+}
+
+/// An unjoined task result is closed by whichever of the task and the handle's
+/// dropper finishes last. A handle dropped without a join, or one a
+/// cancellation can drop at the join, is refused when the result's cleanup
+/// uses authority; one whose cleanup uses none is admitted.
+#[test]
+fn an_unjoined_task_result_has_no_task_owner() {
+    let dropped = include_str!(
+        "fixtures/embedded/programs/determinism/an_unjoined_task_result_has_no_task_owner-01.wzi"
+    );
+    let found = diagnostics(dropped);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "nondeterministic-scope");
+    assert_eq!(
+        found[0].1,
+        "a `Ledger` left in an unjoined task is closed by whichever of that task and the one \
+         dropping its handle finishes last"
+    );
+
+    let joined = include_str!(
+        "fixtures/embedded/programs/determinism/an_unjoined_task_result_has_no_task_owner-02.wzi"
+    );
+    assert_eq!(codes(joined), ["nondeterministic-scope"]);
+
+    let authority_free = include_str!(
+        "fixtures/embedded/programs/determinism/an_unjoined_task_result_has_no_task_owner-03.wzi"
+    );
+    assert!(
+        codes(authority_free).is_empty(),
+        "{:?}",
+        codes(authority_free)
+    );
+}
+
 #[test]
 fn channel_identities_survive_ordinary_storage() {
     let source = include_str!(

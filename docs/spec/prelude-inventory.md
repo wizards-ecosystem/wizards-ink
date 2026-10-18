@@ -420,7 +420,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `is_ok` | `fn is_ok<T, U>(Result<T, U>) -> Bool` | primitive | none | forwards cleanup T + U | checked with the concrete cleanup |
 | `prelude` | `is_some` | `fn is_some<T>(Option<T>) -> Bool` | primitive | none | forwards cleanup T | checked with the concrete cleanup |
 | `prelude` | `join` | `fn join(List<String>, String) -> String` | primitive | none | none | allowed |
-| `prelude` | `join` | `fn join<T>(Task<T>) -> T` | primitive | none | suspend, forwards cleanup on panic T | allowed |
+| `prelude` | `join` | `fn join<T>(Task<T>) -> T` | primitive | none | suspend, forwards cleanup T | checked with the concrete cleanup |
 | `prelude` | `keys` | `fn keys<T: Hash + Copy, U>(Map<T, U>) -> List<T>` | primitive | none | forwards cleanup U | checked with the concrete cleanup |
 | `prelude` | `last` | `fn last<T: Copy>(List<T>) -> Option<T>` | Wizzy | none | forwards cleanup T | checked with the concrete cleanup |
 | `prelude` | `len` | `fn len(Bytes) -> Int` | primitive | none | none | allowed |
@@ -515,7 +515,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `read_uint32_le` | `fn read_uint32_le(Bytes, Int) -> Option<Uint32>` | primitive | none | none | allowed |
 | `prelude` | `read_uint64_be` | `fn read_uint64_be(Bytes, Int) -> Option<Uint64>` | primitive | none | none | allowed |
 | `prelude` | `read_uint64_le` | `fn read_uint64_le(Bytes, Int) -> Option<Uint64>` | primitive | none | none | allowed |
-| `prelude` | `receive` | `fn receive<T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend, forwards cleanup on panic T | one receiver owner per channel |
+| `prelude` | `receive` | `fn receive<T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend, forwards cleanup T | one receiver owner per channel, checked with the concrete cleanup |
 | `prelude` | `remove` | `fn remove<T: Hash + Copy, U>(inout Map<T, U>, T) -> Option<U>` | primitive | none | none | allowed |
 | `prelude` | `remove` | `fn remove<T: Hash + Copy>(inout Set<T>, T) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `repeat` | `fn repeat(String, Int) -> String` | primitive | none | none | allowed |

@@ -188,6 +188,15 @@ impl Outputs {
         output.diagnostics.push(budget, diagnostic)
     }
 
+    fn pop(&mut self, budget: &dyn Budget, module: ModuleId) -> Result<(), CompilerError> {
+        let output = (module.0 as usize)
+            .checked_sub(world::STD_MODULES)
+            .and_then(|index| self.modules.get_mut(index))
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        output.diagnostics.pop_retired_scratch(budget)?.into_inner();
+        Ok(())
+    }
+
     fn extend(
         &mut self,
         budget: &dyn Budget,
@@ -311,6 +320,9 @@ enum EnvPlace {
     Local(u32),
     Capture(u32),
 }
+
+/// Walks of one loop body before its channel facts are widened to unknown.
+const LOOP_TURNS: u32 = 8;
 
 #[derive(Clone, Copy)]
 struct ScopeFacts {
@@ -531,7 +543,21 @@ impl<'a> Checker<'a, '_> {
                 record.create(|| (module, copied.into_inner()))?,
             )?;
         }
-        self.outputs.push(self.budget, module, diagnostic)
+        self.outputs.push(self.budget, module, diagnostic)?;
+        self.workspace.diagnostic_logged(self.budget, module)
+    }
+
+    fn discard_diagnostics(&mut self, mark: usize) -> Result<(), CompilerError> {
+        while self.workspace.diagnostic_log_len() > mark {
+            let Some(module) = self.workspace.diagnostic_log_pop(self.budget)? else {
+                return Err(self.budget.stop_error(CompilerError::Invalidated));
+            };
+            self.outputs.pop(self.budget, module)?;
+            if let Some(recorded) = &mut self.recorded {
+                recorded.pop_retired_scratch(self.budget)?.into_inner();
+            }
+        }
+        Ok(())
     }
 
     fn add_label(

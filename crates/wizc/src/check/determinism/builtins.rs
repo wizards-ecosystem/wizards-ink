@@ -93,7 +93,13 @@ impl<'a> Checker<'a, '_> {
                     .workspace
                     .value_list_get(self.budget, actuals, index)?
                     .flatten();
-                self.enter_value_cleanup(operation, ty, value, &[], work)?;
+                self.enter_value_cleanup(operation, ty, value, &[], behavior.suspend, work)?;
+            }
+            let ret = &self.world.builtin(id).ret;
+            if ty_mentions_any_param(self.budget, ret, cleanup_params)? {
+                // The delivery a cancelled receive or join holds and closes.
+                let ty = ret.instantiate_in(self.workspace.type_slice(type_args), self.budget)?;
+                self.enter_value_cleanup(operation, ty, None, &[], true, work)?;
             }
         }
         Ok(())

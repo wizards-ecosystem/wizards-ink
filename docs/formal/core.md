@@ -378,8 +378,10 @@ waits for the task. The new task is a distinct deterministic owner.
 each concrete channel has at most one sending/closing owner and one receiving owner; all
 driver operations have one owner; a send whose payload cleanup exercises authority needs a
 drain of that channel to `None` that the scope reaches on every normal path, because the
-task that closes a value left in a channel is the one that drops its last handle. Unknown
-channel identity or structural callable ownership is rejected. Helper parameters/returns and concrete callbacks forward identity
+task that closes a value left in a channel is the one that drops its last handle; a task
+handle whose result cleanup exercises authority is never dropped unjoined, on a normal or
+a cancellation path. A loop body's channel facts are taken at their fixed point over the
+loop's turns. Unknown channel identity or structural callable ownership is rejected. Helper parameters/returns and concrete callbacks forward identity
 and owner facts.
 
 `[S-MARK]` A recovery node has the expected type, sets `U = true`, and otherwise introduces

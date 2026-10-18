@@ -1211,6 +1211,15 @@ fn handoffs_agree_natively() {
         include_str!(
             "fixtures/embedded/programs/concurrency/a_value_left_in_a_channel_closes_in_the_task_that_drops_it_last-02.wzi"
         ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_cancelled_receive_closes_its_delivery_in_the_receiver-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_in_whichever_task_finishes_last-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_in_whichever_task_finishes_last-02.wzi"
+        ),
     ];
     let mut native_regions = 0;
     for source in fixtures {
@@ -1299,6 +1308,37 @@ retired a
 retired a
 main lets go
 "
+    );
+}
+
+/// A receive delivered a value and then cancelled by `exit` closes it in the
+/// receiver: the sender has already let go and the receiver never took it.
+#[test]
+fn a_cancelled_receive_closes_its_delivery_in_the_receiver() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/concurrency/a_cancelled_receive_closes_its_delivery_in_the_receiver-01.wzi"
+        )),
+        "sender let go\nretired a\n"
+    );
+}
+
+/// A task whose handle goes unjoined has its result closed by whichever of
+/// the task and the dropper finishes last: the task, when the handle went
+/// first; the dropper, when the task had already finished.
+#[test]
+fn an_unjoined_task_result_closes_in_whichever_task_finishes_last() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_in_whichever_task_finishes_last-01.wzi"
+        )),
+        "main lets go\ntask finishes\nretired a\n"
+    );
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_in_whichever_task_finishes_last-02.wzi"
+        )),
+        "task finishes\nmain lets go\nretired a\nafter\n"
     );
 }
 

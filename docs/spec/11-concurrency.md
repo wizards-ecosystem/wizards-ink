@@ -65,7 +65,8 @@ Joining a task that has already finished returns its value without suspending. W
 has `Copy`, joining twice returns the value twice: `Task<T>` is a handle to a result, not a
 one-shot. When `T` is linear, `Task<T>` is linear too ([chapter 12](12-resources.md)), so
 `join` moves the result out once and a second `join` is `use-after-move`. A result no one
-joins is closed when its handle is dropped, or when the task finishes if that is later.
+joins is closed when its handle is dropped, by the task that drops it, or when the task
+finishes if that is later, by the task itself.
 
 `Task<T>` requires `T: Transfer`. It has `Copy` exactly when `T` does, and none of `Data`,
 `Transfer`, `Show`, `Eq`, `Ord`, or `Hash` ([chapter 10](10-traits.md)): it is a handle,
@@ -169,6 +170,9 @@ itself unless the channel is allocated in the same loop and equally fresh. Two o
 one role are `nondeterministic-channel`. A call into a function that opens a deterministic
 scope may not pass one channel identity into two of its parameter paths
 (`deterministic-channel-aliased`): the scope was checked with those paths distinct.
+A loop body is checked until the channels each binding can hold stop growing, so a binding
+reassigned in one turn counts in the next; a loop that has not settled after eight turns
+treats what still grows as an unknown channel (`deterministic-channel-unknown`).
 Blocking single-writer/single-reader edges make message order independent of which
 runnable task the driver chooses.
 
@@ -187,12 +191,21 @@ statement there) with no `break`, `continue`, `return` or `try` before it. The l
 only on `None`, so the channel is closed and empty. A payload whose cleanup exercises no
 authority is admitted: where it is closed cannot be observed.
 
+A task result no one joins is closed by whichever of the task and the dropper of its
+handle finishes last, which the schedule also picks. So when the result holds a resource
+whose cleanup exercises authority, a handle dropped without a `join` is
+`nondeterministic-scope`, and so is one held into a `join` or any other suspension, where
+cancellation can drop it unjoined; a result whose cleanup exercises no authority is
+admitted.
+
 For successful executions with equal declared limits, the language requires the scope's
 result and observable effect sequence to be identical under every scheduler strategy.
 Abnormal outcomes retain structured-failure behavior and are outside this determinism
 contract; since cancellation is delivered at suspension points, cleanup of a value whose life never crosses one is
 panic-only and outside the scope's facts, while cleanup reachable from cancellation or
-`exit` stays inside them. The checker, production/simulation/replay driver, and relation
+`exit` stays inside them. That includes the payload a cancelled `send` still owns and the
+delivery a cancelled `receive` or `join` never handed over: each is closed by, and counted
+for, the task that made the call. The checker, production/simulation/replay driver, and relation
 are implemented for the current surface. The G-027 depth extension has passing independent
 reference and transition controls; the runtime record scopes current validation and remaining
 qualification. The contract is `specified` by

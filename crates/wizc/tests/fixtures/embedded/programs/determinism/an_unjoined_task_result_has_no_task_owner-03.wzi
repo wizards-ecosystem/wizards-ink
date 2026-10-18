@@ -1,0 +1,22 @@
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) {
+    match l {
+        Ledger(name: _) => {}
+    }
+}
+
+fn make() -> Ledger {
+    Ledger(name: "a")
+}
+
+fn main() uses io {
+    scope deterministic {
+        {
+            let _ = spawn make()
+        }
+        print("after")
+    }
+}

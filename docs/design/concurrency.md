@@ -189,8 +189,14 @@ retires its last handle, which the schedule picks; so a send in the scope whose 
 cleanup exercises authority is a cleanup site no task owns, reported as
 `nondeterministic-scope` unless the scope drains that channel to `None` on every normal
 path ([spec/11](../spec/11-concurrency.md#scope-deterministic) states the drain the checker
-recognizes). A payload whose cleanup exercises no authority is admitted. The
-discipline excludes future `Shared`, actors, and `select` inside the scope.
+recognizes). A payload whose cleanup exercises no authority is admitted. An unjoined task
+result is the same case: the task or the dropper of its handle closes it, whichever
+finishes last, so a handle a normal path or a cancellation can drop unjoined is reported
+when the result's cleanup exercises authority. A cancelled `send`, `receive` or `join`
+closes what it still holds in the calling task, and that cleanup counts for it. Channel
+facts in a loop are followed to a fixed point over the loop's turns, widened to unknown
+after eight. The discipline excludes future `Shared`, actors, and `select` inside the
+scope.
 
 This is stronger than the FIFO scheduler's reproducible schedule: in successful
 executions with equal declared limits, a checked result and observable effect sequence must be independent of the

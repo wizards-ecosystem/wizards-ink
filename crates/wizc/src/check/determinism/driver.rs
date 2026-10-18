@@ -17,6 +17,16 @@ pub(super) struct MatchState {
     pub(super) values: ValueListId,
 }
 
+/// One walk of a loop body, from `entry`, with the lengths its facts and
+/// diagnostics had when it began.
+#[derive(Clone, Copy)]
+pub(super) struct LoopTurn {
+    pub(super) entry: EnvId,
+    pub(super) number: u32,
+    pub(super) facts: Option<ScopeFacts>,
+    pub(super) diagnostics: usize,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct CallableState {
     pub(super) call: ExprId,
@@ -127,15 +137,25 @@ pub(super) enum Frame<'a> {
     IterBodyDone {
         pat: PatId,
         iterable: ExprId,
+        body: ExprId,
         inout: bool,
         iterable_value: ValueId,
-        before: EnvId,
+        turn: LoopTurn,
     },
     WhileConditionDone {
+        condition: ExprId,
         body: ExprId,
+        turn: LoopTurn,
     },
     WhileBodyDone {
-        before: EnvId,
+        condition: ExprId,
+        body: ExprId,
+        turn: LoopTurn,
+        after_condition: EnvId,
+    },
+    LoopBodyDone {
+        body: ExprId,
+        turn: LoopTurn,
     },
     CallableNext(CallableState),
     CallableDone(CallableState),
@@ -344,12 +364,23 @@ impl<'a> Checker<'a, '_> {
             Frame::IterBodyDone {
                 pat,
                 iterable,
+                body,
                 inout,
                 iterable_value,
-                before,
-            } => self.finish_iter_body(pat, iterable, inout, iterable_value, before, work),
-            Frame::WhileConditionDone { body } => self.finish_while_condition(body, work),
-            Frame::WhileBodyDone { before } => self.finish_while_body(before, work),
+                turn,
+            } => self.finish_iter_body(pat, iterable, body, inout, iterable_value, turn, work),
+            Frame::WhileConditionDone {
+                condition,
+                body,
+                turn,
+            } => self.finish_while_condition(condition, body, turn, work),
+            Frame::WhileBodyDone {
+                condition,
+                body,
+                turn,
+                after_condition,
+            } => self.finish_while_body(condition, body, turn, after_condition, work),
+            Frame::LoopBodyDone { body, turn } => self.finish_loop_body(body, turn, work),
             Frame::CallableNext(state) => self.next_callable(state, work),
             Frame::CallableDone(state) => self.finish_callable(state, work),
             Frame::ClosureCallDone { caller } => self.finish_closure_call(caller, work),

@@ -140,6 +140,11 @@ exercises authority, drain the channel before the scope ends:
 The loop must be a statement of the scope body, with no `break`, `return` or
 `try` inside it and no way out before it.
 
+A task result no one joins is the same case: the task or the dropper of its
+handle closes it, whichever finishes last. A handle that can be dropped
+unjoined, on a normal path or by a cancellation at a suspension, is reported
+when the result's cleanup exercises authority.
+
 See docs/spec/11-concurrency.md and docs/design/effects.md.",
     ),
     (

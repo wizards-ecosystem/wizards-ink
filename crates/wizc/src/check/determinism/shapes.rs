@@ -348,7 +348,7 @@ impl<'a> Checker<'a, '_> {
                         }
                     }
                     TypeKind::Task => {
-                        if matches!(purpose, Purpose::External(_)) {
+                        if matches!(purpose, Purpose::External(_) | Purpose::Cleanup) {
                             let ty =
                                 child_type(self.budget, self.workspace, step.ty, Child::Inner)?;
                             push_projected(
