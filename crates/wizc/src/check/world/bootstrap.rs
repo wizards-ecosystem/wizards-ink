@@ -29,6 +29,7 @@ macro_rules! append_sequence {
 }
 
 mod builtins;
+mod bytes;
 mod checked;
 mod collections;
 pub(super) mod materialize;
@@ -87,6 +88,7 @@ fn build<M: BootstrapProducer>(meter: &M) -> Result<World, M::Error> {
         json_module: None,
         range: StructId(0),
         caps: StructId(1),
+        utf8_error: StructId(2),
         option: EnumId(0),
         result: EnumId(1),
         parse_error: EnumId(2),
@@ -113,7 +115,14 @@ fn modules<M: Producer>(
             meter,
             builtins,
             "fs",
-            &[B::FsReadText, B::FsWriteText, B::FsExists, B::FsListDir],
+            &[
+                B::FsReadText,
+                B::FsWriteText,
+                B::FsReadBytes,
+                B::FsWriteBytes,
+                B::FsExists,
+                B::FsListDir,
+            ],
             &[("Error", TypeDef::Enum(EnumId(3)))],
         )?,
         module(meter, builtins, "env", &[B::EnvArgs, B::EnvVar], &[])?,
@@ -332,6 +341,10 @@ fn prelude_values<M: Producer>(
         "to_lower",
         "parse_int",
         "parse_float",
+        "Bytes",
+        "to_bytes",
+        "encode_utf8",
+        "decode_utf8",
         "unwrap",
         "unwrap_or",
         "is_some",
@@ -343,7 +356,10 @@ fn prelude_values<M: Producer>(
         "receive",
         "close",
         "exit",
-    ] {
+    ]
+    .into_iter()
+    .chain(crate::bytes::names())
+    {
         meter.work(1)?;
         let ids = ids_of(meter, builtins, name)?;
         meter.work(1)?;

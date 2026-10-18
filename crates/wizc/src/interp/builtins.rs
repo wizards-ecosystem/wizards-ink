@@ -17,6 +17,8 @@ use crate::numeric::{
 };
 use crate::span::Span;
 
+mod bytes;
+
 /// What a builtin needs from whichever machine is running it.
 pub trait Host {
     fn world(&self) -> &World;
@@ -977,6 +979,18 @@ impl dyn Host + '_ {
                     },
                 )
             }
+
+            B::BytesNew
+            | B::BytesLen
+            | B::BytesGet
+            | B::BytesPush
+            | B::BytesConcat
+            | B::ListToBytes
+            | B::BytesNumber(..)
+            | B::StrEncodeUtf8
+            | B::BytesDecodeUtf8
+            | B::FsReadBytes
+            | B::FsWriteBytes => self.bytes_builtin(kind, args, module, span),
 
             B::OptUnwrap => {
                 let Value::Enum { variant, .. } = &args[0] else {

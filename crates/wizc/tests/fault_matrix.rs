@@ -954,8 +954,11 @@ fn inventory_request(request: &wizc::runtime::HostRequest) -> usize {
     match request {
         HostRequest::Stdout { text } | HostRequest::Stderr { text } => text.len(),
         HostRequest::ReadLine => 0,
-        HostRequest::ReadText { path } | HostRequest::ListDirectory { path } => path.len(),
+        HostRequest::ReadText { path }
+        | HostRequest::ReadBytes { path }
+        | HostRequest::ListDirectory { path } => path.len(),
         HostRequest::WriteText { path, text } => path.len() + text.len(),
+        HostRequest::WriteBytes { path, bytes } => path.len() + bytes.len(),
     }
 }
 
@@ -1022,6 +1025,7 @@ fn inventory_coverage(report: &vm::coverage::Report) -> usize {
                     + match &outcome.result {
                         HostResult::Unit => 0,
                         HostResult::Text { value } => value.len(),
+                        HostResult::Bytes { value } => value.len(),
                         HostResult::Line { value } => value.as_ref().map_or(0, String::len),
                         HostResult::Directory { entries } => inventory_strings(entries),
                         HostResult::Error {
@@ -1504,7 +1508,14 @@ fn aggregate_enabled_failures_keep_typed_outcomes_cleanup_and_publication_separa
         assert_eq!(facts.coverage, direct_coverage);
         assert_eq!(facts.stdout, direct_driver.stdout);
         assert_eq!(facts.stderr, direct_driver.stderr);
-        assert_eq!(facts.files, direct_driver.files);
+        assert_eq!(
+            facts.files,
+            direct_driver
+                .files
+                .iter()
+                .map(|(path, bytes)| (path.clone(), String::from_utf8(bytes.clone()).unwrap()))
+                .collect()
+        );
         assert_eq!(facts.decisions, direct_driver.decisions());
         assert_eq!(facts.effects, direct_driver.effect_trace());
         assert_eq!(facts.requested_exits, direct_driver.requested_exits());

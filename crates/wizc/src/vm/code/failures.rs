@@ -149,7 +149,7 @@ pub(crate) fn host_error(program: &Program, op: Op) -> bool {
     matches!(op, Op::Call(_, Callee::Value(_), ..))
         || matches!(op, Op::Call(_, callee, ..) if matches!(program.resolve_callee(callee), Callee::Builtin(id)
         if matches!(program.builtins[id.0 as usize].kind,
-        Builtin::FsReadText | Builtin::FsWriteText | Builtin::FsListDir | Builtin::IoReadLine | Builtin::Print | Builtin::IoEprint)))
+        Builtin::FsReadText | Builtin::FsWriteText | Builtin::FsReadBytes | Builtin::FsWriteBytes | Builtin::FsListDir | Builtin::IoReadLine | Builtin::Print | Builtin::IoEprint)))
 }
 
 pub(crate) fn resource_limit(program: &Program, op: Op) -> bool {

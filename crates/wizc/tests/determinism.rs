@@ -313,7 +313,7 @@ fn both_backends_observe_the_same_simulated_host_world() {
         driver.directories.insert("/work".to_string());
         driver
             .files
-            .insert("/work/input".to_string(), "loaded".to_string());
+            .insert("/work/input".to_string(), b"loaded".to_vec());
         driver.stdin.push_back("answer\r\n".to_string());
         driver.now_ms = 100;
         driver
@@ -368,7 +368,7 @@ fn scripted_host_faults_map_to_guest_results_on_both_backends() {
         let mut driver = SimulationDriver::new(3);
         driver
             .files
-            .insert("/input".to_string(), "loaded".to_string());
+            .insert("/input".to_string(), b"loaded".to_vec());
         driver.script_fault(ScriptedFault::new(
             "fs.read",
             1,

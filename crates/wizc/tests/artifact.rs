@@ -257,6 +257,27 @@ fn compiler_and_runtime_cover_every_portable_scalar_operation() {
     assert_eq!(actual.0, "portable operations\n");
 }
 
+/// `Bytes` is outside the closed v1 contract too, refused by name rather than
+/// lowered into a domain v1 carries.
+#[test]
+fn bytes_are_refused_by_name_in_version_one() {
+    let error = build(include_str!(
+        "fixtures/embedded/programs/artifact/bytes_are_refused_by_name_in_version_one-01.wzi"
+    ))
+    .unwrap_err();
+    assert_eq!(
+        error,
+        BuildError::UnsupportedDomain {
+            body: "header".to_string(),
+            domain: "Bytes",
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "body `header` computes in Bytes, which portable bytecode v1 does not carry"
+    );
+}
+
 /// Portable v1's scalar contract is closed: a domain it does not carry is
 /// refused by name, and a bit operator on `Int` by its instruction.
 #[test]

@@ -7,13 +7,14 @@ use std::rc::Rc;
 use crate::check::types::{EnumId, StructId};
 use crate::numeric::FixedInt;
 
-use super::value::{Heap, Value, WzList, WzMap, WzSet, WzString};
+use super::value::{Heap, Value, WzBytes, WzList, WzMap, WzSet, WzString};
 
 #[derive(Debug)]
 enum KeyNode {
     Int(i64),
     Fixed(FixedInt),
     Str(WzString),
+    Bytes(WzBytes),
     Bool(bool),
     Tuple(Vec<usize>),
     List(Vec<usize>),
@@ -86,6 +87,9 @@ impl MapKey {
                     Value::Int(value) => add(&mut nodes, &mut roots, KeyNode::Int(*value)),
                     Value::Fixed(value) => add(&mut nodes, &mut roots, KeyNode::Fixed(*value)),
                     Value::Str(value) => add(&mut nodes, &mut roots, KeyNode::Str(value.clone())),
+                    Value::Bytes(value) => {
+                        add(&mut nodes, &mut roots, KeyNode::Bytes(value.clone()))
+                    }
                     Value::Bool(value) => add(&mut nodes, &mut roots, KeyNode::Bool(*value)),
                     Value::Unit => add(&mut nodes, &mut roots, KeyNode::Tuple(Vec::new())),
                     Value::Tuple(values) => {
@@ -151,6 +155,9 @@ impl MapKey {
                     KeyNode::Int(value) => add(&mut nodes, &mut roots, KeyNode::Int(*value)),
                     KeyNode::Fixed(value) => add(&mut nodes, &mut roots, KeyNode::Fixed(*value)),
                     KeyNode::Str(value) => add(&mut nodes, &mut roots, KeyNode::Str(value.clone())),
+                    KeyNode::Bytes(value) => {
+                        add(&mut nodes, &mut roots, KeyNode::Bytes(value.clone()))
+                    }
                     KeyNode::Bool(value) => add(&mut nodes, &mut roots, KeyNode::Bool(*value)),
                     KeyNode::Tuple(values) => {
                         work.push(Step::Finish(Shape::Tuple(values.len())));
@@ -265,6 +272,7 @@ impl MapKey {
                     KeyNode::Int(value) => values.push(Value::Int(*value)),
                     KeyNode::Fixed(value) => values.push(Value::Fixed(*value)),
                     KeyNode::Str(value) => values.push(Value::Str(value.clone())),
+                    KeyNode::Bytes(value) => values.push(Value::Bytes(value.clone())),
                     KeyNode::Bool(value) => values.push(Value::Bool(*value)),
                     KeyNode::Tuple(items)
                     | KeyNode::List(items)
@@ -329,6 +337,7 @@ impl MapKey {
                     KeyNode::Int(_)
                     | KeyNode::Fixed(_)
                     | KeyNode::Str(_)
+                    | KeyNode::Bytes(_)
                     | KeyNode::Bool(_)
                     | KeyNode::Set { .. } => {
                         unreachable!("only composites are finished")
@@ -387,7 +396,11 @@ fn push_children(node: &KeyNode, work: &mut Vec<usize>) {
             }
         }
         KeyNode::Set { inserted, .. } => work.extend(inserted),
-        KeyNode::Int(_) | KeyNode::Fixed(_) | KeyNode::Str(_) | KeyNode::Bool(_) => {}
+        KeyNode::Int(_)
+        | KeyNode::Fixed(_)
+        | KeyNode::Str(_)
+        | KeyNode::Bytes(_)
+        | KeyNode::Bool(_) => {}
     }
 }
 
@@ -401,6 +414,7 @@ fn remap_node(node: &KeyNode, remap: &HashMap<usize, usize>) -> KeyNode {
         KeyNode::Int(value) => KeyNode::Int(*value),
         KeyNode::Fixed(value) => KeyNode::Fixed(*value),
         KeyNode::Str(value) => KeyNode::Str(value.clone()),
+        KeyNode::Bytes(value) => KeyNode::Bytes(value.clone()),
         KeyNode::Bool(value) => KeyNode::Bool(*value),
         KeyNode::Tuple(items) => KeyNode::Tuple(items.iter().map(at).collect()),
         KeyNode::List(items) => KeyNode::List(items.iter().map(at).collect()),
@@ -462,6 +476,10 @@ impl Hash for MapKey {
                 }
                 KeyNode::Str(value) => {
                     1_u8.hash(state);
+                    value.hash(state);
+                }
+                KeyNode::Bytes(value) => {
+                    11_u8.hash(state);
                     value.hash(state);
                 }
                 KeyNode::Bool(value) => {
@@ -552,6 +570,7 @@ fn compare_nodes(
                         (KeyNode::Int(left), KeyNode::Int(right)) => left.cmp(right),
                         (KeyNode::Fixed(left), KeyNode::Fixed(right)) => left.compare(*right),
                         (KeyNode::Str(left), KeyNode::Str(right)) => left.cmp(right),
+                        (KeyNode::Bytes(left), KeyNode::Bytes(right)) => left.cmp(right),
                         (KeyNode::Bool(left), KeyNode::Bool(right)) => left.cmp(right),
                         (KeyNode::Tuple(left_items), KeyNode::Tuple(right_items))
                         | (KeyNode::List(left_items), KeyNode::List(right_items))
@@ -632,6 +651,7 @@ fn kind(node: &KeyNode) -> u8 {
         KeyNode::Map { .. } => 8,
         KeyNode::Set { .. } => 9,
         KeyNode::Fixed(_) => 10,
+        KeyNode::Bytes(_) => 11,
     }
 }
 
@@ -645,6 +665,7 @@ pub(crate) enum KeyView<'a> {
     Int(i64),
     Fixed(FixedInt),
     Str(&'a str),
+    Bytes(&'a WzBytes),
     Bool(bool),
     Tuple(&'a [usize]),
     List(&'a [usize]),
@@ -661,6 +682,7 @@ impl<'a> KeyRef<'a> {
             KeyNode::Int(value) => KeyView::Int(*value),
             KeyNode::Fixed(value) => KeyView::Fixed(*value),
             KeyNode::Str(value) => KeyView::Str(value),
+            KeyNode::Bytes(value) => KeyView::Bytes(value),
             KeyNode::Bool(value) => KeyView::Bool(*value),
             KeyNode::Tuple(items) => KeyView::Tuple(items),
             KeyNode::List(items) => KeyView::List(items),

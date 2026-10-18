@@ -39,6 +39,7 @@ pub(super) fn builtins<M: BootstrapProducer>(
     numeric::append(meter, &mut output, capacity)?;
     collections::append(meter, &mut output, capacity)?;
     strings::append(meter, &mut output, capacity)?;
+    bytes::append(meter, &mut output, capacity)?;
     runtime::append(meter, &mut output, capacity)?;
     meter.poll()?;
     Ok(output)

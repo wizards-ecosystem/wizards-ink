@@ -204,11 +204,22 @@ one-shot allocation proportional to an arbitrary key bound.
 
 `WzList` stores shared storage plus an offset and length: slicing is O(1), observations see
 only the window, shared mutation detaches the visible window, and resizing normalizes it.
+`Bytes` uses the same representation over one contiguous byte buffer (`WzBytes`): a slice
+shares the buffer and bumps one count, a write to a shared buffer first copies only the
+written value's own window, and growing a unique window drops the bytes outside it
+([ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)).
 
 An unchanged narrow window can retain the original backing allocation after every other
 view is gone. That is the direct space tradeoff of unconditional O(1) slicing in the
 placeholder; it must be measured before the final collection representation chooses any
-compaction threshold.
+compaction threshold. The tooling reports it rather than hiding it: `wzi explain-memory`
+names every slice as a window that keeps its source's storage alive, and the runtime
+counters `byte_slices`, `byte_slice_retained` (the bytes outside each new `Bytes` window
+that its storage held when the slice was made) and `bytes_copied` (the bytes a separating
+write copied) measure it for `Bytes`. These are `implemented` and `tested` on the VM.
+Native code does not yet hold a byte view; a body that touches `Bytes` runs through the
+ordinary VM fallback, and call-bounded native views belong to the foreign-boundary work
+(G-077).
 
 The worklist is currently a `Vec<Value>`, not the design's dead-object pointer reversal,
 so its worst-case auxiliary space remains O(n). MT promotion, cross-OS-thread delayed
@@ -255,7 +266,9 @@ and makes no cost claim.
 | A channel send | O(1) for the handoff; the receiver gets its own value | A unique last use moves; otherwise both sides share the storage until one writes, which copies the written path |
 | A crossing of a resource (`Transfer`) | O(1) move; the sender's binding is gone | The same move; no count changes |
 | Slicing `xs[a..b]` | O(1): a slice is a new list value | A window over the shared storage; a write detaches the visible window |
+| `Bytes` | O(1) slicing and indexing; a write is O(1) on storage nothing else shares and O(window) otherwise; endian reads and writes are O(width) | One contiguous buffer with an offset and length; a write to a shared buffer copies only the written window |
 | Strings | Immutable values; building one with `{}` is O(length) | A literal is one immortal node per process; a one-character string is stored inline |
+| UTF-8 conversion | `encode_utf8` and `decode_utf8` are O(length) | Each copies the bytes once; decoding validates them first |
 | Hashing a key | O(size of the key) | A structural walk of the key, done again at each lookup |
 | Map and set operations | Expected O(1) lookup, insert and remove; iteration in insertion order | A hash index from key to position over an insertion-ordered entry list |
 | `spawn` | O(1) to create a task; captures are copied, linear ones moved | Captures share storage with the parent copy-on-write; a task record is reused after retirement |
@@ -267,14 +280,16 @@ Three tools expose the optimization column. `wzi explain-memory` reads the compi
 and names each place that is threaded rather than copied, each path write and the hops
 it uniquifies, and how each channel send and each spawned task's capture crosses: moves
 because its type forbids a copy, moves unless something else shares it, or is copied.
-`wzi run --observations` reports a `crossed` event for every committed send, spawned
+It also names every list or `Bytes` slice as a window that keeps its source's storage
+alive. `wzi run --observations` reports a `crossed` event for every committed send, spawned
 capture and task result, with its site and whether it moved or was copied, beside the
 scheduling and host events of [tooling.md](tooling.md#runtime-observations). The runtime
 counters behind `wizc::memory::runtime_counters` count allocations, frees, count
-operations, copy-on-write clones, reuse, deferred drops, and crossings by move, by copy
-and by promotion; promotion stays zero because only `Shared<T>` and actor state promote
-and neither has shipped. The `large-send` warning names a send of a bound collection the
-sender reads again, which may copy. These are `implemented` and `tested`; costs measured
+operations, copy-on-write clones, reuse, deferred drops, `Bytes` slices with the bytes
+they retain and the bytes separating writes copy, and crossings by move, by copy and by
+promotion; promotion stays zero because only `Shared<T>` and actor state promote
+and neither has shipped. The `large-send` warning names a send of a bound collection or
+`Bytes` the sender reads again, which may copy. These are `implemented` and `tested`; costs measured
 by the [benchmark gate](#benchmark-gate-must-pass-before-the-package-boundary) are its
 retained runs, not guarantees.
 

@@ -597,6 +597,7 @@ fn shape_matches_for<'a, M: Producer>(
                 | (Ty::Float, Ty::Float)
                 | (Ty::Bool, Ty::Bool)
                 | (Ty::Str, Ty::Str)
+                | (Ty::Bytes, Ty::Bytes)
                 | (Ty::Never, Ty::Never) => {}
                 (Ty::Var(candidate), Ty::Var(expected)) if candidate == expected => {}
                 _ => return Ok(false),

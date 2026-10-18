@@ -155,6 +155,7 @@ impl Outline {
                     Ty::Var(_) => 18,
                     Ty::Fixed(_) => 19,
                     Ty::Raw(_) => 20,
+                    Ty::Bytes => 21,
                 };
                 self.scalar(budget, tag)?;
                 match ty {
@@ -512,7 +513,8 @@ impl Outline {
             Some(Head::Chan) => 11,
             Some(Head::Struct(_)) => 12,
             Some(Head::Enum(_)) => 13,
-            Some(Head::Fixed(_)) => 14,
+            Some(Head::Bytes) => 14,
+            Some(Head::Fixed(_)) => 15,
         };
         output.scalar(budget, tag)?;
         match info.head {

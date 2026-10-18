@@ -55,6 +55,8 @@ pub enum Ty {
     Raw(FloatKind),
     Bool,
     Str,
+    /// Contiguous binary data indexed by `Byte` ([ADR-0134]).
+    Bytes,
     /// Diverging expressions (`return`, `panic`, `break`); unifies with everything.
     Never,
     /// A type that already produced a diagnostic; unifies silently.

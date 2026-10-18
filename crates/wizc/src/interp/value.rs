@@ -15,9 +15,12 @@ use crate::numeric::{
     shift_message,
 };
 
+mod bytes;
+
 pub use super::heap::Heap;
 pub use super::key::MapKey;
 use super::key::{KeyRef, KeyView};
+pub use bytes::WzBytes;
 
 pub(crate) trait HeapPayload: Sized {
     fn drain_into(&mut self, work: &mut Vec<Value>);
@@ -408,6 +411,7 @@ pub enum Value {
     Bool(bool),
     Unit,
     Str(WzString),
+    Bytes(WzBytes),
     Tuple(Heap<Vec<Value>>),
     List(WzList),
     Map(Heap<WzMap>),
@@ -603,6 +607,7 @@ impl Value {
                 StringRepr::Heap(text) => text.strong_count(),
                 StringRepr::Inline(_) => return Crossing::Copy,
             },
+            Value::Bytes(bytes) => bytes.storage_count(),
             Value::List(list) => list.storage.strong_count(),
             Value::Tuple(values) | Value::Heap(values) => values.strong_count(),
             Value::Struct { fields, .. } => fields.strong_count(),
@@ -660,7 +665,7 @@ impl Value {
     ) -> Option<(&Value, Option<(usize, usize)>)> {
         let mut value = self;
         let mut window = None;
-        for projection in path {
+        for (at, projection) in path.iter().enumerate() {
             match (projection, &value) {
                 (ValueProjection::Slice(start, end), Value::List(items)) => {
                     let (offset, limit) = window.unwrap_or((0, items.len()));
@@ -668,6 +673,21 @@ impl Value {
                         return None;
                     }
                     window = Some((offset + start, offset + end));
+                }
+                (ValueProjection::Slice(start, end), Value::Bytes(bytes)) => {
+                    let (offset, limit) = window.unwrap_or((0, bytes.len()));
+                    if start > end || *end > limit - offset {
+                        return None;
+                    }
+                    window = Some((offset + start, offset + end));
+                }
+                // A byte is the last step of a path: the window is that byte.
+                (ValueProjection::Index(index), Value::Bytes(bytes)) => {
+                    let (offset, limit) = window.unwrap_or((0, bytes.len()));
+                    if *index >= limit - offset || at + 1 != path.len() {
+                        return None;
+                    }
+                    window = Some((offset + index, offset + index + 1));
                 }
                 (
                     ValueProjection::Index(index) | ValueProjection::Field(index),
@@ -693,17 +713,29 @@ impl Value {
         self.selected_window(path).is_some()
     }
 
+    /// The length of the list or `Bytes` window a path selects.
     pub(crate) fn selected_list_len(&self, path: &[ValueProjection]) -> Option<usize> {
-        let (Value::List(items), window) = self.selected_window(path)? else {
-            return None;
+        let (value, window) = self.selected_window(path)?;
+        let len = match value {
+            Value::List(items) => items.len(),
+            Value::Bytes(bytes) => bytes.len(),
+            _ => return None,
         };
-        Some(window.map_or(items.len(), |(start, end)| end - start))
+        Some(window.map_or(len, |(start, end)| end - start))
     }
 
     pub(crate) fn copy_selected(&self, path: &[ValueProjection]) -> Option<Value> {
         let (value, window) = self.selected_window(path)?;
         match (value, window) {
             (Value::List(items), Some((start, end))) => Some(Value::List(items.slice(start, end))),
+            (Value::Bytes(bytes), Some((start, _)))
+                if matches!(path.last(), Some(ValueProjection::Index(_))) =>
+            {
+                Some(Value::byte(bytes.as_slice()[start]))
+            }
+            (Value::Bytes(bytes), Some((start, end))) => {
+                Some(Value::Bytes(bytes.slice(start, end)))
+            }
             (value, None) => Some(value.clone()),
             _ => None,
         }
@@ -913,6 +945,7 @@ pub(crate) fn cleanup_plan(
             | Value::Bool(_)
             | Value::Unit
             | Value::Str(_)
+            | Value::Bytes(_)
             | Value::Set(_)
             | Value::Fn(_)
             | Value::Builtin(_)
@@ -1018,11 +1051,17 @@ pub(crate) fn slice_list(
     range: &Value,
     range_id: StructId,
 ) -> Result<Value, String> {
-    let Value::List(items) = value else {
-        unreachable!("list slice base type survived checking")
-    };
-    let (start, end) = range_slice_bounds(range, range_id, items.len())?;
-    Ok(Value::List(items.slice(start, end)))
+    match value {
+        Value::List(items) => {
+            let (start, end) = range_slice_bounds(range, range_id, items.len())?;
+            Ok(Value::List(items.slice(start, end)))
+        }
+        Value::Bytes(bytes) => {
+            let (start, end) = range_slice_bounds(range, range_id, bytes.len())?;
+            Ok(Value::Bytes(bytes.slice(start, end)))
+        }
+        _ => unreachable!("slice base type survived checking"),
+    }
 }
 
 pub(crate) fn take_list_slice(
@@ -1181,6 +1220,7 @@ pub fn compare_values(desc: EnumId, a: &Value, b: &Value) -> Ordering {
                 (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
                 (Value::Unit, Value::Unit) => Ordering::Equal,
                 (Value::Str(x), Value::Str(y)) => x.as_ref().cmp(y.as_ref()),
+                (Value::Bytes(x), Value::Bytes(y)) => x.cmp(y),
                 (Value::Tuple(x), Value::Tuple(y))
                 | (Value::Struct { fields: x, .. }, Value::Struct { fields: y, .. }) => {
                     push_sequence(&mut work, x, y);
@@ -1352,6 +1392,7 @@ pub(crate) fn iter_len(value: &Value) -> usize {
         Value::Map(map) => map.physical_len(),
         Value::Set(set) => set.physical_len(),
         Value::Deque(items) => items.len(),
+        Value::Bytes(bytes) => bytes.len(),
         other => unreachable!("iterating {other:?} survived checking"),
     }
 }
@@ -1376,6 +1417,7 @@ pub(crate) fn iter_element(value: &Value, at: usize) -> Value {
         }
         Value::Set(set) => set.element_at(at).to_value(),
         Value::Deque(items) => items[at].clone(),
+        Value::Bytes(bytes) => Value::byte(bytes.as_slice()[at]),
         other => unreachable!("iterating {other:?} survived checking"),
     }
 }
@@ -1388,7 +1430,7 @@ pub(crate) fn take_iter_element(value: &mut Value, at: usize) -> Value {
             Value::Tuple(Heap::new(vec![key.to_value(), value]))
         }
         Value::Deque(items) => std::mem::replace(&mut items.make_mut()[at], Value::unit()),
-        Value::Set(_) => iter_element(value, at),
+        Value::Set(_) | Value::Bytes(_) => iter_element(value, at),
         other => unreachable!("iterating {other:?} survived checking"),
     }
 }
@@ -1545,7 +1587,7 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
                 }
                 drained += 1;
                 match value {
-                    Value::Str(_) => {}
+                    Value::Str(_) | Value::Bytes(_) => {}
                     Value::Tuple(values) => drain_heap(values, work),
                     Value::List(list) => drain_heap(list.storage, work),
                     Value::Map(map) => drain_heap(map, work),
@@ -1722,6 +1764,7 @@ pub fn values_equal(a: &Value, b: &Value) -> bool {
             (Value::Bool(x), Value::Bool(y)) => x == y,
             (Value::Unit, Value::Unit) => true,
             (Value::Str(x), Value::Str(y)) => x == y,
+            (Value::Bytes(x), Value::Bytes(y)) => x == y,
             (Value::Tuple(x), Value::Tuple(y)) => {
                 x.len() == y.len() && {
                     work.extend(x.iter().zip(y.iter()));
@@ -1856,6 +1899,7 @@ pub fn render_debug(value: &Value, world: &World) -> String {
                     KeyView::Int(value) => out.push_str(&value.to_string()),
                     KeyView::Fixed(value) => out.push_str(&value.to_string()),
                     KeyView::Str(value) => out.push_str(&format!("{value:?}")),
+                    KeyView::Bytes(value) => out.push_str(&value.to_string()),
                     KeyView::Bool(value) => out.push_str(&value.to_string()),
                     KeyView::Tuple(items) => {
                         work.push(Piece::Text(")"));
@@ -1942,6 +1986,7 @@ pub fn render_debug(value: &Value, world: &World) -> String {
             Value::Bool(b) => out.push_str(&b.to_string()),
             Value::Unit => out.push_str("()"),
             Value::Str(s) => out.push_str(&format!("{:?}", s.as_ref())),
+            Value::Bytes(bytes) => out.push_str(&bytes.to_string()),
             Value::Tuple(elems) => {
                 work.push(Piece::Text(")"));
                 push_commas(&mut work, elems.len(), |work, index| {

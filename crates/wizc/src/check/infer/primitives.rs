@@ -57,6 +57,7 @@ impl Checker<'_> {
                 | Ty::Raw(_)
                 | Ty::Bool
                 | Ty::Str
+                | Ty::Bytes
                 | Ty::Error
                 | Ty::Never
                 | Ty::Param(_)

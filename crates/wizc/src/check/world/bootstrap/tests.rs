@@ -335,9 +335,10 @@ fn ordinary_and_controlled_bootstraps_preserve_the_complete_declared_projection(
     let ordinary = World::new();
     let control = CompilerControl::new(CompilerProfile::default());
     let controlled = World::new_in(&control).unwrap();
-    assert_eq!(controlled.builtins.len(), 539);
+    assert_eq!(controlled.builtins.len(), 612);
     assert_eq!(controlled.range, StructId(0));
     assert_eq!(controlled.caps, StructId(1));
+    assert_eq!(controlled.utf8_error, StructId(2));
     assert_eq!(controlled.option, EnumId(0));
     assert_eq!(controlled.result, EnumId(1));
     assert_eq!(controlled.parse_error, EnumId(2));
@@ -542,7 +543,7 @@ fn map_signature_check(control: &CompilerControl) -> Vec<SignatureTypeCheck> {
 
 #[test]
 fn signature_checks_charge_admission_then_one_normal_traversal() {
-    let normal = control(2671, 19_568);
+    let normal = control(2893, 20_976);
     let checks = map_signature_check(&normal);
     assert_usage(&normal, 7, 352);
     let world = World::new();
@@ -552,9 +553,9 @@ fn signature_checks_charge_admission_then_one_normal_traversal() {
         .validate_signature_types_in(&normal, ModuleId(0), checks, &mut diagnostics, &storage)
         .unwrap();
     assert!(diagnostics.is_empty());
-    assert_usage(&normal, 2671, 19_568);
+    assert_usage(&normal, 2893, 20_976);
 
-    let short = control(2670, 19_568);
+    let short = control(2892, 20_976);
     let checks = map_signature_check(&short);
     assert!(matches!(
         World::new().validate_signature_types_in(
@@ -567,7 +568,7 @@ fn signature_checks_charge_admission_then_one_normal_traversal() {
         Err(CompilerError::BudgetExceeded { .. })
     ));
 
-    let short = control(2671, 19_567);
+    let short = control(2893, 20_975);
     let checks = map_signature_check(&short);
     assert!(matches!(
         World::new().validate_signature_types_in(

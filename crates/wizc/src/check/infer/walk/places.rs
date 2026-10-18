@@ -119,7 +119,7 @@ Ok(())
     ) -> CheckResult<()> {
         let mut container = checker.shallow(&base_ty)?;
         match &mut container {
-            Ty::List(_) => {
+            Ty::List(_) | Ty::Bytes => {
                 self.next(move |checker, walk| {
                     let ty = walk.take()?;
                     let budget = checker.budget;
@@ -138,22 +138,27 @@ Ok(())
                         checker.insert_index_kind(expr, IndexKind::ListSlice)?;
                         walk.result(container)?;
                     } else {
+                        let what = match container {
+                            Ty::Bytes => "a byte index",
+                            _ => "a list index",
+                        };
                         let result = (|| {
                             let expected = materialize::int_type(budget)?;
                             let result = checker.unify_at(
                                 &ty,
                                 &expected,
                                 checker.ast.expr(index).span,
-                                "a list index",
+                                what,
                             );
                             retire::finish(budget, expected, result)
                         })();
                         retire::finish(budget, ty, result)?;
                         checker.insert_index_kind(expr, IndexKind::ListIndex)?;
-                        let Ty::List(elem) = &mut container else {
-                            unreachable!()
+                        let element = match &mut container {
+                            Ty::List(elem) => elem.take(),
+                            _ => materialize::integer_type(budget, crate::numeric::IntKind::U8)?,
                         };
-                        walk.result(elem.take())?;
+                        walk.result(element)?;
                     }
 
                     Ok(())

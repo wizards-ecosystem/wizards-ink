@@ -123,6 +123,9 @@ pub enum HostResult {
     Text {
         value: String,
     },
+    Bytes {
+        value: Vec<u8>,
+    },
     Line {
         value: Option<String>,
     },
@@ -734,6 +737,31 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
             || crate::runtime::HostRequest::WriteText {
                 path: path.to_string(),
                 text: text.to_string(),
+            },
+            &result,
+            |_| HostResult::Unit,
+        );
+        result
+    }
+    fn fs_read_bytes(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
+        let result = self.inner.fs_read_bytes(path);
+        self.observed(
+            || crate::runtime::HostRequest::ReadBytes {
+                path: path.to_string(),
+            },
+            &result,
+            |value| HostResult::Bytes {
+                value: value.clone(),
+            },
+        );
+        result
+    }
+    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+        let result = self.inner.fs_write_bytes(path, bytes);
+        self.observed(
+            || crate::runtime::HostRequest::WriteBytes {
+                path: path.to_string(),
+                bytes: bytes.to_vec(),
             },
             &result,
             |_| HostResult::Unit,

@@ -24,10 +24,10 @@ use crate::execution::{
 use crate::interp::builtins::{Host, RetainMask};
 use crate::interp::heap::{self, FrameContext, TaskContext};
 use crate::interp::value::{
-    Capture, ChanSender, ChanState, ClosureValue, Heap, MapKey, TaskKey, TaskResult, Value, WzList,
-    WzMap, WzSet, checked_float, cleanup_plan, cleanup_values, compare_values, drain_deferred,
-    float_binary, format_value, iter_advance, iter_element, iter_len, range_slice_bounds,
-    render_display, slice_list, take_iter_element, values_equal,
+    Capture, ChanSender, ChanState, ClosureValue, Heap, MapKey, TaskKey, TaskResult, Value,
+    WzBytes, WzList, WzMap, WzSet, checked_float, cleanup_plan, cleanup_values, compare_values,
+    drain_deferred, float_binary, format_value, iter_advance, iter_element, iter_len,
+    range_slice_bounds, render_display, slice_list, take_iter_element, values_equal,
 };
 use crate::interp::{CallAdmission, Panic, StackEntry};
 use crate::span::Span;
@@ -4387,6 +4387,7 @@ impl<'a> Vm<'a> {
                     )),
                 }
             }
+            (Proj::Index(reg), Value::Bytes(bytes)) => self.read_byte(bytes, *reg, base, site),
             (Proj::Key(reg), Value::Map(map)) => {
                 let key = self.read_reg(base, *reg);
                 let key = MapKey::of(&key).expect("the checker proved this key hashes");
@@ -4468,6 +4469,9 @@ impl<'a> Vm<'a> {
                         }
                     }
                 }
+                (Proj::Index(reg), Value::Bytes(bytes)) => {
+                    self.read_byte(bytes, *reg, base, site)?
+                }
                 (Proj::Key(reg), Value::Map(map)) => {
                     let key = self.read_reg(base, *reg);
                     let key = MapKey::of(&key).expect("the checker proved this key hashes");
@@ -4501,6 +4505,60 @@ impl<'a> Vm<'a> {
             };
         }
         Ok(value)
+    }
+
+    fn read_byte(&self, bytes: &WzBytes, index: Reg, base: usize, site: Site) -> Trap<Value> {
+        let at = self.read_int(base, index);
+        match usize::try_from(at).ok().filter(|i| *i < bytes.len()) {
+            Some(index) => Ok(Value::byte(bytes.as_slice()[index])),
+            None => Err(self.raise_boxed(
+                site.module,
+                site.span,
+                format!("index {at} is out of bounds (length {})", bytes.len()),
+            )),
+        }
+    }
+
+    /// Writes `new` through the rest of a path into `bytes`, whose visible
+    /// window is `window`. A byte is the last step of any path.
+    fn write_bytes(
+        &self,
+        bytes: &mut WzBytes,
+        window: (usize, usize),
+        projs: &[Proj],
+        new: &mut Option<Value>,
+        base: usize,
+        site: Site,
+    ) -> Trap<()> {
+        let (start, end) = window;
+        match projs {
+            [] => {
+                let Some(Value::Bytes(segment)) = new.take() else {
+                    unreachable!("slice assignment type survived checking")
+                };
+                bytes.replace_range(start..end, segment.as_slice());
+                Ok(())
+            }
+            [Proj::Index(reg)] => {
+                let at = self.read_int(base, *reg);
+                let len = end - start;
+                let Some(index) = usize::try_from(at).ok().filter(|i| *i < len) else {
+                    return Err(self.raise_boxed(
+                        site.module,
+                        site.span,
+                        format!("index {at} is out of bounds (length {len})"),
+                    ));
+                };
+                let byte = new.take().expect("a write has a value").as_byte();
+                bytes.as_mut_slice()[start + index] = byte;
+                Ok(())
+            }
+            [Proj::Slice(range), rest @ ..] => {
+                let (a, b) = self.slice_bounds(base, *range, end - start, site)?;
+                self.write_bytes(bytes, (start + a, start + b), rest, new, base, site)
+            }
+            _ => unreachable!("a byte has no place below it"),
+        }
     }
 
     fn slice_bounds(
@@ -4661,6 +4719,9 @@ impl<'a> Vm<'a> {
                     }
                 }
             }
+            (Proj::Index(_) | Proj::Slice(_), bytes @ Value::Bytes(_)) => {
+                self.project_ref(bytes, projs, base, site, true)
+            }
             // A slice is a value window; writeback replaces the selected range.
             (Proj::Slice(range), Value::List(items)) => {
                 let len = items.len();
@@ -4790,6 +4851,10 @@ impl<'a> Vm<'a> {
                         Err(self.raise_boxed(module, span, "no value for this key".to_string()))
                     }
                 }
+            }
+            (Proj::Index(_) | Proj::Slice(_), Value::Bytes(bytes)) => {
+                let len = bytes.len();
+                self.write_bytes(bytes, (0, len), projs, new, base, site)
             }
             (Proj::Slice(range), Value::List(items)) => {
                 let len = items.len();

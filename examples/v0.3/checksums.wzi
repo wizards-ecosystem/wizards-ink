@@ -6,12 +6,8 @@ struct Varint {
     length: Int
 }
 
-fn ascii(text: String) -> List<Byte> {
-    text.chars().map(fn(character: String) -> Byte { Uint8(character.code_point()) })
-}
-
 /// CRC-32 as zlib and PNG compute it, one bit at a time.
-fn crc32(data: List<Byte>) -> Uint32 {
+fn crc32(data: Bytes) -> Uint32 {
     var crc: Uint32 = 0xffff_ffff
     for byte in data {
         crc = crc ^ Uint32(byte)
@@ -27,7 +23,7 @@ fn crc32(data: List<Byte>) -> Uint32 {
 }
 
 /// FNV-1a: the multiplication is meant to wrap, so it says so.
-fn fnv1a(data: List<Byte>) -> Uint32 {
+fn fnv1a(data: Bytes) -> Uint32 {
     var hash: Uint32 = 0x811c_9dc5
     for byte in data {
         hash = (hash ^ Uint32(byte)).wrapping_mul(0x0100_0193)
@@ -36,7 +32,7 @@ fn fnv1a(data: List<Byte>) -> Uint32 {
 }
 
 /// Seven bits per byte, low group first; a set high bit means another follows.
-fn read_varint(data: List<Byte>, start: Int) -> Varint? {
+fn read_varint(data: Bytes, start: Int) -> Varint? {
     var value: Uint64 = 0
     var shift = 0
     var at = start
@@ -55,7 +51,7 @@ fn read_varint(data: List<Byte>, start: Int) -> Varint? {
     None
 }
 
-fn read_all(data: List<Byte>) -> List<Uint64> {
+fn read_all(data: Bytes) -> List<Uint64> {
     var values = List<Uint64>()
     var at = 0
     while at < data.len() {
@@ -71,17 +67,17 @@ fn read_all(data: List<Byte>) -> List<Uint64> {
 }
 
 test "the standard check values" {
-    assert crc32(ascii("123456789")) == 0xcbf4_3926
-    assert fnv1a(ascii("")) == 0x811c_9dc5
-    assert fnv1a(ascii("a")) == 0xe40c_292c
+    assert crc32("123456789".encode_utf8()) == 0xcbf4_3926
+    assert fnv1a("".encode_utf8()) == 0x811c_9dc5
+    assert fnv1a("a".encode_utf8()) == 0xe40c_292c
 }
 
 test "varints at their boundaries" {
-    let one_byte: List<Byte> = [0x7f]
-    let two_bytes: List<Byte> = [0x80, 0x01]
-    let widest: List<Byte> = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]
-    let unfinished: List<Byte> = [0x80]
-    let past: List<Byte> = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02]
+    let one_byte = to_bytes([0x7f])
+    let two_bytes = to_bytes([0x80, 0x01])
+    let widest = to_bytes([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01])
+    let unfinished = to_bytes([0x80])
+    let past = to_bytes([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02])
     assert read_all(one_byte) == [127]
     assert read_all(two_bytes) == [128]
     assert read_all(widest) == [18446744073709551615]
@@ -90,9 +86,9 @@ test "varints at their boundaries" {
 }
 
 fn main() uses io {
-    let message = ascii("Wizzy")
+    let message = "Wizzy".encode_utf8()
     print("crc32 {crc32(message):08x}")
     print("fnv1a {fnv1a(message):08x}")
-    let stream: List<Byte> = [0xac, 0x02, 0x00, 0xff, 0xff, 0xff, 0xff, 0x0f]
+    let stream = to_bytes([0xac, 0x02, 0x00, 0xff, 0xff, 0xff, 0xff, 0x0f])
     print("varints {read_all(stream)}")
 }

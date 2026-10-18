@@ -19,6 +19,8 @@ signature(meter, "is_ok", 2, sequence![meter; nominal(meter, result, sequence![m
 signature(meter, "is_err", 2, sequence![meter; nominal(meter, result, sequence![meter; leaf(meter, || Ty::Param(0))?, leaf(meter, || Ty::Param(1))?], Ty::Enum)?], leaf(meter, || Ty::Bool)?, B::ResIsErr)?,
 signature(meter, "read_text", 0, sequence![meter; leaf(meter, || Ty::Str)?], nominal(meter, result, sequence![meter; leaf(meter, || Ty::Str)?, nominal(meter, fs_error, sequence![meter; ], Ty::Enum)?], Ty::Enum)?, B::FsReadText)?,
 signature(meter, "write_text", 0, sequence![meter; leaf(meter, || Ty::Str)?, leaf(meter, || Ty::Str)?], nominal(meter, result, sequence![meter; tuple(meter, sequence![meter; ])?, nominal(meter, fs_error, sequence![meter; ], Ty::Enum)?], Ty::Enum)?, B::FsWriteText)?,
+signature(meter, "read_bytes", 0, sequence![meter; leaf(meter, || Ty::Str)?], nominal(meter, result, sequence![meter; leaf(meter, || Ty::Bytes)?, nominal(meter, fs_error, sequence![meter; ], Ty::Enum)?], Ty::Enum)?, B::FsReadBytes)?,
+signature(meter, "write_bytes", 0, sequence![meter; leaf(meter, || Ty::Str)?, leaf(meter, || Ty::Bytes)?], nominal(meter, result, sequence![meter; tuple(meter, sequence![meter; ])?, nominal(meter, fs_error, sequence![meter; ], Ty::Enum)?], Ty::Enum)?, B::FsWriteBytes)?,
 signature(meter, "exists", 0, sequence![meter; leaf(meter, || Ty::Str)?], leaf(meter, || Ty::Bool)?, B::FsExists)?,
 signature(meter, "list_dir", 0, sequence![meter; leaf(meter, || Ty::Str)?], nominal(meter, result, sequence![meter; unary(meter, leaf(meter, || Ty::Str)?, Ty::List)?, nominal(meter, fs_error, sequence![meter; ], Ty::Enum)?], Ty::Enum)?, B::FsListDir)?,
 signature(meter, "args", 0, sequence![meter; ], unary(meter, leaf(meter, || Ty::Str)?, Ty::List)?, B::EnvArgs)?,

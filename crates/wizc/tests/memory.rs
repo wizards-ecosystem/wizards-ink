@@ -740,6 +740,12 @@ impl wizc::runtime::RuntimeDriver for StopAt<'_> {
     fn fs_write_text(&mut self, path: &str, text: &str) -> std::io::Result<()> {
         self.inner.fs_write_text(path, text)
     }
+    fn fs_read_bytes(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
+        self.inner.fs_read_bytes(path)
+    }
+    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.inner.fs_write_bytes(path, bytes)
+    }
     fn fs_exists(&mut self, path: &str) -> bool {
         self.inner.fs_exists(path)
     }

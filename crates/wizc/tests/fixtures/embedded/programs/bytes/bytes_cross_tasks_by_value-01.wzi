@@ -1,0 +1,16 @@
+fn filled(count: Int) -> Bytes {
+    var out = Bytes()
+    for n in 0..count {
+        out.push(Uint8(n % 256))
+    }
+    out
+}
+
+fn main() uses io {
+    let ch: Channel<Bytes> = channel(1)
+    let data = filled(1000)
+    ch.send(data)
+    var got = ch.receive() ?? Bytes()
+    got[0] = 99
+    print("{got.len()} {got[0..2]}")
+}

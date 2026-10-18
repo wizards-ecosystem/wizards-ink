@@ -6,6 +6,7 @@ pub mod api;
 pub mod artifact;
 pub mod ast;
 pub mod authority;
+pub mod bytes;
 pub mod check;
 pub mod compiler_control;
 pub mod diagnostics;

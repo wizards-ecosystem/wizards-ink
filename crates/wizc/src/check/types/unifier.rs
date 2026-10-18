@@ -216,7 +216,7 @@ impl Unifier {
                 Ty::Var(id) | Ty::Param(id) => id.hash(&mut hash),
                 Ty::Fixed(kind) => kind.hash(&mut hash),
                 Ty::Raw(kind) => kind.hash(&mut hash),
-                Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Never | Ty::Error => {}
+                Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Never | Ty::Error => {}
                 _ => unreachable!("interned children are scalar references"),
             }
         }

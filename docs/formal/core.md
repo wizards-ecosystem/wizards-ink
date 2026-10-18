@@ -73,7 +73,7 @@ ordinary-path cleanup type-parameter positions, and deterministic-scope requirem
 `[G-TYPE]` Closed Core types are:
 
 ```text
-tau ::= Int | Fixed(k) | Float | Raw(w) | Bool | String | Unit | Never | Error
+tau ::= Int | Fixed(k) | Float | Raw(w) | Bool | String | Bytes | Unit | Never | Error
       | Tuple(tau*)
       | DataType(d, tau*)
       | List(tau) | Map(tau, tau) | Set(tau) | Deque(tau) | Heap(tau)
@@ -88,7 +88,8 @@ phi ::= forwarded | row(A)
 `Error` is recovery-only. No successfully checked program contains it. `Int` is the
 signed 64-bit domain, also spelled `Int64`; `Fixed(k)` is the integer domain of `k`, and
 `Byte` spells `Fixed(u8)`. `Float` is finite binary64; `Raw(w)` is an IEEE 754 value of
-width `w` including infinities, signed zeros and NaN payloads.
+width `w` including infinities, signed zeros and NaN payloads. `Bytes` is the domain of
+finite octet sequences; it is not `List(Fixed(u8))` and carries no text encoding.
 
 A function type is structural except for its row `phi`, the authority a call through a
 value of that type may exercise. `forwarded` occurs only at the top of a declared
@@ -139,6 +140,7 @@ as a place. Index expressions are evaluated before the place is formed.
 
 ```text
 v ::= integer | fixed(k, n) | finite-float | raw(w, bits) | Boolean | string | ()
+    | bytes(o*)
     | tuple(v*) | ctor(d, c, v*)
     | list(v*) | map((v, v)*) | set(v*) | deque(v*) | heap(v*)
     | closure(f, env, S) | builtin(b)
@@ -147,7 +149,9 @@ v ::= integer | fixed(k, n) | finite-float | raw(w, bits) | Boolean | string | (
 
 `fixed(k, n)` holds an exact integer `n` inside the domain of `k`. `raw(w, bits)` holds the
 bit pattern of a width-`w` IEEE value; transport preserves every bit, and only arithmetic
-canonicalizes a NaN.
+canonicalizes a NaN. `bytes(o*)` holds a finite sequence of octets `0 <= o <= 255`; it is a
+whole value like a list, so a slice of it is another `bytes` value and no value is a view
+of another (`[P-BYTES]`).
 
 Map and set sequences are insertion order. Set membership and map lookup use structural
 hash/equality, but iteration uses the stored sequence. A heap sequence is its canonical
@@ -492,12 +496,40 @@ These chapters define algorithms and exceptional cases, not implementation latit
 example, a map's keys are returned in insertion order and `fs.list_dir` is not in this
 pure relation.
 
+`[P-BYTES]` Byte primitives are pure steps over `bytes(o_0 ... o_(n-1))`:
+
+- `index(bytes, i)` is `fixed(u8, o_i)` when `0 <= i < n` and otherwise panics with the
+  out-of-bounds message of [spec/03](../spec/03-types.md#bytes); `get` answers
+  `None` instead. A range index whose bounds lie in `0..=n` is the contiguous
+  subsequence they select, and any other range panics with the slice message.
+- An assignment through `p.index(i)` replaces exactly octet `i`; through `p.index(range)`
+  it replaces the selected subsequence with the assigned octets, whose count may differ.
+  `push`, `concat` and `to_bytes` append or build octets in order.
+- `read_T_E(at)` is `Some` of the value whose two's-complement pattern (integer `T`) or
+  IEEE bit pattern (raw `T`) the `width(T)` octets starting at `at` encode in byte order
+  `E`, and `None` when `at < 0` or `at + width(T) > n`. `write_T_E(at, v)` replaces those
+  octets with the encoding of `v` or panics with the write message when they do not fit;
+  `push_T_E(v)` appends it. Raw bits are transported exactly.
+- `encode_utf8(s)` is the UTF-8 octets of `s`. `decode_utf8(bytes)` is `Ok(s)` exactly
+  when the octets are well-formed UTF-8 and `s` is the text they encode; otherwise it is
+  `Err(Utf8Error(at))`, where `at` is the length of the longest prefix that is a
+  sequence of complete well-formed UTF-8 characters.
+- Equality and order compare octet sequences lexicographically; hashing is over the
+  octets.
+
+Value semantics are the whole contract. An implementation may represent a slice as a
+window over its source's storage and separate shared storage before a write, provided
+every value keeps exactly the octets this relation gives it. How much storage a slice
+retains and how many octets a separating write copies are cost observations
+([design/memory.md](../design/memory.md#cost-model)), not part of the relation.
+
 `[P-DRIVER]` A driver request is one of:
 
 ```text
 stdout(text) | stderr(text) | stdin
 args | env(name)
 fs-read(path) | fs-write(path, text) | fs-exists(path) | fs-list(path)
+fs-read-bytes(path) | fs-write-bytes(path, octets)
 now | sleep(milliseconds) | entropy | exit(code)
 choose(runnable-task-ids, event)
 ```
@@ -516,7 +548,9 @@ silently reconfigured.
 - stdout/stderr failure panics; `print` appends `"\n"`, while `eprint` does not;
 - stdin removes one CR/LF line ending and returns `None` at EOF;
 - filesystem errors map to `NotFound(path)`, `PermissionDenied(path)`, or
-  `Other("{path}: {host-message}")`; writes mutate only on success;
+  `Other("{path}: {host-message}")`; writes mutate only on success; a file holds octets,
+  `fs-read-bytes` returns them exactly, and `fs-read` of octets that are not UTF-8 is an
+  `Other` error;
 - `list_dir` returns immediate basenames only, excludes `.`/`..`, and sorts by String
   order;
 - sleep rejects negative values and advances simulated time by the nonnegative duration;

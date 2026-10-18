@@ -78,6 +78,12 @@ fn driver_forwards_every_method_and_records_actual_errors_after_calls() {
         fn fs_write_text(&mut self, _: &str, _: &str) -> std::io::Result<()> {
             self.fail("write_text")
         }
+        fn fs_read_bytes(&mut self, _: &str) -> std::io::Result<Vec<u8>> {
+            self.fail("read_bytes")
+        }
+        fn fs_write_bytes(&mut self, _: &str, _: &[u8]) -> std::io::Result<()> {
+            self.fail("write_bytes")
+        }
         fn fs_exists(&mut self, _: &str) -> bool {
             self.calls.push("exists");
             true

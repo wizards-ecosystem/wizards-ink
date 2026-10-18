@@ -140,7 +140,13 @@ impl Table {
                 Step::Visit(ty) => {
                     meter.work(1)?;
                     match ty {
-                        Ty::Error | Ty::Never | Ty::Var(_) | Ty::Int | Ty::Bool | Ty::Str => {
+                        Ty::Error
+                        | Ty::Never
+                        | Ty::Var(_)
+                        | Ty::Int
+                        | Ty::Bool
+                        | Ty::Str
+                        | Ty::Bytes => {
                             walk.value(Formula::new(false, meter)?, meter)?;
                         }
                         Ty::Float => {

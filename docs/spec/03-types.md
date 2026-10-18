@@ -27,6 +27,7 @@ Decisions: [ADR-0012 (generics in v0.1)](../decisions/0012-generics-in-v01.md),
 | `Float32`, `Float64` | Raw IEEE 754 binary32 and binary64 values, including both infinities, both zeros, and NaNs with their payloads. |
 | `Bool` | `true` / `false`. Conditions must be `Bool`; no truthiness. |
 | `String` | Immutable UTF-8 text with value semantics. Always interpolating ([chapter 8](08-strings.md)). |
+| `Bytes` | Contiguous binary data with value semantics, indexed by `Byte`. It is not text and carries no encoding ([Bytes](#bytes)). |
 
 `Int64` and `Byte` are spellings, not types: `Int64` is `Int` and `Byte` is `Uint8`, in a
 signature, a diagnostic, and an overload alike. There is no implicit numeric conversion:
@@ -532,11 +533,73 @@ operator works on `Result`; failure handling belongs to `try`
   no `Hash`, so it is neither sorted nor used as a map key or set element.
 
 Map keys are any type with a derived `Hash` ([chapter 10](10-traits.md)): every integer
-type, `String`, `Bool`, `Range`, unit and tuples, lists, deques, sets, structs, enums, and
-maps composed of hashable values. Set elements follow the same rule. That mechanically
+type, `String`, `Bytes`, `Bool`, `Range`, unit and tuples, lists, deques, sets, structs,
+enums, and maps composed of hashable values. Set elements follow the same rule. That mechanically
 excludes `Float`, `Float32`, `Float64`, and anything containing one. That boundary is deliberately conservative: numeric equality is
 not automatically an application's key identity, so callers choose and normalize an `Int`
 or `String` key explicitly.
+
+## Bytes
+
+`Bytes` is contiguous binary data with value semantics
+([ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)). Its
+elements are `Byte` values, so no element can fall outside one octet. It is not text: a
+`String` becomes `Bytes` only through `encode_utf8`, and `Bytes` becomes a `String` only
+through the checked `decode_utf8`.
+
+- Construction: `Bytes()` is empty; `to_bytes(list)` holds the elements of a
+  `List<Byte>` in order, so `to_bytes([0x89, 0x50])` writes a byte vector as a list
+  literal whose elements take the `Byte` domain from the parameter; `push(byte)` appends
+  one `Byte`; `a.concat(b)`
+  returns the bytes of `a` followed by those of `b`; `text.encode_utf8()` is the UTF-8
+  encoding of a `String`, so `text.encode_utf8().len() == text.byte_count()`.
+- Access: `len()` counts bytes; `data[i]` is the `Byte` at `i` and traps out of bounds;
+  `data.get(i)` returns `Byte?`; `data[i] = v` writes in place (the value must be `var`;
+  traps out of bounds); `for byte in data` visits every `Byte` in order.
+- Slices: `data[range]` accepts any `Range`, traps when the range is out of bounds, and is
+  O(1): the slice is a value that shares the source's storage, exactly as a list slice
+  does. `data[a..b] = other` replaces the selected bytes with `other`, whose length may
+  differ. A write to storage that another value shares first copies the written value's
+  own bytes, so the other value never observes it. A slice that outlives its source keeps
+  the whole source storage alive; `wzi explain-memory` names every slice, and the runtime
+  counters report the bytes each slice retains beyond its window and the bytes a
+  separating write copies ([design/memory.md](../design/memory.md#cost-model)).
+- Numbers at an offset: `read_T_E(at)` returns `T?`, which is `None` when `at` is negative
+  or fewer than the width's bytes follow it; `write_T_E(at, value)` overwrites in place
+  and traps when the bytes do not fit; `push_T_E(value)` appends. `T` is one of `int8`,
+  `int16`, `int32`, `int64`, `int128`, `uint16`, `uint32`, `uint64`, `uint128`,
+  `float32`, and `float64`, naming the type the operation reads or writes (`int64` is
+  `Int`); `E` is `le` for little-endian or `be` for big-endian. A one-byte type has no
+  byte order, so it is `read_int8`, `write_int8`, and `push_int8`; a `Byte` itself is
+  `data[i]`, `data.get(i)`, `data[i] = v`, and `push(v)`. Signed widths are two's
+  complement. `Float32` and `Float64` are written and read as their exact bits, so a NaN
+  payload survives.
+- UTF-8: `data.decode_utf8()` returns `Result<String, Utf8Error>`. `Utf8Error` is the
+  prelude struct `Utf8Error(at: Int)`, whose `at` is the offset where the first invalid or
+  incomplete sequence begins. Decoding never replaces a byte.
+- Equality and order compare the bytes lexicographically; `Bytes` derives `Hash`, `Show`
+  (`Bytes[01 ff 7a]`, every byte as two hex digits), and `Data`, so it crosses tasks by
+  value ([chapter 11](11-concurrency.md)).
+- Files: `fs.read_bytes(path)` and `fs.write_bytes(path, data)` read and write a whole
+  file exactly ([chapter 9](09-modules.md)).
+- Portable bytecode v1 carries no `Bytes`: a program that computes with them is refused
+  with a build error naming the function ([portable bytecode](../design/portable-bytecode.md)).
+
+```wzi
+fn record_length(data: Bytes, at: Int) -> Int {
+    match data.read_uint32_be(at) {
+        Some(length) => Int(length)
+        None => 0
+    }
+}
+
+fn patched(data: Bytes) -> Bytes {
+    var copy = data             // `data` is unchanged by the writes below
+    copy[0] = 0x7f
+    copy.write_uint16_le(1, 512)
+    copy
+}
+```
 
 ## Concurrency handles
 

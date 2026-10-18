@@ -350,6 +350,7 @@ fn ty_equal(budget: &dyn Budget, left: &Ty, right: &Ty) -> Result<bool, Compiler
                 | (Ty::Float, Ty::Float)
                 | (Ty::Bool, Ty::Bool)
                 | (Ty::Str, Ty::Str)
+                | (Ty::Bytes, Ty::Bytes)
                 | (Ty::Never, Ty::Never)
                 | (Ty::Error, Ty::Error) => {}
                 (Ty::Param(left), Ty::Param(right)) | (Ty::Var(left), Ty::Var(right))

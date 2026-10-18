@@ -33,6 +33,7 @@ A type has a trait exactly when everything it is built from has it.
 | Type | `Show` | `Eq` | `Ord` | `Hash` | `Data` | `Transfer` | `Copy` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `Int`, `String`, `Bool` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `Bytes` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `Int8` to `Int128`, `Uint8` to `Uint128` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `Range` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `Float` | ✓ | ✓ | ✓ | **✗** | ✓ | ✓ | ✓ |

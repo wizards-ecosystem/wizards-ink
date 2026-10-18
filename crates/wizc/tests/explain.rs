@@ -91,7 +91,7 @@ fn literal_range_explanation_names_the_domains_and_the_conversions() {
 fn explanations_name_the_current_collection_and_reserved_surfaces() {
     let iterable =
         wizc::explain::explain("not-iterable").expect("iteration failures have an explanation");
-    for name in ["List", "Map", "Set", "Deque", "Range"] {
+    for name in ["List", "Map", "Set", "Deque", "Bytes", "Range"] {
         assert!(iterable.contains(name), "missing {name}: {iterable}");
     }
 

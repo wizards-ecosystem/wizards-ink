@@ -1,0 +1,6 @@
+54 bytes, header Bytes[57 5a 50 4b 01 00 02 00]
+readme.txt: 13 bytes Bytes[48 65 6c 6c 6f 2c 20 57 69 7a 7a 79 21]
+pixels.raw: 3 bytes Bytes[00 7f ff]
+Err(Truncated(at: 23))
+Err(BadName(at: 9))
+Err(BadMagic)

@@ -175,6 +175,12 @@ hand-maintained subset.
 callbacks therefore run on the guest stack and may suspend. Bootstrap operations include
 sorted `fs.list_dir`, exact non-newline `io.eprint`, and structured `exit`.
 
+A file has a byte form beside its text form. `fs.read_bytes(path)` returns the whole file
+as `Bytes` ([chapter 3](03-types.md#bytes)), exactly as stored, and `fs.write_bytes(path,
+data)` replaces the file with `data`. They carry `fs.read` and `fs.write` and fail with
+the same `fs.Error` as `fs.read_text` and `fs.write_text`. `fs.read_text` of a file whose
+bytes are not UTF-8 returns `Err(Other(...))`; read such a file with `fs.read_bytes`.
+
 An entry point is one of four signatures:
 
 ```wzi no-parse

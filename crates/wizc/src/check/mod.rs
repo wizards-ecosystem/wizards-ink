@@ -304,7 +304,9 @@ pub enum ArgSource {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IndexKind {
+    /// A position in a list or a `Bytes`.
     ListIndex,
+    /// A range of a list or a `Bytes`.
     ListSlice,
     MapKey,
 }
@@ -331,10 +333,13 @@ pub(crate) fn index_projection_in(
     Ok(Some((ty.copy_in(budget)?, through_map)))
 }
 
+static BYTE: Ty = Ty::Fixed(crate::numeric::IntKind::U8);
+
 fn index_projection_target(base: &Ty, kind: Option<IndexKind>) -> Option<(&Ty, bool)> {
     match (base, kind?) {
         (Ty::List(element), IndexKind::ListIndex) => Some((element, false)),
-        (Ty::List(_), IndexKind::ListSlice) => Some((base, false)),
+        (Ty::List(_) | Ty::Bytes, IndexKind::ListSlice) => Some((base, false)),
+        (Ty::Bytes, IndexKind::ListIndex) => Some((&BYTE, false)),
         (Ty::Map(_, value), IndexKind::MapKey) => Some((value, true)),
         _ => None,
     }

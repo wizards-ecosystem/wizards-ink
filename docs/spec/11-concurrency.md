@@ -243,8 +243,8 @@ tree walker refuses concurrent programs.
 
 `send`, `receive`, and `join` close the payload they are left holding when they fail, so
 like any operation whose cleanup depends on its type argument they are called, not passed
-as values (`effect-polymorphic-value`). A send of a bound collection that the sender reads
-again may copy it; the `large-send` warning names that send.
+as values (`effect-polymorphic-value`). A send of a bound collection or `Bytes` that the sender
+reads again may copy it; the `large-send` warning names that send.
 
 ## Runtime boundary
 

@@ -52,6 +52,13 @@ pub struct RuntimeCounters {
     pub logical_frees: u64,
     pub system_frees: u64,
     pub cow_clones: u64,
+    /// `Bytes` slices made in O(1) as a window over storage they share.
+    pub byte_slices: u64,
+    /// The bytes outside each new slice's window that its shared storage
+    /// held when the slice was made: what a retained small slice keeps alive.
+    pub byte_slice_retained: u64,
+    /// Bytes copied when a write to shared `Bytes` storage separated it.
+    pub bytes_copied: u64,
     /// Values that crossed to another task with nothing else sharing them.
     pub crossing_moves: u64,
     /// Values that crossed still shared with their sender; copy-on-write
@@ -799,6 +806,23 @@ pub(crate) fn record_cow_clone() {
     let _ = engine(|engine| engine.counters.cow_clones += 1);
 }
 
+pub(crate) fn record_byte_slice(retained: usize) {
+    if !tracking() {
+        return;
+    }
+    let _ = engine(|engine| {
+        engine.counters.byte_slices += 1;
+        engine.counters.byte_slice_retained += retained as u64;
+    });
+}
+
+pub(crate) fn record_bytes_copied(count: usize) {
+    if !tracking() {
+        return;
+    }
+    let _ = engine(|engine| engine.counters.bytes_copied += count as u64);
+}
+
 fn record_immortal_allocation() {
     if !tracking() {
         return;
@@ -1333,6 +1357,9 @@ mod tests {
                 logical_frees: 2,
                 system_frees: 1,
                 cow_clones: 0,
+                byte_slices: 0,
+                byte_slice_retained: 0,
+                bytes_copied: 0,
                 crossing_moves: 0,
                 crossing_copies: 0,
                 crossing_promotes: 0,

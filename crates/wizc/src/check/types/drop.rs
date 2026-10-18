@@ -19,6 +19,7 @@ fn empty(ty: &Ty) -> bool {
         | Ty::Raw(_)
         | Ty::Bool
         | Ty::Str
+        | Ty::Bytes
         | Ty::Never
         | Ty::Error
         | Ty::Param(_)

@@ -323,6 +323,9 @@ impl Checker<'_> {
                 self.tuple_type(elements)?
             }
             (false, Ty::Set(elem) | Ty::Deque(elem)) => elem.take(),
+            (false, Ty::Bytes) => {
+                materialize::integer_type(self.budget, crate::numeric::IntKind::U8)?
+            }
             (false, Ty::Struct(id, _)) if *id == self.world.range => {
                 materialize::int_type(self.budget)?
             }
@@ -336,7 +339,7 @@ impl Checker<'_> {
                         format_text(
                             self.budget,
                             format_args!(
-                                "`for` iterates a List, Map, Set, Deque, or Range, not {shown}"
+                                "`for` iterates a List, Map, Set, Deque, Bytes, or Range, not {shown}"
                             ),
                         )?,
                     )

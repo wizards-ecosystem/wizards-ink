@@ -1259,6 +1259,16 @@ impl Machine<'_, '_> {
                     let Value::Int(index) = value else {
                         unreachable!("Int index survived checking")
                     };
+                    if let Value::Bytes(bytes) = &base {
+                        return match usize::try_from(index).ok().filter(|&at| at < bytes.len()) {
+                            Some(at) => Action::Value(Value::byte(bytes.as_slice()[at])),
+                            None => Action::Signal(*self.interp.panic_at(
+                                module,
+                                span,
+                                format!("index {index} is out of bounds (length {})", bytes.len()),
+                            )),
+                        };
+                    }
                     let Value::List(items) = base else {
                         unreachable!("list index base survived checking")
                     };

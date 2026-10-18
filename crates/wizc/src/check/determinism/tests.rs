@@ -2012,14 +2012,14 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
     let expected = FullPassPhaseUsage {
         outputs_construction: determinism_usage(15, 224, 0),
         workspace_construction: determinism_usage(70, 2_240, 0),
-        channel_shapes: determinism_usage(966, 14_784, 0),
+        channel_shapes: determinism_usage(1_072, 16_424, 0),
         deterministic_reach: determinism_usage(1_514, 19_040, 0),
         checker_scan: determinism_usage(105_206, 1_224_884, 1),
-        workspace_retirement: determinism_usage(18_059, 4_544, 0),
+        workspace_retirement: determinism_usage(18_063, 4_544, 0),
         output_publication: determinism_usage(19, 32, 0),
     };
     assert_eq!(usage, expected);
-    assert_eq!(expected.total(), determinism_usage(125_849, 1_265_748, 1));
+    assert_eq!(expected.total(), determinism_usage(125_959, 1_267_388, 1));
     assert_eq!(
         fixture.diagnostics()[0].code,
         "deterministic-channel-aliased"
@@ -2037,17 +2037,17 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
     assert_eq!(scalar_roots, 64);
     let expected_prior = FullPassPhaseUsage {
         checker_scan: determinism_usage(105_069, 1_223_212, 1),
-        workspace_retirement: determinism_usage(18_045, 4_320, 0),
+        workspace_retirement: determinism_usage(18_049, 4_320, 0),
         ..expected
     };
     assert_eq!(prior, expected_prior);
-    assert_eq!(prior.total(), determinism_usage(125_698, 1_263_852, 1));
+    assert_eq!(prior.total(), determinism_usage(125_808, 1_265_492, 1));
 }
 
 #[test]
 fn full_pass_has_fixed_exact_and_one_under_resource_boundaries() {
-    const WORK: u64 = 125_849;
-    const STORAGE: u64 = 1_265_748;
+    const WORK: u64 = 125_959;
+    const STORAGE: u64 = 1_267_388;
     const DIAGNOSTICS: u64 = 1;
 
     let measured = CompilerControl::new(CompilerProfile::default());
