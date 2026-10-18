@@ -925,11 +925,18 @@ fn a_program_without_std_json_derives_nothing() {
         .unwrap();
         (module, request.usage())
     };
+    let (_, empty_bill) = analyze("");
     let (plain, bill) = analyze(include_str!(
         "fixtures/embedded/programs/json/a_program_without_std_json_derives_nothing-01.wzi"
     ));
     assert!(plain.ast().derived.is_none());
-    assert_eq!((bill.work, bill.storage), (8_115, 84_677));
+    assert_eq!(
+        (
+            bill.work - empty_bill.work,
+            bill.storage - empty_bill.storage
+        ),
+        (6_903, 80_623)
+    );
     let (importing, importing_bill) = analyze(include_str!(
         "fixtures/embedded/programs/json/a_program_without_std_json_derives_nothing-02.wzi"
     ));
