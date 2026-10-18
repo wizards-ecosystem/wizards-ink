@@ -49,10 +49,10 @@ program shapes, aggregate memory bounds or other target platforms.
 | Rule | Family | Fixtures |
 | --- | --- | --- |
 | `G-PROGRAM` | closed program | `crates/wizc/tests/project.rs`, `crates/wizc/tests/vm.rs` |
-| `G-TYPE` | types | `crates/wizc/tests/check.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/tests/scalar_oracle.rs`, `crates/wizc/tests/float.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-01.wzi` |
+| `G-TYPE` | types | `crates/wizc/tests/check.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/tests/scalar_oracle.rs`, `crates/wizc/tests/float.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/bytes/bytes_mean_the_same_on_every_backend-01.wzi` |
 | `G-SUMMARY` | capture summaries | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/authority.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-02.wzi` |
 | `G-PLACE` | places | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/check.rs`, `crates/wizc/tests/core_oracle.rs` |
-| `G-VALUE` | values | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/memory.rs`, `crates/wizc/src/vm/memory/oracle.rs`, `crates/wizc/tests/scalar_oracle.rs`, `crates/wizc/tests/float.rs` |
+| `G-VALUE` | values | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/memory.rs`, `crates/wizc/src/vm/memory/oracle.rs`, `crates/wizc/tests/scalar_oracle.rs`, `crates/wizc/tests/float.rs`, `crates/wizc/tests/fixtures/embedded/programs/bytes/a_write_separates_only_shared_storage-02.wzi` |
 | `G-PATTERN` | patterns | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/fixtures/embedded/programs/vm/labeled_variants_agree-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-01.wzi` |
 | `G-TERM` | terms | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs` |
 | `G-SIGNAL` | abrupt results | `crates/wizc/tests/run.rs`, `crates/wizc/tests/termination.rs`, `crates/wizc/tests/call_depth_oracle.rs` |
@@ -76,8 +76,9 @@ program shapes, aggregate memory bounds or other target platforms.
 | `S-OVERLAP` | place overlap | `crates/wizc/tests/check.rs` |
 | `S-CLEANUP-PLAN` | structural cleanup plans | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-14.wzi` |
 | `P-PURE` | pure primitives | `crates/wizc/tests/float.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/tests/differential.rs`, `crates/wizc/tests/scalar_oracle.rs`, `crates/wizc/tests/fixtures/embedded/programs/scalar_oracle/fixed_width_values_move_like_int-01.wzi` |
-| `P-DRIVER` | runtime-driver requests/replay | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_children.rs` |
-| `P-HOST` | guest host-result mapping | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/termination.rs` |
+| `P-BYTES` | byte primitives and value semantics | `crates/wizc/tests/bytes.rs`, `crates/wizc/tests/fixtures/embedded/programs/bytes/bytes_mean_the_same_on_every_backend-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/bytes/a_write_separates_only_shared_storage-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/bytes/a_write_separates_only_shared_storage-02.wzi`, `crates/wizc/tests/fixtures/embedded/programs/bytes/large_slices_are_windows_that_report_what_they_retain-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/bytes/out_of_range_bytes_trap_alike-02.wzi` |
+| `P-DRIVER` | runtime-driver requests/replay | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_children.rs`, `crates/wizc/tests/fixtures/embedded/programs/bytes/byte_files_round_trip_and_fail_like_text_files-02.wzi` |
+| `P-HOST` | guest host-result mapping | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/termination.rs`, `crates/wizc/tests/fixtures/embedded/programs/bytes/byte_files_round_trip_and_fail_like_text_files-01.wzi` |
 | `E-PROGRAM` | items/modules/generics | `crates/wizc/tests/project.rs`, `crates/wizc/tests/check.rs`, `crates/wizc/tests/imports.rs`, `crates/wizc/tests/fixtures/embedded/programs/imports/an_implicit_binding_answers_like_a_written_one-01.wzi` |
 | `E-TYPE` | type elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-01.wzi` |
 | `E-PATTERN` | pattern elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/fixtures/embedded/programs/vm/labeled_variants_agree-02.wzi` |
