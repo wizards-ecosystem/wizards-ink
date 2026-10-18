@@ -1090,6 +1090,7 @@ mod tests {
         let decide = |queue: &VecDeque<usize>| {
             let mut driver = SimulationDriver::new(7);
             driver.strategy = ScheduleStrategy::Fifo;
+            // No cost meter reaches the driver; copying the long queue per decision takes seconds.
             let started = std::time::Instant::now();
             for event in 0..2_000 {
                 assert_eq!(driver.choose_queued_task(queue, event), 0);

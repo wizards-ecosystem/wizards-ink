@@ -387,7 +387,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Barrier, Condvar, PoisonError, mpsc};
     use std::thread::Scope;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use super::*;
     use crate::check::types::ModuleId;
@@ -581,22 +581,21 @@ mod tests {
         }
     }
 
-    /// How long one side of a rendezvous waits for the other before the wait
-    /// itself is the failure.
+    /// How long a hit may take before it counts as waiting behind a solve.
     const PATIENCE: Duration = Duration::from_secs(30);
 
-    /// A rendezvous whose every wait is bounded and whose release cannot be
-    /// skipped. The worker announces its arrival and holds; the controller
-    /// waits for the arrival, works, and releases through a guard that fires on
-    /// a panic as well as on a return, so a failing assertion is reported
-    /// instead of leaving a held worker for the scoped join to wait on forever.
+    /// A rendezvous whose every wait ends on a signal that no exit path can
+    /// skip. The worker announces its arrival and holds; the controller waits
+    /// for the arrival or the worker's end, works, and releases through a guard
+    /// that fires on a panic as well as on a return, so a failing assertion is
+    /// reported instead of leaving a held worker for the scoped join to wait on
+    /// forever.
     struct Gate {
-        patience: Duration,
         state: Mutex<GateState>,
         changed: Condvar,
     }
 
-    #[derive(Default)]
+    #[derive(Clone, Copy, Default)]
     struct GateState {
         arrived: bool,
         released: bool,
@@ -604,9 +603,8 @@ mod tests {
     }
 
     impl Gate {
-        fn new(patience: Duration) -> Self {
+        fn new() -> Self {
             Self {
-                patience,
                 state: Mutex::new(GateState::default()),
                 changed: Condvar::new(),
             }
@@ -619,42 +617,28 @@ mod tests {
             self.changed.notify_all();
         }
 
-        fn wait_until(&self, done: impl Fn(&GateState) -> bool) -> bool {
-            let deadline = Instant::now() + self.patience;
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            while !done(&state) {
-                let now = Instant::now();
-                if now >= deadline {
-                    return false;
-                }
-                state = self
-                    .changed
-                    .wait_timeout(state, deadline - now)
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0;
-            }
-            true
+        fn wait_until(&self, done: impl Fn(&GateState) -> bool) -> GateState {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let state = self
+                .changed
+                .wait_while(state, |state| !done(state))
+                .unwrap_or_else(PoisonError::into_inner);
+            *state
         }
 
         fn arrive_and_hold(&self) {
             self.update(|state| state.arrived = true);
-            assert!(
-                self.wait_until(|state| state.released),
-                "the controller never released the held worker"
-            );
+            self.wait_until(|state| state.released);
         }
 
         /// A worker that finishes without reaching the gate is reported, not
         /// waited for.
         fn await_arrival(&self) {
-            let in_time = self.wait_until(|state| state.arrived || state.worker_done);
-            let arrived = self
-                .state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .arrived;
-            assert!(in_time, "the worker never reached the gate");
-            assert!(arrived, "the worker finished without reaching the gate");
+            let state = self.wait_until(|state| state.arrived || state.worker_done);
+            assert!(
+                state.arrived,
+                "the worker finished without reaching the gate"
+            );
         }
     }
 
@@ -689,13 +673,9 @@ mod tests {
 
     impl Gated {
         fn new() -> Arc<Self> {
-            Self::with_patience(PATIENCE)
-        }
-
-        fn with_patience(patience: Duration) -> Arc<Self> {
             Arc::new(Self {
                 control: CompilerControl::new(Default::default()),
-                gate: Gate::new(patience),
+                gate: Gate::new(),
                 gated: AtomicBool::new(false),
                 fault: AtomicBool::new(false),
             })
@@ -1407,6 +1387,7 @@ mod tests {
     /// panicked, or was still running when the patience ran out. A hung
     /// scenario is abandoned: the process ends with the test run, so the report
     /// is the result and a stuck test process is what this measures against.
+    /// The patience is the property: a harness that hangs must be reported.
     fn outcome_of(patience: Duration, scenario: impl FnOnce() + Send + 'static) -> Outcome {
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
@@ -1420,6 +1401,7 @@ mod tests {
         }
     }
 
+    /// How long a hit that never answers is given before it is reported.
     const SHORT: Duration = Duration::from_millis(250);
 
     #[test]
@@ -1427,7 +1409,7 @@ mod tests {
         let outcome = outcome_of(Duration::from_secs(20), || {
             let world = World::new();
             let cache = settled();
-            let gate = Gated::with_patience(SHORT);
+            let gate = Gated::new();
             gate.gated.store(true, Ordering::SeqCst);
             let _ = while_a_solve_is_held(&cache, &world, &gate, |_| {
                 panic!("the controller must not get past the arrival wait")
@@ -1441,7 +1423,7 @@ mod tests {
         let outcome = outcome_of(Duration::from_secs(20), || {
             let world = World::new();
             let cache = settled();
-            let gate = Gated::with_patience(SHORT);
+            let gate = Gated::new();
             let (_sender, receiver) = mpsc::channel::<Arc<Table>>();
             let _ = while_a_solve_is_held(&cache, &world, &gate, |_| {
                 receiver
@@ -1457,7 +1439,7 @@ mod tests {
         let outcome = outcome_of(Duration::from_secs(20), || {
             let world = World::new();
             let cache = settled();
-            let gate = Gated::with_patience(SHORT);
+            let gate = Gated::new();
             let _ = while_a_solve_is_held(&cache, &world, &gate, |_| {
                 assert!(
                     cache.entries() > 1_000,
@@ -1473,7 +1455,7 @@ mod tests {
         let outcome = outcome_of(Duration::from_secs(20), || {
             let world = World::new();
             let cache = settled();
-            let gate = Gated::with_patience(SHORT);
+            let gate = Gated::new();
             gate.fault.store(true, Ordering::SeqCst);
             let _ = while_a_solve_is_held(&cache, &world, &gate, |_| {});
         });
@@ -1485,7 +1467,7 @@ mod tests {
         let outcome = outcome_of(Duration::from_secs(20), || {
             let world = World::new();
             let cache = settled();
-            let gate = Gated::with_patience(SHORT);
+            let gate = Gated::new();
             while_a_solve_is_held(&cache, &world, &gate, |_| {}).expect("the held solve");
         });
         assert!(matches!(outcome, Outcome::Finished));

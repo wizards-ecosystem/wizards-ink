@@ -638,9 +638,7 @@ impl RuntimeDriver for Witness {
     fn fs_read_text(&mut self, v: &str) -> std::io::Result<String> {
         if let Some((entered, release)) = &self.latch {
             entered.send(()).unwrap();
-            release
-                .recv_timeout(std::time::Duration::from_secs(10))
-                .unwrap();
+            release.recv().unwrap();
         }
         assert!(!self.panic_read, "original host panic");
         self.inner.fs_read_text(v)
@@ -791,9 +789,7 @@ fn synchronous_callbacks_match_success_error_panic_and_externally_released_delay
         done_tx.send(()).unwrap();
         observed.collector
     });
-    entered_rx
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .unwrap();
+    entered_rx.recv().unwrap();
     assert_eq!(
         done_rx.try_recv(),
         Err(std::sync::mpsc::TryRecvError::Empty)

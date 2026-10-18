@@ -119,7 +119,8 @@ fn nesting_past_the_limit_is_one_diagnostic() {
 fn nesting_past_the_limit_does_not_hang() {
     // The bound is what makes this a diagnostic instead of a wait. Twelve
     // thousand levels used to be quadratic in the parser and cubic in the
-    // checker; it is now the same work as any other refused construct.
+    // checker; it is now the same work as any other refused construct. A
+    // quadratic parse of this depth takes minutes, so the bound is the property.
     let start = std::time::Instant::now();
     assert_eq!(codes(&deep(12_000)), vec!["nesting-limit"]);
     assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());

@@ -932,7 +932,6 @@ mod tests {
     #[test]
     fn concurrent_ledger_lease_invalidates_the_request() {
         use std::sync::mpsc;
-        use std::time::Duration;
 
         let db = Database::default();
         let request = Request::new(CompilerProfile::default());
@@ -943,10 +942,10 @@ mod tests {
         let worker = std::thread::spawn(move || {
             let lease = shared.ledger().unwrap();
             entered.send(()).unwrap();
-            resume.recv_timeout(Duration::from_secs(10)).unwrap();
+            resume.recv().unwrap();
             drop(lease);
         });
-        ready.recv_timeout(Duration::from_secs(10)).unwrap();
+        ready.recv().unwrap();
         assert_eq!(bound.ledger().err(), Some(CompilerError::Invalidated));
         release.send(()).unwrap();
         worker.join().unwrap();
@@ -1575,7 +1574,6 @@ mod tests {
     #[test]
     fn overlapping_bindings_stop_the_shared_request_before_publication() {
         use std::sync::mpsc;
-        use std::time::Duration;
 
         let request = Request::new(CompilerProfile::default());
         let shared = request.clone();
@@ -1585,11 +1583,11 @@ mod tests {
             let db = Database::default();
             run(&db, &shared, &role(), || {
                 entered.send(()).unwrap();
-                resume.recv_timeout(Duration::from_secs(10)).unwrap();
+                resume.recv().unwrap();
                 poll(&db)
             })
         });
-        ready.recv_timeout(Duration::from_secs(10)).unwrap();
+        ready.recv().unwrap();
         let db = Database::default();
         let called = std::cell::Cell::new(false);
         let second = run(&db, &request, &role(), || {

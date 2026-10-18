@@ -232,6 +232,7 @@ fn independent_choices_do_not_multiply() {
         source.push_str(&format!("    f{i}: Sel<T{}, T{}>\n", i * 2, i * 2 + 1));
     }
     source.push('}');
+    // Multiplied choices are 2^40 and never finish, so the bound is the property.
     let start = std::time::Instant::now();
     assert!(check(&source).is_empty());
     assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());

@@ -205,7 +205,6 @@ fn reentrant_admission_registry_leases_invalidate_the_request() {
 #[test]
 fn concurrent_admission_registry_leases_invalidate_the_request() {
     use std::sync::mpsc;
-    use std::time::Duration;
 
     for target in [false, true] {
         let request = Request::new(CompilerProfile::default());
@@ -216,16 +215,16 @@ fn concurrent_admission_registry_leases_invalidate_the_request() {
             if target {
                 let lease = shared.target_registry().unwrap();
                 entered_tx.send(()).unwrap();
-                release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                release_rx.recv().unwrap();
                 drop(lease);
             } else {
                 let lease = shared.module_registry().unwrap();
                 entered_tx.send(()).unwrap();
-                release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                release_rx.recv().unwrap();
                 drop(lease);
             }
         });
-        entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        entered_rx.recv().unwrap();
         let error = if target {
             request.target_registry().err()
         } else {

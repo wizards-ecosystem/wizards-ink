@@ -8,6 +8,7 @@ struct Named {
     args: Vec<ast::Arg>,
     span: Span,
     first: usize,
+    expected: Option<Ty>,
 }
 
 struct Overload {
@@ -16,6 +17,7 @@ struct Overload {
     receiver: Option<(ExprId, Ty)>,
     first: Option<usize>,
     scope: Scope,
+    expected: Option<Ty>,
 }
 
 impl<'a> Walk<'a> {
@@ -26,6 +28,7 @@ impl<'a> Walk<'a> {
         args: Vec<ast::Arg>,
         receiver: Option<(ExprId, Ty)>,
         span: Span,
+        expected: Option<Ty>,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let first = match args.first() {
@@ -43,7 +46,7 @@ impl<'a> Walk<'a> {
             let known = receiver.as_ref().map(|(_, ty)| checker.copy_ty(ty)).transpose()?;
             checker.budget.work(1)?;
             checker.budget.nodes(1)?;
-            let state = Overload { call: CallInput::new(checker.budget, expr, args, span)?, name, receiver, first, scope };
+            let state = Overload { call: CallInput::new(checker.budget, expr, args, span)?, name, receiver, first, scope, expected };
             if let Some(ty) = known {
                 walk.overload_first(state)?; walk.result(ty)?;
             } else if let Some((expr, is_ref)) = first_expr {
@@ -82,7 +85,7 @@ Ok(())
                         materialize::copy_args(checker.budget, &state.call.args)?,
                         None,
                         state.call.span,
-                        None,
+                        state.expected,
                     )?;
                     return Ok(());
                 }
@@ -205,7 +208,7 @@ Ok(())
                         .receiver
                         .map(|(expr, ty)| CallReceiver::Known(expr, ty)),
                     span,
-                    None,
+                    state.expected,
                 )?;
                 return Ok(());
             }
@@ -261,10 +264,17 @@ Ok(())
                             materialize::copy_args(checker.budget, &state.call.args)?,
                             Some(CallReceiver::Known(expr, ty)),
                             span,
-                            None,
+                            state.expected,
                         )?;
                     } else {
-                        self.builtin_after_first(checker, state.call, state.name, id, first_ty)?;
+                        self.builtin_after_first(
+                            checker,
+                            state.call,
+                            state.name,
+                            id,
+                            first_ty,
+                            state.expected,
+                        )?;
                     }
                 }
                 UfcsSelection::MultipleBuiltins => {
@@ -305,11 +315,14 @@ Ok(())
         name: String,
         id: BuiltinId,
         first_ty: Ty,
+        expected: Option<Ty>,
     ) -> CheckResult<()> {
         let sig = checker.world.builtin(id);
         let bounds = checker.builtin_bounds(id)?;
         let generic_args = checker.instantiate_for_call(call.expr, &bounds, sig.name, call.span)?;
         let params = materialize::instantiate_tys(checker.budget, &sig.params, &generic_args)?;
+        let ret = checker.instantiate_ty(&sig.ret, &generic_args)?;
+        let hints = checker.literal_var_hints(&ret, expected.as_ref())?;
         if sig.first_inout {
             if let Some(arg) = call.args.first()
                 && !arg.is_ref
@@ -363,7 +376,7 @@ Ok(())
                     args: sources,
                 },
             )?;
-            walk.result(checker.instantiate_ty(&sig.ret, &generic_args)?)?;
+            walk.result(ret)?;
 
             Ok(())
         })?;
@@ -372,6 +385,7 @@ Ok(())
             self.argument(arg.value, None, false)?;
         }
         for (arg, param) in args.iter().zip(params).skip(1).rev() {
+            checker.literal_from_hints(&hints, &param, arg.value)?;
             let arg = materialize::copy_arg(checker.budget, arg)?;
             self.next(move |checker, walk| {
                 if arg.label.is_some() {
@@ -397,6 +411,7 @@ Ok(())
         set: Vec<FnId>,
         args: Vec<ast::Arg>,
         span: Span,
+        expected: Option<Ty>,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let first = if args.first().is_some_and(|arg| arg.label.is_none()) { Some(0) } else {
@@ -426,7 +441,7 @@ Ok(())
             let is_ref = args[first].is_ref;
             checker.budget.work(1)?;
             checker.budget.nodes(1)?;
-            walk.named_first(Named { expr, name, set, args, span, first })?;
+            walk.named_first(Named { expr, name, set, args, span, first, expected })?;
             if is_ref { walk.place(value, true)?; } else { walk.argument(value, None, false)?; }
 
 Ok(())
@@ -445,6 +460,7 @@ Ok(())
                 args,
                 span,
                 first,
+                expected,
             } = state;
             if matches!(checker.shallow(&first_ty)?, Ty::Error) {
                 walk.result(materialize::error_type(walk.budget)?)?;
@@ -514,7 +530,7 @@ Ok(())
             let result = (|| {
                 match found.functions() {
                     [id] => {
-                        walk.function_call(expr, CallTarget::Fn(*id), args, None, span, None)?
+                        walk.function_call(expr, CallTarget::Fn(*id), args, None, span, expected)?
                     }
                     [] => {
                         let shown = checker.show(&first_ty)?;

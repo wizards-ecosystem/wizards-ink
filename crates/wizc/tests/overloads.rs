@@ -6,6 +6,7 @@
 //! error. The implementation was stricter; ADR-0037 §2 closed the gap.
 
 use wizc::api::Session;
+use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::project;
 
 fn session(source: &str) -> Session {
@@ -1442,36 +1443,44 @@ fn nested_collision_depth_does_not_branch_candidate_probes() {
     assert_eq!(codes(&source), vec!["ambiguous-call"]);
 }
 
+/// The compiler's work for one program, which is deterministic where a duration
+/// is not.
+fn work(source: &str) -> u64 {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let opened = Session::from_buffer_with_request(&request, "main.wzi", source).unwrap();
+    assert!(
+        opened.diagnostics().unwrap().is_empty(),
+        "{:?}",
+        opened.diagnostics().unwrap()
+    );
+    request.usage().work
+}
+
+/// Linear work adds the same amount over each 35 levels; super-linear work adds
+/// more over the second stretch than over the first.
+fn grows_linearly(work_at: impl Fn(usize) -> u64) {
+    let (small, middle, large) = (work_at(10), work_at(45), work_at(80));
+    assert!(
+        large - middle < (middle - small) * 2,
+        "work at 10, 45 and 80 deep: {small}, {middle}, {large}"
+    );
+}
+
 #[test]
 fn a_uniquely_resolving_nested_collision_chain_stays_bounded() {
-    fn check(depth: usize) -> std::time::Duration {
+    grows_linearly(|depth| {
         let mut nested = "1".to_string();
         for _ in 0..depth {
             nested = format!("handler.f({nested}, 0)");
         }
-        let source = format!(
+        work(&format!(
             include_str!(
                 "fixtures/embedded/templates/overloads/a_uniquely_resolving_nested_collision_chain-01.wzi"
             ),
             nested = nested,
-        );
-        let start = std::time::Instant::now();
-        let opened = session(&source);
-        let elapsed = start.elapsed();
-        assert!(
-            opened.diagnostics().unwrap().is_empty(),
-            "{:?}",
-            opened.diagnostics().unwrap()
-        );
-        elapsed
-    }
-
-    let fastest = |depth| (0..3).map(|_| check(depth)).min().unwrap();
-    let small = fastest(10);
-    let large = fastest(80);
-    assert!(large < small * 6, "10 deep: {small:?}; 80 deep: {large:?}");
-
-    let with_uses = |depth| {
+        ))
+    });
+    grows_linearly(|depth| {
         let binding =
             include_str!("fixtures/embedded/templates/overloads/a_unique_local_binding-01.wzi");
         let locals = (0..depth)
@@ -1481,26 +1490,14 @@ fn a_uniquely_resolving_nested_collision_chain_stays_bounded() {
         for index in (0..depth).rev() {
             nested = format!("handler.f(x{index}, {nested})");
         }
-        let source = format!(
+        work(&format!(
             include_str!(
                 "fixtures/embedded/templates/overloads/a_uniquely_resolving_chain_uses_each_local-01.wzi"
             ),
             locals = locals,
             nested = nested,
-        );
-        let start = std::time::Instant::now();
-        let opened = session(&source);
-        let elapsed = start.elapsed();
-        assert!(
-            opened.diagnostics().unwrap().is_empty(),
-            "{:?}",
-            opened.diagnostics().unwrap()
-        );
-        elapsed
-    };
-    let small = (0..3).map(|_| with_uses(10)).min().unwrap();
-    let large = (0..3).map(|_| with_uses(80)).min().unwrap();
-    assert!(large < small * 6, "10 deep: {small:?}; 80 deep: {large:?}");
+        ))
+    });
 }
 
 #[test]

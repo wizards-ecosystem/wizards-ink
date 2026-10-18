@@ -1161,6 +1161,7 @@ fn speculative_queries_finish_without_mutating_the_live_database() {
             .expect("test receiver remains");
     });
 
+    // A query that waits on the live clone never answers, so the bound is the property.
     let (imports, expected, fits, unchanged) = receive
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("speculative queries must not wait on a live database clone");

@@ -151,6 +151,7 @@ impl<'a> Walk<'a> {
                         args,
                         MethodReceiver { expr, ty, optional },
                         checked.call.span,
+                        None,
                     ),
                 }
             },

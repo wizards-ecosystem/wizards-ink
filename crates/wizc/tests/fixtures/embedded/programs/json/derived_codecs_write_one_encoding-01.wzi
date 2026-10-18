@@ -177,7 +177,7 @@ fn main() uses io {
     check("floats", [0.5, 1e21, 5e-324], "[0.5,1e21,5e-324]")
     check(
         "bytes",
-        Packet(header: to_bytes([0, 0x89, 255])),
+        Packet(header: [0, 0x89, 255].to_bytes()),
         raw"""
         {"header":[0,137,255]}
         """,

@@ -88,9 +88,7 @@ fn seeds_answer_in_order_and_the_first_failing_seed_is_reported() {
             started[seed as usize].store(true, Ordering::SeqCst);
             match seed {
                 5 => {
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
                     while !thirty_failed.load(Ordering::SeqCst) {
-                        assert!(std::time::Instant::now() < deadline, "seed 30 never failed");
                         std::thread::yield_now();
                     }
                     panic!("seed 5 failed")

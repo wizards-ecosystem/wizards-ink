@@ -104,6 +104,7 @@ impl<'a> Walk<'a> {
                         optional,
                     },
                     input.call.span,
+                    input.expected,
                 )?;
             }
             [CallTarget::Requirement { .. }, ..] => {

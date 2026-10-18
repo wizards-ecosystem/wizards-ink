@@ -65,7 +65,7 @@ impl<'a> Walk<'a> {
                     && checker.requirement_called(&name, &args)?
                     && !checker.binds_local(&name)?
                 {
-                    walk.overload(expr, name, args, None, span)?;
+                    walk.overload(expr, name, args, None, span, expected)?;
                     return Ok(());
                 }
                 match checker.resolve_call_name(&name)? {
@@ -77,7 +77,7 @@ impl<'a> Walk<'a> {
                         if !checker.world.fn_info(id).params.is_empty()
                             && checker.shares_name_with_prelude(&name)?
                         {
-                            walk.overload(expr, name, args, None, span)?;
+                            walk.overload(expr, name, args, None, span, expected)?;
                         } else {
                             walk.function_call(
                                 expr,
@@ -133,7 +133,7 @@ impl<'a> Walk<'a> {
                         if checker.const_mode {
                             walk.result(checker.const_call_error(span)?)?;
                         } else {
-                            walk.overload(expr, name, args, None, span)?;
+                            walk.overload(expr, name, args, None, span, expected)?;
                         }
                         return Ok(());
                     }

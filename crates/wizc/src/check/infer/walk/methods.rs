@@ -138,6 +138,10 @@ impl<'a> Walk<'a> {
                                     materialize::sequence(checker.budget, set, |id| Ok(*id))?,
                                     materialize::copy_args(checker.budget, args)?,
                                     span,
+                                    materialize::copy_optional_ty(
+                                        checker.budget,
+                                        input.expected.as_ref(),
+                                    )?,
                                 )?;
                                 return Ok(());
                             }
@@ -323,7 +327,7 @@ impl<'a> Walk<'a> {
                                     materialize::copy_args(checker.budget, &input.call.args)?,
                                     Some(CallReceiver::Contextual(input.base)),
                                     input.call.span,
-                                    None,
+                                    input.expected,
                                 )?;
                             } else {
                                 walk.result(materialize::error_type(walk.budget)?)?;
@@ -496,12 +500,14 @@ impl<'a> Walk<'a> {
     fn method_context(&mut self, checker: &mut Checker<'a>, state: Method) -> CheckResult<()> {
         let needs_context = !checker.is_resolved(&state.recv_ty)?
             || checker.tables.diagnostics.len() > state.base_diagnostics;
-        if state.candidates.len() == 1
-            && needs_context
-            && !checker.method_receiver_is_inout(state.candidates[0])?
+        let target = match state.candidates.as_slice() {
+            [target] if needs_context => Some(*target),
+            _ => self.literal_receiver_target(checker, &state)?,
+        };
+        if let Some(target) = target
+            && !checker.method_receiver_is_inout(target)?
             && self.transaction_open(state.scope)
         {
-            let target = state.candidates[0];
             self.rollback(checker, state.scope)?;
             let base = state.input.base;
             self.next(move |checker, walk| {
@@ -539,6 +545,29 @@ impl<'a> Walk<'a> {
         }
 
         Ok(())
+    }
+
+    /// The one callee a literal receiver could reach, when its receiver type
+    /// names a numeric domain: `[0x89].to_bytes()` reaches `List<Byte>`.
+    fn literal_receiver_target(
+        &mut self,
+        checker: &mut Checker<'a>,
+        state: &Method,
+    ) -> CheckResult<Option<CallTarget>> {
+        if !self.transaction_open(state.scope) {
+            return Ok(None);
+        }
+        let Some(open) = checker.literal_shape(state.input.base)? else {
+            return Ok(None);
+        };
+        let [target] = checker.dot_candidates(&state.input.name.text, &open)?[..] else {
+            return Ok(None);
+        };
+        let Some((expected, _, _)) = checker.contextual_receiver_expected(target)? else {
+            return Ok(None);
+        };
+        let expected = checker.known(&expected)?;
+        Ok(checker.names_numeric_domain(&expected)?.then_some(target))
     }
 
     fn method_commit(&mut self, checker: &mut Checker<'a>, state: Method) -> CheckResult<()> {

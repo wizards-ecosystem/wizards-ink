@@ -465,6 +465,7 @@ fn a_file_of_one_repeated_token_does_not_explode() {
                 open.repeat(depth),
                 close.repeat(depth)
             );
+            // An unbounded construct does not finish at this size, so the bound is the property.
             let start = std::time::Instant::now();
             front_end(&text);
             assert!(
