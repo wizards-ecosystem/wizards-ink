@@ -183,7 +183,13 @@ summary rejects time, randomness, termination, nondeterminism, and unknown facts
 reachable channel has one lexical sending owner and one lexical receiving owner across
 the scope task and its spawned task bodies; role facts forward through helper parameters.
 All runtime-driver operations likewise have one lexical task owner for the entire scope,
-so independently lawful channel processes cannot reorder host-observable operations. The
+so independently lawful channel processes cannot reorder host-observable operations. A
+value left in a channel belongs to the channel identity and is closed by the task that
+retires its last handle, which the schedule picks; so a send in the scope whose payload
+cleanup exercises authority is a cleanup site no task owns, reported as
+`nondeterministic-scope` unless the scope drains that channel to `None` on every normal
+path ([spec/11](../spec/11-concurrency.md#scope-deterministic) states the drain the checker
+recognizes). A payload whose cleanup exercises no authority is admitted. The
 discipline excludes future `Shared`, actors, and `select` inside the scope.
 
 This is stronger than the FIFO scheduler's reproducible schedule: in successful

@@ -644,6 +644,18 @@ pub(super) struct ChannelFact {
     pub(super) send: bool,
 }
 
+/// A channel the scope sent a value into whose cleanup exercises authority,
+/// or one it drained to `None`.
+#[derive(Clone, Copy)]
+pub(super) enum RetirementFact {
+    Sent {
+        channel: ChannelId,
+        close: FnId,
+        operation: Site,
+    },
+    Drained(ChannelId),
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum UnknownKind {
     Channel,
@@ -693,12 +705,13 @@ pub(super) struct Workspace<'a> {
     map_entries: Arena<MapEntry<'a>>,
     driver_facts: Arena<DriverFact>,
     channel_facts: Arena<ChannelFact>,
+    retirement_facts: Arena<RetirementFact>,
     unknown_facts: Arena<UnknownFact>,
     unknown_value: ValueId,
     unknown_callable: CallableValueId,
 }
 
-const WORKSPACE_ARENAS: u64 = 26;
+const WORKSPACE_ARENAS: u64 = 27;
 const WORKSPACE_SHELL_RETIREMENT: u64 = 1 + 2 * WORKSPACE_ARENAS;
 const TRIE_CARRIERS: u64 = 8;
 pub(super) const EMPTY_WORKSPACE_RETIREMENT: u64 = WORKSPACE_SHELL_RETIREMENT + 16;
@@ -768,6 +781,7 @@ impl<'a> Workspace<'a> {
             map_entries: Arena::new(),
             driver_facts: Arena::new(),
             channel_facts: Arena::new(),
+            retirement_facts: Arena::new(),
             unknown_facts: Arena::new(),
             unknown_value: None,
             unknown_callable: None,
@@ -3561,16 +3575,21 @@ impl<'a> Workspace<'a> {
         Ok(self.index_cmp(budget, left, right)? == Ordering::Equal)
     }
 
-    pub(super) fn facts_start(&self, module: ModuleId, scope: Site) -> ScopeFacts {
+    pub(super) fn facts_start(&self, module: ModuleId, scope: Site, body: ExprId) -> ScopeFacts {
         ScopeFacts {
             module,
             scope,
+            body,
             drivers: Segment {
                 start: self.driver_facts.values.len(),
                 len: 0,
             },
             channels: Segment {
                 start: self.channel_facts.values.len(),
+                len: 0,
+            },
+            retirements: Segment {
+                start: self.retirement_facts.values.len(),
                 len: 0,
             },
             unknown: Segment {
@@ -3652,6 +3671,16 @@ impl<'a> Workspace<'a> {
                 .push_tail_segment(budget, &mut facts.channels, || candidate)?;
         }
         Ok(())
+    }
+
+    pub(super) fn fact_retirement(
+        &mut self,
+        budget: &dyn Budget,
+        facts: &mut ScopeFacts,
+        fact: RetirementFact,
+    ) -> Result<(), CompilerError> {
+        self.retirement_facts
+            .push_tail_segment(budget, &mut facts.retirements, || fact)
     }
 
     pub(super) fn fact_unknown(
@@ -3820,6 +3849,10 @@ impl<'a> Workspace<'a> {
         self.channel_facts.values[facts.channels.start + index]
     }
 
+    pub(super) fn retirement_fact(&self, facts: ScopeFacts, index: usize) -> RetirementFact {
+        self.retirement_facts.values[facts.retirements.start + index]
+    }
+
     pub(super) fn unknown_fact(&self, facts: ScopeFacts, index: usize) -> UnknownFact {
         self.unknown_facts.values[facts.unknown.start + index]
     }
@@ -3853,6 +3886,7 @@ impl retire::Retirement for Workspace<'_> {
             self.map_entries.values.len(),
             self.driver_facts.values.len(),
             self.channel_facts.values.len(),
+            self.retirement_facts.values.len(),
             self.unknown_facts.values.len(),
         ]
         .into_iter()

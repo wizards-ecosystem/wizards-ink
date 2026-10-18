@@ -122,11 +122,23 @@ See docs/design/effects.md.",
         "nondeterministic-scope",
         "\
 A `scope deterministic` block reaches an operation whose result can vary even
-with the same explicit inputs.
+with the same explicit inputs, or leaves a cleanup that no single task runs.
 
 The compiler derives this behavior independently from `uses`: an authority-free
 signature is not a determinism proof. Remove the competing state operation or
 move it outside the deterministic block.
+
+A value still in a channel when its last handle goes is closed by the task that
+drops that handle, and the schedule picks that task. When the payload's cleanup
+exercises authority, drain the channel before the scope ends:
+
+    ch.close()
+    while let Some(v) = ch.receive() {
+        close(v)
+    }
+
+The loop must be a statement of the scope body, with no `break`, `return` or
+`try` inside it and no way out before it.
 
 See docs/spec/11-concurrency.md and docs/design/effects.md.",
     ),

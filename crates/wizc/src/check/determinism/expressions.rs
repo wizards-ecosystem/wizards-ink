@@ -84,8 +84,13 @@ impl<'a> Checker<'a, '_> {
                 )?;
                 work.expr(self.budget, cond)?;
             }
-            ExprKind::Match { scrutinee, .. } => {
+            ExprKind::Match {
+                scrutinee, source, ..
+            } => {
                 let scrutinee = *scrutinee;
+                if *source == ast::MatchSource::WhileLet {
+                    self.enter_drain_loop(expr, work)?;
+                }
                 work.defer(
                     self.budget,
                     Frame::MatchNext(MatchState {
@@ -177,9 +182,11 @@ impl<'a> Checker<'a, '_> {
                 if deterministic && work.state.discover_scopes {
                     let args = self.workspace.type_stack_top(work.state.type_args);
                     let type_args = self.workspace.type_stack_push(self.budget, None, args)?;
-                    let facts = self
-                        .workspace
-                        .facts_start(module, Site::new(module, self.ast(module).expr(expr).span));
+                    let facts = self.workspace.facts_start(
+                        module,
+                        Site::new(module, self.ast(module).expr(expr).span),
+                        body,
+                    );
                     let original = work.state;
                     work.state = WalkState::scope(facts, type_args);
                     let caller = work.enter(

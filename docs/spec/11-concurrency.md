@@ -176,6 +176,17 @@ Every operation that crosses the runtime driver also has one task owner across t
 scope; helpers forward that role. This prevents two tasks from reordering stdout,
 filesystem, or other host-observable operations even when their channel edges are lawful.
 
+A value still in a channel when its last handle goes is closed by the task that drops
+that handle, and inside the scope which task that is depends on the schedule. So a `send`
+in the scope whose payload holds a resource whose cleanup exercises authority is
+`nondeterministic-scope`, naming the channel and the resource, unless the scope drains
+that channel on every normal path: a `while let Some(v) = ch.receive()` loop, `ch` a name
+holding that channel, whose body has no `break`, `return` or `try`, written as a
+statement of the scope body (or of a block, `scope` or `spawn` block written as a
+statement there) with no `break`, `continue`, `return` or `try` before it. The loop ends
+only on `None`, so the channel is closed and empty. A payload whose cleanup exercises no
+authority is admitted: where it is closed cannot be observed.
+
 For successful executions with equal declared limits, the language requires the scope's
 result and observable effect sequence to be identical under every scheduler strategy.
 Abnormal outcomes retain structured-failure behavior and are outside this determinism
@@ -235,7 +246,8 @@ owner holds it until a receiver, the task body or a `join` takes it in turn. Wha
 interrupts a handoff (cancellation, a panic, a closed channel, or a refused task) leaves
 the value with the side that owned it last, and that side closes it as it unwinds. A
 channel that is dropped with messages still buffered, and a task result no one joins,
-close each resource they hold when their last handle goes. Nothing closes a value twice
+close each resource they hold when their last handle goes, in the task that drops that
+handle. Nothing closes a value twice
 and nothing leaves one unclosed. These rules are `implemented` and `tested` on the VM and
 the native tier against an independent model of the four states a moved value passes
 through, sender-owned, in flight, receiver-owned and retired; no proof is claimed, and the

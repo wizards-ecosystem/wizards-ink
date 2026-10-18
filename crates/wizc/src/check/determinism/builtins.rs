@@ -41,6 +41,14 @@ impl<'a> Checker<'a, '_> {
                         operation,
                         true,
                     )?;
+                    work.state.facts = Some(facts);
+                    if kind == world::Builtin::ChanSend
+                        && let Some(payload) = self.workspace.type_slice(type_args).first()
+                    {
+                        let payload = payload.copy_in(self.budget)?;
+                        self.record_sent(operation, payload, value, work)?;
+                    }
+                    facts = work.state.facts.unwrap_or(facts);
                 }
                 world::DeterminismRequirement::OneChannelReceiver => {
                     let value = match self.workspace.value_list_get(self.budget, actuals, 0)? {

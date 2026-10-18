@@ -68,6 +68,24 @@ fn codes(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
+fn diagnostics(source: &str) -> Vec<(&'static str, String)> {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    project::check_modules(&modules, 0)
+        .unwrap()
+        .module_tables()
+        .iter()
+        .flat_map(|tables| {
+            tables
+                .diagnostics
+                .iter()
+                .map(|diagnostic| (diagnostic.code, diagnostic.message.clone()))
+        })
+        .collect()
+}
+
 #[test]
 fn a_deterministic_scope_accepts_one_sender_and_one_receiver_owner() {
     let source = include_str!(
@@ -174,6 +192,64 @@ fn builtin_cleanup_has_the_task_owner_that_runs_it() {
         "fixtures/embedded/programs/determinism/builtin_cleanup_has_the_task_owner_that_runs_it-02.wzi"
     );
     assert!(codes(panic_only).is_empty(), "{:?}", codes(panic_only));
+}
+
+/// A value still in a channel when its last handle goes is closed by whichever
+/// task drops that handle, so a scope that may leave one whose cleanup uses
+/// authority is refused unless it drains the channel on every normal path.
+#[test]
+fn a_value_left_in_a_channel_has_no_task_owner() {
+    let left = include_str!(
+        "fixtures/embedded/programs/determinism/a_value_left_in_a_channel_has_no_task_owner-01.wzi"
+    );
+    let found = diagnostics(left);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "nondeterministic-scope");
+    assert!(
+        found[0].1.starts_with("a `Ledger` left in channel `main@")
+            && found[0]
+                .1
+                .ends_with("is closed by whichever task drops the channel last"),
+        "{found:?}"
+    );
+
+    let authority_free = include_str!(
+        "fixtures/embedded/programs/determinism/a_value_left_in_a_channel_has_no_task_owner-02.wzi"
+    );
+    assert!(
+        codes(authority_free).is_empty(),
+        "{:?}",
+        codes(authority_free)
+    );
+
+    let drained = include_str!(
+        "fixtures/embedded/programs/determinism/a_value_left_in_a_channel_has_no_task_owner-03.wzi"
+    );
+    assert!(codes(drained).is_empty(), "{:?}", codes(drained));
+    assert_eq!(run(drained), "retired a\nafter\n");
+
+    for (case, source) in [
+        (
+            "a drain inside a branch",
+            include_str!(
+                "fixtures/embedded/programs/determinism/a_value_left_in_a_channel_has_no_task_owner-04.wzi"
+            ),
+        ),
+        (
+            "a drain that may break",
+            include_str!(
+                "fixtures/embedded/programs/determinism/a_value_left_in_a_channel_has_no_task_owner-05.wzi"
+            ),
+        ),
+        (
+            "a drain after a return",
+            include_str!(
+                "fixtures/embedded/programs/determinism/a_value_left_in_a_channel_has_no_task_owner-06.wzi"
+            ),
+        ),
+    ] {
+        assert_eq!(codes(source), ["nondeterministic-scope"], "{case}");
+    }
 }
 
 #[test]

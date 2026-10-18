@@ -23,6 +23,7 @@ mod cleanup;
 mod driver;
 mod expressions;
 mod maps;
+mod retirement;
 mod shapes;
 mod statements;
 mod storage;
@@ -315,8 +316,10 @@ enum EnvPlace {
 struct ScopeFacts {
     module: ModuleId,
     scope: Site,
+    body: ExprId,
     drivers: Segment,
     channels: Segment,
+    retirements: Segment,
     unknown: Segment,
 }
 
@@ -643,6 +646,7 @@ impl<'a> Checker<'a, '_> {
             self.report_channel_role(facts, first.channel, first.send, index, end)?;
             index = end;
         }
+        self.report_retirements(facts)?;
 
         for (kind, code, message, label) in [
             (

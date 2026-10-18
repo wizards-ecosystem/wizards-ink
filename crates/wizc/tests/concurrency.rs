@@ -1151,7 +1151,8 @@ fn handoffs_follow_the_ownership_model() {
     }
 }
 
-/// The native tier gives every handoff fixture the VM's answer.
+/// The native tier gives every handoff fixture the VM's answer, retirement of
+/// a channel's last handle included.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn handoffs_agree_natively() {
@@ -1203,6 +1204,12 @@ fn handoffs_agree_natively() {
         ),
         include_str!(
             "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-16.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_value_left_in_a_channel_closes_in_the_task_that_drops_it_last-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_value_left_in_a_channel_closes_in_the_task_that_drops_it_last-02.wzi"
         ),
     ];
     let mut native_regions = 0;
@@ -1268,6 +1275,31 @@ fn handoffs_agree_natively() {
         native_regions += regions;
     }
     assert!(native_regions > 0, "no handoff fixture has a native region");
+}
+
+/// A value left in a channel is closed by the task that drops the channel's
+/// last handle: the holder that lets go after `main`, or `main` once it has
+/// joined the holder.
+#[test]
+fn a_value_left_in_a_channel_closes_in_the_task_that_drops_it_last() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/concurrency/a_value_left_in_a_channel_closes_in_the_task_that_drops_it_last-01.wzi"
+        )),
+        "main lets go
+holder lets go
+retired a
+"
+    );
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/concurrency/a_value_left_in_a_channel_closes_in_the_task_that_drops_it_last-02.wzi"
+        )),
+        "holder lets go
+retired a
+main lets go
+"
+    );
 }
 
 /// Aggregates of resources cross like their parts, and a buffer or an

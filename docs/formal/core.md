@@ -376,8 +376,10 @@ waits for the task. The new task is a distinct deterministic owner.
 `[S-SCOPE]` `scope(mode, e)` checks `e` at `depth + 1` and has its type and summary. For
 `deterministic`, `U`, `nondeterministic`, `terminate`, `time`, and `random` are forbidden;
 each concrete channel has at most one sending/closing owner and one receiving owner; all
-driver operations have one owner. Unknown channel identity or structural callable
-ownership is rejected. Helper parameters/returns and concrete callbacks forward identity
+driver operations have one owner; a send whose payload cleanup exercises authority needs a
+drain of that channel to `None` that the scope reaches on every normal path, because the
+task that closes a value left in a channel is the one that drops its last handle. Unknown
+channel identity or structural callable ownership is rejected. Helper parameters/returns and concrete callbacks forward identity
 and owner facts.
 
 `[S-MARK]` A recovery node has the expected type, sets `U = true`, and otherwise introduces

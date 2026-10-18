@@ -72,6 +72,9 @@ pub(super) enum Frame<'a> {
     },
     MatchNext(MatchState),
     MatchArmDone(MatchState),
+    DrainDone {
+        receiver: ExprId,
+    },
     ClosureDone {
         caller: Caller,
     },
@@ -308,6 +311,7 @@ impl<'a> Checker<'a, '_> {
             } => self.finish_if_else(then_value, then_env, work),
             Frame::MatchNext(state) => self.next_match_arm(state, work),
             Frame::MatchArmDone(state) => self.finish_match_arm(state, work),
+            Frame::DrainDone { receiver } => self.finish_drain(receiver, work),
             Frame::ClosureDone { caller } => self.finish_closure(caller, work),
             Frame::TryDone(expr) => self.finish_try(expr, work),
             Frame::TryConverted { ok } => self.finish_try_conversion(ok, work),
