@@ -1229,7 +1229,7 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
             effects: &[],
             bounds: &[],
             cleanup_params: &[0],
-            normal_cleanup_params: &[],
+            normal_cleanup_params: &[0],
         },
         B::ChanNew => BuiltinMetadata {
             behavior: state,
@@ -1256,7 +1256,7 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
             effects: &[],
             bounds: &[],
             cleanup_params: &[0],
-            normal_cleanup_params: &[],
+            normal_cleanup_params: &[0],
         },
         B::ChanClose => BuiltinMetadata {
             behavior: state,

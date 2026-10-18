@@ -191,6 +191,9 @@ fn collect_inventory(
                     (false, DeterminismRequirement::OneChannelSender) => {
                         "one sender/close owner per channel, checked with the concrete cleanup"
                     }
+                    (false, DeterminismRequirement::OneChannelReceiver) => {
+                        "one receiver owner per channel, checked with the concrete cleanup"
+                    }
                     (false, _) => "checked with the concrete cleanup",
                 },
             };

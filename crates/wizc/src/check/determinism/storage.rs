@@ -644,6 +644,23 @@ pub(super) struct ChannelFact {
     pub(super) send: bool,
 }
 
+/// A channel the scope sent a value into whose cleanup exercises authority,
+/// or one it drained to `None`.
+#[derive(Clone, Copy)]
+pub(super) enum RetirementFact {
+    Sent {
+        channel: ChannelId,
+        close: FnId,
+        operation: Site,
+    },
+    Drained(ChannelId),
+    Abandoned {
+        close: FnId,
+        operation: Site,
+        cancelled: bool,
+    },
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum UnknownKind {
     Channel,
@@ -693,12 +710,14 @@ pub(super) struct Workspace<'a> {
     map_entries: Arena<MapEntry<'a>>,
     driver_facts: Arena<DriverFact>,
     channel_facts: Arena<ChannelFact>,
+    retirement_facts: Arena<RetirementFact>,
     unknown_facts: Arena<UnknownFact>,
+    diagnostic_log: Arena<ModuleId>,
     unknown_value: ValueId,
     unknown_callable: CallableValueId,
 }
 
-const WORKSPACE_ARENAS: u64 = 26;
+const WORKSPACE_ARENAS: u64 = 28;
 const WORKSPACE_SHELL_RETIREMENT: u64 = 1 + 2 * WORKSPACE_ARENAS;
 const TRIE_CARRIERS: u64 = 8;
 pub(super) const EMPTY_WORKSPACE_RETIREMENT: u64 = WORKSPACE_SHELL_RETIREMENT + 16;
@@ -768,7 +787,9 @@ impl<'a> Workspace<'a> {
             map_entries: Arena::new(),
             driver_facts: Arena::new(),
             channel_facts: Arena::new(),
+            retirement_facts: Arena::new(),
             unknown_facts: Arena::new(),
+            diagnostic_log: Arena::new(),
             unknown_value: None,
             unknown_callable: None,
         })
@@ -870,6 +891,22 @@ impl<'a> Workspace<'a> {
 
     pub(super) fn path_first(&self, path: PathId) -> Option<Projection<'a>> {
         path.map(|id| self.paths.values[id].head)
+    }
+
+    pub(super) fn path_crosses_task(
+        &self,
+        budget: &dyn Budget,
+        mut path: PathId,
+    ) -> Result<bool, CompilerError> {
+        while let Some(id) = path {
+            budget.work(1)?;
+            let node = self.paths.values[id];
+            if matches!(node.head, Projection::TaskResult) {
+                return Ok(true);
+            }
+            path = node.tail;
+        }
+        Ok(false)
     }
 
     pub(super) fn path_tail(&self, path: PathId) -> PathId {
@@ -2653,6 +2690,271 @@ impl<'a> Workspace<'a> {
         self.rebuild_env_capture(budget, env, index, Some(value), callable)
     }
 
+    fn value_covers(
+        &self,
+        budget: &dyn Budget,
+        wide: ValueId,
+        narrow: ValueId,
+    ) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        let Some(narrow) = self.value_record(narrow) else {
+            return Ok(true);
+        };
+        let Some(wide) = self.value_record(wide) else {
+            return Ok(false);
+        };
+        let wide_unknown = self.unknown_slice(wide.unknown);
+        if wide_unknown.iter().any(Option::is_none) {
+            return Ok(true);
+        }
+        let wide_known = self.known_slice(wide.known);
+        let mut at = 0usize;
+        for &entry in self.known_slice(narrow.known) {
+            loop {
+                budget.work(1)?;
+                let Some(&held) = wide_known.get(at) else {
+                    return Ok(false);
+                };
+                match self.known_cmp(budget, held, entry)? {
+                    Ordering::Less => at += 1,
+                    Ordering::Equal => break,
+                    Ordering::Greater => return Ok(false),
+                }
+            }
+        }
+        let mut at = 0usize;
+        for &path in self.unknown_slice(narrow.unknown) {
+            loop {
+                budget.work(1)?;
+                let Some(&held) = wide_unknown.get(at) else {
+                    return Ok(false);
+                };
+                match self.path_cmp(budget, held, path)? {
+                    Ordering::Less => at += 1,
+                    Ordering::Equal => break,
+                    Ordering::Greater => return Ok(false),
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn callable_covers(
+        &self,
+        budget: &dyn Budget,
+        wide: CallableValueId,
+        narrow: CallableValueId,
+    ) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        let Some(narrow) = narrow.map(|id| self.callables.values[id]) else {
+            return Ok(true);
+        };
+        let Some(wide) = wide.map(|id| self.callables.values[id]) else {
+            return Ok(false);
+        };
+        if wide.unknown {
+            return Ok(true);
+        }
+        if narrow.unknown {
+            return Ok(false);
+        }
+        for index in 0..narrow.targets.len {
+            let target = self.callable_targets.values[narrow.targets.start + index];
+            let mut found = false;
+            for held in 0..wide.targets.len {
+                let held = self.callable_targets.values[wide.targets.start + held];
+                if self.callable_target_cmp(budget, held, target)? == Ordering::Equal {
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether every binding of `narrow` that `wide` has is already held
+    /// there: a loop whose next head adds nothing has reached its fixed point.
+    /// A binding `wide` lacks was declared in the body and is bound afresh
+    /// each turn.
+    pub(super) fn env_covers(
+        &self,
+        budget: &dyn Budget,
+        wide: EnvId,
+        narrow: EnvId,
+    ) -> Result<bool, CompilerError> {
+        if wide == narrow {
+            budget.work(1)?;
+            return Ok(true);
+        }
+        let (wide, narrow) = (self.env_record(wide), self.env_record(narrow));
+        let mut covered = true;
+        for (wide_root, narrow_root) in [
+            (wide.locals, narrow.locals),
+            (wide.captures.root, narrow.captures.root),
+        ] {
+            self.bindings
+                .for_each(budget, narrow_root, |key, binding| {
+                    if !covered {
+                        return budget.work(1);
+                    }
+                    covered = match self.bindings.get(budget, wide_root, key)? {
+                        Some(held) => {
+                            self.value_covers(budget, held.value, binding.value)?
+                                && self.callable_covers(budget, held.callable, binding.callable)?
+                        }
+                        None => true,
+                    };
+                    Ok(())
+                })?;
+        }
+        Ok(covered)
+    }
+
+    /// `head` with every binding `entry` does not cover made unknown, so a
+    /// loop whose channel facts keep growing still ends.
+    pub(super) fn env_widen(
+        &mut self,
+        budget: &dyn Budget,
+        entry: EnvId,
+        head: EnvId,
+    ) -> Result<EnvId, CompilerError> {
+        let (entry_record, head_record) = (self.env_record(entry), self.env_record(head));
+        let mut grown = Stack::new(budget)?;
+        let collected = (|| {
+            for (capture, entry_root, head_root) in [
+                (false, entry_record.locals, head_record.locals),
+                (true, entry_record.captures.root, head_record.captures.root),
+            ] {
+                self.bindings.for_each(budget, head_root, |key, binding| {
+                    let held = self.bindings.get(budget, entry_root, key)?;
+                    let (value, callable) = match held {
+                        Some(held) => (
+                            !self.value_covers(budget, held.value, binding.value)?,
+                            !self.callable_covers(budget, held.callable, binding.callable)?,
+                        ),
+                        None => (false, false),
+                    };
+                    if value || callable {
+                        grown.push(budget, (capture, key, value, callable))?;
+                    }
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = collected {
+            return grown.finish(budget, Err(error));
+        }
+        let mut env = head;
+        let widened = (|| {
+            let unknown = self.value_unknown(budget)?;
+            let unknown_callable = self.callable_unknown(budget)?;
+            while let Some((capture, key, value, callable)) = grown.pop(budget)? {
+                let current = if capture {
+                    self.env_capture_binding(budget, env, key)?
+                } else {
+                    self.env_local_binding(budget, env, key)?
+                };
+                let Some(current) = current else {
+                    return Err(budget.stop_error(CompilerError::Invalidated));
+                };
+                let value = if value {
+                    self.value_merge(budget, current.value, unknown)?
+                } else {
+                    current.value
+                };
+                let callable = if callable {
+                    Some(self.callable_merge(budget, current.callable, unknown_callable)?)
+                } else {
+                    None
+                };
+                env = if capture {
+                    self.env_set_capture_value_and_callable(budget, env, key, value, callable)?
+                } else {
+                    self.env_set_local_value_and_callable(budget, env, key, value, callable)?
+                };
+            }
+            Ok(env)
+        })();
+        grown.finish(budget, widened)
+    }
+
+    /// Returns the facts to the lengths of `mark`, discarding what a loop
+    /// turn that did not reach its fixed point recorded.
+    pub(super) fn facts_rewind(
+        &mut self,
+        budget: &dyn Budget,
+        facts: &mut ScopeFacts,
+        mark: ScopeFacts,
+    ) -> Result<(), CompilerError> {
+        for (segment, kept, len) in [
+            (
+                &mut facts.drivers,
+                mark.drivers,
+                self.driver_facts.values.len(),
+            ),
+            (
+                &mut facts.channels,
+                mark.channels,
+                self.channel_facts.values.len(),
+            ),
+            (
+                &mut facts.retirements,
+                mark.retirements,
+                self.retirement_facts.values.len(),
+            ),
+            (
+                &mut facts.unknown,
+                mark.unknown,
+                self.unknown_facts.values.len(),
+            ),
+        ] {
+            budget.work(1)?;
+            if segment.start != kept.start || segment.end(budget)? != len || kept.len > segment.len
+            {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            }
+            segment.len = kept.len;
+        }
+        self.driver_facts
+            .values
+            .truncate(facts.drivers.end(budget)?);
+        self.channel_facts
+            .values
+            .truncate(facts.channels.end(budget)?);
+        self.retirement_facts
+            .values
+            .truncate(facts.retirements.end(budget)?);
+        self.unknown_facts
+            .values
+            .truncate(facts.unknown.end(budget)?);
+        budget.poll()
+    }
+
+    pub(super) fn diagnostic_logged(
+        &mut self,
+        budget: &dyn Budget,
+        module: ModuleId,
+    ) -> Result<(), CompilerError> {
+        self.diagnostic_log
+            .push_shallow(budget, || module)
+            .map(|_| ())
+    }
+
+    pub(super) fn diagnostic_log_len(&self) -> usize {
+        self.diagnostic_log.values.len()
+    }
+
+    pub(super) fn diagnostic_log_pop(
+        &mut self,
+        budget: &dyn Budget,
+    ) -> Result<Option<ModuleId>, CompilerError> {
+        self.diagnostic_log.pop_shallow(budget)
+    }
+
     fn collect_env_merge(
         &self,
         budget: &dyn Budget,
@@ -3561,16 +3863,21 @@ impl<'a> Workspace<'a> {
         Ok(self.index_cmp(budget, left, right)? == Ordering::Equal)
     }
 
-    pub(super) fn facts_start(&self, module: ModuleId, scope: Site) -> ScopeFacts {
+    pub(super) fn facts_start(&self, module: ModuleId, scope: Site, body: ExprId) -> ScopeFacts {
         ScopeFacts {
             module,
             scope,
+            body,
             drivers: Segment {
                 start: self.driver_facts.values.len(),
                 len: 0,
             },
             channels: Segment {
                 start: self.channel_facts.values.len(),
+                len: 0,
+            },
+            retirements: Segment {
+                start: self.retirement_facts.values.len(),
                 len: 0,
             },
             unknown: Segment {
@@ -3652,6 +3959,16 @@ impl<'a> Workspace<'a> {
                 .push_tail_segment(budget, &mut facts.channels, || candidate)?;
         }
         Ok(())
+    }
+
+    pub(super) fn fact_retirement(
+        &mut self,
+        budget: &dyn Budget,
+        facts: &mut ScopeFacts,
+        fact: RetirementFact,
+    ) -> Result<(), CompilerError> {
+        self.retirement_facts
+            .push_tail_segment(budget, &mut facts.retirements, || fact)
     }
 
     pub(super) fn fact_unknown(
@@ -3820,6 +4137,10 @@ impl<'a> Workspace<'a> {
         self.channel_facts.values[facts.channels.start + index]
     }
 
+    pub(super) fn retirement_fact(&self, facts: ScopeFacts, index: usize) -> RetirementFact {
+        self.retirement_facts.values[facts.retirements.start + index]
+    }
+
     pub(super) fn unknown_fact(&self, facts: ScopeFacts, index: usize) -> UnknownFact {
         self.unknown_facts.values[facts.unknown.start + index]
     }
@@ -3853,7 +4174,9 @@ impl retire::Retirement for Workspace<'_> {
             self.map_entries.values.len(),
             self.driver_facts.values.len(),
             self.channel_facts.values.len(),
+            self.retirement_facts.values.len(),
             self.unknown_facts.values.len(),
+            self.diagnostic_log.values.len(),
         ]
         .into_iter()
         .try_fold(0usize, |total, count| total.checked_add(count))

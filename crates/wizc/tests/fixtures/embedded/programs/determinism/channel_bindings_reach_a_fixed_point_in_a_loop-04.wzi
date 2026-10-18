@@ -1,0 +1,12 @@
+fn main() {
+    let a: Channel<Int> = channel(4)
+    let b: Channel<Int> = channel(4)
+    var ch = a
+    for _ in 0..2 {
+        scope deterministic {
+            let _ = spawn ch.send(1)
+            ch.send(2)
+        }
+        ch = b
+    }
+}

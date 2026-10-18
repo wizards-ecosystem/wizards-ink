@@ -1,0 +1,21 @@
+fn drain(a: Channel<Int>, b: Channel<Int>) {
+    while let Some(_) = a.receive() {}
+    while let Some(_) = b.receive() {}
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        let _ = spawn drain(a, b)
+        var ch = a
+        var turns = 0
+        while turns < 2 {
+            ch.send(turns)
+            ch = b
+            turns += 1
+        }
+        a.close()
+        b.close()
+    }
+}

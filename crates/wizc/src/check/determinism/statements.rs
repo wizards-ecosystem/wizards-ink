@@ -1,4 +1,4 @@
-use super::driver::{Frame, Traversal};
+use super::driver::{Frame, LoopTurn, Traversal};
 use super::*;
 
 impl<'a> Checker<'a, '_> {
@@ -57,11 +57,22 @@ impl<'a> Checker<'a, '_> {
                     }
                     ast::LoopKind::While { condition, body } => {
                         let (condition, body) = (*condition, *body);
-                        work.defer(self.budget, Frame::WhileConditionDone { body })?;
+                        let turn = self.loop_turn(0, work);
+                        work.defer(
+                            self.budget,
+                            Frame::WhileConditionDone {
+                                condition,
+                                body,
+                                turn,
+                            },
+                        )?;
                         work.expr(self.budget, condition)?;
                     }
                     ast::LoopKind::Infinite { body } => {
-                        work.expr(self.budget, *body)?;
+                        let body = *body;
+                        let turn = self.loop_turn(0, work);
+                        work.defer(self.budget, Frame::LoopBodyDone { body, turn })?;
+                        work.expr(self.budget, body)?;
                     }
                 }
             }
@@ -149,6 +160,40 @@ impl<'a> Checker<'a, '_> {
         self.budget.poll()
     }
 
+    fn loop_turn(&self, number: u32, work: &Traversal<'a>) -> LoopTurn {
+        LoopTurn {
+            entry: work.env,
+            number,
+            facts: work.state.facts,
+            diagnostics: self.workspace.diagnostic_log_len(),
+        }
+    }
+
+    /// Whether the loop head after `turn` adds nothing to its entry. When it
+    /// does, the turn is discarded and `work.env` becomes the next entry,
+    /// widened to unknown once the turns run out.
+    fn loop_settled(
+        &mut self,
+        turn: LoopTurn,
+        head: EnvId,
+        work: &mut Traversal<'a>,
+    ) -> Result<bool, CompilerError> {
+        if self.workspace.env_covers(self.budget, turn.entry, head)? {
+            return Ok(true);
+        }
+        if let (Some(mut facts), Some(mark)) = (work.state.facts, turn.facts) {
+            self.workspace.facts_rewind(self.budget, &mut facts, mark)?;
+            work.state.facts = Some(facts);
+        }
+        self.discard_diagnostics(turn.diagnostics)?;
+        work.env = if turn.number + 1 >= LOOP_TURNS {
+            self.workspace.env_widen(self.budget, turn.entry, head)?
+        } else {
+            head
+        };
+        Ok(false)
+    }
+
     pub(super) fn finish_iter_value(
         &mut self,
         pat: PatId,
@@ -158,7 +203,21 @@ impl<'a> Checker<'a, '_> {
         work: &mut Traversal<'a>,
     ) -> Result<(), CompilerError> {
         let iterable_value = work.value;
-        let before = work.env;
+        self.iter_turn(pat, iterable, body, inout, iterable_value, 0, work)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn iter_turn(
+        &mut self,
+        pat: PatId,
+        iterable: ExprId,
+        body: ExprId,
+        inout: bool,
+        iterable_value: ValueId,
+        number: u32,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        let turn = self.loop_turn(number, work);
         let element = self.workspace.value_projected(
             self.budget,
             iterable_value,
@@ -171,9 +230,10 @@ impl<'a> Checker<'a, '_> {
             Frame::IterBodyDone {
                 pat,
                 iterable,
+                body,
                 inout,
                 iterable_value,
-                before,
+                turn,
             },
         )?;
         work.expr(self.budget, body)?;
@@ -181,13 +241,15 @@ impl<'a> Checker<'a, '_> {
         work.defer(self.budget, Frame::Cleanup(span))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_iter_body(
         &mut self,
         pat: PatId,
         iterable: ExprId,
+        body: ExprId,
         inout: bool,
         iterable_value: ValueId,
-        before: EnvId,
+        turn: LoopTurn,
         work: &mut Traversal<'a>,
     ) -> Result<(), CompilerError> {
         if inout {
@@ -211,26 +273,79 @@ impl<'a> Checker<'a, '_> {
                 return Err(self.budget.stop_error(CompilerError::Invalidated));
             }
         }
-        work.env = self.workspace.env_merge(self.budget, work.env, before)?;
-        Ok(())
+        work.env = self
+            .workspace
+            .env_merge(self.budget, work.env, turn.entry)?;
+        if self.loop_settled(turn, work.env, work)? {
+            return Ok(());
+        }
+        let number = turn.number + 1;
+        self.iter_turn(pat, iterable, body, inout, iterable_value, number, work)
     }
 
     pub(super) fn finish_while_condition(
         &mut self,
+        condition: ExprId,
         body: ExprId,
+        turn: LoopTurn,
         work: &mut Traversal<'a>,
     ) -> Result<(), CompilerError> {
-        let before = work.env;
-        work.defer(self.budget, Frame::WhileBodyDone { before })?;
+        let after_condition = work.env;
+        work.defer(
+            self.budget,
+            Frame::WhileBodyDone {
+                condition,
+                body,
+                turn,
+                after_condition,
+            },
+        )?;
         work.expr(self.budget, body)
     }
 
     pub(super) fn finish_while_body(
         &mut self,
-        before: EnvId,
+        condition: ExprId,
+        body: ExprId,
+        turn: LoopTurn,
+        after_condition: EnvId,
         work: &mut Traversal<'a>,
     ) -> Result<(), CompilerError> {
-        work.env = self.workspace.env_merge(self.budget, work.env, before)?;
-        Ok(())
+        let head = self
+            .workspace
+            .env_merge(self.budget, work.env, turn.entry)?;
+        if self.loop_settled(turn, head, work)? {
+            work.env = self
+                .workspace
+                .env_merge(self.budget, work.env, after_condition)?;
+            return Ok(());
+        }
+        let turn = self.loop_turn(turn.number + 1, work);
+        work.defer(
+            self.budget,
+            Frame::WhileConditionDone {
+                condition,
+                body,
+                turn,
+            },
+        )?;
+        work.expr(self.budget, condition)
+    }
+
+    pub(super) fn finish_loop_body(
+        &mut self,
+        body: ExprId,
+        turn: LoopTurn,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        let head = self
+            .workspace
+            .env_merge(self.budget, work.env, turn.entry)?;
+        if self.loop_settled(turn, head, work)? {
+            return Ok(());
+        }
+        let turn = self.loop_turn(turn.number + 1, work);
+        work.defer(self.budget, Frame::LoopBodyDone { body, turn })?;
+        work.expr(self.budget, body)
     }
 }
