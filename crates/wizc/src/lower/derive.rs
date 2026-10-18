@@ -1,4 +1,5 @@
-//! The JSON codec of every struct and enum a module declares
+//! The JSON codec of every struct and enum a module that imports `std.json`
+//! declares
 //! ([ADR-0159](../../../../docs/decisions/0159-json-preserves-optional-states.md)):
 //! a `conform` block to `std.json`'s `Json`, generated as Wizzy source from the
 //! declaration and lowered by the ordinary lexer, parser and lowering after the
@@ -18,6 +19,10 @@ pub(super) fn codecs(
     lowerer: Lowerer<'_, '_, '_>,
     next_item: u32,
 ) -> Result<(Module, Vec<Diagnostic>), CompilerError> {
+    // A module that does not import `std.json` pays nothing for codecs.
+    if !lowerer.imports_json {
+        return Ok((lowerer.module, lowerer.diagnostics));
+    }
     let meter = lowerer.meter;
     let source = lowerer.source;
     let text = codec_source(meter, &lowerer.module)?;

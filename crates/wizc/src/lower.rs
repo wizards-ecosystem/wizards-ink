@@ -66,6 +66,8 @@ struct Lowerer<'s, 'm, 'db> {
     next_closure: u32,
     pending: Vec<walk::Step>,
     completed: Vec<walk::Built>,
+    /// Whether the module imports `std.json`, so its types derive codecs.
+    imports_json: bool,
     #[cfg(test)]
     copied_children_storage: Option<u64>,
     #[cfg(test)]
@@ -92,6 +94,7 @@ impl<'s, 'm, 'db> Lowerer<'s, 'm, 'db> {
             next_closure: 0,
             pending: Vec::new(),
             completed: Vec::new(),
+            imports_json: false,
             #[cfg(test)]
             copied_children_storage: None,
             #[cfg(test)]
@@ -119,6 +122,7 @@ impl<'s, 'm, 'db> Lowerer<'s, 'm, 'db> {
             next_closure: self.next_closure,
             pending: self.pending,
             completed: self.completed,
+            imports_json: self.imports_json,
             #[cfg(test)]
             copied_children_storage: self.copied_children_storage,
             #[cfg(test)]

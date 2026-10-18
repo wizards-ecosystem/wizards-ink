@@ -38,6 +38,20 @@ impl World {
         Some(owner) != self.json_module || owner == module
     }
 
+    /// Whether `module` imports `std.json`, by module or by a type inside it:
+    /// only such a module's types derive codecs.
+    pub(crate) fn imports_json(&self, module: ModuleId) -> bool {
+        let Some(json) = self.json_module else {
+            return false;
+        };
+        let info = self.module(module);
+        info.imports.values().any(|id| *id == json)
+            || info.types.values().any(|def| match def {
+                TypeDef::Struct(id) => self.struct_info(*id).module == json,
+                TypeDef::Enum(id) => self.enum_info(*id).module == json,
+            })
+    }
+
     /// Whether `id` is a function the compiler derived rather than one
     /// written in the source.
     pub(crate) fn is_derived(&self, id: FnId) -> bool {

@@ -404,8 +404,11 @@ fn save(user: User) -> String {
 
 `json.parse<T>(text) -> Result<T, json.Error>` reads a document as `T`, and
 `json.write<T>(value) -> String` writes one. Both are bounded by `std.json`'s public
-interface `Json`, which generic code writes as `<T: json.Json>`. A type has `Json`
-exactly when every part of it has it:
+interface `Json`, which generic code writes as `<T: json.Json>`. A standard type below
+has `Json` when its parts do, and a struct or enum has it when every part of it does and
+it is declared in a module that imports `std.json`, by module or by a type inside it. A
+module that never imports `std.json` derives no codecs and pays nothing for them, and
+asking for an encoding of one of its types is `missing-bound` saying so. The encodings:
 
 | Type | Encoding |
 | --- | --- |

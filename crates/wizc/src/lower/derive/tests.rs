@@ -20,9 +20,9 @@ fn derived_functions(module: &Module) -> Vec<&str> {
 
 #[test]
 fn each_struct_and_enum_derives_one_codec_block_after_the_written_items() {
-    let source = "struct Point {\n    x: Int as \"left\"\n}\n\nenum Shape {\n    Dot\n    Disc(radius: Float)\n}\n\nfn main() {}\n";
+    let source = "import std.json\n\nstruct Point {\n    x: Int as \"left\"\n}\n\nenum Shape {\n    Dot\n    Disc(radius: Float)\n}\n\nfn main() {}\n";
     let module = lowered(source);
-    assert_eq!(module.written_items().len(), 3);
+    assert_eq!(module.written_items().len(), 4);
     let blocks = module
         .derived_items()
         .iter()
@@ -55,7 +55,7 @@ fn each_struct_and_enum_derives_one_codec_block_after_the_written_items() {
 #[test]
 fn a_resource_and_an_opaque_type_derive_no_codec() {
     let module = lowered(
-        "resource Conn {\n    name: String\n}\n\npub opaque struct Token {\n    secret: String\n}\n",
+        "import std.json\n\nresource Conn {\n    name: String\n}\n\npub opaque struct Token {\n    secret: String\n}\n",
     );
     assert!(module.derived.is_none());
     assert!(module.derived_items().is_empty());
@@ -63,7 +63,7 @@ fn a_resource_and_an_opaque_type_derive_no_codec() {
 
 #[test]
 fn a_derived_span_is_shown_at_the_declaration_it_came_from() {
-    let source = "struct Point {\n    x: Int\n}\n\nenum Shape {\n    Dot\n}\n";
+    let source = "import std.json\n\nstruct Point {\n    x: Int\n}\n\nenum Shape {\n    Dot\n}\n";
     let module = lowered(source);
     let mut shown = Vec::new();
     for item in module.derived_items() {
@@ -71,14 +71,22 @@ fn a_derived_span_is_shown_at_the_declaration_it_came_from() {
             shown.push(module.shown_span(module.expr(def.body).span));
         }
     }
-    let point = Span::new(7, 12);
-    let shape = Span::new(34, 39);
-    assert_eq!(&source[7..12], "Point");
-    assert_eq!(&source[34..39], "Shape");
+    let point = Span::new(24, 29);
+    let shape = Span::new(51, 56);
+    assert_eq!(&source[24..29], "Point");
+    assert_eq!(&source[51..56], "Shape");
     assert_eq!(
         shown,
         [point, point, point, point, shape, shape, shape, shape]
     );
-    let written = Span::new(0, 6);
+    let written = Span::new(17, 23);
     assert_eq!(module.shown_span(written), written);
+}
+
+#[test]
+fn a_module_that_does_not_import_std_json_derives_no_codec() {
+    let module = lowered("struct Point {\n    x: Int\n}\n");
+    assert!(module.derived.is_none());
+    let typed = lowered("import std.json.Value\n\nstruct Point {\n    x: Int\n}\n");
+    assert!(typed.derived.is_some());
 }

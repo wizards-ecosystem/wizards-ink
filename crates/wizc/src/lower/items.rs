@@ -177,6 +177,14 @@ impl Lowerer<'_, '_, '_> {
                 push(self.meter, &mut path, &mut capacity, self.name(token)?)?;
             }
         }
+        if let [root, module, ..] = path.as_slice()
+            && root.text.len() == 3
+            && module.text.len() == 4
+            && scan::starts_with(self.meter, &root.text, "std")?
+            && scan::starts_with(self.meter, &module.text, "json")?
+        {
+            self.imports_json = true;
+        }
         let span = self.span(node)?;
         self.meter.nodes(1)?;
         self.item(Item::Import(Import {

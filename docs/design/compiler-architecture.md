@@ -58,7 +58,9 @@ scope rather than on a receiver (`decode` and `emits_null`, which says whether a
 can write `null`), and its conformance functions are reached only through their
 conformances, never by name.
 
-Lowering generates the codec of every struct and enum that is not a resource or opaque:
+Lowering generates the codec of every struct and enum that is not a resource or opaque,
+in a module that imports `std.json`; a module without the import lowers no codec source
+and its bill is unchanged:
 Wizzy source text for a `conform Type to json.Json` block, built from the declaration and
 lowered by the ordinary lexer, parser and lowering after the written items. The generated
 text sits in a region after the module's own text, so each derived node has a span of its

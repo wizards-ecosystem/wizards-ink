@@ -752,6 +752,11 @@ impl Context<'_> {
                         ),
                     );
                 }
+                if self.world.declared_by_program(info.module)
+                    && !self.world.imports_json(info.module)
+                {
+                    return self.unimported(&part, info.module);
+                }
                 let head = crate::check::world::Head::Struct(*id);
                 if !seen.contains(&head) {
                     seen.push(head);
@@ -780,6 +785,11 @@ impl Context<'_> {
                             "{part} is opaque, and its representation has no JSON encoding"
                         ),
                     );
+                }
+                if self.world.declared_by_program(info.module)
+                    && !self.world.imports_json(info.module)
+                {
+                    return self.unimported(&part, info.module);
                 }
                 let head = crate::check::world::Head::Enum(*id);
                 if !seen.contains(&head) {
@@ -811,6 +821,16 @@ impl Context<'_> {
         format_text(
             self.budget,
             format_args!("{part} is {kind}, which has no JSON encoding"),
+        )
+    }
+
+    fn unimported(&self, part: &str, module: ModuleId) -> Result<String, CompilerError> {
+        let name = &self.world.module(module).name;
+        format_text(
+            self.budget,
+            format_args!(
+                "{part} is declared in module `{name}`, which does not import `std.json`, and only the types of a module that imports it have JSON encodings"
+            ),
         )
     }
 

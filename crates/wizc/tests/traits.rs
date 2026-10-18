@@ -880,12 +880,73 @@ fn a_part_without_an_encoding_is_named() {
             "but `Handler.run` is a function, which has no JSON encoding",
         ),
     ];
+    let geometry =
+        include_str!("fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-16.wzi");
+    let found = self::refusals(
+        include_str!("fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-15.wzi"),
+        &[("geometry", geometry)],
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "missing-bound");
+    assert!(
+        found[0]
+            .1
+            .contains("`Point` is declared in module `geometry`, which does not import `std.json`"),
+        "{}",
+        found[0].1
+    );
     for (program, code, says) in refusals {
         let found = all_refusals(program);
         assert_eq!(found.len(), 1, "{found:?}\n{program}");
         assert_eq!(found[0].0, code, "{found:?}");
         assert!(found[0].1.contains(says), "{}", found[0].1);
     }
+}
+
+/// Only a module that imports `std.json` derives codecs: without the import a
+/// module lowers no codec source and pays exactly its own bill, and with it
+/// every struct and enum it declares has a codec the checker registers.
+#[test]
+fn a_program_without_std_json_derives_nothing() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let analyze = |source: &str| {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let module = project::analyze_source_with_request(
+            &request,
+            &wizc::RootDatabase::default(),
+            "main",
+            "main.wzi",
+            source.to_string(),
+        )
+        .unwrap();
+        (module, request.usage())
+    };
+    let (plain, bill) = analyze(include_str!(
+        "fixtures/embedded/programs/json/a_program_without_std_json_derives_nothing-01.wzi"
+    ));
+    assert!(plain.ast().derived.is_none());
+    assert_eq!((bill.work, bill.storage), (8_115, 84_677));
+    let (importing, importing_bill) = analyze(include_str!(
+        "fixtures/embedded/programs/json/a_program_without_std_json_derives_nothing-02.wzi"
+    ));
+    assert!(importing.ast().derived.is_some());
+    assert!(importing_bill.work > bill.work);
+
+    let derived = |module: project::ModuleData| {
+        let loaded = project::with_prelude(vec![module]).unwrap();
+        let checked = project::check_modules(&loaded, 0).unwrap();
+        for table in checked.module_tables() {
+            assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);
+        }
+        checked
+            .world()
+            .conformances
+            .iter()
+            .filter(|info| info.derived)
+            .count()
+    };
+    assert_eq!(derived(plain), 0);
+    assert_eq!(derived(importing), 2);
 }
 
 /// Every diagnostic a single-module program draws: syntax, lowering and

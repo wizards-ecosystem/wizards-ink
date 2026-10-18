@@ -1,0 +1,15 @@
+struct Point {
+    x: Int
+    y: Int
+}
+
+enum Shape {
+    Dot
+    Disc(radius: Float)
+    Segment(Point, Point)
+}
+
+fn main() uses io {
+    let shape = Shape.Segment(Point(x: 1, y: 2), Point(x: 3, y: 4))
+    print("{shape}")
+}

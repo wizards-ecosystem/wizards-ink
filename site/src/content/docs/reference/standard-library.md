@@ -42,7 +42,8 @@ imported like the host modules, `import std.json`:
 | `json.message(error) -> String` | The error as one line: `users[1].user_name: expected String, found Int` |
 | `json.Value` | A document of any shape, with each number kept as its token's text |
 
-Every struct and enum whose parts have an encoding gets one from its declaration, with
+Every struct and enum declared in a module that imports `std.json`, and whose parts have
+an encoding, gets one from its declaration, with
 `as "key"` on a field naming the key it is written under. Integers keep their exact value
 at every width, `None` is `null`, and an optional value whose own encoding can be `null`
 is written `{"Some": value}`. Functions, task and channel handles, resources, opaque types,

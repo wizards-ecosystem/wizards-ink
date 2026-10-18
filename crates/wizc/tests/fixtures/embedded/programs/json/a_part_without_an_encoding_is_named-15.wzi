@@ -1,0 +1,6 @@
+import std.json
+import geometry
+
+fn main() uses io {
+    print(json.write(geometry.Point(x: 1, y: 2)))
+}
