@@ -24,4 +24,5 @@ fn main() uses io {
         }
         print("after")
     }
+    print("end")
 }

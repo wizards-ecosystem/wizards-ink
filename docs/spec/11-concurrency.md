@@ -24,8 +24,9 @@ scope { ... }
 makes concurrency safe: **no task outlives the scope that started it**. Leaving the scope
 (by running off the end, by `return`, by `break` or `continue` out of it, or by a panic)
 first waits for every task the scope started to have finished, failed, or been
-cancelled. There is no way to leak a running task, because there is no way to leave the
-scope while one is still running.
+cancelled, and then closes every result of those tasks that no `join` took. There is no
+way to leak a running task, because there is no way to leave the scope while one is still
+running.
 
 ## `spawn`
 
@@ -64,9 +65,27 @@ let value = t.join()
 Joining a task that has already finished returns its value without suspending. When `T`
 has `Copy`, joining twice returns the value twice: `Task<T>` is a handle to a result, not a
 one-shot. When `T` is linear, `Task<T>` is linear too ([chapter 12](12-resources.md)), so
-`join` moves the result out once and a second `join` is `use-after-move`. A result no one
-joins is closed when its handle is dropped, by the task that drops it, or when the task
-finishes if that is later, by the task itself.
+`join` moves the result out once and a second `join` is `use-after-move`.
+
+A task's result belongs to the scope that started the task. When the scope exits, on any
+path, it first waits for its tasks to finish or be cancelled, and then closes every result
+no `join` took, in its own task and in spawn order. A handle therefore cannot outlive its
+scope. A handle that is the value of its scope, that is stored in a binding declared
+outside the scope (by assignment, through `&`, or by a mutating method such as `push`),
+that is returned or propagated by `try` out of the function, or that is captured by a
+closure that does any of these, is `task-escapes-scope`:
+
+```text
+error[task-escapes-scope]: `kept` outlives the scope that started this task, so it cannot hold its handle
+```
+
+A `let` holds what its value holds, a `var` may hold anything from the scope it is
+declared in, and a closure parameter anything from the scope the closure is written in.
+The check does not follow a handle through a function value it is passed to: a callback
+that stores a handle in a binding outside the scope is not refused, and joining that
+handle after the scope has exited panics with
+`joined a task after the scope that started it exited` rather than closing its result a
+second time.
 
 `Task<T>` requires `T: Transfer`. It has `Copy` exactly when `T` does, and none of `Data`,
 `Transfer`, `Show`, `Eq`, `Ord`, or `Hash` ([chapter 10](10-traits.md)): it is a handle,
@@ -191,12 +210,10 @@ statement there) with no `break`, `continue`, `return` or `try` before it. The l
 only on `None`, so the channel is closed and empty. A payload whose cleanup exercises no
 authority is admitted: where it is closed cannot be observed.
 
-A task result no one joins is closed by whichever of the task and the dropper of its
-handle finishes last, which the schedule also picks. So when the result holds a resource
-whose cleanup exercises authority, a handle dropped without a `join` is
-`nondeterministic-scope`, and so is one held into a `join` or any other suspension, where
-cancellation can drop it unjoined; a result whose cleanup exercises no authority is
-admitted.
+A task result needs no such rule. The scope that started the task closes what no `join`
+took as it exits, in its own task, so which task runs that cleanup does not depend on the
+schedule. A task whose result's cleanup exercises authority is admitted, joined or not,
+and that cleanup counts for the scope body's task.
 
 For successful executions with equal declared limits, the language requires the scope's
 result and observable effect sequence to be identical under every scheduler strategy.
@@ -258,13 +275,15 @@ channel buffer, a waiting receiver, the new task or the task's handle takes it, 
 owner holds it until a receiver, the task body or a `join` takes it in turn. Whatever
 interrupts a handoff (cancellation, a panic, a closed channel, or a refused task) leaves
 the value with the side that owned it last, and that side closes it as it unwinds. A
-channel that is dropped with messages still buffered, and a task result no one joins,
-close each resource they hold when their last handle goes, in the task that drops that
-handle. Nothing closes a value twice
+channel that is dropped with messages still buffered closes each resource it holds when
+its last handle goes, in the task that drops that handle. A task result no one joins is
+held by the scope that started the task, which closes it when it exits, in the scope's
+own task. Nothing closes a value twice
 and nothing leaves one unclosed. These rules are `implemented` and `tested` on the VM and
 the native tier against an independent model of the four states a moved value passes
-through, sender-owned, in flight, receiver-owned and retired; no proof is claimed, and the
-tree walker refuses concurrent programs.
+through, sender-owned, in flight, receiver-owned and retired, in which a task result in
+flight is owned by its scope; no proof is claimed, and the tree walker refuses concurrent
+programs.
 
 `send`, `receive`, and `join` close the payload they are left holding when they fail, so
 like any operation whose cleanup depends on its type argument they are called, not passed

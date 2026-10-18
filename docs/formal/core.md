@@ -378,11 +378,17 @@ waits for the task. The new task is a distinct deterministic owner.
 each concrete channel has at most one sending/closing owner and one receiving owner; all
 driver operations have one owner; a send whose payload cleanup exercises authority needs a
 drain of that channel to `None` that the scope reaches on every normal path, because the
-task that closes a value left in a channel is the one that drops its last handle; a task
-handle whose result cleanup exercises authority is never dropped unjoined, on a normal or
-a cancellation path. A loop body's channel facts are taken at their fixed point over the
-loop's turns. Unknown channel identity or structural callable ownership is rejected. Helper parameters/returns and concrete callbacks forward identity
+task that closes a value left in a channel is the one that drops its last handle. A loop
+body's channel facts are taken at their fixed point over the loop's turns. Unknown channel identity or structural callable ownership is rejected. Helper parameters/returns and concrete callbacks forward identity
 and owner facts.
+In every mode, a value's region is the depth of the innermost scope whose tasks it may
+hold a handle to: `spawn` has its scope's depth, a `let` binding its value's region, a
+`var` its declaration depth, a closure parameter the closure's depth, a value of a `Data`
+type zero, and any other value the largest region of its parts. A value whose region is
+the scope's depth or deeper must not be the scope's value, be written to a place declared
+outside the scope (assignment, `&` argument, mutating receiver), or leave the function by
+`return` or `try` (`task-escapes-scope`). A handle passed to a function value is not
+followed; `[R-JOIN]` defines a join that reaches it after the scope exits.
 
 `[S-MARK]` A recovery node has the expected type, sets `U = true`, and otherwise introduces
 no authority. The checker may continue locally, but security, determinism, query-safety,
@@ -464,9 +470,8 @@ are evaluated before this relation is asked.
 - list/deque: concatenate element plans back-to-front;
 - map: concatenate value plans in reverse insertion order; keys need no plan;
 - option/result: the present payload plan;
-- task handle of a linear payload: the plan of the result no `join` took, when its task
-  has retired; otherwise empty, and `[R-JOIN]` closes the result at retirement;
-- moved leaf, scalar, set, function, task handle of a `Copy` payload, or channel: empty.
+- moved leaf, scalar, set, function, task handle, or channel: empty; the result no `join`
+  took belongs to the task's scope and `[R-SCOPE]` closes it.
 
 Plans contain values, not places. Taking a plan from a place marks those leaves moved, so
 the plan cannot run twice. A generic function's `Q` positions are exactly the type
@@ -908,19 +913,27 @@ result type has `Copy`, and otherwise the result itself, which moves out of the 
 Otherwise the caller joins the task's waiter list and blocks. Completion wakes joiners in
 FIFO order. A handle of a `Copy` result may be joined again and returns the same value; a
 handle of a linear result is linear, `join` consumes it, and a second join is rejected
-statically as a use after move. A linear result no join takes is closed by
-`[R-CLEAN]` when its handle is cleaned, or when its task retires if that is later. A
-joiner woken into cancellation, or one whose join fails, owns any result already
-delivered to it and closes it as it unwinds. A cancelled handle has no guest-observable
+statically as a use after move. A result no join takes belongs to the scope that started
+the task, and `[R-SCOPE]` closes it when that scope exits. Joining a handle whose scope
+has exited panics with `joined a task after the scope that started it exited` and closes
+nothing; `[S-SCOPE]` leaves this reachable only through a handle passed to a function
+value. A joiner woken into cancellation, or one whose join fails, owns any result already
+delivered to it and closes it as it unwinds; one that never took the result leaves it with
+the scope. A cancelled handle has no guest-observable
 result; its owning failed scope propagates first.
 
 ### 6.2 Scopes, failure, and cancellation
 
 `[R-SCOPE]` Entering a scope allocates the least scope id and pushes it on its owner's open
-scope stack. Ordinary body completion waits for every still-live child without cancelling
-it; after every child retires, the body value is delivered and the scope is freed. Abrupt
-completion follows `[R-UNWIND]` and cancels live children. A lexical task cannot outlive
-either transition.
+scope stack, and every child it starts is recorded in spawn order with its result.
+Ordinary body completion waits for every still-live child without cancelling it; after
+every child retires, the owner marks every child handle exited, abandons the results no
+join took under `[R-DROP]` in spawn order, delivers the body value, and frees the scope.
+Abrupt completion follows `[R-UNWIND]` and cancels live children; before the owner's last
+frame unwinds, it waits for every child that can still deliver a linear result, and that
+frame abandons the results no join took the same way, innermost scope first. A scope left
+by `[R-CHILD-FAIL]` abandons them when the failure is delivered. A lexical task cannot
+outlive either transition, and no result is closed by any task but its scope's owner.
 
 `[R-CHILD-FAIL]` The first child panic or resource-limit is stored as the scope failure,
 siblings and their descendant scopes are marked cancelled, and the owner becomes waiting.

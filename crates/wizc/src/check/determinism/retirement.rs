@@ -55,35 +55,6 @@ impl<'a> Checker<'a, '_> {
         Ok(())
     }
 
-    /// A task handle dropped unjoined leaves its result to whichever of the
-    /// task and the dropper finishes last. Whether the result's cleanup uses
-    /// authority; one that uses none is charged to the dropper as usual.
-    pub(super) fn record_abandoned(
-        &mut self,
-        operation: Site,
-        close: FnId,
-        cancelled: bool,
-        work: &mut Traversal<'a>,
-    ) -> Result<bool, CompilerError> {
-        self.read_summary(close)?;
-        if self.effects.fns[close.0 as usize].is_authority_free_in(self.budget)? {
-            return Ok(false);
-        }
-        if let Some(mut facts) = work.state.facts {
-            self.workspace.fact_retirement(
-                self.budget,
-                &mut facts,
-                RetirementFact::Abandoned {
-                    close,
-                    operation,
-                    cancelled,
-                },
-            )?;
-            work.state.facts = Some(facts);
-        }
-        Ok(true)
-    }
-
     /// Defers the drain check of a `while let Some(v) = ch.receive()` loop
     /// the scope reaches on every normal completion.
     pub(super) fn enter_drain_loop(
@@ -325,21 +296,13 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn report_retirements(&mut self, facts: ScopeFacts) -> Result<(), CompilerError> {
         for index in 0..facts.retirements.len {
             self.budget.work(1)?;
-            let (channel, close, operation) = match self.workspace.retirement_fact(facts, index) {
-                RetirementFact::Sent {
-                    channel,
-                    close,
-                    operation,
-                } => (channel, close, operation),
-                RetirementFact::Abandoned {
-                    close,
-                    operation,
-                    cancelled,
-                } => {
-                    self.report_abandoned(facts, index, close, operation, cancelled)?;
-                    continue;
-                }
-                RetirementFact::Drained(_) => continue,
+            let RetirementFact::Sent {
+                channel,
+                close,
+                operation,
+            } = self.workspace.retirement_fact(facts, index)
+            else {
+                continue;
             };
             let mut settled = false;
             for other in 0..facts.retirements.len {
@@ -356,7 +319,6 @@ impl<'a> Checker<'a, '_> {
                             && self.workspace.channel_cmp(self.budget, earlier, channel)?
                                 == Ordering::Equal
                     }
-                    RetirementFact::Abandoned { .. } => false,
                 };
                 if settled {
                     break;
@@ -393,48 +355,5 @@ impl<'a> Checker<'a, '_> {
             self.push_diagnostic(facts.module, diagnostic)?;
         }
         self.budget.poll()
-    }
-
-    fn report_abandoned(
-        &mut self,
-        facts: ScopeFacts,
-        index: usize,
-        close: FnId,
-        operation: Site,
-        cancelled: bool,
-    ) -> Result<(), CompilerError> {
-        for other in 0..index {
-            self.budget.work(1)?;
-            if let RetirementFact::Abandoned {
-                operation: earlier, ..
-            } = self.workspace.retirement_fact(facts, other)
-                && earlier == operation
-            {
-                return Ok(());
-            }
-        }
-        let Some(param) = self.world.fn_info(close).params.first() else {
-            return Err(self.budget.stop_error(CompilerError::Invalidated));
-        };
-        let diagnostic = with_display_in(&param.ty, self.world, self.budget, |payload| {
-            retire::diagnostic(
-                self.budget,
-                Severity::Error,
-                "nondeterministic-scope",
-                facts.scope.span(),
-                format_args!(
-                    "a `{payload}` left in an unjoined task is closed by whichever of that task \
-                     and the one dropping its handle finishes last"
-                ),
-            )
-        })?;
-        let label = if cancelled {
-            "a cancellation here drops the task handle unjoined"
-        } else {
-            "the task handle is dropped here: join it before the scope ends"
-        };
-        let diagnostic =
-            self.add_label(diagnostic, facts.module, operation, format_args!("{label}"))?;
-        self.push_diagnostic(facts.module, diagnostic)
     }
 }

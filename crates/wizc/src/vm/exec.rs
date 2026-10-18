@@ -41,6 +41,7 @@ const FUEL: u32 = 4000;
 const DEFERRED_DROP_BUDGET: usize = 256;
 
 const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
+const TASK_SCOPE_EXITED: &str = "joined a task after the scope that started it exited";
 
 #[cfg(test)]
 mod depth_tests;
@@ -409,6 +410,7 @@ struct PreparedTask {
     ownership: CallOwnership,
 }
 
+#[derive(Clone)]
 enum SchedulerTaskHandle {
     Heap(Heap<RefCell<TaskResult>>),
     #[cfg(not(target_family = "wasm"))]
@@ -442,6 +444,64 @@ impl SchedulerTaskHandle {
             Self::Compact(handle) => handle.set_cancelled(),
         }
     }
+
+    /// Marks the result as its exited scope's, and takes what no join took.
+    fn exit(&self) -> Option<Value> {
+        match self {
+            Self::Heap(handle) => {
+                match std::mem::replace(&mut *handle.borrow_mut(), TaskResult::Exited) {
+                    TaskResult::Done(value) => Some(value),
+                    _ => None,
+                }
+            }
+            #[cfg(not(target_family = "wasm"))]
+            Self::Compact(handle) => {
+                handle.set_exited();
+                None
+            }
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        match self {
+            Self::Heap(handle) => matches!(&*handle.borrow(), TaskResult::Running(_)),
+            #[cfg(not(target_family = "wasm"))]
+            Self::Compact(handle) => {
+                matches!(handle.status(), crate::native::NativeTaskStatus::Running)
+            }
+        }
+    }
+
+    fn is_done(&self) -> bool {
+        match self {
+            Self::Heap(handle) => matches!(&*handle.borrow(), TaskResult::Done(_)),
+            #[cfg(not(target_family = "wasm"))]
+            Self::Compact(handle) => {
+                matches!(handle.status(), crate::native::NativeTaskStatus::Done(_))
+            }
+        }
+    }
+
+    fn is_unique(&self) -> bool {
+        match self {
+            Self::Heap(handle) => handle.is_unique(),
+            #[cfg(not(target_family = "wasm"))]
+            Self::Compact(handle) => handle.is_unique(),
+        }
+    }
+}
+
+/// A child's result, which its scope closes at exit unless a join took it.
+struct ScopeResult {
+    handle: SchedulerTaskHandle,
+    linear: bool,
+}
+
+impl ScopeResult {
+    /// Nothing is left to close and no handle can reach it.
+    fn settled(&self) -> bool {
+        self.handle.is_unique() && !(self.linear && self.handle.is_done())
+    }
 }
 
 /// One `scope { }` block: the tasks it started, and the failure that killed it.
@@ -456,13 +516,53 @@ struct Scope {
     retired: usize,
     live: usize,
     failure: Option<Box<Panic>>,
+    /// Every child's result in spawn order, less those already settled.
+    results: Vec<ScopeResult>,
+    settled_at: usize,
 }
 
 impl Scope {
     fn living_children(&self) -> Vec<TaskKey> {
         self.children.iter().flatten().copied().collect()
     }
+
+    fn keep_result(&mut self, result: ScopeResult) {
+        self.results.push(result);
+        if self.results.len() > (2 * self.settled_at).max(SETTLE_FLOOR) {
+            self.results.retain(|result| !result.settled());
+            self.settled_at = self.results.len();
+        }
+    }
+
+    /// Whether a linear result may still arrive from a live child.
+    fn awaits_linear_result(&self) -> bool {
+        self.live > 0
+            && self
+                .results
+                .iter()
+                .any(|result| result.linear && result.handle.is_running())
+    }
+
+    /// Takes every linear result no join took, in spawn order.
+    fn take_linear_results(&mut self) -> Vec<Value> {
+        self.results
+            .iter()
+            .filter(|result| result.linear && result.handle.is_done())
+            .filter_map(|result| result.handle.exit())
+            .collect()
+    }
+
+    /// Takes every result no join took, in spawn order; a join after this fails.
+    fn exit_results(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.results)
+            .iter()
+            .filter_map(|result| result.handle.exit())
+            .collect()
+    }
 }
+
+/// The result count below which a scope does not look for settled results.
+const SETTLE_FLOOR: usize = 16;
 
 pub struct Vm<'a> {
     /// Declared first so it drops first: what the machine's own fields
@@ -2012,6 +2112,20 @@ impl<'a> Vm<'a> {
                         .push(*failure);
                 }
             }
+            let escaping = self.frames.len() == 1
+                && matches!(
+                    self.unwind
+                        .as_ref()
+                        .expect("active unwind")
+                        .contexts
+                        .last()
+                        .expect("unwind context")
+                        .resume,
+                    UnwindResume::Escape
+                );
+            if escaping && self.await_open_results(site)? {
+                return Ok(None);
+            }
             let base = self.frames.last().expect("frame being unwound").base;
             if self
                 .frames
@@ -2112,6 +2226,37 @@ impl<'a> Vm<'a> {
                 }
             }
         }
+    }
+
+    /// Before a task's last frame unwinds, its open scopes wait for every
+    /// linear result a child can still deliver, then hand the ones no join
+    /// took to this frame, innermost scope first and each in spawn order.
+    /// `true` means the task parked.
+    fn await_open_results(&mut self, site: Site) -> Trap<bool> {
+        let open = self.task(self.current).open.clone();
+        if let Some(&scope) = open
+            .iter()
+            .rev()
+            .find(|scope| self.scope(**scope).awaits_linear_result())
+        {
+            match self.park(Some(WaitReason::Scope(scope)), site) {
+                Ok(()) => return Ok(true),
+                // Every task is blocked, so no child delivers a result.
+                Err(failure) => self
+                    .unwind
+                    .as_mut()
+                    .expect("active unwind")
+                    .primary
+                    .suppressed
+                    .push(*failure),
+            }
+        }
+        let mut results = Vec::new();
+        for scope in open.iter().rev() {
+            results.extend(self.scope_mut(*scope).take_linear_results());
+        }
+        retire_results(results);
+        Ok(false)
     }
 
     fn drive_frame_cleanup(&mut self, index: usize) -> Trap<Option<Value>> {
@@ -3471,7 +3616,15 @@ impl<'a> Vm<'a> {
                 let handle = state.publish_spawn(spawn.dst);
                 state.resume_spawn(spawn.pc + 1);
                 self.keep_native(index, state);
-                self.register_native_task(prepared, spawn.body, spawn.captures, handle, site);
+                let linear = self.result_linear(spawn.caller_body, spawn.pc as usize);
+                self.register_native_task(
+                    prepared,
+                    spawn.body,
+                    spawn.captures,
+                    handle,
+                    linear,
+                    site,
+                );
                 Ok(None)
             }
             NativeChunk::Yielded if self.failure_pending() => {
@@ -3703,6 +3856,7 @@ impl<'a> Vm<'a> {
                 span: caller.spans[task.pc as usize],
             };
             let key = self.task_slot();
+            let linear = self.result_linear(task.caller_body, task.pc as usize);
             self.register_native_task(
                 PreparedTask {
                     key,
@@ -3712,6 +3866,7 @@ impl<'a> Vm<'a> {
                 task.body,
                 task.captures,
                 task.handle,
+                linear,
                 site,
             );
         }
@@ -5782,8 +5937,16 @@ impl<'a> Vm<'a> {
                 Capture::Cell(_) => self.observe_crossing(CrossingSite::Spawn, &Value::Unit, 0),
             }
         }
-        self.register_task(body, captures, handle.clone(), site)?;
+        let linear = self
+            .frames
+            .last()
+            .is_some_and(|frame| self.result_linear(frame.body, frame.pc.wrapping_sub(1)));
+        self.register_task(body, captures, handle.clone(), linear, site)?;
         Ok(Value::Task(handle))
+    }
+
+    fn result_linear(&self, body: BodyId, pc: usize) -> bool {
+        self.program.body(body).result_ownership.get(pc) == Some(&OwnershipClass::Linear)
     }
 
     fn register_task(
@@ -5791,6 +5954,7 @@ impl<'a> Vm<'a> {
         body: BodyId,
         captures: Vec<Capture>,
         handle: Heap<RefCell<TaskResult>>,
+        linear: bool,
         site: Site,
     ) -> Trap<()> {
         let prepared = self.prepare_task(body, site)?;
@@ -5800,7 +5964,13 @@ impl<'a> Vm<'a> {
             site,
             stack: self.stack.clone(),
         });
-        self.register_task_state(prepared, state, SchedulerTaskHandle::Heap(handle), true);
+        self.register_task_state(
+            prepared,
+            state,
+            SchedulerTaskHandle::Heap(handle),
+            linear,
+            true,
+        );
         Ok(())
     }
 
@@ -5811,6 +5981,7 @@ impl<'a> Vm<'a> {
         body: BodyId,
         captures: Vec<crate::native::NativeValue>,
         handle: crate::native::NativePendingHandle,
+        linear: bool,
         site: Site,
     ) {
         for capture in &captures {
@@ -5835,7 +6006,7 @@ impl<'a> Vm<'a> {
             .native
             .expect("a native task requires a native program")
             .supports_closure(pending.body, &pending.captures);
-        self.register_task_state(prepared, state, handle, heap);
+        self.register_task_state(prepared, state, handle, linear, heap);
     }
 
     fn prepare_task(&mut self, body: BodyId, site: Site) -> Trap<PreparedTask> {
@@ -5903,6 +6074,7 @@ impl<'a> Vm<'a> {
         prepared: PreparedTask,
         state: TaskState,
         handle: SchedulerTaskHandle,
+        linear: bool,
         heap: bool,
     ) {
         let PreparedTask {
@@ -5930,11 +6102,12 @@ impl<'a> Vm<'a> {
             child_slot: 0,
             resume: None,
             observation_wait: 0,
-            handle,
+            handle: handle.clone(),
             cancelling: false,
             global_cancel: false,
         });
         let s = self.scope_mut(scope);
+        s.keep_result(ScopeResult { handle, linear });
         s.children.push(Some(key));
         let slot = s.children.len() - 1;
         s.live += 1;
@@ -5968,6 +6141,8 @@ impl<'a> Vm<'a> {
             retired: 0,
             live: 0,
             failure: None,
+            results: Vec::new(),
+            settled_at: 0,
         };
         let id = match self.free_scopes.pop_first() {
             Some(id) => {
@@ -6022,6 +6197,8 @@ impl<'a> Vm<'a> {
             return Ok(false);
         }
         self.task_mut(current).open.pop();
+        let results = self.scope_mut(scope).exit_results();
+        retire_results(results);
         self.free_scope(scope);
         Ok(true)
     }
@@ -6149,7 +6326,9 @@ impl<'a> Vm<'a> {
             failure.unwind_span = site.span;
             failure
         });
-        for scope in &open[hit..] {
+        for scope in open[hit..].iter().rev() {
+            let results = self.scope_mut(*scope).exit_results();
+            retire_results(results);
             self.free_scope(*scope);
         }
         panic
@@ -6435,6 +6614,8 @@ impl<'a> Vm<'a> {
                 if let Some(failure) = self.scope_mut(scope).failure.take() {
                     failures.push(failure);
                 }
+                // The unwind closed the linear results; what is left has no cleanup.
+                drop(self.scope_mut(scope).exit_results());
                 self.free_scope(scope);
             }
             let state = std::mem::replace(&mut self.task_mut(id).state, TaskState::Running);
@@ -6543,13 +6724,10 @@ impl<'a> Vm<'a> {
             unreachable!("join takes a task")
         };
         // A linear result moves out to its one joiner; the handle is gone.
-        let linear = self.frames.last().is_some_and(|frame| {
-            self.program
-                .body(frame.body)
-                .result_ownership
-                .get(frame.pc.wrapping_sub(1))
-                == Some(&OwnershipClass::Linear)
-        });
+        let linear = self
+            .frames
+            .last()
+            .is_some_and(|frame| self.result_linear(frame.body, frame.pc.wrapping_sub(1)));
         if linear && matches!(&*handle.borrow(), TaskResult::Done(_)) {
             let TaskResult::Done(value) =
                 std::mem::replace(&mut *handle.borrow_mut(), TaskResult::Cancelled)
@@ -6565,6 +6743,13 @@ impl<'a> Vm<'a> {
                     site.module,
                     site.span,
                     "joined a task that its scope cancelled".to_string(),
+                ));
+            }
+            TaskResult::Exited => {
+                return Err(self.raise_boxed(
+                    site.module,
+                    site.span,
+                    TASK_SCOPE_EXITED.to_string(),
                 ));
             }
             TaskResult::Running(key) => *key,
@@ -6849,6 +7034,17 @@ impl<'a> Host for Vm<'a> {
 /// Every one of these is written to be restartable: waking up re-runs the
 /// instruction rather than resuming inside it, so a spurious wake-up costs
 /// nothing and the scheduler needs no resume points.
+/// Hands the results a scope exit took to the machine, which closes them in
+/// the exiting task before its next step.
+fn retire_results(results: Vec<Value>) {
+    let mut uncollected = Vec::new();
+    heap::retire_owned(results.into_iter(), &mut uncollected);
+    assert!(
+        uncollected.is_empty(),
+        "a running machine collects retirements"
+    );
+}
+
 fn blocking(kind: world::Builtin) -> bool {
     use world::Builtin as B;
     matches!(
@@ -8502,6 +8698,8 @@ mod tests {
                 retired: 0,
                 live: 1,
                 failure: None,
+                results: Vec::new(),
+                settled_at: 0,
             }));
             vm.tasks.push(Some(Task {
                 key: child_key,

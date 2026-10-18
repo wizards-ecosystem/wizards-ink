@@ -104,6 +104,9 @@ fn dashboard(id: Int) -> Page uses net {
 - `scope { }` is the structure: **no task outlives its scope**. Leaving the scope,
   normally or by early return or an abnormal signal, first guarantees every child task has
   completed, failed, or been cancelled. Leaks are impossible by construction.
+- A task's result belongs to its scope, so no handle outlives it either: the scope closes
+  every result no join took as it leaves, and a handle the checker sees leave the scope
+  is `task-escapes-scope`.
 - A `try`-style failing task returns its `Result` through `join()` like any value.
 - Detaching (rare, explicit) is a stdlib call that requires a capability; an escaped
   background task is an authority, not a default.
@@ -152,11 +155,19 @@ host-result mapping, and unwind machine.
   into registers of its body as the task starts, and a task cancelled before it starts
   closes them on its entry unwind. A send or receive that fails hands back what it still
   owns: its arguments, unless a completed send gave the value away, and a delivery it
-  never took. A channel or task identity whose last handle goes hands what it still holds
-  to the machine, which closes it before the next instruction runs, or before the frame
-  that released it leaves. The program's last frame drains the deferred drops left, at
-  the per-turn budget, before it returns, so teardown never finds a value that still
-  needs closing. A linear task result moves out to its one joiner.
+  never took. A channel whose last handle goes hands what it still holds to the machine,
+  which closes it before the next instruction runs, or before the frame that released it
+  leaves. The program's last frame drains the deferred drops left, at the per-turn
+  budget, before it returns, so teardown never finds a value that still needs closing.
+- A task's result belongs to the scope that started it. The scope keeps every child's
+  result in spawn order, dropping from that record only what no handle can reach and
+  nothing needs to close. A linear task result moves out to its one joiner. When the
+  scope exits normally, after its children retire, it marks every handle exited and hands
+  the results no join took to the machine, which closes them in the scope's task before
+  its next instruction. A scope left by a child's failure does the same at the checkpoint
+  that delivers the failure. A task that unwinds out of open scopes waits, before its last
+  frame goes, for any child that could still deliver a linear result, and that frame
+  closes the results. A join on an exited handle panics instead of closing anything.
 - Constant initializers use VM data frames and remain scheduler-atomic. The tree-walker
   evaluates their checked dependency plan iteratively.
 - Driver effects, scheduler choices, and host faults share indexed traces. Simulation is
@@ -189,11 +200,11 @@ retires its last handle, which the schedule picks; so a send in the scope whose 
 cleanup exercises authority is a cleanup site no task owns, reported as
 `nondeterministic-scope` unless the scope drains that channel to `None` on every normal
 path ([spec/11](../spec/11-concurrency.md#scope-deterministic) states the drain the checker
-recognizes). A payload whose cleanup exercises no authority is admitted. An unjoined task
-result is the same case: the task or the dropper of its handle closes it, whichever
-finishes last, so a handle a normal path or a cancellation can drop unjoined is reported
-when the result's cleanup exercises authority. A cancelled `send`, `receive` or `join`
-closes what it still holds in the calling task, and that cleanup counts for it. Channel
+recognizes). A payload whose cleanup exercises no authority is admitted. A task result is
+not that case: its scope closes what no join took at exit, in the scope's own task, so a
+task whose result's cleanup exercises authority is admitted joined or not. A cancelled
+`send`, `receive` or `join` closes what it still holds in the calling task, and that
+cleanup counts for it. Channel
 facts in a loop are followed to a fixed point over the loop's turns, widened to unknown
 after eight. The discipline excludes future `Shared`, actors, and `select` inside the
 scope.

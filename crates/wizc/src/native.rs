@@ -1404,6 +1404,7 @@ enum NativeTaskState {
     Running(crate::interp::value::TaskKey),
     Done(NativeValue),
     Cancelled,
+    Exited,
 }
 
 struct NativeTaskEntry {
@@ -1445,6 +1446,7 @@ pub(crate) enum NativeTaskStatus {
     Running,
     Done(NativeValue),
     Cancelled,
+    Exited,
 }
 
 impl NativeScalarTask {
@@ -1483,6 +1485,21 @@ impl NativeScalarTask {
         self.set_state(NativeTaskState::Cancelled);
     }
 
+    pub(crate) fn set_exited(&self) {
+        self.set_state(NativeTaskState::Exited);
+    }
+
+    /// Whether nothing but the caller can still reach the result.
+    pub(crate) fn is_unique(&self) -> bool {
+        let arena = self.handle.arena.borrow();
+        let materialized = arena.entries[self.handle.index]
+            .as_ref()
+            .expect("a live native task owns its arena entry")
+            .materialized
+            .as_ref();
+        Rc::strong_count(&self.handle) == 1 && materialized.is_none_or(Heap::is_unique)
+    }
+
     pub(crate) fn status(&self) -> NativeTaskStatus {
         let arena = self.handle.arena.borrow();
         let entry = arena.entries[self.handle.index]
@@ -1492,6 +1509,7 @@ impl NativeScalarTask {
             NativeTaskState::Running(_) => NativeTaskStatus::Running,
             NativeTaskState::Done(value) => NativeTaskStatus::Done(value),
             NativeTaskState::Cancelled => NativeTaskStatus::Cancelled,
+            NativeTaskState::Exited => NativeTaskStatus::Exited,
         }
     }
 
@@ -1506,6 +1524,7 @@ impl NativeScalarTask {
                 NativeTaskState::Running(id) => TaskResult::Running(id),
                 NativeTaskState::Done(value) => TaskResult::Done(native_value(value)),
                 NativeTaskState::Cancelled => TaskResult::Cancelled,
+                NativeTaskState::Exited => TaskResult::Exited,
             };
         }
     }
@@ -1520,6 +1539,7 @@ impl NativeScalarTask {
                 NativeTaskState::Running(id) => TaskResult::Running(id),
                 NativeTaskState::Done(value) => TaskResult::Done(native_value(value)),
                 NativeTaskState::Cancelled => TaskResult::Cancelled,
+                NativeTaskState::Exited => TaskResult::Exited,
             }))
         });
         let value = GuestValue::Task(handle.clone());
@@ -3888,11 +3908,13 @@ unsafe extern "C" fn task_join(state: *mut NativeState, dst: u32, src: u32) -> i
     let result = match state.objects[handle].as_ref() {
         Some(NativeObject::Guest(GuestValue::Task(task))) => match &*task.borrow() {
             TaskResult::Done(value) => scalar_ref(value),
-            TaskResult::Running(_) | TaskResult::Cancelled => None,
+            TaskResult::Running(_) | TaskResult::Cancelled | TaskResult::Exited => None,
         },
         Some(NativeObject::ScalarTask(task)) => match task.status() {
             NativeTaskStatus::Done(value) => Some(value),
-            NativeTaskStatus::Running | NativeTaskStatus::Cancelled => None,
+            NativeTaskStatus::Running | NativeTaskStatus::Cancelled | NativeTaskStatus::Exited => {
+                None
+            }
         },
         _ => None,
     };

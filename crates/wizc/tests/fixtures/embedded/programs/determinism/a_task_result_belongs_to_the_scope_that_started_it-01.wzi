@@ -2,9 +2,9 @@ resource Ledger {
     name: String
 }
 
-fn close(l: Ledger) {
+fn close(l: Ledger) uses io {
     match l {
-        Ledger(name: _) => {}
+        Ledger(name: name) => print("retired {name}")
     }
 }
 
@@ -19,4 +19,5 @@ fn main() uses io {
         }
         print("after")
     }
+    print("end")
 }

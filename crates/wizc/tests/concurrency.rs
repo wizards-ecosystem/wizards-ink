@@ -696,6 +696,9 @@ mod handoff_model {
         Sender,
         Store,
         Receiver,
+        /// The scope that started a task owns its result until a join takes
+        /// it or the scope exits.
+        Scope,
     }
 
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -707,7 +710,7 @@ mod handoff_model {
         Buffered,
         /// A value a spawned task captures: the store is the pending task.
         SpawnArgument,
-        /// A spawned task's result: the store is its handle.
+        /// A spawned task's result: the store is the scope that started it.
         TaskResult,
     }
 
@@ -741,11 +744,13 @@ mod handoff_model {
         /// The store refuses the value: a send on a closed channel, a spawn
         /// refused admission.
         Reject,
-        /// The store's last reference goes: a channel or task handle dropped.
+        /// The store's last reference goes: a channel's last handle dropped.
         Abandon,
+        /// The scope that started the task exits, after its children.
+        ScopeExit,
     }
 
-    pub const EVENTS: [Event; 10] = [
+    pub const EVENTS: [Event; 11] = [
         Event::Commit,
         Event::Take,
         Event::Close,
@@ -756,6 +761,7 @@ mod handoff_model {
         Event::ChannelClose,
         Event::Reject,
         Event::Abandon,
+        Event::ScopeExit,
     ];
 
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -786,9 +792,16 @@ mod handoff_model {
         pub fn owner(&self) -> Option<Owner> {
             match self.state {
                 State::SenderOwned => Some(Owner::Sender),
-                State::InFlight => Some(Owner::Store),
+                State::InFlight => Some(self.store()),
                 State::ReceiverOwned => Some(Owner::Receiver),
                 State::Retired => None,
+            }
+        }
+
+        fn store(&self) -> Owner {
+            match self.handoff {
+                Handoff::TaskResult => Owner::Scope,
+                _ => Owner::Store,
             }
         }
 
@@ -831,9 +844,13 @@ mod handoff_model {
                             // The delivery belongs to its receiver, which is
                             // the one thing that can end it.
                             Handoff::Rendezvous => false,
-                            Handoff::Buffered | Handoff::TaskResult => true,
-                            Handoff::SpawnArgument => false,
+                            Handoff::Buffered => true,
+                            // Dropping a task handle leaves the result with its scope.
+                            Handoff::SpawnArgument | Handoff::TaskResult => false,
                         }
+                }
+                Event::ScopeExit => {
+                    self.handoff == Handoff::TaskResult && self.state != State::SenderOwned
                 }
             }
         }
@@ -852,6 +869,8 @@ mod handoff_model {
                 }
                 (State::InFlight, Event::Take) => self.state = State::ReceiverOwned,
                 (State::InFlight, Event::Abandon) => self.retire(Owner::Store),
+                (State::InFlight, Event::ScopeExit) => self.retire(Owner::Scope),
+                (_, Event::ScopeExit) => {}
                 // A delivery the receiver never took, and a task that never
                 // started, are closed by the receiving side as it unwinds.
                 (
@@ -900,7 +919,7 @@ mod handoff_model {
         pub fn quiesce(&mut self) {
             match self.state {
                 State::SenderOwned => self.retire(Owner::Sender),
-                State::InFlight => self.retire(Owner::Store),
+                State::InFlight => self.retire(self.store()),
                 State::ReceiverOwned => self.retire(Owner::Receiver),
                 State::Retired => {}
             }
@@ -992,7 +1011,7 @@ fn handoffs_follow_the_ownership_model() {
     use Event::*;
     use Handoff::*;
     use handoff_model::{Event, Handoff, Machine, Party, State};
-    const FIXTURES: [(&str, Handoff, &[Event], &str); 16] = [
+    const FIXTURES: [(&str, Handoff, &[Event], &str); 17] = [
         (
             include_str!(
                 "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-01.wzi"
@@ -1102,7 +1121,7 @@ fn handoffs_follow_the_ownership_model() {
                 "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-14.wzi"
             ),
             TaskResult,
-            &[Commit, Abandon],
+            &[Commit, ScopeExit],
             "",
         ),
         (
@@ -1110,7 +1129,7 @@ fn handoffs_follow_the_ownership_model() {
                 "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-15.wzi"
             ),
             TaskResult,
-            &[Commit, Abandon],
+            &[Commit, ScopeExit],
             "",
         ),
         (
@@ -1119,6 +1138,14 @@ fn handoffs_follow_the_ownership_model() {
             ),
             TaskResult,
             &[Panic(Party::Sender)],
+            "panic: boom",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-17.wzi"
+            ),
+            TaskResult,
+            &[Commit, Cancel(Party::Receiver), ScopeExit],
             "panic: boom",
         ),
     ];
@@ -1206,6 +1233,9 @@ fn handoffs_agree_natively() {
             "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-16.wzi"
         ),
         include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-17.wzi"
+        ),
+        include_str!(
             "fixtures/embedded/programs/concurrency/a_value_left_in_a_channel_closes_in_the_task_that_drops_it_last-01.wzi"
         ),
         include_str!(
@@ -1215,10 +1245,19 @@ fn handoffs_agree_natively() {
             "fixtures/embedded/programs/concurrency/a_cancelled_receive_closes_its_delivery_in_the_receiver-01.wzi"
         ),
         include_str!(
-            "fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_in_whichever_task_finishes_last-01.wzi"
+            "fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_when_its_scope_exits-01.wzi"
         ),
         include_str!(
-            "fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_in_whichever_task_finishes_last-02.wzi"
+            "fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_when_its_scope_exits-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_failing_scope_closes_its_unjoined_results_in_its_own_task-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_failing_scope_closes_its_unjoined_results_in_its_own_task-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_join_after_its_scope_exits_fails-01.wzi"
         ),
     ];
     let mut native_regions = 0;
@@ -1323,22 +1362,114 @@ fn a_cancelled_receive_closes_its_delivery_in_the_receiver() {
     );
 }
 
-/// A task whose handle goes unjoined has its result closed by whichever of
-/// the task and the dropper finishes last: the task, when the handle went
-/// first; the dropper, when the task had already finished.
+/// A result no join took belongs to the scope that started its task, which
+/// closes it as it exits, in its own task: whether the handle went before the
+/// task finished or after, the close comes at the end of the scope.
 #[test]
-fn an_unjoined_task_result_closes_in_whichever_task_finishes_last() {
+fn an_unjoined_task_result_closes_when_its_scope_exits() {
     assert_eq!(
         output(include_str!(
-            "fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_in_whichever_task_finishes_last-01.wzi"
+            "fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_when_its_scope_exits-01.wzi"
         )),
-        "main lets go\ntask finishes\nretired a\n"
+        "main lets go\ntask finishes\nretired a\nafter\n"
     );
     assert_eq!(
         output(include_str!(
-            "fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_in_whichever_task_finishes_last-02.wzi"
+            "fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_when_its_scope_exits-02.wzi"
         )),
-        "task finishes\nmain lets go\nretired a\nafter\n"
+        "task finishes\nmain lets go\nafter\nretired a\nend\n"
+    );
+}
+
+/// A scope that fails closes the results no join took in its own task as it
+/// unwinds: after a child that finished first, and after waiting for a child
+/// it had to cancel.
+#[test]
+fn a_failing_scope_closes_its_unjoined_results_in_its_own_task() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_failing_scope_closes_its_unjoined_results_in_its_own_task-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_failing_scope_closes_its_unjoined_results_in_its_own_task-02.wzi"
+        ),
+    ] {
+        let (out, failure) = run(source);
+        assert_eq!(out, "sender owns a\nretired a\n");
+        assert!(failure.starts_with("panic: boom"), "{failure}");
+    }
+}
+
+/// A handle that leaves its scope where the checker cannot see it, through a
+/// callback, finds its result closed: the join fails rather than closing it
+/// a second time.
+#[test]
+fn a_join_after_its_scope_exits_fails() {
+    let (out, failure) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/a_join_after_its_scope_exits_fails-01.wzi"
+    ));
+    assert_eq!(out, "kept 1\n");
+    assert!(
+        failure.starts_with("panic: joined a task after the scope that started it exited"),
+        "{failure}"
+    );
+}
+
+/// A task handle cannot outlive the scope that started its task: not as the
+/// scope's value, nor in a binding declared outside it, assigned or pushed
+/// to, nor returned, nor captured by a closure the scope hands out. A handle
+/// kept, passed and joined inside its scope, or one from an outer scope, is
+/// admitted.
+#[test]
+fn a_task_handle_cannot_outlive_its_scope() {
+    const SCOPE: &str =
+        "task-escapes-scope: the value of this `scope` holds a handle to a task it started";
+    let binding = |name: &str| {
+        format!(
+            "task-escapes-scope: `{name}` outlives the scope that started this task, so it cannot hold its handle"
+        )
+    };
+    let refused = [
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-01.wzi"
+            ),
+            SCOPE.to_string(),
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-02.wzi"
+            ),
+            binding("kept"),
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-03.wzi"
+            ),
+            binding("tasks"),
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-04.wzi"
+            ),
+            "task-escapes-scope: this returns a task handle past the scope that started its task"
+                .to_string(),
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-05.wzi"
+            ),
+            SCOPE.to_string(),
+        ),
+    ];
+    for (source, expected) in refused {
+        assert_eq!(diagnostics(source), [expected]);
+    }
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-06.wzi"
+        )),
+        "8\n"
     );
 }
 

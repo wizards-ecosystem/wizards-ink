@@ -411,7 +411,17 @@ fn analyze_body(
     }
     let flow = walk.expr(body)?;
     walk.leave_block(flow, walk.expr_span(body)?, Some(body))?;
-    walk.finish()
+    let observed = walk.finish()?;
+    crate::check::escape::check_task_handles(
+        budget,
+        context.world,
+        module,
+        ast,
+        &context.tables[index],
+        body,
+        &mut output.diagnostics,
+    )?;
+    Ok(observed)
 }
 
 struct PreparedModule<'a> {

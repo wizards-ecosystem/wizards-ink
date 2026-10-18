@@ -1,0 +1,7 @@
+fn main() uses io {
+    let later = scope {
+        let t = spawn 1
+        fn() -> Int { t.join() }
+    }
+    print("{later()}")
+}

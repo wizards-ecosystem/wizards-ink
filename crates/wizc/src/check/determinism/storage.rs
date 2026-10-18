@@ -654,11 +654,6 @@ pub(super) enum RetirementFact {
         operation: Site,
     },
     Drained(ChannelId),
-    Abandoned {
-        close: FnId,
-        operation: Site,
-        cancelled: bool,
-    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -891,22 +886,6 @@ impl<'a> Workspace<'a> {
 
     pub(super) fn path_first(&self, path: PathId) -> Option<Projection<'a>> {
         path.map(|id| self.paths.values[id].head)
-    }
-
-    pub(super) fn path_crosses_task(
-        &self,
-        budget: &dyn Budget,
-        mut path: PathId,
-    ) -> Result<bool, CompilerError> {
-        while let Some(id) = path {
-            budget.work(1)?;
-            let node = self.paths.values[id];
-            if matches!(node.head, Projection::TaskResult) {
-                return Ok(true);
-            }
-            path = node.tail;
-        }
-        Ok(false)
     }
 
     pub(super) fn path_tail(&self, path: PathId) -> PathId {

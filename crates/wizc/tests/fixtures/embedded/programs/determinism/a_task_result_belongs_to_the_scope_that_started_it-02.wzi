@@ -15,8 +15,10 @@ fn make() -> Ledger {
 fn main() uses io {
     scope deterministic {
         {
-            let _ = spawn make()
+            let worker = spawn make()
+            close(worker.join())
         }
         print("after")
     }
+    print("end")
 }

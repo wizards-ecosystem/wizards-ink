@@ -140,10 +140,8 @@ exercises authority, drain the channel before the scope ends:
 The loop must be a statement of the scope body, with no `break`, `return` or
 `try` inside it and no way out before it.
 
-A task result no one joins is the same case: the task or the dropper of its
-handle closes it, whichever finishes last. A handle that can be dropped
-unjoined, on a normal path or by a cancellation at a suspension, is reported
-when the result's cleanup exercises authority.
+A task result is not this case: the scope that started the task closes what no
+`join` took when it exits, in its own task, so an unjoined result is admitted.
 
 See docs/spec/11-concurrency.md and docs/design/effects.md.",
     ),
@@ -723,6 +721,33 @@ outlive its scope, so no task can leak.
 The `scope` has to be lexically in the same function or closure body: a closure
 does not inherit the scopes around where it was written, because it does not run
 there.
+
+See docs/spec/11-concurrency.md.",
+    ),
+    (
+        "task-escapes-scope",
+        "\
+A task handle would outlive the `scope` that started its task.
+
+A task's result belongs to its scope, which closes whatever no `join` took as it
+exits. A handle used after that has nothing to join, so it may not be the
+scope's value, be stored in a binding declared outside the scope, be returned,
+or be captured by a closure that leaves the scope:
+
+    var kept: List<Task<Int>> = []
+    scope {
+        kept.push(spawn work())     // error: `kept` outlives the scope
+    }
+
+Join the task inside the scope and keep its value instead:
+
+    let value = scope {
+        let task = spawn work()
+        task.join()
+    }
+
+A handle a callback stores is not followed; joining it after its scope has
+exited panics.
 
 See docs/spec/11-concurrency.md.",
     ),

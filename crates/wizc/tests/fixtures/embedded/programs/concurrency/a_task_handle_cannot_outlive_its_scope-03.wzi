@@ -1,0 +1,7 @@
+fn main() uses io {
+    var tasks: List<Task<Int>> = []
+    scope {
+        tasks.push(spawn 1)
+    }
+    print("{tasks[0].join()}")
+}

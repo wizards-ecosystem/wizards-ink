@@ -367,6 +367,10 @@ impl Retirement for Step {
     }
 }
 
+mod tasks;
+
+pub(in crate::check) use tasks::check_body as check_task_handles;
+
 #[cfg(test)]
 #[path = "escape/metering_tests.rs"]
 mod metering_tests;

@@ -1524,7 +1524,7 @@ fn task_join_takes_a_finished_guest_result() {
 
 #[test]
 fn task_join_refuses_unfinished_tasks_and_other_values_unchanged() {
-    let mut state = state(9);
+    let mut state = state(11);
     state.write_object(0, guest_task(TaskResult::Running(TaskKey::ROOT)));
     state.write_object(1, guest_task(TaskResult::Cancelled));
     state.write_object(2, guest_task(TaskResult::Done(GuestValue::str("done"))));
@@ -1540,6 +1540,11 @@ fn task_join_refuses_unfinished_tasks_and_other_values_unchanged() {
     done.set_done(NativeValue::Int(42));
     state.write_native_object(7, NativeObject::ScalarTask(done));
     stale(&mut state, 8);
+    state.write_object(9, guest_task(TaskResult::Exited));
+    let exited = NativeScalarTask::new(state.task_arena());
+    exited.set_done(NativeValue::Int(7));
+    exited.set_exited();
+    state.write_native_object(10, NativeObject::ScalarTask(exited));
     let before = state.registers.clone();
     for (dst, src) in [
         (9, 0),
@@ -1552,6 +1557,8 @@ fn task_join_refuses_unfinished_tasks_and_other_values_unchanged() {
         (6, 5),
         (6, 6),
         (6, 8),
+        (6, 9),
+        (6, 10),
     ] {
         assert_eq!(task_join(&mut state, dst, src), HELPER_FALLBACK);
         assert_eq!(state.registers, before);

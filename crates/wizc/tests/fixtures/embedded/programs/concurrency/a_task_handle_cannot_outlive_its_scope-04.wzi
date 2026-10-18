@@ -1,0 +1,9 @@
+fn start() -> Task<Int> {
+    scope {
+        return spawn 1
+    }
+}
+
+fn main() uses io {
+    print("{start().join()}")
+}

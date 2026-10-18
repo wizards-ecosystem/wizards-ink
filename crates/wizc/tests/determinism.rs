@@ -317,37 +317,41 @@ fn a_cancelled_receive_closes_its_delivery_in_the_receiver() {
     );
 }
 
-/// An unjoined task result is closed by whichever of the task and the handle's
-/// dropper finishes last. A handle dropped without a join, or one a
-/// cancellation can drop at the join, is refused when the result's cleanup
-/// uses authority; one whose cleanup uses none is admitted.
+/// A task result belongs to the scope that started the task, which closes
+/// whatever no join took as it exits, in its own task. So a task whose result
+/// is closed with authority is admitted joined or not, and runs the same under
+/// every seed.
 #[test]
-fn an_unjoined_task_result_has_no_task_owner() {
-    let dropped = include_str!(
-        "fixtures/embedded/programs/determinism/an_unjoined_task_result_has_no_task_owner-01.wzi"
+fn a_task_result_belongs_to_the_scope_that_started_it() {
+    let unjoined = include_str!(
+        "fixtures/embedded/programs/determinism/a_task_result_belongs_to_the_scope_that_started_it-01.wzi"
     );
-    let found = diagnostics(dropped);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].0, "nondeterministic-scope");
-    assert_eq!(
-        found[0].1,
-        "a `Ledger` left in an unjoined task is closed by whichever of that task and the one \
-         dropping its handle finishes last"
-    );
-
     let joined = include_str!(
-        "fixtures/embedded/programs/determinism/an_unjoined_task_result_has_no_task_owner-02.wzi"
+        "fixtures/embedded/programs/determinism/a_task_result_belongs_to_the_scope_that_started_it-02.wzi"
     );
-    assert_eq!(codes(joined), ["nondeterministic-scope"]);
-
-    let authority_free = include_str!(
-        "fixtures/embedded/programs/determinism/an_unjoined_task_result_has_no_task_owner-03.wzi"
-    );
-    assert!(
-        codes(authority_free).is_empty(),
-        "{:?}",
-        codes(authority_free)
-    );
+    for (source, expected) in [
+        (unjoined, "after\nretired a\nend\n"),
+        (joined, "retired a\nafter\nend\n"),
+    ] {
+        assert_eq!(run(source), expected);
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let units = units(&modules);
+        for seed in 0..8 {
+            let mut driver = SimulationDriver::new(seed);
+            let outcome = wizc::vm::run_main_with_driver(
+                &checked,
+                &units,
+                &Launch::unflagged(&checked),
+                &mut driver,
+            );
+            assert_eq!(outcome.code, 0);
+            assert_eq!(driver.stdout, expected, "seed {seed}");
+        }
+    }
 }
 
 #[test]

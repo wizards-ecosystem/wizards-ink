@@ -1128,6 +1128,8 @@ pub enum TaskResult {
     Running(TaskKey),
     Done(Value),
     Cancelled,
+    /// The scope that started the task has exited and closed what no join took.
+    Exited,
 }
 
 #[derive(Debug)]

@@ -160,7 +160,7 @@ impl<'a> Checker<'a, '_> {
         )?;
         if displaced && let Some(ty) = ty {
             let ty = self.workspace.type_ref(ty).copy_in(self.budget)?;
-            self.enter_value_cleanup(at, ty, stored, &[], false, work)?;
+            self.enter_value_cleanup(at, ty, stored, &[], work)?;
         }
         Ok(())
     }
