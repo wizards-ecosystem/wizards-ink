@@ -172,6 +172,7 @@ decision instead.
 | [0159](0159-json-preserves-optional-states.md) | Derived JSON tags only ambiguous optional layers, preserves exact integers and uses ordinary library source with checked private codecs |
 | [0160](0160-private-progress-snapshots-preserve-incubation.md) | A private source-and-evidence progress prerelease creates no compatibility baseline and preserves every supported-toolchain, milestone and public-launch gate |
 | [0161](0161-json-encodings-are-derived-where-std-json-is-imported.md) | A struct or enum has a JSON encoding only when every part has one and its declaring module imports `std.json`, so programs without the import pay nothing |
+| [0162](0162-the-surface-batch-starts-on-the-implemented-interface-contract.md) | The surface batch rows start on the implemented interface contract and G-031 on the implemented query spine, holding after G-046 and G-028; a completion round implements a row as one task across the lanes it crosses |
 
 ## Researched and not taken
 

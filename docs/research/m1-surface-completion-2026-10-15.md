@@ -58,9 +58,10 @@ treated as fully native and the native lowering panicked.
 ## What remains for the owner
 
 - The sequencing amendment the [2026-10-11 handoff](archive/m1-completion-handoff-2026-10-11.md)
-  left pending, hold edges on G-046 for the surface rows and on G-028 for G-031, is not yet
-  applied to the roadmap. The rows above were implemented as prototyping under the
-  program map and cannot be declared until it is.
+  left pending is applied as [ADR-0162](../decisions/0162-the-surface-batch-starts-on-the-implemented-interface-contract.md):
+  the surface rows hold after G-046 and G-031 after G-028, and each is assigned to its
+  lane. The rows above were implemented as prototyping under the program map while the
+  record was prepared; their declarations wait on the foundation qualification.
 - Inside `scope deterministic`, a channel left holding an effectful payload and a task
   whose effectful result may be dropped unjoined are reported, because the task that runs
   the close depends on the schedule, and `join` is itself a cancellation point, so even a
