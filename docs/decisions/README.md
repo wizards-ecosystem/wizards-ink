@@ -171,6 +171,7 @@ decision instead.
 | [0158](0158-a-local-interface-argument-owns-its-conformance.md) | A local nominal interface argument can own a conformance; overlap is rejected and differing `try` errors use authority-free `ConvertsTo` |
 | [0159](0159-json-preserves-optional-states.md) | Derived JSON tags only ambiguous optional layers, preserves exact integers and uses ordinary library source with checked private codecs |
 | [0160](0160-private-progress-snapshots-preserve-incubation.md) | A private source-and-evidence progress prerelease creates no compatibility baseline and preserves every supported-toolchain, milestone and public-launch gate |
+| [0161](0161-json-encodings-are-derived-where-std-json-is-imported.md) | A struct or enum has a JSON encoding only when every part has one and its declaring module imports `std.json`, so programs without the import pay nothing |
 
 ## Researched and not taken
 

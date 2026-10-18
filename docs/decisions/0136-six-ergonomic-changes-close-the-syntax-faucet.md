@@ -1,7 +1,7 @@
 # ADR-0136: Six ergonomic changes close the syntax faucet
 
 - Status: accepted
-- Amended on 2026-10-10 by [ADR-0156](0156-struct-updates-start-with-the-base.md): the reserved struct-update spelling is `Type(..base, field: replacement)`, with constructor layout and the base first. The six forms still land as one M1 package.
+- Amended on 2026-10-10 by [ADR-0156](0156-struct-updates-start-with-the-base.md): the reserved struct-update spelling is `Type(..base, field: replacement)`, with constructor layout and the base first. The six forms landed as one M1 package on the tree walker, VM and native tier, with the catalogue claim checks reconciled ([record](../research/m1-surface-completion-2026-10-15.md)); the rehearsal rewrote its one match-or-break loop with `while let`, since it had no queue or channel drains. `for` does not consume an `Iterator` conformer: the consuming form is `while let` over `next()`, and the faucet stays closed.
 - Date: 2026-09-04
 - Supersedes: [ADR-0052](0052-imports-name-their-binding.md) decision (mandatory `as`)
 - Supersedes: [ADR-0061](0061-loops-and-matching-stand.md) decision 2 (no `if let`, no

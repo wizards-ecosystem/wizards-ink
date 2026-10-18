@@ -1,6 +1,6 @@
 # ADR-0159: JSON preserves optional states
 
-- Status: accepted; specified, derived JSON remains unimplemented
+- Status: accepted; implemented on the tree walker, VM and native tier: `std.json` loads from the embedded standard-source registry and codecs are derived for the structs and enums of a module that imports it ([ADR-0161](0161-json-encodings-are-derived-where-std-json-is-imported.md), [record](../research/m1-surface-completion-2026-10-15.md))
 - Date: 2026-10-10
 - Amends: [ADR-0027](0027-serialization.md), its optional encoding and numeric admission
 - Extends: [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md)

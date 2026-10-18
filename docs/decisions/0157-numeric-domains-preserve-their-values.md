@@ -1,6 +1,6 @@
 # ADR-0157: Numeric domains preserve their values
 
-- Status: accepted; specified, implementation remains G-048/G-050
+- Status: accepted; implemented as G-048 and G-050 on the tree walker, VM and native tier, with 128-bit arithmetic and raw `%` by attributed VM fallback and portable bytecode v1 refusing the domains; the spellings [spec 03](../spec/03-types.md) lists are the frozen surface ([record](../research/m1-surface-completion-2026-10-15.md))
 - Date: 2026-10-10
 - Extends: [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md)
 - Reaffirms: [ADR-0013](0013-numeric-semantics.md) and [ADR-0058](0058-float-is-total.md)

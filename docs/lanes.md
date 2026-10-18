@@ -18,8 +18,7 @@ scoped, revocable delegation [GOVERNANCE.md](../GOVERNANCE.md) already describes
 
 The **integrator**, the only contributor who updates `main`
 ([ADR-0150](decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md)), is the
-owner. For the three-stream implementations authorized on 2026-10-07, 2026-10-09 and
-2026-10-10, the Codex overseer is the delegated integrator. Naming a contributor here
+owner, or the contributor the owner names here for a round. Naming a contributor here
 delegates that role.
 
 Run `python scripts/lanes.py` for the report: which rows are ready, which lane owns each,
@@ -58,99 +57,12 @@ anything; the prefixes bound what it may write.
 
 The fuzzing lane retired on 2026-09-22 when G-025 held
 ([declaration](research/milestone-declarations-2026-09-22.md)); `fuzz/`, its runner and its
-record returned to the owner. A launch lane is drawn and not activated: **launch** would own `docs/launch/` without its two
-reserved files, `site/src/content/docs/`, `site/src/pages/`, and `README.md`, and work
-G-123, G-130 and G-131. Activating it means moving those three ids out of the parked table
-into a lane row. The surface lane was drawn on 2026-10-01 with G-046's first task contract:
-its interface implementation is the common base for the three streams authorized on
-2026-10-07. The spine lane now owns the checker and query projections for G-028, and
-the oracles lane owns WIR-M production and its runtime consumers for G-023. The
-capability-model lane owns G-072; its exact task contract grants the new model and
-fixture files. The compiler architecture page, specification chapters and Core documents return to
-the integrator for the round's combined documentation update. These transfers leave the remaining surface paths with their
-existing lane; no transfer declares a roadmap row held.
-
-The next round, authorized on 2026-10-09, assigns G-023 source and transformation
-invariants to oracles, compiler-state assembly and editor preparation to spine, and
-G-058 execution coverage and the single-fault matrix to coverage. The test command
-and VM test runner have separate modules. Oracles remains the single writer of
-bytecode declarations, compilation and metadata remapping; coverage consumes the
-compiler-origin failure catalogue. Execution defects found by an independent oracle
-are handed to the execution owner for correction. Contracts keep exact file paths.
-New coverage and reference files outside existing prefixes are granted by their
-exact task contracts; the registry records them when their implementations land.
-
-The M1 completion round authorized on 2026-10-10 starts with foundation acceptance.
-The source contributor works G-046 through the surface lane, the semantics contributor
-works G-024, G-028 and G-053 through spine, and the execution contributor works G-058
-through coverage. The overseer integrates their reviewed changes. Exact contracts grant
-the new fixtures and research updates outside existing prefixes. For the initial steps, the source contributor
-held the interface tests and spine held the documentation generator for G-053. Later
-surface rows still wait for G-046 to hold. This round declares no row held.
-
-The next complete steps in that round assign G-053 callable facts and their editor
-consumers to the semantics contributor through spine, and G-054 current-runtime
-observations to the execution contributor through coverage. The source contributor
-works the first eight integer-array comparisons through audit's G-110 assignment.
-These are ready rows; neither the comparisons nor tooling opens the later syntax batch.
-The integrator owns the combined tooling and concurrency documentation. The completed
-interface-test and documentation-generator steps released their shared holds; coverage
-held the run entry and shared builtin dispatch for the observation step.
-
-Spine's CLI ownership names its existing files and module directories. Coverage owns
-the implemented runtime-observation collector, run-report publisher, observation tests
-and fixtures, together with the coverage-driver delegation hook. Spine owns the
-documentation and import tests that consume callable
-query facts. These exact grants repair the observed wrapper and retired-field failures;
-no broader runtime or query ownership changes. The checked query frontends remain with
-spine.
-
-The following ready steps keep the three contributors independent. Audit expands the
-comparison corpus by seventeen numeric-sequence algorithms. Spine delivers controlled
-program, public-function and test manifests, with separate inferred requirements and
-source-located callable declarations. Oracles corrects the demonstrated native integer-list
-iteration copies under G-023; this supplies G-110 program evidence and does not start or
-declare G-029. The completed observation step releases the run-entry and builtin loans;
-spine owns the capabilities entry, and oracles holds only the execution file it changes.
-The integrator owns authority, tooling and cost documentation. The implemented manifest
-fixture belongs to spine; the native cost tests and their fixtures belong to oracles.
-Their exact paths are registered above. Work may start from
-the independently reviewed frozen predecessor while its merge qualification runs, but
-publication still waits for that qualification. Builds stop for quiet-host measurements.
-Existing foundation dependencies, evidence requirements and declarations are unchanged.
-
-The next ready stages assign seventeen text-algorithm comparisons to audit, a
-controlled authority-transition query and its consumers to spine, and aggregate
-fault-matrix bounds to coverage. The completed native iteration and manifest-test
-steps release their shared holds. Coverage owns the existing matrix implementation
-and tests. Its execution-file grant covers the existing matrix-control initializer
-and options test literal; dispatch, native execution, scheduling and guest ownership
-remain outside that stage. Spine remains the only writer of the query catalogue and CLI entry.
-The implemented authority-transition test and sixteen fixtures belong to spine; the
-aggregate-bound module and fixture belong to coverage. Their exact paths are registered
-above. Each task keeps its original contract and base.
-The integrator owns the combined effects, authority and tooling documentation.
-
-The next G-026 stage assigns the consumed unsafe-coverage registry and its tests to
-runtime-tcb. The execution contributor holds only `native/continuation.rs` from
-oracles, to classify the actual compiled-entry safety arguments; runtime code and
-the existing helper tests are outside that edit. The semantics contributor reviews
-the gate independently. The integrator owns the dated evidence update. Synthetic
-coverage inputs test the gate and do not qualify current-source Miri or sanitizer
-execution. Those unattended results remain required.
-
-Quiet-host measurements are deferred while implementation and functional checks
-continue. This changes scheduling only: predecessor and current-source performance
-qualification remain required before the corresponding acceptance or declaration.
-No other project's process or messaging is part of these stages.
-
-The current-feature artifact-store stage assigns the ordinary application to audit and
-the independent model, trace adapter, integration tests and incorrect guest to coverage.
-The integrator owns the application README and combined research record; the exact
-README carve-out below keeps it out of the source writer's grant. Application-dependent
-checks use a recorded composition after the reviewed producer is integrated. Every
-contributor retains the original base, exact paths and acceptance. These G-110/G-058
-steps add no compiler primitive and waive no foundation, performance or owner gate.
+record returned to the owner. A launch lane is drawn and not activated: **launch** would
+own `docs/launch/` without its two reserved files, `site/src/content/docs/`,
+`site/src/pages/` and `README.md`, and work G-123, G-130 and G-131; activating it means
+moving those three ids out of the parked table into a lane row. The dated assignments of
+each round live in its task contracts and in the research record it produced, not here;
+a transfer between lanes never declares a roadmap row held.
 
 ## Shared surfaces
 
@@ -193,23 +105,6 @@ contract. On acceptance the owner sets `Held by` back to `free` or deletes the l
 
 A surface that stays held across several tasks is evidence that a boundary is missing. The
 answer is a behavior-preserving split so each lane owns a file, not a looser rule.
-
-## Progress consolidation, 2026-10-11
-
-The owner requested complete branch consolidation, documentation cleanup and a release
-of current progress. The integrator owns this bounded operation and reserved-record
-updates. The source contributor supplies the branch and dirty-evidence inventory; the
-semantics contributor supplies the research and effects reconciliation; the execution
-contributor supplies the private release record. Their immutable exact-path contracts
-and frozen source packets retain separate original bases and independent reviews.
-
-The integrator reconciles previously incorporated branch histories, merges the three
-outstanding dependency/action updates, integrates the reviewed documents, and qualifies
-the combined source. The owner authorized the integrator's reviewed install-action
-pin update; the `ci-workflow` hold remains with runtime-tcb for subsequent work. Root
-remains the sole build and publication launcher. Evidence checkouts are preserved before
-branch cleanup. This operation releases no other shared hold, activates no launch lane,
-opens no gated implementation row and declares no milestone held.
 
 ## Parked ready rows
 

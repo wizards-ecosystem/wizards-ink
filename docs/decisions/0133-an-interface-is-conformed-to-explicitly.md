@@ -1,7 +1,7 @@
 # ADR-0133: An interface is conformed to explicitly
 
 - Status: accepted
-- Amended on 2026-10-10 by [ADR-0158](0158-a-local-interface-argument-owns-its-conformance.md): local nominal interface arguments can establish conformance ownership; `ConvertsTo<Target>` remains the one authority-free error conversion. This extension is specified and awaits G-057 implementation.
+- Amended on 2026-10-10 by [ADR-0158](0158-a-local-interface-argument-owns-its-conformance.md): local nominal interface arguments can establish conformance ownership; `ConvertsTo<Target>` remains the one authority-free error conversion, and `try` converts through it as G-057 ([record](../research/m1-surface-completion-2026-10-15.md)).
 - Date: 2026-09-04
 - Supersedes: [ADR-0024](0024-derived-traits.md) decision 4 (user-defined traits satisfied
   structurally by in-scope functions)

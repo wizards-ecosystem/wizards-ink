@@ -1,6 +1,6 @@
 # ADR-0158: A local interface argument owns its conformance
 
-- Status: accepted; specified, implementation remains G-057
+- Status: accepted; implemented as G-057: `try` converts a differing error through its one `ConvertsTo` conformance on the `Err` path, and a local nominal interface argument owns a conformance ([record](../research/m1-surface-completion-2026-10-15.md))
 - Date: 2026-10-10
 - Amends: [ADR-0133](0133-an-interface-is-conformed-to-explicitly.md), its conformance ownership and standard error-conversion clauses
 

@@ -116,3 +116,9 @@ with a bare import must equal those of the same program with the alias written. 
 run found the manifest carrying a "does not check" caveat for the mark, which the
 implementation then dropped: a rejected import leaves the inference complete, exactly as a
 wrong `uses` clause does.
+
+**Status, 2026-10-17.** The bare form is valid under ADR-0136, so the comparison is now
+`an_implicit_binding_answers_every_query_like_a_written_one` with the premise inverted: an
+implicit binding answers every query like a written one. A rejected import is one whose
+path does not resolve, and its mark covers the value and type namespaces alike
+([record](../research/m1-surface-completion-2026-10-15.md)).
