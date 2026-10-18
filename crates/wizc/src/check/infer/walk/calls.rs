@@ -33,6 +33,7 @@ impl<'a> Walk<'a> {
         args: Vec<ast::Arg>,
         receiver: MethodReceiver,
         span: Span,
+        expected: Option<Ty>,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let MethodReceiver {
@@ -54,7 +55,7 @@ impl<'a> Walk<'a> {
                 args,
                 Some(CallReceiver::Known(base, ty)),
                 span,
-                None,
+                expected,
             )?;
             if inout && !optional {
                 walk.discard()?;

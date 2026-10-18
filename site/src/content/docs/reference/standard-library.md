@@ -14,7 +14,7 @@ conversion named after each type, such as `Uint8(n)`, with its `checked_` partne
 `checked_`, `wrapping_`, and `saturating_` arithmetic families, `count_ones` on every
 integer, and `to_bits`, `from_bits`, and `total_key` for raw floats. `Bytes` is contiguous
 binary data indexed by `Byte`: `Bytes()`, `to_bytes` (a `List<Byte>` as bytes, so
-`to_bytes([0x89, 0x50])`), `push`, `concat`, `len`, `get`, indexing and O(1) slicing, the
+`[0x89, 0x50].to_bytes()`), `push`, `concat`, `len`, `get`, indexing and O(1) slicing, the
 endian reads and writes `read_T_E`, `write_T_E`, and `push_T_E` for every integer width
 but `Byte` and for both raw floats (for example `read_uint32_be` and `push_float64_le`,
 with no order suffix on `int8`), and the checked UTF-8 pair `encode_utf8` and

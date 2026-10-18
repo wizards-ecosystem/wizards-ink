@@ -60,7 +60,14 @@ a parameter or field type, a function's result type, the other operand of an ope
 comparison chain, or the expected type of a constructor or generic function call, so
 `Some(5)` written where an `Option<Uint8>` is expected holds a `Uint8`, and so do
 `Option.Some(5)`, `Pair(first: 5, second: 6)` as a `Pair<Uint8>`, and `same(5)` for
-`fn same<T>(value: T) -> T` where a `Uint8` is expected.
+`fn same<T>(value: T) -> T` where a `Uint8` is expected. A call written as a method,
+`x.f(5)`, or resolved among overloads gives its literal arguments the same contexts
+from the function it selects; overload resolution chooses with a literal first argument
+at its default type and the selected function then types it. A receiver that is a
+numeric literal or a list of them takes its domain from the first parameter of the one
+function of that name it can reach, so `[0x89, 0x50].to_bytes()` is a list of `Byte`,
+and `[1, 256].to_bytes()` is `int-literal-range`; when more than one function could
+take the receiver, it keeps its default type.
 A literal with no such context is an `Int`. The value must fit the type it gets, or the
 literal is `int-literal-range`; a `-` written flush against the digits is part of the
 literal, so `-128` is the smallest `Int8`. There are no type suffixes. Integer literals are
@@ -548,7 +555,7 @@ elements are `Byte` values, so no element can fall outside one octet. It is not 
 through the checked `decode_utf8`.
 
 - Construction: `Bytes()` is empty; `to_bytes(list)` holds the elements of a
-  `List<Byte>` in order, so `to_bytes([0x89, 0x50])` writes a byte vector as a list
+  `List<Byte>` in order, so `[0x89, 0x50].to_bytes()` writes a byte vector as a list
   literal whose elements take the `Byte` domain from the parameter; `push(byte)` appends
   one `Byte`; `a.concat(b)`
   returns the bytes of `a` followed by those of `b`; `text.encode_utf8()` is the UTF-8

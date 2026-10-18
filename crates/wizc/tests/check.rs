@@ -2149,7 +2149,9 @@ fn beyond(bound: &str, step_down: bool) -> String {
 /// Every domain holds exactly its bounds, in a binding, a parameter, a field,
 /// a struct update, a labeled variant, a result, an operand, a comparison chain,
 /// a generic constructor's payload, plain or qualified, a generic struct's
-/// fields, a generic function's argument and a pattern ([ADR-0157]).
+/// fields, a generic function's argument, a method's argument, an overloaded
+/// call's argument, a literal receiver, a list literal receiver and a pattern
+/// ([ADR-0157]).
 #[test]
 fn integer_literals_take_their_domain_from_context_and_fit_it_exactly() {
     for (name, min, max) in DOMAINS {
@@ -2177,7 +2179,7 @@ fn integer_literals_take_their_domain_from_context_and_fit_it_exactly() {
                     .iter()
                     .filter(|code| *code == "int-literal-range")
                     .count(),
-                18,
+                24,
                 "{name} {outside}: {codes:?}"
             );
         }
@@ -2185,6 +2187,12 @@ fn integer_literals_take_their_domain_from_context_and_fit_it_exactly() {
     assert_eq!(
         check_codes(include_str!(
             "fixtures/embedded/programs/check/integer_literals_take_their_domain_from_context_and_fit_it_exactly-01.wzi"
+        )),
+        ["int-literal-range"]
+    );
+    assert_eq!(
+        check_codes(include_str!(
+            "fixtures/embedded/programs/check/integer_literals_take_their_domain_from_context_and_fit_it_exactly-02.wzi"
         )),
         ["int-literal-range"]
     );

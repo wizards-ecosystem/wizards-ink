@@ -12,6 +12,22 @@ fn same<T>(value: T) -> T {{
     value
 }}
 
+fn echo<T>(holder: Holder, value: T) -> T {{
+    value
+}}
+
+fn echo<T>(pair: Pair<T>, value: T) -> T {{
+    value
+}}
+
+fn keep(holder: Holder, value: {name}) -> {name} {{
+    value
+}}
+
+fn tally(values: List<{name}>) -> Int {{
+    values.len()
+}}
+
 enum Boxed {{
     Held(value: {name})
 }}
@@ -39,6 +55,11 @@ fn main() {{
     let _pair: Pair<{name}> = Pair(first: {value}, second: {value})
     let _explicit = Pair<{name}>(first: {value}, second: {value})
     let _generic: {name} = same({value})
+    let _kept = held.keep({value})
+    let _echoed: {name} = held.echo({value})
+    let _chosen: {name} = echo(held, {value})
+    let _received = ({value}).take()
+    let _tallied = [{value}, {value}].tally()
     let _matched = match bound {{
         {value} => 1
         _ => 0

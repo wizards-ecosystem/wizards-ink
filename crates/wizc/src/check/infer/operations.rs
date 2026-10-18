@@ -137,6 +137,29 @@ impl Checker<'_> {
         Ok(())
     }
 
+    /// A numeric literal or a list of them, typed with its literal positions
+    /// open: `[1, 2]` is `List<?T>`.
+    pub(super) fn literal_shape(&mut self, expr: ExprId) -> CheckResult<Option<Ty>> {
+        let kind = &self.ast.expr(expr).kind;
+        if walk::numeric_literal(kind) {
+            return Ok(Some(self.fresh()?));
+        }
+        let ExprKind::List(elements) = kind else {
+            return Ok(None);
+        };
+        if elements.is_empty() {
+            return Ok(None);
+        }
+        for element in elements {
+            self.budget.work(1)?;
+            if !walk::numeric_literal(&self.ast.expr(*element).kind) {
+                return Ok(None);
+            }
+        }
+        let element = self.fresh()?;
+        Ok(Some(self.list_of(element)?))
+    }
+
     /// Whether a type mentions a fixed-width or raw domain, whose literals
     /// need it as context.
     pub(super) fn names_numeric_domain(&self, ty: &Ty) -> CheckResult<bool> {
