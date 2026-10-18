@@ -44,6 +44,10 @@ struct Sample {
     labels: Map<String, List<Int>>
 }
 
+struct Packet {
+    header: Bytes
+}
+
 /// Writes `value`, compares the text with `expected`, which was written by
 /// hand, and reads the text back.
 fn check<T: json.Json + Eq + Copy>(label: String, value: T, expected: String) uses io {
@@ -171,6 +175,13 @@ fn main() uses io {
         """,
     )
     check("floats", [0.5, 1e21, 5e-324], "[0.5,1e21,5e-324]")
+    check(
+        "bytes",
+        Packet(header: to_bytes([0, 0x89, 255])),
+        raw"""
+        {"header":[0,137,255]}
+        """,
+    )
     let text = "quote \" slash \\ line \n tab \t bell {character(7) ?? ""} accent é"
     check(
         "text",

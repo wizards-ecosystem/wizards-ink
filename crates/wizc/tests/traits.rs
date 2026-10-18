@@ -704,7 +704,7 @@ fn a_serializer_and_decoder_conform_explicitly() {
 /// derived codec writes with a document written by hand, then reads the
 /// document back to the same value: structs with external names, labeled,
 /// positional and payload-free variants, a recursive generic, the edges of
-/// every integer width, three optional layers, maps, floats and escapes.
+/// every integer width, three optional layers, maps, floats, bytes and escapes.
 #[test]
 fn a_derived_codec_writes_one_encoding_and_reads_it_back() {
     let out = run_everywhere(
@@ -725,6 +725,7 @@ fn a_derived_codec_writes_one_encoding_and_reads_it_back() {
         r#"some one: {"Some":1}"#,
         r#"sample: {"celsius":-0.0,"labels":{"b":[1,2],"a":[]}}"#,
         "floats: [0.5,1e21,5e-324]",
+        r#"bytes: {"header":[0,137,255]}"#,
         r#"text: "quote \" slash \\ line \n tab \t bell \u0007 accent é""#,
     ];
     assert_eq!(out.lines().collect::<Vec<_>>(), expected);
@@ -770,6 +771,9 @@ fn a_document_that_does_not_fit_is_refused_at_its_path() {
         "deep: line 1, column 514: the document nests deeper than 512 levels",
         "float range: 1e400 does not fit in Float",
         "float: -0.0025",
+        "bytes: Packet(header: Bytes[01 02 03])",
+        "byte range: header[1]: 256 does not fit in Uint8",
+        "byte element: header[1]: expected Uint8, found String",
     ];
     assert_eq!(out.lines().collect::<Vec<_>>(), expected);
 }

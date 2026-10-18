@@ -44,6 +44,10 @@ struct Sample {
     labels: Map<String, List<Int>>
 }
 
+struct Packet {
+    header: Bytes
+}
+
 fn show<T: json.Json + Show>(label: String, text: String) uses io {
     let read: Result<T, json.Error> = json.parse(text)
     match read {
@@ -177,4 +181,22 @@ fn main() uses io {
     show<json.Value>("deep", "[".repeat(600))
     show<Float>("float range", "1e400")
     show<Float>("float", "-2.5E-3")
+    show<Packet>(
+        "bytes",
+        raw"""
+        {"header":[1,2,3]}
+        """,
+    )
+    show<Packet>(
+        "byte range",
+        raw"""
+        {"header":[1,256]}
+        """,
+    )
+    show<Packet>(
+        "byte element",
+        raw"""
+        {"header":[1,"2"]}
+        """,
+    )
 }

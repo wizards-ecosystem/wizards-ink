@@ -936,17 +936,21 @@ conform Int128 to Json {
     }
 }
 
+fn byte(document: Value, at: Path) -> Result<Uint8, Error> {
+    let n = try unsigned(document, at, "Uint8")
+    match n.checked_uint8() {
+        Some(v) => Ok(v)
+        None => Err(range(at, "{n}", "Uint8"))
+    }
+}
+
 conform Uint8 to Json {
     fn encode(value: Uint8, out: inout Writer) {
         out.number("{value}")
     }
 
     fn decode(document: Value, at: Path) -> Result<Uint8, Error> {
-        let n = try unsigned(document, at, "Uint8")
-        match n.checked_uint8() {
-            Some(v) => Ok(v)
-            None => Err(range(at, "{n}", "Uint8"))
-        }
+        byte(document, at)
     }
 
     fn absent(at: Path) -> Result<Uint8, Error> {
@@ -1068,6 +1072,41 @@ conform List<T: Json> to Json {
     }
 
     fn absent(at: Path) -> Result<List<T>, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+/// Bytes are an array of their values, each from 0 to 255.
+conform Bytes to Json {
+    fn encode(value: Bytes, out: inout Writer) {
+        out.open_array()
+        for position in 0..value.len() {
+            out.element(value[position])
+        }
+        out.close_array()
+    }
+
+    fn decode(document: Value, at: Path) -> Result<Bytes, Error> {
+        match document {
+            Array(values) => {
+                var out = List<Byte>()
+                var position = 0
+                for entry in values {
+                    let item = try byte(entry, at.index(position))
+                    out.push(item)
+                    position += 1
+                }
+                Ok(out.to_bytes())
+            }
+            _ => Err(at.expected("Bytes", document))
+        }
+    }
+
+    fn absent(at: Path) -> Result<Bytes, Error> {
         at.missing()
     }
 

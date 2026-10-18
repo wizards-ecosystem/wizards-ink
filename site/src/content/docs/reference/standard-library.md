@@ -51,7 +51,7 @@ imported like the host modules, `import std.json`:
 Every struct and enum declared in a module that imports `std.json`, and whose parts have
 an encoding, gets one from its declaration, with
 `as "key"` on a field naming the key it is written under. Integers keep their exact value
-at every width, `None` is `null`, and an optional value whose own encoding can be `null`
+at every width, `Bytes` is an array of its byte values from 0 to 255, `None` is `null`, and an optional value whose own encoding can be `null`
 is written `{"Some": value}`. Functions, task and channel handles, resources, opaque types,
 tuples, raw floats and maps with non-`String` keys have no encoding. Generic code that
 writes or reads a `T` bounds it with `T: json.Json`. The encodings, reading rules and

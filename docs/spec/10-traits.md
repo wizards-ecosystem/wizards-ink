@@ -416,6 +416,7 @@ asking for an encoding of one of its types is `missing-bound` saying so. The enc
 | `Bool`, `String` | `true`/`false`, a string with JSON escapes |
 | `Int`, `Int8` to `Int128`, `Uint8` to `Uint128` | an integer number token with the exact value |
 | `Float` | a number token: the shortest text that reads back as the same `Float` |
+| `Bytes` | an array of its byte values, each an integer from 0 to 255 |
 | `List<T>` | an array |
 | `Map<String, V>`, with `V: Copy` | an object, in the map's order |
 | struct | an object of its fields under their external names, in declaration order |
@@ -434,7 +435,8 @@ takes depends on its type, never on the value or a setting.
 
 Reading follows the same shapes. An integer is read from its token exactly, never through
 `Float`: a fraction or exponent is accepted only when the number it writes is whole, and
-a value outside the type's range is an error. Unknown object keys are ignored, a missing
+a value outside the type's range is an error. `Bytes` reads only an array of integers
+from 0 to 255, and any other element is an error at its index. Unknown object keys are ignored, a missing
 key reads as `None` for an optional field and is an error for any other, and a duplicate
 key in one object is a syntax error. An error carries a path into the document or a line
 and column in the text, and `json.message(error)` joins them:
