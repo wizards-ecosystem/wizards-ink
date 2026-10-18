@@ -62,14 +62,15 @@ treated as fully native and the native lowering panicked.
   the surface rows hold after G-046 and G-031 after G-028, and each is assigned to its
   lane. The rows above were implemented as prototyping under the program map while the
   record was prepared; their declarations wait on the foundation qualification.
-- Inside `scope deterministic`, a channel left holding an effectful payload and a task
-  whose effectful result may be dropped unjoined are reported, because the task that runs
-  the close depends on the schedule, and `join` is itself a cancellation point, so even a
-  joined task is refused when its result's close uses authority. The alternative is a
-  runtime change in which a scope keeps its children's results and closes them in its own
-  task at exit; that fixes where the close runs and admits joins, at the cost of longer
-  resource lifetimes and different memory-gate numbers. The conservative rule is what
-  ships; the alternative is the decision.
+- Inside `scope deterministic`, a channel left holding an effectful payload is reported,
+  because the task that runs its close depends on the schedule. A task's leftover result
+  no longer has that problem: under
+  [ADR-0163](../decisions/0163-a-scope-owns-its-childrens-leftover-results.md) the scope
+  owns it and closes it in its own task at exit, a handle cannot outlive its scope
+  (`task-escapes-scope`, with a runtime backstop), and a deterministic scope admits
+  effectful task results joined or not. The scope's reference to each result adds one
+  retain and one release per task on the `green_fanout` memory workload; the next quiet
+  gate re-measures the retained counters.
 - The numeric spellings are frozen as spec 03 lists them, `for` does not consume an
   `Iterator` conformer, and a JSON encoding depends on the declaring module importing
   `std.json` ([ADR-0161](../decisions/0161-json-encodings-are-derived-where-std-json-is-imported.md));

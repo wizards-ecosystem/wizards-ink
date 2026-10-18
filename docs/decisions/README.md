@@ -173,6 +173,7 @@ decision instead.
 | [0160](0160-private-progress-snapshots-preserve-incubation.md) | A private source-and-evidence progress prerelease creates no compatibility baseline and preserves every supported-toolchain, milestone and public-launch gate |
 | [0161](0161-json-encodings-are-derived-where-std-json-is-imported.md) | A struct or enum has a JSON encoding only when every part has one and its declaring module imports `std.json`, so programs without the import pay nothing |
 | [0162](0162-the-surface-batch-starts-on-the-implemented-interface-contract.md) | The surface batch rows start on the implemented interface contract and G-031 on the implemented query spine, holding after G-046 and G-028; a completion round implements a row as one task across the lanes it crosses |
+| [0163](0163-a-scope-owns-its-childrens-leftover-results.md) | A scope owns its children's leftover task results and closes them in its own task at exit; a task handle cannot outlive its scope, so a deterministic scope admits effectful task results |
 
 ## Researched and not taken
 
