@@ -676,6 +676,8 @@ impl Checker<'_> {
                         "the type here can't be inferred: add an annotation",
                     )?;
                 }
+                // Reported once: every later use of the same value is settled.
+                self.mark(&ty)?;
             }
             retire_ty(self.budget, &ty)?;
         }

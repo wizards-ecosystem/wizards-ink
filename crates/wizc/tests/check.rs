@@ -85,6 +85,51 @@ fn a_conditional_pattern_must_be_refutable() {
     assert_eq!(codes, ["type-mismatch", "type-mismatch", "unknown-name"]);
 }
 
+/// An annotation naming a type that does not exist, or one a rejected import
+/// marks, reports once: the binding takes the error type, so the value it
+/// annotates draws no `cannot-infer`. A value nothing settles still does.
+#[test]
+fn an_invalid_annotation_settles_its_binding() {
+    assert_eq!(
+        check_codes(include_str!(
+            "fixtures/embedded/programs/check/an_invalid_annotation_settles_its_binding-01.wzi"
+        )),
+        ["unknown-type", "unknown-type"]
+    );
+    assert_eq!(
+        check_codes(include_str!(
+            "fixtures/embedded/programs/check/an_invalid_annotation_settles_its_binding-02.wzi"
+        )),
+        ["unknown-type"]
+    );
+    assert_eq!(
+        check_codes(include_str!(
+            "fixtures/embedded/programs/check/an_invalid_annotation_settles_its_binding-03.wzi"
+        )),
+        ["cannot-infer"]
+    );
+    // One unsettled value reports once, where it was introduced; its later
+    // uses are settled with it.
+    let diagnostics = wizc::check::check_program(
+        &[(
+            "main".to_string(),
+            &wizc::lower::lower(include_str!(
+                "fixtures/embedded/programs/check/an_invalid_annotation_settles_its_binding-04.wzi"
+            ))
+            .unwrap()
+            .module,
+        )],
+        0,
+    )
+    .unwrap();
+    let found: Vec<_> = diagnostics
+        .module_tables()
+        .iter()
+        .flat_map(|tables| tables.diagnostics.iter().map(|d| (d.code, d.span.start)))
+        .collect();
+    assert_eq!(found, [("cannot-infer", 28)]);
+}
+
 #[test]
 fn list_extrema_require_an_ordered_element() {
     assert_code(
@@ -226,7 +271,7 @@ fn assigning_unknown_name_suggests() {
     // Reading a name and assigning to it are the same mistake, and used to get
     // different help: only the reading side offered a spelling.
     for source in [
-        include_str!("fixtures/embedded/programs/check/assigning_unknown_name_suggests-02.wzi"),
+        include_str!("fixtures/embedded/programs/check/assigning_unknown_name_suggests-01.wzi"),
         include_str!("fixtures/embedded/programs/check/assigning_unknown_name_suggests-03.wzi"),
     ] {
         assert!(
@@ -1661,7 +1706,7 @@ fn a_float_literal_that_rounds_to_nothing_is_refused() {
     for source in ["5e-324", "1e-320", "0.0", "0e10", "0.000", "-0.0"] {
         let program = format!(
             include_str!(
-                "fixtures/embedded/templates/check/a_float_literal_that_rounds_to_nothing_is_refused-02.wzi"
+                "fixtures/embedded/templates/check/a_float_literal_that_rounds_to_nothing_is_refused-01.wzi"
             ),
             source = source
         );
@@ -1694,7 +1739,7 @@ fn an_escape_that_names_no_character_is_refused() {
     for escape in [r"\u{41x}", r"\u{}", r"\u{1234567}"] {
         let program = format!(
             include_str!(
-                "fixtures/embedded/templates/check/an_escape_that_names_no_character_is_refused-02.wzi"
+                "fixtures/embedded/templates/check/an_escape_that_names_no_character_is_refused-01.wzi"
             ),
             escape = escape
         );
@@ -1707,7 +1752,7 @@ fn an_escape_that_names_no_character_is_refused() {
     for escape in [r"\u{41}", r"\u{1F600}", r"\u{10FFFF}", r"\u{0}"] {
         let program = format!(
             include_str!(
-                "fixtures/embedded/templates/check/an_escape_that_names_no_character_is_refused-03.wzi"
+                "fixtures/embedded/templates/check/an_escape_that_names_no_character_is_refused-01.wzi"
             ),
             escape = escape
         );
@@ -1869,7 +1914,7 @@ fn a_format_spec_must_suit_its_type() {
     ] {
         let source = format!(
             include_str!(
-                "fixtures/embedded/templates/check/a_format_spec_must_suit_its_type-02.wzi"
+                "fixtures/embedded/templates/check/a_format_spec_must_suit_its_type-01.wzi"
             ),
             spec = spec
         );
@@ -2103,7 +2148,8 @@ fn beyond(bound: &str, step_down: bool) -> String {
 
 /// Every domain holds exactly its bounds, in a binding, a parameter, a field,
 /// a struct update, a labeled variant, a result, an operand, a comparison chain,
-/// a generic constructor's payload and a pattern ([ADR-0157]).
+/// a generic constructor's payload, plain or qualified, a generic struct's
+/// fields, a generic function's argument and a pattern ([ADR-0157]).
 #[test]
 fn integer_literals_take_their_domain_from_context_and_fit_it_exactly() {
     for (name, min, max) in DOMAINS {
@@ -2131,7 +2177,7 @@ fn integer_literals_take_their_domain_from_context_and_fit_it_exactly() {
                     .iter()
                     .filter(|code| *code == "int-literal-range")
                     .count(),
-                12,
+                18,
                 "{name} {outside}: {codes:?}"
             );
         }

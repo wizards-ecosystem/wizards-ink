@@ -25,9 +25,11 @@ impl<'a> Walk<'a> {
             {
                 if update {
                     match checker.resolve_call_name(&name)? {
-                        Resolved::StructType(id) => walk.struct_call(expr, id, args, span)?,
+                        Resolved::StructType(id) => {
+                            walk.struct_call(expr, id, args, span, expected)?
+                        }
                         Resolved::StructVariants(structure, _) => {
-                            walk.struct_call(expr, structure, args, span)?
+                            walk.struct_call(expr, structure, args, span, expected)?
                         }
                         _ => walk.refuse_update(checker, args, span)?,
                     }
@@ -38,7 +40,7 @@ impl<'a> Walk<'a> {
                     match found.as_slice() {
                         [] => {}
                         [target] => {
-                            walk.function_call(expr, *target, args, None, span)?;
+                            walk.function_call(expr, *target, args, None, span, expected)?;
                             return Ok(());
                         }
                         _ => {
@@ -77,7 +79,14 @@ impl<'a> Walk<'a> {
                         {
                             walk.overload(expr, name, args, None, span)?;
                         } else {
-                            walk.function_call(expr, CallTarget::Fn(id), args, None, span)?;
+                            walk.function_call(
+                                expr,
+                                CallTarget::Fn(id),
+                                args,
+                                None,
+                                span,
+                                expected,
+                            )?;
                         }
                         return Ok(());
                     }
@@ -109,7 +118,14 @@ impl<'a> Walk<'a> {
                         if checker.const_mode {
                             walk.result(checker.const_call_error(span)?)?;
                         } else {
-                            walk.function_call(expr, CallTarget::Builtin(id), args, None, span)?;
+                            walk.function_call(
+                                expr,
+                                CallTarget::Builtin(id),
+                                args,
+                                None,
+                                span,
+                                expected,
+                            )?;
                         }
                         return Ok(());
                     }
@@ -122,7 +138,7 @@ impl<'a> Walk<'a> {
                         return Ok(());
                     }
                     Resolved::StructType(id) => {
-                        walk.struct_call(expr, id, args, span)?;
+                        walk.struct_call(expr, id, args, span, expected)?;
                         return Ok(());
                     }
                     Resolved::EnumType(id) => {

@@ -379,6 +379,16 @@ change until this file is regenerated and reviewed.
 | `prelude` | `contains` | `fn contains<T: Hash + Copy>(Set<T>, T) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `contains_key` | `fn contains_key<T: Hash + Copy, U>(Map<T, U>, T) -> Bool` | primitive | none | forwards cleanup U | checked with the concrete cleanup |
 | `prelude` | `count` | `fn count<T: Copy>(List<T>, fn(T) -> Bool) -> Int` | Wizzy | none | forwards callback | checked with the concrete callback |
+| `prelude` | `count_ones` | `fn count_ones(Int) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Int128) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Int16) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Int32) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Int8) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Uint128) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Uint16) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Uint32) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Uint64) -> Int` | primitive | none | none | allowed |
+| `prelude` | `count_ones` | `fn count_ones(Uint8) -> Int` | primitive | none | none | allowed |
 | `prelude` | `difference` | `fn difference<T: Hash + Copy>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none | allowed |
 | `prelude` | `ends_with` | `fn ends_with(String, String) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `exit` | `fn exit(Int) -> Never` | primitive | proc | terminate | forbidden |

@@ -218,6 +218,7 @@ fn ambiguous_method_projection_preserves_fixit_order_and_diagnostic_quota() {
                                 access_span: Some(Span::new(1, 2)),
                                 open_paren_span: Some(Span::new(5, 6)),
                             },
+                            expected: None,
                         },
                         map_place: None,
                         scope,

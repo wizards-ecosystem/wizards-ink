@@ -163,6 +163,14 @@ impl Unifier {
         let right = self.shallow_with(right, materializer)?;
         materializer.work(2)?;
 
+        // A variable meeting an error type settles to it: the error was reported
+        // where it arose, and nothing the variable feeds reports it again.
+        if let (Ty::Var(var), Ty::Error) | (Ty::Error, Ty::Var(var)) = (&left, &right) {
+            let var = *var;
+            retire_shells(materializer, 1)?;
+            self.set_with(var, Some(Ty::Error), materializer, storage)?;
+            return Ok(UnifyOutcome::Compatible);
+        }
         if matches!(left, Ty::Error | Ty::Never) || matches!(right, Ty::Error | Ty::Never) {
             retire_whole_pair(materializer, left, right)?;
             return Ok(UnifyOutcome::Compatible);
@@ -216,6 +224,11 @@ impl Unifier {
                 let left = self.shallow_owned_with(left, materializer)?;
                 let right = self.shallow_owned_with(right, materializer)?;
                 match (&left, &right) {
+                    (Ty::Var(var), Ty::Error) | (Ty::Error, Ty::Var(var)) => {
+                        let var = *var;
+                        retire_shells(materializer, 1)?;
+                        self.set_with(var, Some(Ty::Error), materializer, storage)?;
+                    }
                     (Ty::Error | Ty::Never, _) | (_, Ty::Error | Ty::Never) => {
                         retire_whole_pair(materializer, left, right)?;
                     }

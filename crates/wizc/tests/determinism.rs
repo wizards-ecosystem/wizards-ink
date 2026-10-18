@@ -277,6 +277,11 @@ fn forbidden_behavior_cannot_enter_a_deterministic_scope() {
         "fixtures/embedded/programs/determinism/forbidden_behavior_cannot_enter_a_deterministic_scope-02.wzi"
     );
     assert!(codes(terminate).contains(&"deterministic-termination"));
+
+    let stored = codes(include_str!(
+        "fixtures/embedded/programs/determinism/forbidden_behavior_cannot_enter_a_deterministic_scope-03.wzi"
+    ));
+    assert!(stored.contains(&"nondeterministic-scope"), "{stored:?}");
 }
 
 #[test]

@@ -6295,6 +6295,21 @@ fn op_is_native(
                     .map(|builtin| &builtin.kind)
                     == Some(&Builtin::MapNew)
         }
+        Op::Call(dst, Callee::Builtin(id), start, 1, 0)
+            if program
+                .builtins
+                .get(id.0 as usize)
+                .map(|builtin| &builtin.kind)
+                == Some(&Builtin::CountOnes) =>
+        {
+            local(dst)
+                && local(start)
+                && kinds.get(dst as usize) == Some(&Some(ScalarKind::Int))
+                && matches!(
+                    kinds.get(start as usize),
+                    Some(Some(ScalarKind::Int | ScalarKind::Fixed(_)))
+                )
+        }
         Op::Call(dst, Callee::Builtin(id), start, 1, 0) => {
             local(dst)
                 && local(start)
@@ -9703,6 +9718,25 @@ fn emit_op(
         {
             let args = [state, builder.ins().iconst(types::I32, dst as i64)];
             emit_helper_call(builder, regs, &[dst], helpers.map_new, &args, exit, pc);
+            next(builder)?;
+        }
+        Op::Call(dst, Callee::Builtin(id), start, 1, 0)
+            if program
+                .builtins
+                .get(id.0 as usize)
+                .map(|builtin| &builtin.kind)
+                == Some(&Builtin::CountOnes) =>
+        {
+            let value = load_reg(builder, regs, start);
+            // A narrow signed word is sign-extended; count only its own width.
+            let value = match kinds[start as usize] {
+                Some(ScalarKind::Fixed(kind)) if kind.bits() < 64 => {
+                    builder.ins().band_imm_u(value, (1i64 << kind.bits()) - 1)
+                }
+                _ => value,
+            };
+            let count = builder.ins().popcnt(value);
+            store_reg(builder, regs, dst, count, ScalarKind::Int);
             next(builder)?;
         }
         Op::Call(dst, Callee::Builtin(id), start, 1, 0)

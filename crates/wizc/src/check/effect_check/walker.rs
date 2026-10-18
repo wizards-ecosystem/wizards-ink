@@ -100,7 +100,12 @@ impl<'a> Walker<'a> {
     }
 
     pub(super) fn enter_fn(&mut self, id: FnId) -> Result<(), CompilerError> {
-        self.push_scope(None, &[], Some(id))
+        self.push_scope(None, &[], Some(id))?;
+        for param in &self.world.fn_info(id).params {
+            self.budget.work(1)?;
+            self.abandon(self.ast().pat(param.pattern).span)?;
+        }
+        Ok(())
     }
 
     pub(super) fn enter_test(&mut self) -> Result<(), CompilerError> {

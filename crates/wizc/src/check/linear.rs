@@ -1063,6 +1063,7 @@ impl<'a> Walk<'a> {
                 )?;
             } else {
                 self.bind_pattern(param.pattern)?;
+                self.discard_pattern(param.pattern, self.ast.pat(param.pattern).span)?;
             }
         }
         Ok(())

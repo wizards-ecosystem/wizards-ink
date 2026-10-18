@@ -200,6 +200,17 @@ fn a_while_let_drain_cleans_up_and_cancels_like_a_loop() {
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
+/// Cancellation inside an arm whose `_` already closed its resource closes
+/// nothing a second time.
+#[test]
+fn cancellation_after_a_wildcard_keeps_the_early_close() {
+    let (out, panic) = run(include_str!(
+        "fixtures/embedded/programs/concurrency/cancellation_after_a_wildcard_keeps_the_early_close-01.wzi"
+    ));
+    assert_eq!(out, "closed early\ntask in arm\n");
+    assert!(panic.starts_with("panic: stop"), "{panic}");
+}
+
 #[test]
 fn a_failure_reaches_a_parent_that_is_only_computing() {
     let (_, panic) = run(include_str!(

@@ -1,0 +1,6 @@
+import std.fs.Nope
+
+fn main() {
+    let empty: List<Nope> = []
+    let _ = empty
+}

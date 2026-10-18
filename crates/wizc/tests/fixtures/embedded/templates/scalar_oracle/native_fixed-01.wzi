@@ -38,6 +38,10 @@ fn less(a: $TYPE, b: $TYPE) -> Bool {
     a < b
 }
 
+fn ones(a: $TYPE, b: $TYPE) -> Int {
+    a.count_ones()
+}
+
 fn left(a: $TYPE, k: Int) -> $TYPE {
     a << k
 }

@@ -158,6 +158,7 @@ impl<'a> Walk<'a> {
                 self.bind_borrowed(pattern)?;
             } else {
                 self.bind_pattern(pattern)?;
+                self.discard_pattern(pattern, self.ast.pat(pattern).span)?;
             }
         }
         push_scalar(

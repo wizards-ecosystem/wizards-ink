@@ -9,16 +9,6 @@ fn count_bits(limit: Int) -> List<Int> {
     counts.slice(0..limit + 1)
 }
 
-fn popcount(n: Int) -> Int {
-    var rest = n
-    var set = 0
-    while rest != 0 {
-        rest = rest & (rest - 1)
-        set += 1
-    }
-    set
-}
-
 test "the official examples" {
     assert count_bits(2) == [0, 1, 1]
     assert count_bits(5) == [0, 1, 1, 2, 1, 2]
@@ -34,15 +24,12 @@ test "edges and powers of two" {
 test "the table agrees with a direct count" {
     let table = count_bits(64)
     for n in 0..=64 {
-        assert table[n] == popcount(n)
+        assert table[n] == n.count_ones()
     }
-    assert popcount(255) == 8
-    assert popcount(256) == 1
-    assert popcount(0) == 0
 }
 
 fn main() uses io {
     print("{count_bits(5)}")
     print("{count_bits(8)}")
-    print("{popcount(255)} {popcount(256)}")
+    print("{255.count_ones()} {256.count_ones()}")
 }

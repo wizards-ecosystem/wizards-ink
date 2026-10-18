@@ -322,6 +322,7 @@ impl<'a> Walk<'a> {
                         self.set_state(state.entry.copy_in(self.budget)?)?;
                         self.open_block()?;
                         self.bind_pattern(arm.pat)?;
+                        self.discard_pattern(arm.pat, self.ast.pat(arm.pat).span)?;
                         let body_span = self.expr_span(arm.body)?;
                         work.push(|| Frame::MatchAfter(state))?;
                         work.push(|| Frame::LeaveBlock(body_span))?;

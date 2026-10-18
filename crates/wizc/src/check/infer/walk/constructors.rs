@@ -10,6 +10,8 @@ struct StructCall {
     args: Vec<ast::Arg>,
     fields: Vec<(String, Ty)>,
     generic_args: Vec<Ty>,
+    /// Open variables the construction's expected type gives a numeric domain.
+    hints: Vec<(u32, Ty)>,
     sources: Vec<Option<ArgSource>>,
     next: usize,
 }
@@ -54,6 +56,14 @@ impl<'a> Walk<'a> {
                 checker.error("variant-arity", span, format_args!("`{name}` carries no values and is already a value; write `{name}` without `()`"))?;
                 walk.result(materialize::enum_type(checker.budget, enm, generic_args)?)?; walk.ignored_arguments(args)?; return Ok(());
             }
+            let result = materialize::enum_type(
+                checker.budget,
+                enm,
+                materialize::sequence(checker.budget, &generic_args, |ty| checker.copy_ty(ty))?,
+            )?;
+            let hints = checker.literal_var_hints(&result, expected.as_ref())?;
+            drop(result);
+            let info = checker.world.enum_info(enm);
             let labels = info.variant_labels(index);
             if !labels.is_empty() {
                 let mut fields = Vec::new();
@@ -68,7 +78,7 @@ impl<'a> Walk<'a> {
                 let sources = materialize::sequence(checker.budget, &fields, |_| Ok(None))?;
                 checker.budget.work(1)?;
                 checker.budget.nodes(1)?;
-                walk.struct_arguments(StructCall { expr, target: CallTarget::Variant(enm, index), name, span, args, fields, generic_args, sources, next: 0 })?;
+                walk.struct_arguments(StructCall { expr, target: CallTarget::Variant(enm, index), name, span, args, fields, generic_args, hints, sources, next: 0 })?;
                 return Ok(());
             }
             if args.len() != payload.len() {
@@ -77,18 +87,6 @@ impl<'a> Walk<'a> {
                     format_text(budget, format_args!("`{name}` carries {} value{}, found {}", payload.len(), if payload.len() == 1 { "" } else { "s" }, args.len()))
                 })?;
             }
-            let outer = expected.as_ref().map(|ty| checker.shallow(ty)).transpose()?;
-            let hints = match &outer {
-                Some(Ty::Enum(id, expected_args)) if *id == enm && expected_args.len() == generic_args.len() => {
-                    let hinted = materialize::instantiate_tys(checker.budget, &checker.world.enum_info(enm).variants[index as usize].1, expected_args)?;
-                    let mut hints = Vec::with_capacity(hinted.len());
-                    for ty in &hinted {
-                        hints.push(checker.literal_hint(Some(ty))?);
-                    }
-                    hints
-                }
-                _ => Vec::new(),
-            };
             let count = args.len();
             walk.next(move |checker, walk| {
                 checker.insert_call_res(expr, CallRes { inout_sources: checker.empty_inout_sources()?, target: CallTarget::Variant(enm, index), args: materialize::given_args(checker.budget, count)? })?;
@@ -96,22 +94,14 @@ impl<'a> Walk<'a> {
 
 Ok(())
 })?;
-            let mut hints = hints.into_iter();
-            let mut ordered = Vec::with_capacity(args.len());
-            for arg in args {
-                ordered.push((arg, hints.next().flatten()));
-            }
-            for (index, (arg, hint)) in ordered.into_iter().enumerate().rev() {
+            let hints = std::rc::Rc::new(hints);
+            for (index, arg) in args.into_iter().enumerate().rev() {
                 let expected = checker.copy_optional_ty(payload.get(index))?;
+                let hints = hints.clone();
                 walk.next(move |checker, walk| {
                     if arg.label.is_some() { checker.error("unexpected-label", checker.ast.expr(arg.value).span, "this variant takes positional values")?; }
-                    // `Some(5)` against `Option<Uint8>`: the literal takes the
-                    // domain the expected type gives its still-open parameter.
-                    if let (Some(hint), Some(open)) = (hint, expected.as_ref())
-                        && super::expr::numeric_literal(&checker.ast.expr(arg.value).kind)
-                        && matches!(checker.shallow(open)?, Ty::Var(_))
-                    {
-                        checker.unify_at(open, &hint, checker.ast.expr(arg.value).span, "this value")?;
+                    if let Some(open) = &expected {
+                        checker.literal_from_hints(&hints, open, arg.value)?;
                     }
                     walk.discard()?; walk.argument(arg.value, expected, false)?;
 
@@ -169,7 +159,7 @@ Ok(())
                 }
             }
             if struct_shape {
-                walk.struct_call(expr, structure, args, span)?;
+                walk.struct_call(expr, structure, args, span, None)?;
             } else {
                 walk.variant_call(expr, variant.0, variant.1, args, span, None)?;
             }
@@ -186,6 +176,7 @@ Ok(())
         id: StructId,
         args: Vec<ast::Arg>,
         span: Span,
+        expected: Option<Ty>,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             if checker.sealed_struct(id, span)? {
@@ -203,6 +194,13 @@ Ok(())
                     checker.instantiate_ty(ty, &generic_args)?,
                 ))
             })?;
+            let result = materialize::struct_type(
+                checker.budget,
+                id,
+                materialize::sequence(checker.budget, &generic_args, |ty| checker.copy_ty(ty))?,
+            )?;
+            let hints = checker.literal_var_hints(&result, expected.as_ref())?;
+            drop(result);
             let sources = materialize::sequence(checker.budget, &fields, |_| Ok(None))?;
             checker.budget.work(1)?;
             checker.budget.nodes(1)?;
@@ -219,6 +217,7 @@ Ok(())
                 args,
                 fields,
                 generic_args,
+                hints,
                 sources,
                 next: 0,
             })?;
@@ -364,6 +363,9 @@ Ok(())
                 )?;
                 None
             };
+            if let Some(expected) = &expected {
+                checker.literal_from_hints(&state.hints, expected, value)?;
+            }
             walk.struct_arguments(state)?;
             walk.discard()?;
             walk.argument(value, expected, false)?;

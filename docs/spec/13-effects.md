@@ -208,8 +208,8 @@ The compiler keeps the authority a function retains apart from the authority cal
 exercises. A function that stores, returns or passes a function value records that
 value's authority with `retained` provenance; it is not part of the function's own
 `uses`. A function value is never serialized: function types meet no derived trait but
-`Copy`, so neither `Data`, which a channel, a task result or `Shared` requires, nor
-`Show` admits one.
+`Copy`, so neither `Transfer`, which a channel and a task result require, nor `Data`,
+which `Shared` requires, nor `Show` admits one.
 
 ## `pub` may reserve headroom
 

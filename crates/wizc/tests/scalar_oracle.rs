@@ -204,6 +204,7 @@ trait Domain: Copy + fmt::Display + PartialOrd + Ord + 'static {
     fn bits(self, other: Self) -> [Self; 4];
     fn negative(self) -> bool;
     fn magnitude(self) -> u128;
+    fn ones(self) -> u32;
 }
 
 macro_rules! conversions {
@@ -280,7 +281,7 @@ macro_rules! domain {
 
             fn arithmetic(self, other: Self) -> String {
                 format!(
-                    "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+                    "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
                     shown(self.checked_add(other)),
                     shown(self.checked_sub(other)),
                     shown(self.checked_mul(other)),
@@ -300,6 +301,7 @@ macro_rules! domain {
                     self == other,
                     self.min(other),
                     self.max(other),
+                    self.count_ones(),
                 )
             }
 
@@ -324,6 +326,10 @@ macro_rules! domain {
 
             fn bits(self, other: Self) -> [Self; 4] {
                 [self & other, self | other, self ^ other, !self]
+            }
+
+            fn ones(self) -> u32 {
+                self.count_ones()
             }
 
             fn negative(self) -> bool {
@@ -621,6 +627,12 @@ fn int_bit_operators_are_complete_native_functions_with_host_answers() {
             run("not_bits", a, 0),
             Ok(NativeOutcome::Returned(NativeValue::Int(!a)))
         );
+        assert_eq!(
+            run("ones", a, 0),
+            Ok(NativeOutcome::Returned(NativeValue::Int(i64::from(
+                a.count_ones()
+            ))))
+        );
         for count in 0..64 {
             assert_eq!(
                 run("left", a, count),
@@ -743,6 +755,13 @@ fn native_fixed<T: Domain>() {
                 run("less", &[value(a), value(b)]),
                 Ok(NativeOutcome::Returned(NativeValue::Bool(a < b))),
                 "{a} < {b}"
+            );
+            assert_eq!(
+                run("ones", &[value(a), value(b)]),
+                Ok(NativeOutcome::Returned(NativeValue::Int(i64::from(
+                    a.ones()
+                )))),
+                "{a}.count_ones()"
             );
         }
         for count in [-1, 0, 1, i64::from(T::BITS) - 1, i64::from(T::BITS)] {
