@@ -1,5 +1,12 @@
 # M1 completion handoff, 2026-10-11
 
+> **Archived 2026-10-17.** A closed handoff, kept for the trail. Its sequencing question
+> was answered by the completion round recorded in
+> [m1-surface-completion-2026-10-15.md](../m1-surface-completion-2026-10-15.md), and its
+> next steps describe the state it examined, not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
 Resume M1 with the owner by resolving the implementation-sequencing question below,
 then completing the remaining language features and their qualification. The private
 progress release is published, but substantial M1 implementation remains unfinished.
@@ -11,8 +18,8 @@ sequencing amendment was proposed, but the owner has not accepted or rejected it
 Asking to preserve the proposal does not approve it. Read later owner instructions
 before asking again: a subsequent explicit answer supersedes this pending disposition.
 
-[STATUS.md](../../STATUS.md) owns current implementation status;
-[ROADMAP.md](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) owns acceptance and dependencies.
+[STATUS.md](../../../STATUS.md) owns current implementation status;
+[ROADMAP.md](../../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) owns acceptance and dependencies.
 This is a dated resume point, not a second status register. The original M1 planning
 base is `d292e02220bb6b934e3df99b582cf6526818cd25`; the published progress source is
 `ac0cb11001894e5d61f9609517cdb9b2a04ec501`. Do not reset old task contracts to the
@@ -22,7 +29,7 @@ progress commit. New delivery stages need their own original base and exact scop
 
 The objective remains a polished, fully implemented and qualified M1 before broader
 library and package work, including the standard-library support M1 itself requires.
-The [delivery mapping](../decisions/0155-milestone-evidence-follows-delivery-stages.md)
+The [delivery mapping](../../decisions/0155-milestone-evidence-follows-delivery-stages.md)
 keeps foreign integration, packages, broader libraries and production self-hosting in
 their later milestones. Eventual self-hosting remains an architectural goal.
 
@@ -48,7 +55,7 @@ not be used as an unexplained reason to stop all independent engineering work.
 
 The [private progress release](https://github.com/wizards-ecosystem/wizards-ink/releases/tag/progress-2026-10-11)
 publishes source and evidence under
-[ADR-0160](../decisions/0160-private-progress-snapshots-preserve-incubation.md).
+[ADR-0160](../../decisions/0160-private-progress-snapshots-preserve-incubation.md).
 It is a prerelease, excluded from Latest, and creates no compatibility baseline or
 supported-toolchain claim. The repository remains private.
 
@@ -58,10 +65,10 @@ at `ac0cb11001894e5d61f9609517cdb9b2a04ec501`. Recovery archives preserve the re
 refs and experimental worktree changes. Preserved experiments and deliberate negative
 controls are not additional production changes to merge blindly.
 
-The [progress record](progress-release-2026-10-11.md) describes the delivered interface
+The [progress record](../progress-release-2026-10-11.md) describes the delivered interface
 crucibles, authority queries, runtime observations, fault matrices, backend-shaped
 program, native collection repair and algorithm comparisons. The
-[76-solution record](cross-family76-qualification-2026-10-11.md) preserves all 150
+[76-solution record](../cross-family76-qualification-2026-10-11.md) preserves all 150
 catalogue dispositions and the comparison evidence; remaining library and human-study
 obligations are separate.
 
@@ -85,7 +92,7 @@ declared `held`. A **hold dependency** permits implementation but prevents the f
 held declaration until the prerequisite holds. `Held` means accepted on the required
 evidence, not merely implemented or passing ordinary tests.
 
-[ADR-0149](../decisions/0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md)
+[ADR-0149](../../decisions/0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md)
 defines the distinction: an unmarked dependency is a start dependency; a dependency
 marked `(hold)` gates declaration only. It allowed interfaces, G-046, to start before
 foundation hardening finished, while retaining this rule:
@@ -148,7 +155,7 @@ interface/query amendment does not change that study dependency.
 ## Remaining work to turn into delivery stages
 
 This table maps the unfinished work discussed with the owner to the canonical
-[M1 stages](../../ROADMAP.md#m1-delivery-stages). It proposes no new acceptance.
+[M1 stages](../../../ROADMAP.md#m1-delivery-stages). It proposes no new acceptance.
 Refresh the clause inventory against the next session's source before assigning work.
 
 | Area | Work still to complete | Acceptance that must remain |
@@ -186,7 +193,7 @@ acceptance; they do not themselves prevent code or study-material preparation.
 
 Retain the requested three Sol contributors and overseeing integrator. This is the
 proposed division of responsibility, not a new grant of files; the
-[lane registry](../lanes.md) and each immutable task contract own the actual scope.
+[lane registry](../../lanes.md) and each immutable task contract own the actual scope.
 
 | Contributor | Main responsibility | Handoffs |
 | --- | --- | --- |
@@ -217,13 +224,13 @@ type-derived transfer without move-wrapper syntax, and one canonical formatter l
 Keep JSON's single default encoding, exact integer values, byte arrays for Bytes and
 type-dependent tags only for ambiguous optional layers. Aliases do not manufacture
 conformance ownership. Canonical decisions remain
-[ADR-0156](../decisions/0156-struct-updates-start-with-the-base.md),
-[ADR-0157](../decisions/0157-numeric-domains-preserve-their-values.md),
-[ADR-0158](../decisions/0158-a-local-interface-argument-owns-its-conformance.md),
-[ADR-0159](../decisions/0159-json-preserves-optional-states.md) and their cited
+[ADR-0156](../../decisions/0156-struct-updates-start-with-the-base.md),
+[ADR-0157](../../decisions/0157-numeric-domains-preserve-their-values.md),
+[ADR-0158](../../decisions/0158-a-local-interface-argument-owns-its-conformance.md),
+[ADR-0159](../../decisions/0159-json-preserves-optional-states.md) and their cited
 predecessors. A real failing program may justify supersession through the ADR process.
 
-Read the [frontier alignment review](frontier-alignment-2026-10-11.md) before choosing
+Read the [frontier alignment review](../frontier-alignment-2026-10-11.md) before choosing
 algorithms. It separates the inspected System Capless and typed-hole work, automatic
 borrowing research and translation-validation precedents from Wizzy's own evidence.
 Some inspection was limited to selected sections or an abstract; no research artifact
