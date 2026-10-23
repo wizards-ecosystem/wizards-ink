@@ -427,7 +427,7 @@ pub struct Expr {
 
 #[derive(Clone, Debug)]
 pub enum ExprKind {
-    Missing,
+    Missing(Vec<ExprId>),
     /// `???`, a typed hole: the compiler knows what belongs here, and says
     /// so ([docs/design/compiler-architecture.md]).
     Hole,

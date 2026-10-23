@@ -157,6 +157,41 @@ impl Parser<'_, '_, '_> {
                 }
             }
             _ => {
+                if matches!(token, T::Amp | T::Pipe)
+                    && self.nth(1)? == T::Eq
+                    && self.flush_right()?
+                {
+                    if chain.min_bp > 0 {
+                        self.finish_chain(chain, work)?;
+                        return Ok(());
+                    }
+                    let mark = self.chain_mark(&chain, true)?;
+                    let start = self.cur_span()?.start;
+                    self.advance()?;
+                    let span = Span::new(start, self.cur_span()?.end);
+                    self.advance()?;
+                    let operator = if token == T::Amp { "&" } else { "|" };
+                    let diagnostic = self.meter.diagnostic(
+                        "no-bit-assignment",
+                        span,
+                        format_args!(
+                            "Wizzy has no compound bit assignment `{operator}=`: \
+                             for a mutable name, write `name = name {operator} value`"
+                        ),
+                    )?;
+                    self.push_diagnostic(diagnostic)?;
+                    self.skip_newlines()?;
+                    work.schedule([
+                        Step::Parse(Rule::Expression(0)),
+                        Step::Expression(Frame::AfterSuffix {
+                            chain,
+                            mark,
+                            kind: BinaryExpr,
+                            comparison: None,
+                        }),
+                    ])?;
+                    return Ok(());
+                }
                 if token == T::Gt && self.nth(1)? == T::Gt && self.flush_right()? {
                     let (left, right) = SHIFT_BP;
                     if left < chain.min_bp {
@@ -256,25 +291,27 @@ impl Parser<'_, '_, '_> {
     fn expression_atom(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
         match self.nth(0)? {
             T::Ident
-                if self.text_is(self.cur_text()?, "not")?
-                    && matches!(
-                        self.nth(1)?,
-                        T::Ident
-                            | T::Int
-                            | T::Float
-                            | T::True
-                            | T::False
-                            | T::StringOpen
-                            | T::Hole
-                            | T::Bang
-                            | T::Try
-                    ) =>
+                if self.text_is(self.cur_text()?, "not")? && starts_word_operand(self.nth(1)?) =>
             {
                 let mark = self.open()?;
                 let span = self.cur_span()?;
                 self.advance()?;
                 let operand = self.cur_span()?;
                 self.word_operator(span, "!", Span::new(span.start, operand.start))?;
+                work.schedule([
+                    Step::Parse(Rule::Expression(PREFIX_BP)),
+                    Step::Close(mark, UnaryExpr),
+                ])?;
+            }
+            T::Amp if self.raw_pointer_ahead()? => {
+                let mark = self.open()?;
+                self.err_here(
+                    "no-pointers",
+                    format_args!("{}", "Wizzy has no raw pointer expressions: pass a value itself, or pass `&name` to a parameter declared `inout`"),
+                )?;
+                self.advance()?;
+                self.advance()?;
+                self.advance()?;
                 work.schedule([
                     Step::Parse(Rule::Expression(PREFIX_BP)),
                     Step::Close(mark, UnaryExpr),

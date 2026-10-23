@@ -212,7 +212,13 @@ impl Recovery<'_> {
             };
             mark(budget, &mut missing, ast.cut_short_in(budget, expr)?)?;
             match &ast.expr(expr).kind {
-                ExprKind::Missing => mark(budget, &mut missing, true)?,
+                ExprKind::Missing(children) => {
+                    mark(budget, &mut missing, true)?;
+                    for &child in children.iter().rev() {
+                        budget.work(1)?;
+                        push(budget, &mut pending, &mut capacity, Step::Expr(child))?;
+                    }
+                }
                 ExprKind::Name(name) => {
                     if let Some(declarations) = bindings.resolve(budget, name)? {
                         for declaration in declarations {
@@ -483,7 +489,13 @@ pub(super) fn collect_recovery_marks(
         let expr = pending.pop().expect("a pending inference step");
         match &ast.expr(expr).kind {
             ExprKind::Hole => push(budget, holes, hole_capacity, expr)?,
-            ExprKind::Missing => *missing = true,
+            ExprKind::Missing(children) => {
+                *missing = true;
+                for &child in children.iter().rev() {
+                    budget.work(1)?;
+                    push(budget, &mut pending, &mut capacity, child)?;
+                }
+            }
             _ => {
                 for child in ast.expression_children_in(budget, expr)?.into_iter().rev() {
                     push(budget, &mut pending, &mut capacity, child)?;

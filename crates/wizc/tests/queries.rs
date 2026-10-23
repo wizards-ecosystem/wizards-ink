@@ -2063,3 +2063,57 @@ fn callable_module_members_track_edits_without_borrowing_a_local_body() {
         assert!(local.callable.as_ref().unwrap().inferred.is_empty());
     }
 }
+
+#[test]
+fn operands_of_refused_operators_keep_their_query_types() {
+    let source = include_str!("fixtures/embedded/syntax-errors/faucet/recovery_operands-01.wzi");
+    let session = session(source);
+    let at = nth(source, "value and true", 0);
+    assert_eq!(
+        session.type_at("main.wzi", at).unwrap().as_deref(),
+        Some("Int")
+    );
+    let hover = session
+        .hover("main.wzi", at)
+        .unwrap()
+        .expect("retained operand hover");
+    assert_eq!(hover.ty.as_deref(), Some("Int"));
+    let at = nth(source, "takes_int(\"wrong\")", 0);
+    assert!(session.hover("main.wzi", at).unwrap().is_some());
+    let effects = session.effects().unwrap();
+    let row = effects
+        .iter()
+        .find(|row| row.function == "effect_operand")
+        .unwrap();
+    assert_eq!(row.inferred, ["io"]);
+    assert!(row.unknown);
+}
+
+#[test]
+fn refused_bit_assignment_keeps_operand_query_types_and_known_effects() {
+    let source = include_str!("fixtures/embedded/syntax-errors/faucet/bit_assignment-01.wzi");
+    let session = session(source);
+    for needle in ["bits &= value", "value |= other", "other\n}"] {
+        let at = nth(source, needle, 0);
+        assert_eq!(
+            session.type_at("main.wzi", at).unwrap().as_deref(),
+            Some("Int")
+        );
+        assert_eq!(
+            session
+                .hover("main.wzi", at)
+                .unwrap()
+                .unwrap()
+                .ty
+                .as_deref(),
+            Some("Int")
+        );
+    }
+    let effects = session.effects().unwrap();
+    let row = effects
+        .iter()
+        .find(|row| row.function == "effect_operand")
+        .unwrap();
+    assert_eq!(row.inferred, ["io"]);
+    assert!(row.unknown);
+}

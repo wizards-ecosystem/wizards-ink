@@ -36,7 +36,7 @@ fn finite_recovery_marks_keep_holes_separate_from_missing_nodes() {
     let mut ast = ast::Module::default();
     let hole = append_expr(&mut ast, ExprKind::Hole);
     let value = append_expr(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
-    let missing = append_expr(&mut ast, ExprKind::Missing);
+    let missing = append_expr(&mut ast, ExprKind::Missing(Vec::new()));
     let root = append_expr(&mut ast, ExprKind::Tuple(vec![hole, value, missing]));
     let mut holes = Vec::new();
     let mut capacity = 0;
@@ -105,9 +105,9 @@ fn descendant_call_summaries_keep_receiver_and_argument_marks_distinct() {
     let control = CompilerControl::new(CompilerProfile::default());
     let world = World::new();
     let mut ast = ast::Module::default();
-    let missing_receiver = append_expr(&mut ast, ExprKind::Missing);
+    let missing_receiver = append_expr(&mut ast, ExprKind::Missing(Vec::new()));
     let ordinary_receiver = append_expr(&mut ast, ExprKind::Name("receiver".to_owned()));
-    let missing_argument = append_expr(&mut ast, ExprKind::Missing);
+    let missing_argument = append_expr(&mut ast, ExprKind::Missing(Vec::new()));
     let value = append_expr(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
     let first = method(&mut ast, missing_receiver, vec![value]);
     let inner = method(&mut ast, ordinary_receiver, vec![missing_argument]);
@@ -279,7 +279,7 @@ fn deep_recovery_walks_keep_source_order_on_a_default_thread() {
         let mut ast = ast::Module::default();
         let first_hole = append_expr(&mut ast, ExprKind::Hole);
         let name = append_expr(&mut ast, ExprKind::Name("outer".to_owned()));
-        let missing = append_expr(&mut ast, ExprKind::Missing);
+        let missing = append_expr(&mut ast, ExprKind::Missing(Vec::new()));
         let last_hole = append_expr(&mut ast, ExprKind::Hole);
         let mut root = append_expr(
             &mut ast,
@@ -328,6 +328,49 @@ fn deep_recovery_walks_keep_source_order_on_a_default_thread() {
             Some([declaration].as_slice())
         );
         assert_eq!(bindings.scopes.len(), 1);
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn nested_missing_marks_keep_holes_and_name_uses_without_recursive_walks() {
+    std::thread::spawn(|| {
+        let control = CompilerControl::new(CompilerProfile::default());
+        let world = World::new();
+        let mut ast = ast::Module::default();
+        let first = append_expr(&mut ast, ExprKind::Hole);
+        let read = append_expr(&mut ast, ExprKind::Name("value".into()));
+        let last = append_expr(&mut ast, ExprKind::Hole);
+        let mut root = append_expr(&mut ast, ExprKind::Missing(vec![first, read, last]));
+        for _ in 0..20_000 {
+            root = append_expr(&mut ast, ExprKind::Missing(vec![root]));
+        }
+        let mut holes = Vec::new();
+        let mut missing = false;
+        collect_recovery_marks(&control, &ast, root, &mut holes, &mut 0, &mut missing).unwrap();
+        assert_eq!(holes, [first, last]);
+        assert!(missing);
+        let declaration = Span::new(20, 25);
+        let mut bindings = Bindings::default();
+        bindings.push_scope(&control).unwrap();
+        bindings
+            .bind(&control, "value".into(), vec![declaration])
+            .unwrap();
+        let mut uses = HashSet::new();
+        let mut recovery = Recovery::new(&control, &world, ModuleId(0), &ast);
+        assert!(
+            recovery
+                .input_expr(root, &mut bindings, &mut uses, &mut 0)
+                .unwrap()
+        );
+        assert_eq!(uses, HashSet::from([declaration]));
+        assert!(control.cancel_handle().cancel());
+        assert_eq!(
+            collect_recovery_marks(&control, &ast, root, &mut holes, &mut 0, &mut missing),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(holes, [first, last]);
     })
     .join()
     .unwrap();

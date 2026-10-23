@@ -16,9 +16,14 @@ impl<'a> Walk<'a> {
             return Ok(());
         }
         match kind {
-            ExprKind::Missing => {
+            ExprKind::Missing(children) => {
                 checker.probes.missing(checker.budget)?;
                 self.result(materialize::error_type(self.budget)?)?;
+                for child in children.into_iter().rev() {
+                    self.budget.work(1)?;
+                    self.discard()?;
+                    self.infer(child, None)?;
+                }
             }
             ExprKind::Break | ExprKind::Continue => {
                 if checker.body().loop_depth == 0 {

@@ -541,3 +541,107 @@ fn nonempty_dependency_lowering_has_exact_work_and_storage_boundaries() {
         }
     }
 }
+
+#[test]
+fn refused_operands_are_retained_with_exact_lowering_budget_boundaries() {
+    let cases = [
+        (
+            include_str!(
+                "../../tests/fixtures/embedded/syntax-errors/faucet/recovery_operands-01.wzi"
+            ),
+            (10, 14),
+        ),
+        (
+            include_str!(
+                "../../tests/fixtures/embedded/syntax-errors/faucet/recovery_linearity-01.wzi"
+            ),
+            (2, 2),
+        ),
+        (
+            include_str!(
+                "../../tests/fixtures/embedded/syntax-errors/faucet/recovery_determinism-01.wzi"
+            ),
+            (1, 1),
+        ),
+        (
+            include_str!(
+                "../../tests/fixtures/embedded/syntax-errors/faucet/recovery_tasks-01.wzi"
+            ),
+            (1, 1),
+        ),
+        (
+            include_str!(
+                "../../tests/fixtures/embedded/syntax-errors/faucet/bit_assignment-01.wzi"
+            ),
+            (13, 18),
+        ),
+    ];
+    for (source, expected) in cases {
+        let lexed = crate::syntax::lex(source).unwrap();
+        let parsed = crate::syntax::parse(source).unwrap();
+        let run = |limits| {
+            with_test_meter(limits, source, |meter, _| {
+                lower_with_meter(source, &lexed, &parsed.tree, meter)
+            })
+        };
+        let (result, usage) = run(CompilerLimits::V1);
+        let module = result.unwrap().module;
+        let marks: Vec<_> = module
+            .exprs
+            .iter()
+            .filter_map(|expr| match &expr.kind {
+                ExprKind::Missing(children) => Some(children.len()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!((marks.len(), marks.iter().sum::<usize>()), expected);
+        if source.contains("fn comparison_and") {
+            let operators: Vec<_> = module
+                .exprs
+                .iter()
+                .filter_map(|expr| match expr.kind {
+                    ExprKind::Binary { op, .. } => {
+                        let written = expr.span.text(source);
+                        assert!(!written.contains("&=") && !written.contains("|="));
+                        Some(op)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                operators,
+                [
+                    BinOp::BitAnd,
+                    BinOp::BitOr,
+                    BinOp::Eq,
+                    BinOp::BitAnd,
+                    BinOp::Eq,
+                    BinOp::BitOr
+                ]
+            );
+        }
+        for (work, storage, success) in [
+            (usage.work, usage.storage, true),
+            (usage.work - 1, usage.storage, false),
+            (usage.work, usage.storage - 1, false),
+        ] {
+            let limits = CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            };
+            let (result, actual) = run(limits);
+            if success {
+                assert_eq!(result.unwrap().module.exprs.len(), module.exprs.len());
+                assert_eq!(actual, usage);
+            } else {
+                assert_eq!(result.unwrap_err(), budget(limits));
+            }
+        }
+        let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, control| {
+            control.cancel_handle().cancel();
+            lower_with_meter(source, &lexed, &parsed.tree, meter)
+        });
+        assert_eq!(result.unwrap_err(), CompilerError::Cancelled);
+    }
+}

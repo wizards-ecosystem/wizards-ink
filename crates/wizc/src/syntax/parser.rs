@@ -275,10 +275,16 @@ impl<'s> Parser<'s, '_, '_> {
         while self.nth(ahead)? == T::Newline {
             ahead += 1;
         }
-        Ok(continues_before(
-            self.nth(ahead)?,
-            self.flush_right_at(ahead)?,
-        ))
+        let kind = self.nth(ahead)?;
+        if kind == T::Ident {
+            let word = self.text_at(ahead)?;
+            if (self.text_is(word, "and")? || self.text_is(word, "or")?)
+                && starts_word_operand(self.nth(ahead + 1)?)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(continues_before(kind, self.flush_right_at(ahead)?))
     }
 
     fn flush_right_at(&self, ahead: usize) -> Result<bool, CompilerError> {
@@ -328,6 +334,26 @@ impl<'s> Parser<'s, '_, '_> {
     fn cur_text(&self) -> Result<&'s str, CompilerError> {
         let text = self.cur_span()?.text(self.source);
         Ok(text)
+    }
+
+    fn text_at(&self, ahead: usize) -> Result<&'s str, CompilerError> {
+        self.meter.work(1)?;
+        let index = self
+            .pos
+            .checked_add(ahead)
+            .ok_or_else(|| self.meter.overflow_error())?;
+        Ok(self
+            .sig
+            .get(index)
+            .map_or("", |&i| self.lexed.tokens[i].span.text(self.source)))
+    }
+
+    fn raw_pointer_ahead(&self) -> Result<bool, CompilerError> {
+        Ok(self.nth(1)? == T::Ident
+            && self.text_is(self.text_at(1)?, "raw")?
+            && self.nth(2)? == T::Ident
+            && (self.text_is(self.text_at(2)?, "const")?
+                || self.text_is(self.text_at(2)?, "mut")?))
     }
 
     /// The current token starts flush against the previous raw token.
@@ -1251,6 +1277,21 @@ pub fn continues_before(kind: TokenKind, flush_right: bool) -> bool {
         || (infix_bp(kind).is_some() && !matches!(kind, T::DotDot | T::DotDotEq))
 }
 
+fn starts_word_operand(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        T::Ident
+            | T::Int
+            | T::Float
+            | T::True
+            | T::False
+            | T::StringOpen
+            | T::Hole
+            | T::Bang
+            | T::Try
+    )
+}
+
 fn infix_bp(kind: TokenKind) -> Option<(u8, u8)> {
     Some(match kind {
         // Loosest, and its right side is parsed at 0: the bounds of a range
@@ -1499,6 +1540,13 @@ mod tests {
             refused("fn f(a: Bool) -> Bool {\n    a and b\n}\n").message,
             "Wizzy writes `and` as `&&`: the boolean operators are `&&`, `||` and `!`"
         );
+        for (word, punctuation) in [("and", "&&"), ("or", "||")] {
+            let source =
+                format!("fn f(a: Bool, b: Bool) -> Bool {{\n    a\n        {word} b\n}}\n");
+            let rewritten = fixed(&source, Applicability::MachineApplicable);
+            assert_eq!(rewritten, source.replace(word, punctuation));
+            parse_ok(&rewritten);
+        }
         parse_ok("fn f(and: Int, or: Int) -> Int {\n    let not = and + or\n    not(not)\n}\n");
 
         for (source, code, message) in [

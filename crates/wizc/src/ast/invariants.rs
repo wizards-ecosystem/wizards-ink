@@ -289,7 +289,7 @@ impl Arena<'_> {
                 }
                 true
             }
-            ExprKind::Missing
+            ExprKind::Missing(_)
             | ExprKind::Hole
             | ExprKind::Break
             | ExprKind::Continue

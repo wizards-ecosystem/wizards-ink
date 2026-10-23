@@ -175,7 +175,7 @@ impl Lowerer<'_, '_, '_> {
             N::NameExpr => self
                 .first_ident(node)?
                 .map(|name| ExprKind::Name(name.text))
-                .unwrap_or(ExprKind::Missing),
+                .unwrap_or(ExprKind::Missing(Vec::new())),
             N::LiteralExpr => self.literal(node)?,
             N::HoleExpr => ExprKind::Hole,
             N::StringExpr => ExprKind::Str(children.next().expect("string parts").parts()),
@@ -225,10 +225,10 @@ impl Lowerer<'_, '_, '_> {
                 } else {
                     None
                 };
-                // The parser refused the operator (`not x`, `*p`): the operand is
-                // still checked, and the expression is a mark.
-                op.map(|op| ExprKind::Unary { op, operand })
-                    .unwrap_or(ExprKind::Missing)
+                match op {
+                    Some(op) => ExprKind::Unary { op, operand },
+                    None => ExprKind::Missing(collect(self.meter, [operand])?),
+                }
             }
             N::BinaryExpr if let Some(chain) = self.comparison_chain(node)? => ExprKind::Chain {
                 operands: collect(self.meter, children.map(Built::expr))?,
@@ -237,9 +237,10 @@ impl Lowerer<'_, '_, '_> {
             N::BinaryExpr => {
                 let lhs = children.next().expect("a left operand").expr();
                 let rhs = children.next().expect("a right operand").expr();
-                self.binary_op(node)?
-                    .map(|op| ExprKind::Binary { op, lhs, rhs })
-                    .unwrap_or(ExprKind::Missing)
+                match self.binary_op(node)? {
+                    Some(op) => ExprKind::Binary { op, lhs, rhs },
+                    None => ExprKind::Missing(collect(self.meter, [lhs, rhs])?),
+                }
             }
             N::FieldExpr => {
                 let base = children.next().expect("a field receiver").expr();
@@ -250,7 +251,7 @@ impl Lowerer<'_, '_, '_> {
                         name,
                         optional,
                     })
-                    .unwrap_or(ExprKind::Missing)
+                    .unwrap_or(ExprKind::Missing(Vec::new()))
             }
             N::CallExpr => {
                 let mut type_args = Vec::new();
@@ -315,7 +316,7 @@ impl Lowerer<'_, '_, '_> {
                                 access_span,
                                 open_paren_span,
                             })
-                            .unwrap_or(ExprKind::Missing)
+                            .unwrap_or(ExprKind::Missing(Vec::new()))
                     }
                     _ => ExprKind::Call {
                         callee: target,
@@ -435,7 +436,7 @@ impl Lowerer<'_, '_, '_> {
                 };
                 ExprKind::Block(block)
             }
-            _ => ExprKind::Missing,
+            _ => ExprKind::Missing(Vec::new()),
         };
         self.alloc_expr(kind, span)
     }

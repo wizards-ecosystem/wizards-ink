@@ -81,7 +81,7 @@ surface_map!(item_key, Item, ITEM_KEYS, {
 });
 
 surface_map!(expr_key, ExprKind, EXPR_KEYS, {
-    ExprKind::Missing => "expr.missing",
+    ExprKind::Missing(_) => "expr.missing",
     ExprKind::Hole => "expr.hole",
     ExprKind::Break => "expr.break",
     ExprKind::Continue => "expr.continue",

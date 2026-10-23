@@ -219,7 +219,7 @@ impl Parser<'_, '_, '_> {
                     Step::Close(argument, Arg),
                     Step::Literal(Frame::ArgumentAfter { mark, saved }),
                 ])?;
-                if self.at(T::Amp)? {
+                if self.at(T::Amp)? && !self.raw_pointer_ahead()? {
                     let reference = self.open()?;
                     if !self.flush_right()? {
                         self.err_here(

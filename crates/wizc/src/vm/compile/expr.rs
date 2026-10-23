@@ -18,7 +18,7 @@ impl<'a> Compiler<'a> {
         let span = self.ast(module).expr(expr).span;
         let kind = self.ast(module).expr(expr).kind.clone();
         match kind {
-            ExprKind::Missing => unreachable!("missing expressions never survive checking"),
+            ExprKind::Missing(_) => unreachable!("missing expressions never survive checking"),
             ExprKind::Int(value) => self.emit_int(dst, value, self.expr_ty(expr), span),
             ExprKind::Float(value) => self.emit_float(dst, value, self.expr_ty(expr), span),
             ExprKind::Bool(b) => {

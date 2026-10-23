@@ -16,7 +16,7 @@ impl Lowerer<'_, '_, '_> {
             self.meter.work(1)?;
             let expr = self.module.expr(target);
             match &expr.kind {
-                ExprKind::Name(_) | ExprKind::Missing => {}
+                ExprKind::Name(_) | ExprKind::Missing(_) => {}
                 ExprKind::Field {base, optional: false, ..} | ExprKind::Index {base, ..} => {
                     self.meter.nodes(1)?;
                     push(self.meter, &mut pending, &mut capacity, (*base, false))?;
@@ -44,7 +44,7 @@ impl Lowerer<'_, '_, '_> {
         }
         Ok(Some(match self.exact_int(token)? {
             Some(value) => ExprKind::Int(value.negated()),
-            None => ExprKind::Missing,
+            None => ExprKind::Missing(Vec::new()),
         }))
     }
 
@@ -70,13 +70,13 @@ impl Lowerer<'_, '_, '_> {
 
     pub(super) fn literal(&mut self, node: NodeId) -> Result<ExprKind, CompilerError> {
         let Some(token) = self.find_token(node, |_| true)? else {
-            return Ok(ExprKind::Missing);
+            return Ok(ExprKind::Missing(Vec::new()));
         };
         let source = token.span.text(self.source);
         Ok(match token.kind {
             T::Int => match self.exact_int(token)? {
                 Some(value) => ExprKind::Int(value),
-                None => ExprKind::Missing,
+                None => ExprKind::Missing(Vec::new()),
             },
             T::Float => {
                 let digits = text::digits(self.meter, source, false)?;
@@ -102,13 +102,13 @@ impl Lowerer<'_, '_, '_> {
                                 "this literal is outside what Float can hold (64-bit IEEE 754)"
                             ),
                         )?;
-                        ExprKind::Missing
+                        ExprKind::Missing(Vec::new())
                     }
                 }
             }
             T::True => ExprKind::Bool(true),
             T::False => ExprKind::Bool(false),
-            _ => ExprKind::Missing,
+            _ => ExprKind::Missing(Vec::new()),
         })
     }
 

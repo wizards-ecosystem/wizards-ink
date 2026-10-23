@@ -10,7 +10,18 @@ impl<'a> Checker<'a, '_> {
         let module = work.module;
         work.defer(self.budget, Frame::FinishExpr(expr))?;
         match &self.ast(module).expr(expr).kind {
-            ExprKind::Missing | ExprKind::Hole => {
+            ExprKind::Missing(children) => {
+                if children.is_empty() {
+                    work.value = self.workspace.value_unknown(self.budget)?;
+                } else {
+                    work.defer(self.budget, Frame::SetUnknown)?;
+                }
+                for &child in children.iter().rev() {
+                    self.budget.work(1)?;
+                    work.expr(self.budget, child)?;
+                }
+            }
+            ExprKind::Hole => {
                 work.value = self.workspace.value_unknown(self.budget)?;
             }
             ExprKind::Break

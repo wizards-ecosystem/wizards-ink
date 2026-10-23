@@ -595,8 +595,15 @@ impl<'a> Walk<'a, '_> {
     fn expr(&mut self, expr: ExprId) -> Result<(), CompilerError> {
         let ast = self.ast;
         match &ast.expr(expr).kind {
-            ExprKind::Missing
-            | ExprKind::Hole
+            ExprKind::Missing(children) => {
+                self.push_value(0)?;
+                for &child in children.iter().rev() {
+                    self.budget.work(1)?;
+                    self.steps.push(|| Step::Discard)?;
+                    self.steps.push(|| Step::Expr(child))?;
+                }
+            }
+            ExprKind::Hole
             | ExprKind::Break
             | ExprKind::Continue
             | ExprKind::Int(_)

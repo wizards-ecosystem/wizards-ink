@@ -1,0 +1,3 @@
+fn escaping_child() -> Int {
+    *(scope { spawn 1 })
+}

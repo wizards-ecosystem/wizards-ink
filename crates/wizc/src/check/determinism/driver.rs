@@ -49,6 +49,7 @@ pub(super) struct MapState {
 pub(super) enum Frame<'a> {
     Expr(ExprId),
     SetUnit,
+    SetUnknown,
     FinishExpr(ExprId),
     RestoreFinished {
         expr: ExprId,
@@ -310,6 +311,10 @@ impl<'a> Checker<'a, '_> {
             Frame::SetUnit => {
                 work.value = None;
                 self.budget.poll()
+            }
+            Frame::SetUnknown => {
+                work.value = self.workspace.value_unknown(self.budget)?;
+                Ok(())
             }
             Frame::FinishExpr(expr) => self.finish_expr(expr, work),
             Frame::RestoreFinished { expr, value } => self.restore_finished(expr, value, work),

@@ -328,7 +328,7 @@ impl<'s, 'm, 'db> Lowerer<'s, 'm, 'db> {
     }
 
     fn missing_expr(&mut self, span: Span) -> Result<ExprId, CompilerError> {
-        self.alloc_expr(ExprKind::Missing, span)
+        self.alloc_expr(ExprKind::Missing(Vec::new()), span)
     }
     fn lower_expr_opt(
         &mut self,

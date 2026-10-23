@@ -521,7 +521,7 @@ impl Machine<'_, '_> {
         let node = self.interp.ast(module).expr(expr).clone();
         let span = node.span;
         match node.kind {
-            ast::ExprKind::Missing => unreachable!("missing expression survived checking"),
+            ast::ExprKind::Missing(_) => unreachable!("missing expression survived checking"),
             ast::ExprKind::Int(value) => Action::Value(Value::int_literal(
                 value,
                 self.interp.literal_type(module, expr),

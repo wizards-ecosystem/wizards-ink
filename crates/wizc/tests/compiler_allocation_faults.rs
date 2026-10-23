@@ -161,6 +161,10 @@ struct Trial {
 /// of the reservation layout counted and every owner dropped before the plan is
 /// read back.
 fn check_under(event: Option<(Event, usize)>) -> Trial {
+    check_source_under(SOURCE, event)
+}
+
+fn check_source_under(source: &str, event: Option<(Event, usize)>) -> Trial {
     CANCEL.with(|slot| *slot.borrow_mut() = None);
     PLAN.with(|slot| {
         slot.set(Some(Plan {
@@ -180,7 +184,7 @@ fn check_under(event: Option<(Event, usize)>) -> Trial {
             &db,
             "main",
             "main.wzi",
-            SOURCE.to_string(),
+            source.to_string(),
         )
         .expect("the fixture analyzes");
         let modules = project::with_prelude_with_request(&request, &db, vec![module])
@@ -365,4 +369,29 @@ fn prefix_ends_at_allocation_failure(source: &str, needle: &str) {
         prefix_under(&published(), offset, Some((Event::Cancel, plan.seen / 2)));
     assert!(trial.injected);
     assert_eq!(cancelled, Err(CompilerError::Cancelled));
+}
+
+#[test]
+fn retained_recovery_operands_retire_after_failure_and_cancellation() {
+    let source = include_str!("fixtures/embedded/syntax-errors/faucet/recovery_operands-01.wzi");
+    let baseline = check_source_under(source, None);
+    assert_eq!(baseline.checked, Ok(true));
+    assert_eq!(baseline.poll, Ok(()));
+    assert_eq!(baseline.publish, Ok(()));
+    assert_nothing_retained(&baseline);
+    let count = baseline.plan.seen;
+    assert!(count >= 64);
+    for at in [count / 4, count / 2, count * 3 / 4] {
+        for (event, error) in [
+            (Event::Fail, CompilerError::AllocationFailed),
+            (Event::Cancel, CompilerError::Cancelled),
+        ] {
+            let trial = check_source_under(source, Some((event, at)));
+            assert!(trial.plan.injected, "{event:?} at {at}");
+            assert_eq!(trial.checked, Err(error.clone()));
+            assert_eq!(trial.poll, Err(error.clone()));
+            assert_eq!(trial.publish, Err(error));
+            assert_nothing_retained(&trial);
+        }
+    }
 }

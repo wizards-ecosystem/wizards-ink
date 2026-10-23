@@ -301,7 +301,11 @@ pub(super) fn copy_stmt(budget: &dyn Budget, value: &ast::Stmt) -> CheckResult<a
 pub(super) fn copy_expr_kind(budget: &dyn Budget, value: &ExprKind) -> CheckResult<ExprKind> {
     record(budget)?;
     Ok(match value {
-        ExprKind::Missing => ExprKind::Missing,
+        ExprKind::Missing(children) => ExprKind::Missing(if children.is_empty() {
+            Vec::new()
+        } else {
+            sequence(budget, children, |child| Ok(*child))?
+        }),
         ExprKind::Hole => ExprKind::Hole,
         ExprKind::Break => ExprKind::Break,
         ExprKind::Continue => ExprKind::Continue,

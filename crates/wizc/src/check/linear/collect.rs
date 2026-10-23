@@ -216,8 +216,7 @@ fn schedule_children(
     let bodies = &mut *context.bodies;
     budget.work(1)?;
     match &ast.expr(expr).kind {
-        ExprKind::Missing
-        | ExprKind::Hole
+        ExprKind::Hole
         | ExprKind::Break
         | ExprKind::Continue
         | ExprKind::Int(_)
@@ -347,7 +346,7 @@ fn schedule_children(
                 }
             }
         }
-        ExprKind::List(items) | ExprKind::Tuple(items) => {
+        ExprKind::Missing(items) | ExprKind::List(items) | ExprKind::Tuple(items) => {
             for item in items.iter().rev() {
                 budget.work(1)?;
                 pending.push(budget, || *item)?;

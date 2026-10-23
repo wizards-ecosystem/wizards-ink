@@ -223,7 +223,8 @@ impl Module {
                     }
                 }
             }
-            ExprKind::List(items)
+            ExprKind::Missing(items)
+            | ExprKind::List(items)
             | ExprKind::Tuple(items)
             | ExprKind::Chain {
                 operands: items, ..
@@ -243,8 +244,7 @@ impl Module {
                     sink.push(*value)?;
                 }
             }
-            ExprKind::Missing
-            | ExprKind::Hole
+            ExprKind::Hole
             | ExprKind::Break
             | ExprKind::Continue
             | ExprKind::Int(_)

@@ -167,6 +167,13 @@ impl<'s, 'm, 'db> Lowerer<'s, 'm, 'db> {
             let Some(op) = binop(token.kind) else {
                 continue;
             };
+            if matches!(op, BinOp::BitAnd | BinOp::BitOr)
+                && let Some(next) = children.next_token()?
+                && next.kind == T::Eq
+                && token.span.end == next.span.start
+            {
+                return Ok(None);
+            }
             if op == BinOp::Gt
                 && let Some(next) = children.next_token()?
                 && next.kind == T::Gt

@@ -454,3 +454,103 @@ fn scalar_extent_preserves_empty_tokens_nodes_and_max_sentinel() {
         result.unwrap();
     }
 }
+
+#[test]
+fn contextual_refusals_reconstruct_under_exact_parser_budgets() {
+    let source = include_str!(
+        "../../../../tests/fixtures/embedded/syntax-errors/faucet/continuations_and_raw-01.wzi"
+    );
+    assert_refusal_budgets(
+        source,
+        &[
+            "no-word-operators",
+            "no-word-operators",
+            "no-pointers",
+            "no-pointers",
+            "no-pointers",
+            "no-pointers",
+            "expected-expression",
+            "no-pointers",
+            "expected-expression",
+        ],
+    );
+}
+
+#[test]
+fn refused_bit_assignment_keeps_two_tokens_and_exact_parser_budgets() {
+    let source = include_str!(
+        "../../../../tests/fixtures/embedded/syntax-errors/faucet/bit_assignment-01.wzi"
+    );
+    let lexed = crate::syntax::lex(source).unwrap();
+    assert_eq!(
+        lexed
+            .tokens
+            .windows(2)
+            .filter(|pair| {
+                matches!(pair[0].kind, T::Amp | T::Pipe)
+                    && pair[1].kind == T::Eq
+                    && pair[0].span.end == pair[1].span.start
+            })
+            .count(),
+        9
+    );
+    assert_refusal_budgets(
+        source,
+        &[
+            "no-bit-assignment",
+            "no-bit-assignment",
+            "no-bit-assignment",
+            "no-bit-assignment",
+            "no-bit-assignment",
+            "no-bit-assignment",
+            "no-bit-assignment",
+            "expected-expression",
+            "no-bit-assignment",
+            "expected-expression",
+            "expected-expression",
+            "expected",
+            "expected-expression",
+            "expected",
+            "no-bit-assignment",
+        ],
+    );
+}
+
+fn assert_refusal_budgets(source: &str, expected: &[&str]) {
+    let lexed = crate::syntax::lex(source).unwrap();
+    let run = |limits| {
+        with_test_meter(limits, source, |meter, _| {
+            parse_with_meter(source, &lexed, meter)
+        })
+    };
+    let (result, usage) = run(CompilerLimits::V1);
+    let parsed = result.unwrap();
+    assert_eq!(parsed.tree.reconstruct(&lexed, source), source);
+    assert_eq!(
+        parsed
+            .diagnostics
+            .iter()
+            .map(|d| d.code)
+            .collect::<Vec<_>>(),
+        expected
+    );
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let limits = limits(work, storage);
+        let (result, actual) = run(limits);
+        if success {
+            assert_eq!(result.unwrap().tree.reconstruct(&lexed, source), source);
+            assert_eq!(actual, usage);
+        } else {
+            assert_eq!(result.unwrap_err(), budget(limits));
+        }
+    }
+    let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, control| {
+        control.cancel_handle().cancel();
+        parse_with_meter(source, &lexed, meter)
+    });
+    assert_eq!(result.unwrap_err(), CompilerError::Cancelled);
+}

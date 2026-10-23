@@ -859,7 +859,26 @@ The boolean operators are `&&`, `||` and `!`; `and`, `or` and `not` are names.
 `not` is shown and left to you: `!` binds tighter than a comparison, so
 `!a == b` means `(!a) == b`, where Python reads `not a == b` the other way.
 
+An `and ready` or `or ready` continuation gets the same refusal. Calls such
+as `and(ready)` still use an ordinary name. The refused operator's operands
+are checked too, so fix any name or type errors reported inside them.
+
 See docs/decisions/0054-boolean-operators.md.",
+    ),
+    (
+        "no-bit-assignment",
+        "\
+Wizzy has no compound bit assignment. `&=` and `|=` are refused spellings.
+
+For a mutable name, write the bit operation and assignment explicitly:
+
+    bits = bits & mask
+    bits = bits | flags
+
+The refusal still checks both operands. A complex place may evaluate a call
+or index, so there is no automatic rewrite that repeats its evaluation.
+
+See docs/spec/01-lexical.md.",
     ),
     (
         "no-semicolons",
@@ -1268,6 +1287,8 @@ docs/decisions/0128-there-are-two-foreign-boundaries.md.",
         "no-pointers",
         "\
 Wizzy has no pointer or reference types and nothing to dereference.
+`*p`, `&raw const p` and `&raw mut p` are refused; their operands are still
+checked. `raw` is an ordinary name, so an inout argument `&raw` is valid.
 
 A value is passed as itself. A function that changes its caller's value takes
 the parameter `inout`, and the caller marks the argument with `&`:

@@ -1,0 +1,14 @@
+fn continued(and: Bool, or: Bool) -> Bool {
+    true
+        and and
+        or or
+}
+
+fn raw_const(value: Int) -> Int { &raw const value }
+fn raw_mut(value: Int) -> Int { &raw mut value }
+fn takes_value(value: Int) -> Int { value }
+fn raw_argument(value: Int) -> Int { takes_value(&raw mut value) }
+
+fn raw_missing() -> Int { &raw const }
+fn raw_missing_argument() -> Int { takes_value(&raw mut) }
+fn after_missing() -> Int { 7 }

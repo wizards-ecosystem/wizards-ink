@@ -238,7 +238,7 @@ impl Walker<'_> {
         let span = self.ast().expr(expr).span;
         let source = match &self.ast().expr(expr).kind {
             crate::ast::ExprKind::Hole => "a `???` hole",
-            crate::ast::ExprKind::Missing => "source the parser could not read",
+            crate::ast::ExprKind::Missing(_) => "source the parser could not read",
             crate::ast::ExprKind::Closure { .. } => {
                 "a closure whose body reaches a `???` hole or a call nothing resolves"
             }

@@ -411,7 +411,7 @@ impl Checker<'_> {
     pub(super) fn holds_a_mark(&self, span: Span) -> CheckResult<bool> {
         for expr in &self.ast.exprs {
             self.budget.work(1)?;
-            if matches!(expr.kind, ExprKind::Missing)
+            if matches!(expr.kind, ExprKind::Missing(_))
                 && span.start <= expr.span.start
                 && expr.span.end <= span.end
             {
@@ -941,7 +941,7 @@ pub(super) fn const_allowed(kind: &ExprKind) -> bool {
             | ExprKind::Call { .. }
             | ExprKind::MethodCall { .. }
             | ExprKind::Field { .. }
-            | ExprKind::Missing
+            | ExprKind::Missing(_)
     )
 }
 

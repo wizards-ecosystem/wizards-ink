@@ -95,7 +95,7 @@ Ok(())
 })?;
                     for elem in elems.into_iter().rev() { walk.assignment_target(elem, false)?; }
                 }
-                ExprKind::Missing => walk.result(materialize::error_type(walk.budget)?)?,
+                ExprKind::Missing(_) => walk.infer(target, None)?,
                 _ => {
                     checker.error("invalid-assign-target", span, "only a variable, a field path, an index, or a tuple of those can be assigned")?;
                     walk.result(materialize::error_type(walk.budget)?)?;

@@ -184,8 +184,10 @@ That keeps value semantics exact, because nothing the callee does is visible thr
 name while it runs, and it is the whole of the rule, so the write-back happens on *every*
 return, an `Err` or an early `return` as much as a fallthrough. There are no pointer or
 reference types and nothing to dereference: `*T`, `*const T`, `&T` or `&mut T` in a type,
-and `*p` in an expression, are `no-pointers`, which names `inout` as the way to change a
-caller's value.
+and `*p`, `&raw const p` or `&raw mut p` in an expression, are `no-pointers`, which
+names `inout` as the way to change a caller's value. The operand of a refused pointer
+expression is still checked. `raw` remains an ordinary name, so passing `&raw` to an
+`inout` parameter is valid.
 
 The call site says so, and the place has to be one:
 

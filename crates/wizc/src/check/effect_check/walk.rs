@@ -319,7 +319,15 @@ impl<'a> Walker<'a> {
                 }
                 pending.extend(block.stmts.iter().rev().map(Step::Stmt))?;
             }
-            ExprKind::Hole | ExprKind::Missing => {
+            ExprKind::Hole | ExprKind::Missing(_) => {
+                if let ExprKind::Missing(children) = &expression.kind {
+                    pending.extend(
+                        children
+                            .iter()
+                            .rev()
+                            .map(|&child| Step::Expr(child, Position::Value)),
+                    )?;
+                }
                 self.effects.unknown = true;
                 self.budget.lookup(4)?;
                 if matches!(

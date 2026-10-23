@@ -157,3 +157,23 @@ fn arena_inspection_exact_work_refusal_cancellation_and_panic_are_unpublished() 
         &crate::lower::lower(CLOSURE).unwrap().module
     ));
 }
+
+#[test]
+fn recovery_marks_validate_retained_operand_references() {
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/syntax-errors/faucet/recovery_operands-01.wzi"
+    );
+    let original = crate::lower::lower(source).unwrap();
+    assert!(valid(source, &original.module));
+    let mark = original
+        .module
+        .exprs
+        .iter()
+        .position(|expr| matches!(expr.kind, ExprKind::Missing(_)))
+        .unwrap();
+    for child in [ExprId(u32::MAX), ExprId(mark as u32)] {
+        let mut corrupted = original.module.clone();
+        corrupted.exprs[mark].kind = ExprKind::Missing(vec![child]);
+        assert!(!valid(source, &corrupted));
+    }
+}

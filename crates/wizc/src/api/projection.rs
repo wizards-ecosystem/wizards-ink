@@ -349,7 +349,7 @@ impl<'session, 'request> Projection<'session, 'request> {
                         .module
                         .expr(*expression)
                         .kind,
-                    ast::ExprKind::Missing
+                    ast::ExprKind::Missing(_)
                 ) {
                     return Ok(Some(*expression));
                 }

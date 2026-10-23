@@ -15,7 +15,7 @@ fn diagnostic_rendering_waits_for_suppression_and_admission() {
     }
     let world = World::new();
     let mut ast = ast::Module::default();
-    let missing = append_expr(&mut ast, ExprKind::Missing);
+    let missing = append_expr(&mut ast, ExprKind::Missing(Vec::new()));
     for diagnostics in [0, 1] {
         let budget = CompilerControl::new(
             CompilerLimits {
@@ -166,7 +166,7 @@ fn ambiguous_method_projection_preserves_fixit_order_and_diagnostic_quota() {
     ast.exprs[base.0 as usize].span = Span::new(0, 1);
     let arg = append_expr(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
     ast.exprs[arg.0 as usize].span = Span::new(6, 7);
-    let expr = append_expr(&mut ast, ExprKind::Missing);
+    let expr = append_expr(&mut ast, ExprKind::Missing(Vec::new()));
     ast.exprs[expr.0 as usize].span = Span::new(0, 8);
 
     for optional in [false, true] {

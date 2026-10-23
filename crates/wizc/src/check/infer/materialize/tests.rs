@@ -101,3 +101,36 @@ fn unit_type_refuses_one_under_before_constructing_the_unpaid_vec_owner() {
         );
     }
 }
+
+#[test]
+fn missing_operand_copies_admit_storage_and_retirement_before_publication() {
+    let source = ExprKind::Missing(vec![ExprId(1), ExprId(2)]);
+    let baseline = RecordingBudget::new(CompilerLimits::V1.work, CompilerLimits::V1.storage);
+    let copied = copy_expr_kind(&baseline, &source).unwrap();
+    assert!(matches!(copied, ExprKind::Missing(children) if children == [ExprId(1), ExprId(2)]));
+    let usage = baseline.control.usage();
+    assert_eq!(baseline.admissions.borrow().as_slice(), [1]);
+    assert!(usage.storage > 0);
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = RecordingBudget::new(work, storage);
+        let result = copy_expr_kind(&budget, &source);
+        if success {
+            assert!(
+                matches!(result.unwrap(), ExprKind::Missing(children) if children == [ExprId(1), ExprId(2)])
+            );
+            assert_eq!(budget.control.usage(), usage);
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+        }
+    }
+    let stopped = RecordingBudget::new(CompilerLimits::V1.work, CompilerLimits::V1.storage);
+    stopped.control.cancel_handle().cancel();
+    assert!(matches!(
+        copy_expr_kind(&stopped, &source),
+        Err(CompilerError::Cancelled)
+    ));
+}

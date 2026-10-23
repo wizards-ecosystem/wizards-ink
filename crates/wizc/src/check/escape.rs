@@ -207,8 +207,15 @@ impl Walk<'_> {
                     pending.extend(args.iter().rev().map(|arg| Step::Expr(arg.value, boundary)))?;
                     pending.push(|| Step::Expr(*base, boundary))?;
                 }
-                ExprKind::Missing
-                | ExprKind::Hole
+                ExprKind::Missing(children) => {
+                    pending.extend(
+                        children
+                            .iter()
+                            .rev()
+                            .map(|&child| Step::Expr(child, boundary)),
+                    )?;
+                }
+                ExprKind::Hole
                 | ExprKind::Break
                 | ExprKind::Continue
                 | ExprKind::Int(_)

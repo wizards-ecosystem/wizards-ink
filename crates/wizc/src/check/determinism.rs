@@ -1691,7 +1691,8 @@ fn collect_reach(
                 }
                 workspace.reach_push(budget, module, *scrutinee)?;
             }
-            ExprKind::List(items)
+            ExprKind::Missing(items)
+            | ExprKind::List(items)
             | ExprKind::Tuple(items)
             | ExprKind::Chain {
                 operands: items, ..
@@ -1708,8 +1709,7 @@ fn collect_reach(
                     workspace.reach_push(budget, module, *key)?;
                 }
             }
-            ExprKind::Missing
-            | ExprKind::Hole
+            ExprKind::Hole
             | ExprKind::Break
             | ExprKind::Continue
             | ExprKind::Int(_)

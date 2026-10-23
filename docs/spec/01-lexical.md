@@ -267,7 +267,11 @@ The boolean operators are spelled only `&&`, `||` and `!`
 names, so they are not reserved; where one stands as an operator, `a and b`, `a or b`, or
 `not a` with an operand after it, it is `no-word-operators`, whose fix-it writes the
 punctuation (machine-applicable for `and` and `or`, offered for `not` because `!` binds
-tighter than a comparison).
+tighter than a comparison). The same refusal applies when `and` or `or` begins the
+next line followed by an unambiguous operand, as in `and ready`. A call such as
+`and(ready)` or a separate expression using the name remains an ordinary identifier use.
+A refused operator still has its operands checked, so an unknown name or type error
+inside an operand is reported too.
 
 The rest of the punctuation surface is closed
 ([ADR-0056](../decisions/0056-reserved-ledger.md)). `;`, `@`, `#`, `$`, `'`, backtick,
@@ -278,6 +282,9 @@ spelling or says that the construct does not exist. An attribute, `@name(...)` o
 `:` and a loop follow, or after `break` or `continue`, is a loop label, refused as
 `no-loop-labels` ([chapter 4](04-expressions-and-control-flow.md#break-and-continue)) and
 read past, so the loop stays intact. There is no compound assignment for
-the bit operators: `&=`, `|=`, `^=`, `<<=` and `>>=` are not tokens. `where`,
+the bit operators: `&=`, `|=`, `^=`, `<<=` and `>>=` are not tokens. Adjacent `&=`
+and `|=` receive `no-bit-assignment`; for a mutable name, write `bits = bits & mask`
+or `bits = bits | flags`. The refusal still checks both operands. It has no automatic
+fix-it, since repeating a complex place could repeat its evaluation. `where`,
 `defer`, `trait`, `impl`, `unsafe`, and `extern` are likewise reserved for direct
 diagnostics, not future syntax commitments.

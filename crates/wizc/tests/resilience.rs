@@ -793,3 +793,135 @@ fn a_keyless_map_entry_does_not_eat_the_rest_of_the_file() {
         vec!["map-entry-needs-a-key"]
     );
 }
+
+#[test]
+fn refused_operators_preserve_operand_diagnostics_without_operator_cascades() {
+    let cases: [(&str, &[&str]); 4] = [
+        (
+            include_str!("fixtures/embedded/syntax-errors/faucet/recovery_operands-01.wzi"),
+            &[
+                "unknown-name",
+                "no-word-operators",
+                "no-word-operators",
+                "unknown-name",
+                "no-word-operators",
+                "unknown-name",
+                "no-pointers",
+                "unknown-name",
+                "no-pointers",
+                "unknown-name",
+                "no-word-operators",
+                "unknown-name",
+                "no-word-operators",
+                "type-mismatch",
+                "no-pointers",
+                "type-mismatch",
+                "no-word-operators",
+                "no-word-operators",
+            ],
+        ),
+        (
+            include_str!("fixtures/embedded/syntax-errors/faucet/recovery_linearity-01.wzi"),
+            &["no-pointers", "use-after-move", "no-pointers"],
+        ),
+        (
+            include_str!("fixtures/embedded/syntax-errors/faucet/recovery_determinism-01.wzi"),
+            &[
+                "no-pointers",
+                "nondeterministic-scope",
+                "deterministic-effect",
+            ],
+        ),
+        (
+            include_str!("fixtures/embedded/syntax-errors/faucet/recovery_tasks-01.wzi"),
+            &["no-pointers", "task-escapes-scope"],
+        ),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(codes(source), expected, "{source}");
+        assert!(matches!(
+            wizc::fmt::format(source),
+            Err(wizc::fmt::FormatError::Diagnostics(_))
+        ));
+    }
+}
+
+#[test]
+fn contextual_refusals_leave_ordinary_names_and_arguments_intact() {
+    let source =
+        include_str!("fixtures/embedded/syntax-errors/faucet/continuations_and_raw-01.wzi");
+    assert_eq!(
+        codes(source),
+        [
+            "no-word-operators",
+            "no-word-operators",
+            "no-pointers",
+            "no-pointers",
+            "no-pointers",
+            "no-pointers",
+            "expected-expression",
+            "no-pointers",
+            "expected-expression"
+        ]
+    );
+    assert!(matches!(
+        wizc::fmt::format(source),
+        Err(wizc::fmt::FormatError::Diagnostics(_))
+    ));
+    let ordinary = include_str!("fixtures/embedded/programs/faucet/contextual_identifiers-01.wzi");
+    assert!(codes(ordinary).is_empty());
+    let formatted = wizc::fmt::format(ordinary).unwrap();
+    assert!(codes(&formatted).is_empty());
+}
+
+#[test]
+fn bit_assignment_refusal_keeps_operand_diagnostics_and_ordinary_bit_expressions() {
+    let source = include_str!("fixtures/embedded/syntax-errors/faucet/bit_assignment-01.wzi");
+    assert_eq!(
+        codes(source),
+        [
+            "unknown-name",
+            "no-bit-assignment",
+            "no-bit-assignment",
+            "unknown-name",
+            "no-bit-assignment",
+            "type-mismatch",
+            "no-bit-assignment",
+            "no-bit-assignment",
+            "no-bit-assignment",
+            "no-bit-assignment",
+            "expected-expression",
+            "no-bit-assignment",
+            "expected-expression",
+            "expected-expression",
+            "expected",
+            "expected-expression",
+            "expected",
+            "type-mismatch",
+            "type-mismatch",
+            "no-bit-assignment",
+        ]
+    );
+    let parsed = syntax::parse(source).unwrap();
+    let refusals: Vec<_> = parsed
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "no-bit-assignment")
+        .collect();
+    assert_eq!(refusals.len(), 9);
+    for diagnostic in refusals {
+        let operator = diagnostic.span.text(source);
+        assert!(matches!(operator, "&=" | "|="));
+        assert!(diagnostic.message.contains(operator));
+        assert!(diagnostic.message.contains("for a mutable name"));
+        assert!(diagnostic.fixits.is_empty());
+    }
+    assert!(matches!(
+        wizc::fmt::format(source),
+        Err(wizc::fmt::FormatError::Diagnostics(_))
+    ));
+    let ordinary =
+        include_str!("fixtures/embedded/programs/fmt/bit_operators_format_flush_and_spaced-01.wzi");
+    assert!(codes(ordinary).is_empty());
+    assert_eq!(wizc::fmt::format(ordinary).unwrap(), ordinary);
+}

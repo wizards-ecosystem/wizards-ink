@@ -1744,7 +1744,7 @@ impl ProgramView<'_> {
             meter.work(1)?;
             if expr.span.end == access.receiver_end
                 && expr.span.end > expr.span.start
-                && !matches!(expr.kind, ast::ExprKind::Missing)
+                && !matches!(expr.kind, ast::ExprKind::Missing(_))
             {
                 let width = expr.span.end - expr.span.start;
                 if width >= exact_width {
@@ -1760,7 +1760,7 @@ impl ProgramView<'_> {
         }
         if let Some(expr) = projection.expr_at(index, access.receiver_start)? {
             meter.work(1)?;
-            if !matches!(module.expr(expr).kind, ast::ExprKind::Missing) {
+            if !matches!(module.expr(expr).kind, ast::ExprKind::Missing(_)) {
                 return Ok(Some(expr));
             }
         }

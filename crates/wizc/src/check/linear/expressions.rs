@@ -11,9 +11,7 @@ impl<'a> Walk<'a> {
     ) -> Result<()> {
         let span = self.expr_span(expr)?;
         let as_place = matches!(usage, Use::Place);
-        if !matches!(usage, Use::Walk)
-            && let Some((slot, path)) = self.linear_place(expr)?
-        {
+        if let Some((slot, path)) = self.linear_place(expr)? {
             if matches!(usage, Use::Value) {
                 self.take_path(slot, path, span, self.has_resource_ancestor(expr)?)?;
             } else {
@@ -31,8 +29,17 @@ impl<'a> Walk<'a> {
         }
         work.push(|| Frame::AfterExpr(expr, !matches!(usage, Use::Walk)))?;
         match self.expr_kind(expr)? {
-            ExprKind::Missing
-            | ExprKind::Hole
+            ExprKind::Missing(children) => {
+                work.flow = Flow::Normal;
+                if !children.is_empty() {
+                    work.push(|| Frame::Flow(Flow::Normal))?;
+                }
+                for &child in children.iter().rev() {
+                    self.budget.work(1)?;
+                    work.push(|| Frame::Expr(child, Use::Walk))?;
+                }
+            }
+            ExprKind::Hole
             | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)

@@ -1,0 +1,37 @@
+fn takes_int(value: Int) -> Int { value }
+
+fn left_name() -> Int { missing_left &= 3 }
+fn right_name(bits: Int) -> Int { bits |= missing_right }
+fn nested_type(bits: Int) -> Int { bits &= takes_int("wrong") }
+
+fn continuation(bits: Int, value: Int) -> Int {
+    bits
+        |= value
+}
+
+fn nested(bits: Int, value: Int, other: Int) -> Int {
+    bits &= value |= other
+}
+
+fn absent_and(bits: Int) -> Int {
+    bits &=
+}
+
+fn absent_or(bits: Int) -> Int {
+    bits |=
+}
+
+fn spaced_and(bits: Int) -> Int { bits & = 3 }
+fn spaced_or(bits: Int) -> Int { bits | = 3 }
+
+fn comparison_and(bits: Int, other: Int, rhs: Int) -> Int {
+    bits & (other == rhs)
+}
+
+fn comparison_or(bits: Int, other: Int, rhs: Int) -> Int {
+    bits | (other == rhs)
+}
+
+fn effect_operand(bits: Int) -> Int uses io {
+    bits |= print("retained")
+}

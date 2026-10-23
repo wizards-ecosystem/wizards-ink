@@ -671,7 +671,7 @@ fn body_checker<'a>(
 fn body_publication_has_exact_resources_and_one_under_refusals() {
     let world = World::new();
     let mut ast = ast::Module::default();
-    let body = append_expr(&mut ast, ExprKind::Missing);
+    let body = append_expr(&mut ast, ExprKind::Missing(Vec::new()));
     for (work, storage, succeeds) in [
         (20, 672, true),
         (21, 673, true),
@@ -717,7 +717,7 @@ fn body_publication_has_exact_resources_and_one_under_refusals() {
 fn body_publication_is_atomic_at_every_admission_and_poll() {
     let world = World::new();
     let mut ast = ast::Module::default();
-    let body = append_expr(&mut ast, ExprKind::Missing);
+    let body = append_expr(&mut ast, ExprKind::Missing(Vec::new()));
     let table_storage = TableStorage::default();
     let trace = MemberStopBudget::new();
     let mut checker = body_checker(&trace, &world, &ast, &table_storage);
