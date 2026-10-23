@@ -1,0 +1,32 @@
+struct Player {
+    name: String
+    scores: List<Int>
+}
+
+struct Team {
+    players: List<Player>
+}
+
+fn best(team: Team) -> Int {
+    var top = 0
+    for player in team.players {
+        for score in player.scores {
+            top = top.max(score)
+        }
+    }
+    top
+}
+
+fn main() uses io {
+    var home = Team(players: [Player(name: "Ada", scores: [3, 9])])
+    let snapshot = home
+    var first = home.players[0]
+    first.scores.push(40)
+    home.players.push(Player(name: "Lin", scores: [12]))
+    for player in home.players {
+        home.players.push(player)
+    }
+    print("home {home.players.len()} best {best(home)}")
+    print("snapshot {snapshot.players.len()} best {best(snapshot)}")
+    print("first {first.scores}")
+}

@@ -1,0 +1,41 @@
+resource Handle {
+    name: String
+}
+
+fn close(handle: Handle) uses io {
+    match handle {
+        Handle(name) => print("close {name}")
+    }
+}
+
+struct Rig {
+    camera: Handle
+    lights: List<Handle>
+    mic: Handle
+}
+
+fn open(name: String) -> Result<Handle, String> {
+    if name.ends_with("!") {
+        return Err("cannot open {name}")
+    }
+    Ok(Handle(name))
+}
+
+fn assemble(mic: String) -> Result<Rig, String> uses io {
+    let camera = try open("camera")
+    let lights = [try open("key light"), try open("fill light")]
+    let microphone = try open(mic)
+    Ok(Rig(camera, lights, mic: microphone))
+}
+
+fn main() uses io {
+    match assemble("boom!") {
+        Ok(rig) => print("unexpected {rig.camera.name}")
+        Err(reason) => print(reason)
+    }
+    print("second try")
+    if let Ok(rig) = assemble("lapel") {
+        print("recording with {rig.lights.len()} lights")
+    }
+    print("wrapped")
+}

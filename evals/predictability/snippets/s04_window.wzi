@@ -1,0 +1,29 @@
+struct Window {
+    low: Int
+    high: Int
+}
+
+fn note(trace: inout List<String>, label: String, value: Int) -> Int {
+    trace.push(label)
+    value
+}
+
+fn widen(window: Window, by: Int = 1, floor: Int = 0) -> Window {
+    Window(low: (window.low - by).max(floor), high: window.high + by)
+}
+
+fn main() uses io {
+    var trace: List<String> = []
+    let w = Window(high: note(&trace, "high", 8), low: note(&trace, "low", 2))
+    print("built {w.low}..{w.high} via {trace}")
+
+    trace = []
+    let inside =
+        note(&trace, "a", w.low) < note(&trace, "b", 5) <= note(&trace, "c", w.high)
+    let outside = note(&trace, "d", 9) < note(&trace, "e", 1) <= note(&trace, "f", 4)
+    print("{inside} {outside} via {trace}")
+
+    let wide = w.widen(floor: 1, by: 3)
+    let once = widen(w)
+    print("{wide.low}..{wide.high} {once.low}..{once.high}")
+}

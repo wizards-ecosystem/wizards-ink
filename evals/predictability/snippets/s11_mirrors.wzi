@@ -1,0 +1,38 @@
+enum FetchError {
+    Refused(String)
+    BadSize
+}
+
+conform ParseError to ConvertsTo<FetchError> {
+    fn convert(error: ParseError) -> FetchError {
+        BadSize
+    }
+}
+
+fn fetch(mirror: String, size: Int) -> Result<Int, FetchError> uses io {
+    if size < 0 {
+        return Err(Refused(mirror))
+    }
+    print("{mirror} sent {size}")
+    Ok(size * 2)
+}
+
+fn fetch_text(mirror: String, text: String) -> Result<Int, FetchError> uses io {
+    let size = try text.parse_int()
+    fetch(mirror, size)
+}
+
+fn main() uses io {
+    let results = scope {
+        let north = spawn fetch("north", -1)
+        let west = spawn fetch_text("west", "4x")
+        let south = spawn fetch_text("south", "21")
+        [north.join(), west.join(), south.join()]
+    }
+    for result in results {
+        match result {
+            Ok(size) => print("ok {size}")
+            Err(reason) => print("failed {reason}")
+        }
+    }
+}

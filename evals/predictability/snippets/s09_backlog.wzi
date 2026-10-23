@@ -1,0 +1,32 @@
+fn fill(queue: Channel<Int>, count: Int) uses io {
+    for n in 1..=count {
+        queue.send(n)
+        print("queued {n}")
+    }
+}
+
+fn checksum(values: List<Int>) -> Int {
+    var sum = 0
+    for v in values {
+        sum = (sum * 31 + v) % 1000
+    }
+    sum
+}
+
+fn main() uses io {
+    let roomy: Channel<Int> = channel(2)
+    fill(roomy, 2)
+    print("{roomy.receive()} {roomy.receive()}")
+
+    let tight: Channel<Int> = channel(0)
+    scope {
+        let reader = spawn tight.receive()
+        let sum = spawn checksum([4, 5, 6])
+        tight.send(7)
+        print("handed over")
+        print("{reader.join()} {sum.join()} {sum.join()}")
+    }
+
+    fill(roomy, 3)
+    print("drained")
+}

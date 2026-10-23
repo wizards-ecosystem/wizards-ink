@@ -799,6 +799,60 @@ fn concurrency_is_reproducible_without_a_seed_at_all() {
     }
 }
 
+/// The predictability study's answer keys hold under every schedule, so a
+/// reader's prediction is graded against the language, not the scheduler.
+#[test]
+#[ignore = "a soak: a seeded schedule can run s15_spinner's busy task for minutes"]
+fn predictability_keys_hold_under_every_seeded_schedule() {
+    let study = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/predictability");
+    let mut paths: Vec<_> = std::fs::read_dir(study.join("snippets"))
+        .expect("snippets directory")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "wzi"))
+        .collect();
+    paths.sort();
+    assert_eq!(paths.len(), 16);
+    for path in paths {
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let key = std::fs::read_to_string(study.join("expected").join(format!("{name}.txt")))
+            .expect("answer key");
+        let (status, rest) = key.split_once("\n--- stdout\n").expect("key layout");
+        let (stdout, rest) = rest.split_once("--- stderr\n").expect("key layout");
+        let (stderr, _) = rest.split_once("--- effects\n").expect("key layout");
+        let code: u8 = status.strip_prefix("exit ").unwrap().parse().unwrap();
+        let source = std::fs::read_to_string(&path).expect("snippet");
+        let file = format!("{name}.wzi");
+        let (stdout, stderr) = (stdout.to_string(), stderr.to_string());
+        std::thread::spawn(move || {
+            let modules =
+                project::with_prelude(vec![project::analyze_source(&name, &file, source).unwrap()])
+                    .unwrap();
+            let checked = project::check_modules(&modules, 0).unwrap();
+            assert!(!checked.has_errors(), "{name}");
+            let units = units(&modules);
+            for seed in 0..8 {
+                let mut driver = SimulationDriver::new(seed);
+                let outcome = wizc::vm::run_main_with_driver(
+                    &checked,
+                    &units,
+                    &Launch::unflagged(&checked),
+                    &mut driver,
+                );
+                assert_eq!(outcome.code, code, "{name} seed {seed}");
+                assert_eq!(driver.stdout, stdout, "{name} seed {seed}");
+                let failure = outcome.failure.unwrap_or_default();
+                assert_eq!(
+                    failure.lines().next(),
+                    stderr.lines().next(),
+                    "{name} seed {seed}"
+                );
+            }
+        })
+        .join()
+        .expect("no overflow");
+    }
+}
+
 #[test]
 fn iteration_order_never_depends_on_a_hash() {
     // Insertion-ordered maps are decided (spec/03). The rule this test holds

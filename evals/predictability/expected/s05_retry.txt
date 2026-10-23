@@ -1,0 +1,15 @@
+exit 0
+--- stdout
+silent 3
+built a checker
+main try 1
+main try 2
+report try 1
+loud 2 report 0
+--- stderr
+--- effects
+attempt: uses [] behavior [] forwards [step]
+main: uses [io] behavior [nondeterministic, nonportable, state, suspend, terminate] forwards []
+noisy: uses [] behavior [] forwards []
+quiet_parity: uses [] behavior [] forwards []
+report: uses [io] behavior [nondeterministic, nonportable, state, suspend, terminate] forwards []

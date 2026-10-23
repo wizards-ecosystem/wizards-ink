@@ -1,0 +1,15 @@
+exit 1
+--- stdout
+posted [5, 7] total 12
+books closed with [5, 7, 1]
+backup closed with []
+--- stderr
+panic: refusing -2
+  --> s16_postings.wzi:14:9
+  in post at s16_postings.wzi:32:5
+  in main at s16_postings.wzi:27:1
+--- effects
+close: uses [io] behavior [state] forwards []
+main: uses [io] behavior [state] forwards []
+post: uses [io] behavior [state] forwards []
+total: uses [io] behavior [state] forwards []

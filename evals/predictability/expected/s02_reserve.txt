@@ -1,0 +1,12 @@
+exit 0
+--- stdout
+Ok(3)
+Err("short by 4")
+bolts: 0 left after 2 requests
+bolts: 5 left after 0 requests
+[1, 2, 2, 3]
+--- stderr
+--- effects
+audit: uses [] behavior [] forwards []
+main: uses [io] behavior [state] forwards []
+reserve: uses [] behavior [] forwards []

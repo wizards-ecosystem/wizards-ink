@@ -1,0 +1,17 @@
+exit 1
+--- stdout
+start
+heard hello on listener
+ack Some(1)
+closed listener
+closed audit
+--- stderr
+panic: index 3 is out of bounds (length 3)
+  --> s10_failover.wzi:24:5
+  in validate at s10_failover.wzi:36:29
+  in main at s10_failover.wzi:27:1
+--- effects
+close: uses [io] behavior [state] forwards []
+listen: uses [io] behavior [state, suspend] forwards []
+main: uses [io] behavior [state, suspend] forwards []
+validate: uses [] behavior [] forwards []

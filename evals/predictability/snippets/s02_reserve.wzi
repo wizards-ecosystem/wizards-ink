@@ -1,0 +1,33 @@
+struct Stock {
+    item: String
+    count: Int
+    log: List<String>
+}
+
+fn reserve(stock: inout Stock, wanted: Int) -> Result<Int, String> {
+    stock.log.push("asked {wanted}")
+    if wanted > stock.count {
+        let missing = wanted - stock.count
+        stock.count = 0
+        return Err("short by {missing}")
+    }
+    stock.count -= wanted
+    Ok(stock.count)
+}
+
+fn audit(stock: Stock) -> String {
+    "{stock.item}: {stock.count} left after {stock.log.len()} requests"
+}
+
+fn main() uses io {
+    var bolts = Stock(item: "bolts", count: 5, log: [])
+    let before = bolts
+    print("{reserve(&bolts, 2)}")
+    print("{reserve(&bolts, 7)}")
+    print(audit(bolts))
+    print(audit(before))
+    var sizes = [1, 2]
+    sizes.push(sizes.len())
+    sizes.push(sizes.len())
+    print("{sizes}")
+}

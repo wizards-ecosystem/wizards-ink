@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+home 4 best 12
+snapshot 1 best 9
+first [3, 9, 40]
+--- stderr
+--- effects
+best: uses [] behavior [] forwards []
+main: uses [io] behavior [state] forwards []

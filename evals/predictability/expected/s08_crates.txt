@@ -1,0 +1,16 @@
+exit 0
+--- stdout
+shipping apples
+unpacked apples
+holding bolts
+unpacked bolts
+leaving the dock
+done
+unpacked cloth
+--- stderr
+--- effects
+close: uses [io] behavior [state] forwards []
+main: uses [io] behavior [state, suspend] forwards []
+pack: uses [io] behavior [state, suspend] forwards []
+ship: uses [io] behavior [state] forwards []
+unload: uses [io] behavior [state, suspend] forwards []

@@ -1,0 +1,18 @@
+exit 1
+--- stdout
+queued 1
+queued 2
+Some(1) Some(2)
+handed over
+Some(7) 5 5
+queued 1
+queued 2
+--- stderr
+panic: every task is blocked: the program cannot make progress
+  --> s09_backlog.wzi:3:9
+  in fill at s09_backlog.wzi:30:5
+  in main at s09_backlog.wzi:16:1
+--- effects
+checksum: uses [] behavior [] forwards []
+fill: uses [io] behavior [state, suspend] forwards []
+main: uses [io] behavior [state, suspend] forwards []

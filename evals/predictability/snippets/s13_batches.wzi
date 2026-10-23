@@ -1,0 +1,46 @@
+resource Batch {
+    id: Int
+    rows: Int
+}
+
+fn close(batch: Batch) uses io {
+    match batch {
+        Batch(id, rows) => print("flush {id} ({rows} rows)")
+    }
+}
+
+fn commit(batch: Batch) -> Int uses io {
+    match batch {
+        Batch(id, rows) => {
+            print("commit {id}")
+            rows
+        }
+    }
+}
+
+fn load(sizes: List<Int>) -> Int uses io {
+    var committed = 0
+    for index in 0..sizes.len() {
+        let size = sizes[index]
+        let batch = Batch(id: index, rows: size)
+        if size == 0 {
+            continue
+        }
+        if size > 100 {
+            print("too big, stopping")
+            break
+        }
+        committed += commit(batch)
+    }
+    committed
+}
+
+fn main() uses io {
+    print("total {load([5, 0, 7, 500, 9])}")
+    var pending = [Batch(id: 10, rows: 1), Batch(id: 11, rows: 2), Batch(id: 12, rows: 3)]
+    if let Some(last) = pending.pop() {
+        print("took {last.id}")
+        print("committed {commit(last)} rows")
+    }
+    print("end of main")
+}

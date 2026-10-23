@@ -1,0 +1,14 @@
+exit 1
+--- stdout
+Some("spinning with spinner")
+unlocked spinner
+--- stderr
+panic: disk full
+  --> s15_spinner.wzi:25:5
+  in fail at s15_spinner.wzi:34:25
+  in main at s15_spinner.wzi:28:1
+--- effects
+close: uses [io] behavior [state, suspend] forwards []
+fail: uses [] behavior [] forwards []
+main: uses [io] behavior [state, suspend] forwards []
+spin: uses [io] behavior [state, suspend] forwards []

@@ -1,0 +1,42 @@
+resource Session {
+    name: String
+}
+
+fn close(session: Session) uses io {
+    match session {
+        Session(name) => print("closed {name}")
+    }
+}
+
+fn listen(inbox: Channel<String>, acks: Channel<Int>) -> Int uses io {
+    let session = Session(name: "listener")
+    var heard = 0
+    while let Some(message) = inbox.receive() {
+        print("heard {message} on {session.name}")
+        heard += 1
+        acks.send(heard)
+    }
+    heard
+}
+
+fn validate(limit: Int) -> Int {
+    let values = [3, 9, 27]
+    values[limit]
+}
+
+fn main() uses io {
+    let inbox: Channel<String> = channel(4)
+    let acks: Channel<Int> = channel(4)
+    let audit = Session(name: "audit")
+    print("start")
+    scope {
+        let listener = spawn listen(inbox, acks)
+        inbox.send("hello")
+        print("ack {acks.receive()}")
+        let checker = spawn validate(3)
+        print("checked {checker.join()}")
+        inbox.close()
+        print("heard {listener.join()}")
+    }
+    print("finished {audit.name}")
+}
