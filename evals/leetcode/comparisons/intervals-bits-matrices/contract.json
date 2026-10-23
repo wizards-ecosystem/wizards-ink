@@ -1,0 +1,1811 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "family": "intervals-bits-matrices",
+  "denominator": 150,
+  "original_catalog_sha256": "5a0c59b1dfb2faf1df56a462bc879c03c4d8c2d6f21b4be5b54019c9d199f825",
+  "original_manifest_sha256": "0ee33b98850f0cefa3775b14806d49ca0218beeb6db0522bd54dce81719728b2",
+  "problems": [
+    {
+      "id": 7,
+      "directory": "lc0007_reverse_integer",
+      "source": "evals/leetcode/problems/lc0007_reverse_integer.wzi",
+      "source_sha256": "689b0364ab125a8cadcdabe866f35c7230e8743df98370c9bbc470de764e123c",
+      "solver": "reverse",
+      "solver_sha256": "7668d99efda8d52f19d4f360269d14b5aa50faa9488d723d2108bf77dff600b5",
+      "solver_region_sha256": "7668d99efda8d52f19d4f360269d14b5aa50faa9488d723d2108bf77dff600b5",
+      "helpers": [],
+      "declarations": [],
+      "statement": "https://leetcode.com/problems/reverse-integer/description/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
+        }
+      ],
+      "original_domain": "a signed 32-bit integer -2^31 <= x <= 2^31 - 1; answer x with its decimal digits reversed, keeping the sign, or 0 when the reversal leaves the signed 32-bit range. The environment may not store 64-bit integers.",
+      "original_manifest_row": {
+        "file": "lc0007_reverse_integer.wzi",
+        "id": 7,
+        "catalog": {
+          "id": 7,
+          "slug": "reverse-integer",
+          "title": "Reverse Integer",
+          "difficulty": "Medium",
+          "category": "Bit Manipulation",
+          "lists": [
+            "neetcode150"
+          ],
+          "needs": [
+            "digit reversal via / and %",
+            "32-bit range check (trivial in Int64)"
+          ],
+          "wizzy_scope": "in",
+          "scope_reason": "Int64 makes the overflow check a plain range compare after reversal.",
+          "differentiation_potential": "low"
+        },
+        "present": false,
+        "source_sha256": null,
+        "authoring": {
+          "reported_status": "unreported",
+          "evidence": "historical agent reports; not current verification",
+          "records": []
+        },
+        "implementation_review": {
+          "status": "not-reviewed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": []
+        },
+        "scope_review": {
+          "status": "review-inputs-changed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": [
+            {
+              "review": "results/scope-review-2026-09-05.json",
+              "review_sha256": "3a85a7c2f06cb30a7f3f9cb60b663012bfe1ae986aeffa752def2a7db27c07a2",
+              "kind": "scope",
+              "problem_id": 7,
+              "record": {
+                "id": 7,
+                "slug": "reverse-integer",
+                "title": "Reverse Integer",
+                "category": "Bit Manipulation",
+                "original_prediction": {
+                  "wizzy_scope": "in",
+                  "scope_reason": "Int64 makes the overflow check a plain range compare after reversal.",
+                  "needs": [
+                    "digit reversal via / and %",
+                    "32-bit range check (trivial in Int64)"
+                  ]
+                },
+                "primary_source": {
+                  "id": 7,
+                  "url": "https://leetcode.com/problems/reverse-integer/description/",
+                  "status": "primary-statement-read",
+                  "accessed": "2026-09-05"
+                },
+                "original_model": "Signed 32-bit integer -> reversed decimal digits or zero on signed 32-bit overflow; environment disallows 64-bit storage.",
+                "reviewed_scope": {
+                  "disposition": "numeric-storage-restriction-unmet",
+                  "current_value_encoding": "Current Int is signed 64-bit. A range-limited 32-bit arithmetic simulation is expressible, but it does not satisfy the statement's literal ban on 64-bit storage.",
+                  "correction_to_prediction": "The catalog's in prediction needs qualification. True Int32 is accepted future G-048, not available merely because its design is law.",
+                  "proof_and_test_obligations": [
+                    "Retain every intermediate within signed 32-bit range and perform overflow checks before decimal multiply/add in any simulation.",
+                    "Label simulation as adaptation until the storage rule is met or an explicit evaluator waives it; missing implementation stays missing."
+                  ],
+                  "law_sources": [
+                    "docs/spec/02-bindings-and-mutation.md",
+                    "docs/spec/03-types.md",
+                    "docs/decisions/0073-bitwise-int-uses-the-fixed-width-pattern.md",
+                    "docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md"
+                  ],
+                  "assessment_kind": "Independent static model assessment against the primary statement; not an equivalence proof or execution pass."
+                },
+                "implementation": {
+                  "status": "missing"
+                },
+                "denominator_weight": 1
+              },
+              "catalog_matches": true,
+              "catalog_row_matches": true,
+              "context_matches": false,
+              "implementation_snapshot_matches": true,
+              "current_inputs": false
+            }
+          ]
+        },
+        "verification": {
+          "status": "not-run",
+          "timeout_seconds": null,
+          "observations": []
+        }
+      },
+      "source_time": "x, the answer and every intermediate are Int32, so no wider type is involved; checked_mul and checked_add answer None exactly when a step would leave Int32, and that None is the 0 answer. Truncating % and / keep the sign on every digit. O(log10 |x|) time, O(1) space.",
+      "source_auxiliary_storage": "x, the answer and every intermediate are Int32, so no wider type is involved; checked_mul and checked_add answer None exactly when a step would leave Int32, and that None is the 0 answer. Truncating % and / keep the sign on every digit. O(log10 |x|) time, O(1) space."
+    },
+    {
+      "id": 48,
+      "directory": "lc0048_rotate_image",
+      "source": "evals/leetcode/problems/lc0048_rotate_image.wzi",
+      "source_sha256": "1ce758bd5cb7c67a50de404b323b642326bba0b9f12ebcd432e257a70bafbb71",
+      "solver": "rotate",
+      "solver_sha256": "05a960e1af9b85643552080fe8be20b0d95480b71f266a937b1ba1dd2f27a6a8",
+      "solver_region_sha256": "05a960e1af9b85643552080fe8be20b0d95480b71f266a937b1ba1dd2f27a6a8",
+      "helpers": [
+        {
+          "name": "reverse_rows",
+          "sha256": "ca1067ef23c579dfb4674fc1df5aca3f935fa455f6c4c81863c05cc8d2961f3b",
+          "region_sha256": "ca1067ef23c579dfb4674fc1df5aca3f935fa455f6c4c81863c05cc8d2961f3b"
+        },
+        {
+          "name": "transpose",
+          "sha256": "65905444e824ff561abc560a8e6dd76f66396460c9921c477356712b73e1ddad",
+          "region_sha256": "65905444e824ff561abc560a8e6dd76f66396460c9921c477356712b73e1ddad"
+        }
+      ],
+      "declarations": [],
+      "statement": "https://leetcode.com/problems/rotate-image/description/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
+        }
+      ],
+      "original_domain": "an n x n matrix of Int, 1 <= n <= 20, cells in [-1000, 1000]; rotate it 90 degrees clockwise in place, without allocating another matrix.",
+      "original_manifest_row": {
+        "file": "lc0048_rotate_image.wzi",
+        "id": 48,
+        "catalog": {
+          "id": 48,
+          "slug": "rotate-image",
+          "title": "Rotate Image",
+          "difficulty": "Medium",
+          "category": "Math & Geometry",
+          "lists": [
+            "blind75",
+            "neetcode150"
+          ],
+          "needs": [
+            "in-place 2-D matrix mutation via inout (transpose then reverse rows)"
+          ],
+          "wizzy_scope": "in",
+          "scope_reason": "inout matrix parameter with index swaps; the in-place requirement becomes explicit.",
+          "differentiation_potential": "medium"
+        },
+        "present": true,
+        "source_sha256": "372e164b6f213000d68a89daef78103303a31e3e11fe33125638bfa636a1afff",
+        "authoring": {
+          "reported_status": "pass",
+          "evidence": "historical agent reports; not current verification",
+          "records": [
+            {
+              "stage": "author",
+              "file": "lc0048_rotate_image.wzi",
+              "id": 48,
+              "title": "Rotate Image",
+              "difficulty": "Medium",
+              "category": "Math & Geometry",
+              "result": {
+                "file": "c:/Users/isaac/Documents/wizards-ink/evals/leetcode/problems/lc0048_rotate_image.wzi",
+                "status": "pass",
+                "iterations": 1,
+                "test_count": 5,
+                "large_test_seconds": 1.724,
+                "friction": [],
+                "missing_prelude": [
+                  "reverse on List (row reversal written as a half-length swap loop inside for inout)"
+                ],
+                "modeling_notes": "The matrix is a plain List<List<Int>>; \"in place\" is expressed by rotate(matrix: inout List<List<Int>>) dot-called on a var, so value semantics hold (the tests snapshot the source with let and confirm it is untouched after the rotation). The algorithm is the canonical transpose across the main diagonal followed by reversing every row: O(n^2) time, O(1) extra space. Transposing uses a three-line temporary swap on nested index places (the spelling spec/02 and spec/04 unambiguously guarantee); row reversal uses for inout row in &matrix with row.swap(k, n - 1 - k), where n is bound with let before the call so nothing in the swap call reads the inout receiver (WZA-003 never arises). An independent checker rotated(matrix) builds the answer fresh from the index formula out[i][j] = matrix[n - 1 - j][i] and is used by the tests alongside the LeetCode examples, the 1x1 / 2x2 / zero-row edges, a four-turns-is-identity check, an extremes-and-duplicates case, all sizes 1..=20 with pseudo-random cells, and a 1000 x 1000 (1,000,000 cell) large input verified cell by cell against the formula. No recursion, so WZA-001 and WZA-002 do not apply.",
+                "wizzy_loc": 32,
+                "python_loc_estimate": 10,
+                "wizzy_cleaner": [
+                  "for inout row in &matrix { row.swap(k, n - 1 - k) } states the in-place mutation of each row at both the loop and the call, and the inout signature plus dot-call m.rotate() makes the mutation visible at every call site, which Python's silent list aliasing and Go's slice-of-slices sharing do not.",
+                  "The value-semantics test (let source = ...; var m = source; m.rotate(); assert source[0] == [1, 2, 3, 4, 5]) is free and obviously correct in Wizzy; in Python it needs copy.deepcopy and in Go a manual per-row copy."
+                ],
+                "wizzy_worse": [
+                  "No reverse on List: reversing a row is a hand-written half-length swap loop (5 lines) where Python has row.reverse(), Rust row.reverse(), and Go needs the same loop; this is the single biggest reason the solution is 3x the Python line count.",
+                  "No list comprehension or zip/enumerate, so the checker rotated() is a nested loop over a filled(n, filled(n, 0)) grid instead of Python's one-line [[m[n-1-j][i] for j in range(n)] for i in range(n)] or Rust's iterator chain."
+                ],
+                "notes": "All four verify commands were clean on the first cycle: fmt reported \"formatted 0 of 1 file\" (already canonical), check --deny-warnings ok, VM test 1.72 s wall for the whole file, tree-walk test 7.69 s wall (the 1,000,000-cell large test dominates both). No diagnostics were hit, no test was weakened, and no probe file was needed, so the Findings header line is \"none\". One observation that cost no cycle but may interest the spec owners: a scratchpad probe (not saved under probes/) shows that tuple destructuring assignment onto indexed places, (matrix[i][j], matrix[j][i]) = (matrix[j][i], matrix[i][j]), checks and runs correctly on both backends, whereas ADR-0022 item 3 and spec/04 \"Tuples\" only promise the form for \"existing vars (or inout params)\". The implementation is more permissive than the letter of the law; the solution keeps the spec-guaranteed temporary-variable swap rather than rely on that. Spec chapter checked for the design: spec/02 \"Inout paths\" and \"Exclusivity\" (two indexed paths into the same collection are rejected; use xs.swap), spec/04 \"Mutating iteration\" (for inout on any mutable List place, binder is a plain name, collection place exclusive for the loop), spec/05 \"inout parameters\" (first-parameter inout functions are dot-callable on a mutable place)."
+              },
+              "workflow": "wf_3382c341-519"
+            }
+          ]
+        },
+        "implementation_review": {
+          "status": "current-source-reviewed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": [
+            {
+              "review": "results/review-batch10-2026-09-05.json",
+              "review_sha256": "f9383e8d4eca347c9686508595dcc804efcf411866de20d87245358c9cba5728",
+              "kind": "implementation",
+              "problem_id": 48,
+              "record": {
+                "id": 48,
+                "file": "problems/lc0048_rotate_image.wzi",
+                "source_sha256": "372e164b6f213000d68a89daef78103303a31e3e11fe33125638bfa636a1afff",
+                "source_sha256_before": "0e4928f71f5427cf5341c5e2506af6ba4a370622029b0c4428d8d620efcdcfa7",
+                "prior_reviews": [
+                  {
+                    "path": "results/review-batch2-2026-09-05.json",
+                    "sha256": "2a9fc01b51080299e4091cd101e786a1ecc48f5d64f3633f653756e491ca42d2"
+                  }
+                ],
+                "archive": "results/source-header-cleanup-2026-09-05/before/lc0048_rotate_image.wzi",
+                "review": "Only the leading verification comment changed; executable bytes and prior algorithm judgments, cost qualifications and coverage gaps are unchanged.",
+                "execution_pass_credit": 0
+              },
+              "current_source": true
+            },
+            {
+              "review": "results/review-batch2-2026-09-05.json",
+              "review_sha256": "2a9fc01b51080299e4091cd101e786a1ecc48f5d64f3633f653756e491ca42d2",
+              "kind": "implementation",
+              "problem_id": 48,
+              "record": {
+                "id": 48,
+                "file": "problems/lc0048_rotate_image.wzi",
+                "source_sha256_before_review": "7c41485d61314c3821fb7a6b7978613d42f4ae0ad99682e57c41e22cc0625cdf",
+                "source_sha256": "0e4928f71f5427cf5341c5e2506af6ba4a370622029b0c4428d8d620efcdcfa7",
+                "title": "Rotate Image",
+                "original_source": {
+                  "url": "https://leetcode.com/problems/rotate-image/description/",
+                  "accessed": "2026-09-05",
+                  "kind": "primary problem statement",
+                  "status": "primary-statement-read"
+                },
+                "original_scope": {
+                  "input": "Square integer matrix, side length 1 through 20, cell values -1,000 through 1,000.",
+                  "output": "Mutate the supplied matrix to its clockwise 90-degree rotation; allocating another result matrix is forbidden."
+                },
+                "fidelity": {
+                  "assessment": "Faithful input mutation at the value/inout boundary; physical allocation behavior remains a separate obligation.",
+                  "reasoning": "Transposition sends (r,c) to (c,r); reversing each resulting row sends that to (c,n-1-r). The two phases use a constant number of indices and temporary values.",
+                  "extensions": [
+                    "An empty matrix is accepted.",
+                    "Retaining an original value snapshot while mutating the copy tests value semantics beyond the original task."
+                  ]
+                },
+                "complexity": {
+                  "time": "O(n^2) matrix operations.",
+                  "auxiliary_space": "O(1) algorithm state on unique storage; retained snapshots can cause O(n^2) physical copy-on-write detachment.",
+                  "cost_evidence": "No allocation or copy counter was measured, so physical in-place memory complexity is not marked verified."
+                },
+                "tests": {
+                  "existing": "Coordinate-formula comparisons for every original size 1 through 20; four rotations restore input, odd centers remain fixed, and saved snapshots stay unchanged.",
+                  "independent_oracle": "For every destination cell, compute its source coordinate directly, independent of the transpose/reverse implementation.",
+                  "gaps": [
+                    "The 1,000 by 1,000 coordinate fixture exceeds both size and payload limits and is classified as additional stress.",
+                    "A successful value result alone does not establish the original physical allocation restriction."
+                  ]
+                },
+                "repairs": [
+                  "Qualified the constant-space header by storage ownership and copy-on-write costs.",
+                  "Relabeled the retained large fixture as beyond the original size and value limits."
+                ],
+                "execution": {
+                  "status": "not-run",
+                  "source_sha256": "0e4928f71f5427cf5341c5e2506af6ba4a370622029b0c4428d8d620efcdcfa7",
+                  "pass_credit": 0
+                }
+              },
+              "current_source": false
+            }
+          ]
+        },
+        "scope_review": {
+          "status": "review-inputs-changed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": [
+            {
+              "review": "results/scope-review-2026-09-05.json",
+              "review_sha256": "3a85a7c2f06cb30a7f3f9cb60b663012bfe1ae986aeffa752def2a7db27c07a2",
+              "kind": "scope",
+              "problem_id": 48,
+              "record": {
+                "id": 48,
+                "slug": "rotate-image",
+                "title": "Rotate Image",
+                "category": "Math & Geometry",
+                "original_prediction": {
+                  "wizzy_scope": "in",
+                  "scope_reason": "inout matrix parameter with index swaps; the in-place requirement becomes explicit.",
+                  "needs": [
+                    "in-place 2-D matrix mutation via inout (transpose then reverse rows)"
+                  ]
+                },
+                "primary_source": {
+                  "id": 48,
+                  "url": "https://leetcode.com/problems/rotate-image/description/",
+                  "status": "primary-statement-read",
+                  "accessed": "2026-09-05"
+                },
+                "original_model": "Square integer matrix -> mutate that matrix to its clockwise 90-degree rotation without another result matrix.",
+                "reviewed_scope": {
+                  "disposition": "value-grid-candidate",
+                  "current_value_encoding": "One inout matrix with transpose and row reversal preserves the required input mutation.",
+                  "correction_to_prediction": "O(1) algorithm state does not imply O(1) physical auxiliary storage when a copied snapshot forces matrix detachment.",
+                  "proof_and_test_obligations": [
+                    "Keep unique and aliased storage cases distinct; charge snapshot detachment.",
+                    "Do not count a fresh result-matrix algorithm as satisfying the in-place requirement."
+                  ],
+                  "law_sources": [
+                    "docs/spec/02-bindings-and-mutation.md",
+                    "docs/spec/03-types.md"
+                  ],
+                  "assessment_kind": "Independent static model assessment against the primary statement; not an equivalence proof or execution pass."
+                },
+                "implementation": {
+                  "status": "present-not-credited-by-scope-review",
+                  "path": "problems/lc0048_rotate_image.wzi",
+                  "sha256": "0e4928f71f5427cf5341c5e2506af6ba4a370622029b0c4428d8d620efcdcfa7"
+                },
+                "denominator_weight": 1
+              },
+              "catalog_matches": true,
+              "catalog_row_matches": true,
+              "context_matches": false,
+              "implementation_snapshot_matches": false,
+              "current_inputs": false
+            }
+          ]
+        },
+        "verification": {
+          "status": "pass",
+          "timeout_seconds": 120.0,
+          "observations": [
+            {
+              "run": "results/reviewed59-2026-09-05.json",
+              "run_sha256": "6bc011b804f226c3de24a86591f93747463b788d8597499a19f33e5da36059bd",
+              "binary_sha256": "5a1b7b95f23907c3bc66b291966ac40f6bc5f43fc7af16f5bb4c053b3cdebbf1",
+              "compiler_inputs_sha256": "0b1a61a57cb8ed73453a6a42e48e31ccab3f9eaf4d42091f93436bcd69e9360d",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0048_rotate_image.wzi",
+                "source_sha256": "0e4928f71f5427cf5341c5e2506af6ba4a370622029b0c4428d8d620efcdcfa7",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/runtime-owner-reviewed72-2026-09-05.json",
+              "run_sha256": "e7ac341e274819fef98ea2325eea2837eed22a653d25e5eab110ac8b09470c26",
+              "binary_sha256": "68accce0d595adfa83a4fedd9d57a17e5323d922617bab94d9d8343eb462b150",
+              "compiler_inputs_sha256": "6038f954ea2e61669195e1f136033fc766b1276dc646ebe5be389a687f4991bc",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0048_rotate_image.wzi",
+                "source_sha256": "372e164b6f213000d68a89daef78103303a31e3e11fe33125638bfa636a1afff",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/holefits-4304-portfolio-2026-09-05.json",
+              "run_sha256": "189289b8b0dc3df24907b4228028968e969ecc3f66d2d03d31f3f9dcf525b35a",
+              "binary_sha256": "7e95fd640add59dd6eb5ff7e03abe77ab0d63ddffbda3e1cf34ce6ee88ef61e6",
+              "compiler_inputs_sha256": "803f1fa9fa4a6d8e8df1b829e84eb509ffa513ea626d6d261e9c8cfa8b1dfab6",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0048_rotate_image.wzi",
+                "source_sha256": "372e164b6f213000d68a89daef78103303a31e3e11fe33125638bfa636a1afff",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
+              "run_sha256": "5224fd856d1cca19309567870b95812cf14ffd00ebaeb82c6f40ebc6e239275f",
+              "binary_sha256": "2a4db55ed8ca53393c5c31fb423cb2a7c074ec71d13899d7b2a0e29ca8f1a4ea",
+              "compiler_inputs_sha256": "14c1bf21dc8f1e36a973ca93e7503d2a92a323cabe378001492c6365469f972b",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0048_rotate_image.wzi",
+                "source_sha256": "372e164b6f213000d68a89daef78103303a31e3e11fe33125638bfa636a1afff",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/owners-combined-reviewed82-2026-09-05.json",
+              "run_sha256": "cb03e230183d88bdc09ef875fac6970576c0dc2bdc694d26eee17e7154fd1e95",
+              "binary_sha256": "d625922c986e56a8e318ac88de1905fa6eb7d2892f550121bd1ca9891aa4ac23",
+              "compiler_inputs_sha256": "d6d0eec12a41e5c3f9e1a9d56c20a90d0a8d7ff27a6f70f77f9ad4b13b6948f6",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0048_rotate_image.wzi",
+                "source_sha256": "372e164b6f213000d68a89daef78103303a31e3e11fe33125638bfa636a1afff",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/oracles-combined-reviewed82-2026-09-05.json",
+              "run_sha256": "8301e8d00131e910e087d978f75f449036b1c49e874d2a080a3d50d69204a1bb",
+              "binary_sha256": "7f7d42a398bd26b475365295b3613b36e78a22c428d7ebc105ffb19d489c1fbd",
+              "compiler_inputs_sha256": "29a6bddf096b10c2558919347254958f99f676c18497624b5ef8fa5c950b7b11",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0048_rotate_image.wzi",
+                "source_sha256": "372e164b6f213000d68a89daef78103303a31e3e11fe33125638bfa636a1afff",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/memory-oracle-reviewed82-2026-09-05.json",
+              "run_sha256": "e4c6111f3bd96bd07b3a07e4c12216ae8b53e3ea8002652c9d602979b4427ee5",
+              "binary_sha256": "bd092101a2e4bf75f437860166e4f346a188500d823952fccad658e67e607f06",
+              "compiler_inputs_sha256": "23bb371292b42b66e0d2cde338b43b6c5bbfc4de44f7c5892faf1127d8d41a8d",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0048_rotate_image.wzi",
+                "source_sha256": "372e164b6f213000d68a89daef78103303a31e3e11fe33125638bfa636a1afff",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/editor-salsa-reviewed82-2026-09-05.json",
+              "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
+              "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
+              "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0048_rotate_image.wzi",
+                "source_sha256": "372e164b6f213000d68a89daef78103303a31e3e11fe33125638bfa636a1afff",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/crucible-0f3049a.json",
+              "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+              "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+              "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": true,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0048_rotate_image.wzi",
+                "source_sha256": "372e164b6f213000d68a89daef78103303a31e3e11fe33125638bfa636a1afff",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            }
+          ]
+        }
+      },
+      "source_time": "the in-place mutation is an inout parameter, rotate(inout List<List<Int>>), dot-called on a var: transpose across the main diagonal, then reverse every row with swaps. O(n^2) time and O(1) auxiliary values on unique storage; a retained value snapshot of the caller's matrix can require O(n^2) copy-on-write storage. No rows is a no-op. rotated(matrix) builds the answer fresh from the index formula as the checker.",
+      "source_auxiliary_storage": "the in-place mutation is an inout parameter, rotate(inout List<List<Int>>), dot-called on a var: transpose across the main diagonal, then reverse every row with swaps. O(n^2) time and O(1) auxiliary values on unique storage; a retained value snapshot of the caller's matrix can require O(n^2) copy-on-write storage. No rows is a no-op. rotated(matrix) builds the answer fresh from the index formula as the checker."
+    },
+    {
+      "id": 73,
+      "directory": "lc0073_set_matrix_zeroes",
+      "source": "evals/leetcode/problems/lc0073_set_matrix_zeroes.wzi",
+      "source_sha256": "5f327d5e3061171b2fef072748fc3d0d56ddfb9abada4d12d6c1a08b3ca310bf",
+      "solver": "set_matrix_zeroes",
+      "solver_sha256": "07c7c657fa71a48184b79f3a089301c0ac1b165f9d1de63927c01fc46f88c1f3",
+      "solver_region_sha256": "07c7c657fa71a48184b79f3a089301c0ac1b165f9d1de63927c01fc46f88c1f3",
+      "helpers": [],
+      "declarations": [],
+      "statement": "https://leetcode.com/problems/set-matrix-zeroes/description/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
+        }
+      ],
+      "original_domain": "an m x n matrix with 1 <= m, n <= 200 and signed 32-bit cells; wherever a cell is 0, set its entire row and column to 0, in place.",
+      "original_manifest_row": {
+        "file": "lc0073_set_matrix_zeroes.wzi",
+        "id": 73,
+        "catalog": {
+          "id": 73,
+          "slug": "set-matrix-zeroes",
+          "title": "Set Matrix Zeroes",
+          "difficulty": "Medium",
+          "category": "Math & Geometry",
+          "lists": [
+            "blind75",
+            "neetcode150"
+          ],
+          "needs": [
+            "in-place 2-D matrix mutation via inout",
+            "first row/column as markers or row/col Sets"
+          ],
+          "wizzy_scope": "in",
+          "scope_reason": "Two passes over an inout matrix.",
+          "differentiation_potential": "medium"
+        },
+        "present": true,
+        "source_sha256": "f9bd228c32dc369ccc424a67ac728c398acb2f1e32cf70d63a1753f31802ad39",
+        "authoring": {
+          "reported_status": "unreported",
+          "evidence": "historical agent reports; not current verification",
+          "records": []
+        },
+        "implementation_review": {
+          "status": "current-source-reviewed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": [
+            {
+              "review": "results/review-batch9-2026-09-05.json",
+              "review_sha256": "3a9b86a716c3ab7c66dff246aef1bbd2dc57cc816de8b282a4f796f701701a8f",
+              "kind": "implementation",
+              "problem_id": 73,
+              "record": {
+                "id": 73,
+                "file": "problems/lc0073_set_matrix_zeroes.wzi",
+                "source_sha256": "f9bd228c32dc369ccc424a67ac728c398acb2f1e32cf70d63a1753f31802ad39",
+                "primary_statement": "https://leetcode.com/problems/set-matrix-zeroes/description/",
+                "primary_statement_read": "2026-09-05",
+                "contract_review": "Original bounds and required output observations retained; reviewed against the primary statement.",
+                "independent_reasoning": {
+                  "candidate": "Separate flags preserve the original first-row and first-column zero facts before interior zeros write markers. Interior updates then read only these markers. Applying flags last avoids letting introduced zeros contaminate their original meaning.",
+                  "oracle": "Every result cell is computed from an immutable original row and column scan, independent of border markers. Python independently confirms 682 binary matrices through 3x3; full 200x200 cases retain signed 32-bit endpoints.",
+                  "cost": "O(rows*cols) candidate work and O(1) marker state. Physical COW detachment may allocate for independent copies; O(1) total allocation is not claimed. Caller mutation and independent value preservation are asserted separately.",
+                  "limits": "No measured allocation guarantee is inferred from logical marker-state complexity."
+                },
+                "counts": {
+                  "functions": 2,
+                  "test_blocks": 5,
+                  "assertion_statements": 10
+                },
+                "judgment": "No candidate wrong-answer or author-law defect found in static review. All remaining limits are stated; runtime observations are separate.",
+                "execution_pass_credit": 0
+              },
+              "current_source": true
+            }
+          ]
+        },
+        "scope_review": {
+          "status": "review-inputs-changed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": [
+            {
+              "review": "results/scope-review-2026-09-05.json",
+              "review_sha256": "3a85a7c2f06cb30a7f3f9cb60b663012bfe1ae986aeffa752def2a7db27c07a2",
+              "kind": "scope",
+              "problem_id": 73,
+              "record": {
+                "id": 73,
+                "slug": "set-matrix-zeroes",
+                "title": "Set Matrix Zeroes",
+                "category": "Math & Geometry",
+                "original_prediction": {
+                  "wizzy_scope": "in",
+                  "scope_reason": "Two passes over an inout matrix.",
+                  "needs": [
+                    "in-place 2-D matrix mutation via inout",
+                    "first row/column as markers or row/col Sets"
+                  ]
+                },
+                "primary_source": {
+                  "id": 73,
+                  "url": "https://leetcode.com/problems/set-matrix-zeroes/description/",
+                  "status": "primary-statement-read",
+                  "accessed": "2026-09-05"
+                },
+                "original_model": "Integer matrix -> mutate whole rows and columns to zero if an original cell is zero.",
+                "reviewed_scope": {
+                  "disposition": "value-grid-candidate",
+                  "current_value_encoding": "List rows encode the original cells; coordinates and explicit worklists are internal state. Mutating tasks use one inout grid.",
+                  "correction_to_prediction": "No categorical value-model exclusion found in the stated input/output observations; implementation correctness and costs are not established by this review.",
+                  "proof_and_test_obligations": [
+                    "Preserve rectangular shape, boundary and neighborhood rules. In-place claims require unique-storage cost evidence and must include COW allocation when snapshots are retained."
+                  ],
+                  "law_sources": [
+                    "docs/spec/02-bindings-and-mutation.md",
+                    "docs/spec/03-types.md"
+                  ],
+                  "assessment_kind": "Independent static model assessment against the primary statement; not an equivalence proof or execution pass."
+                },
+                "implementation": {
+                  "status": "missing"
+                },
+                "denominator_weight": 1
+              },
+              "catalog_matches": true,
+              "catalog_row_matches": true,
+              "context_matches": false,
+              "implementation_snapshot_matches": false,
+              "current_inputs": false
+            }
+          ]
+        },
+        "verification": {
+          "status": "pass",
+          "timeout_seconds": 120.0,
+          "observations": [
+            {
+              "run": "results/batch9-lc0073-2026-09-05.json",
+              "run_sha256": "d372b3b8005050b394c1c6ad2f168bc0f29577078eac49e19f62311ad9396e2f",
+              "binary_sha256": "68accce0d595adfa83a4fedd9d57a17e5323d922617bab94d9d8343eb462b150",
+              "compiler_inputs_sha256": "6038f954ea2e61669195e1f136033fc766b1276dc646ebe5be389a687f4991bc",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0073_set_matrix_zeroes.wzi",
+                "source_sha256": "f9bd228c32dc369ccc424a67ac728c398acb2f1e32cf70d63a1753f31802ad39",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/runtime-owner-reviewed72-2026-09-05.json",
+              "run_sha256": "e7ac341e274819fef98ea2325eea2837eed22a653d25e5eab110ac8b09470c26",
+              "binary_sha256": "68accce0d595adfa83a4fedd9d57a17e5323d922617bab94d9d8343eb462b150",
+              "compiler_inputs_sha256": "6038f954ea2e61669195e1f136033fc766b1276dc646ebe5be389a687f4991bc",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0073_set_matrix_zeroes.wzi",
+                "source_sha256": "f9bd228c32dc369ccc424a67ac728c398acb2f1e32cf70d63a1753f31802ad39",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/holefits-4304-portfolio-2026-09-05.json",
+              "run_sha256": "189289b8b0dc3df24907b4228028968e969ecc3f66d2d03d31f3f9dcf525b35a",
+              "binary_sha256": "7e95fd640add59dd6eb5ff7e03abe77ab0d63ddffbda3e1cf34ce6ee88ef61e6",
+              "compiler_inputs_sha256": "803f1fa9fa4a6d8e8df1b829e84eb509ffa513ea626d6d261e9c8cfa8b1dfab6",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0073_set_matrix_zeroes.wzi",
+                "source_sha256": "f9bd228c32dc369ccc424a67ac728c398acb2f1e32cf70d63a1753f31802ad39",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
+              "run_sha256": "5224fd856d1cca19309567870b95812cf14ffd00ebaeb82c6f40ebc6e239275f",
+              "binary_sha256": "2a4db55ed8ca53393c5c31fb423cb2a7c074ec71d13899d7b2a0e29ca8f1a4ea",
+              "compiler_inputs_sha256": "14c1bf21dc8f1e36a973ca93e7503d2a92a323cabe378001492c6365469f972b",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0073_set_matrix_zeroes.wzi",
+                "source_sha256": "f9bd228c32dc369ccc424a67ac728c398acb2f1e32cf70d63a1753f31802ad39",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/owners-combined-reviewed82-2026-09-05.json",
+              "run_sha256": "cb03e230183d88bdc09ef875fac6970576c0dc2bdc694d26eee17e7154fd1e95",
+              "binary_sha256": "d625922c986e56a8e318ac88de1905fa6eb7d2892f550121bd1ca9891aa4ac23",
+              "compiler_inputs_sha256": "d6d0eec12a41e5c3f9e1a9d56c20a90d0a8d7ff27a6f70f77f9ad4b13b6948f6",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0073_set_matrix_zeroes.wzi",
+                "source_sha256": "f9bd228c32dc369ccc424a67ac728c398acb2f1e32cf70d63a1753f31802ad39",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/oracles-combined-reviewed82-2026-09-05.json",
+              "run_sha256": "8301e8d00131e910e087d978f75f449036b1c49e874d2a080a3d50d69204a1bb",
+              "binary_sha256": "7f7d42a398bd26b475365295b3613b36e78a22c428d7ebc105ffb19d489c1fbd",
+              "compiler_inputs_sha256": "29a6bddf096b10c2558919347254958f99f676c18497624b5ef8fa5c950b7b11",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0073_set_matrix_zeroes.wzi",
+                "source_sha256": "f9bd228c32dc369ccc424a67ac728c398acb2f1e32cf70d63a1753f31802ad39",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/memory-oracle-reviewed82-2026-09-05.json",
+              "run_sha256": "e4c6111f3bd96bd07b3a07e4c12216ae8b53e3ea8002652c9d602979b4427ee5",
+              "binary_sha256": "bd092101a2e4bf75f437860166e4f346a188500d823952fccad658e67e607f06",
+              "compiler_inputs_sha256": "23bb371292b42b66e0d2cde338b43b6c5bbfc4de44f7c5892faf1127d8d41a8d",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0073_set_matrix_zeroes.wzi",
+                "source_sha256": "f9bd228c32dc369ccc424a67ac728c398acb2f1e32cf70d63a1753f31802ad39",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/editor-salsa-reviewed82-2026-09-05.json",
+              "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
+              "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
+              "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": false,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0073_set_matrix_zeroes.wzi",
+                "source_sha256": "f9bd228c32dc369ccc424a67ac728c398acb2f1e32cf70d63a1753f31802ad39",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            },
+            {
+              "run": "results/crucible-0f3049a.json",
+              "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+              "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+              "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+              "source_binding": "built-from-recorded-inputs",
+              "current_compiler": true,
+              "artifact_status": "matching",
+              "timeout_seconds": 120.0,
+              "record": {
+                "dir": "problems",
+                "file": "lc0073_set_matrix_zeroes.wzi",
+                "source_sha256": "f9bd228c32dc369ccc424a67ac728c398acb2f1e32cf70d63a1753f31802ad39",
+                "source_stable": true,
+                "outcome": "pass",
+                "test_count": 5
+              }
+            }
+          ]
+        }
+      },
+      "source_time": "the in-place mutation is an inout parameter. The first row and column hold the markers, with two flags for themselves: O(m * n) time and O(1) marker state. A retained value snapshot of the caller's matrix can make copy-on-write detach O(m * n) storage. zeroes_from_snapshot inspects each cell's original row and column as the checker.",
+      "source_auxiliary_storage": "the in-place mutation is an inout parameter. The first row and column hold the markers, with two flags for themselves: O(m * n) time and O(1) marker state. A retained value snapshot of the caller's matrix can make copy-on-write detach O(m * n) storage. zeroes_from_snapshot inspects each cell's original row and column as the checker."
+    },
+    {
+      "id": 190,
+      "directory": "lc0190_reverse_bits",
+      "source": "evals/leetcode/problems/lc0190_reverse_bits.wzi",
+      "source_sha256": "76e369381e5c5669e593c9beddee189fc020a16b7577e9f30317c641ff93b679",
+      "solver": "reverse_bits",
+      "solver_sha256": "54c2c6b0f68c86d056c2717579e901d5979f5a2bdd6ca9b6a5940cdd98397a71",
+      "solver_region_sha256": "54c2c6b0f68c86d056c2717579e901d5979f5a2bdd6ca9b6a5940cdd98397a71",
+      "helpers": [],
+      "declarations": [],
+      "statement": "https://leetcode.com/problems/reverse-bits/description/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
+        }
+      ],
+      "original_domain": "n is a 32-bit unsigned integer, 0 <= n <= 2^32 - 1; answer the unsigned integer whose 32-bit pattern is the pattern of n read backwards. The current statement narrows inputs to even n <= 2^31 - 2, a subset of this domain; both example sets run.",
+      "original_manifest_row": {
+        "file": "lc0190_reverse_bits.wzi",
+        "id": 190,
+        "catalog": {
+          "id": 190,
+          "slug": "reverse-bits",
+          "title": "Reverse Bits",
+          "difficulty": "Easy",
+          "category": "Bit Manipulation",
+          "lists": [
+            "blind75",
+            "neetcode150"
+          ],
+          "needs": [
+            "bit ops",
+            "32-bit reversal loop",
+            "masking the result to 32 bits within Int64"
+          ],
+          "wizzy_scope": "in",
+          "scope_reason": "32-iteration shift/or loop; Int64 avoids unsigned overflow but the result must stay masked.",
+          "differentiation_potential": "low"
+        },
+        "present": false,
+        "source_sha256": null,
+        "authoring": {
+          "reported_status": "unreported",
+          "evidence": "historical agent reports; not current verification",
+          "records": []
+        },
+        "implementation_review": {
+          "status": "not-reviewed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": []
+        },
+        "scope_review": {
+          "status": "review-inputs-changed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": [
+            {
+              "review": "results/scope-review-2026-09-05.json",
+              "review_sha256": "3a85a7c2f06cb30a7f3f9cb60b663012bfe1ae986aeffa752def2a7db27c07a2",
+              "kind": "scope",
+              "problem_id": 190,
+              "record": {
+                "id": 190,
+                "slug": "reverse-bits",
+                "title": "Reverse Bits",
+                "category": "Bit Manipulation",
+                "original_prediction": {
+                  "wizzy_scope": "in",
+                  "scope_reason": "32-iteration shift/or loop; Int64 avoids unsigned overflow but the result must stay masked.",
+                  "needs": [
+                    "bit ops",
+                    "32-bit reversal loop",
+                    "masking the result to 32 bits within Int64"
+                  ]
+                },
+                "primary_source": {
+                  "id": 190,
+                  "url": "https://leetcode.com/problems/reverse-bits/description/",
+                  "status": "primary-statement-read",
+                  "accessed": "2026-09-05"
+                },
+                "original_model": "Even integer n from 0 through 2^31-2 -> its reversed 32-bit pattern under the accessed statement's signed-integer contract.",
+                "reviewed_scope": {
+                  "disposition": "value-numeric-candidate",
+                  "current_value_encoding": "A fixed 32-bit pattern can be encoded in current Int with explicit masks and exact output interpretation.",
+                  "correction_to_prediction": "Primary wording currently says signed 32-bit integer; do not reuse a historical unsigned interface without checking the accessed statement and ranges.",
+                  "proof_and_test_obligations": [
+                    "Reverse exactly 32 bits, not 64; the required even nonnegative input keeps the reversed result within signed 32-bit range.",
+                    "Pin the statement version and compare an independent bit-string oracle."
+                  ],
+                  "law_sources": [
+                    "docs/spec/02-bindings-and-mutation.md",
+                    "docs/spec/03-types.md",
+                    "docs/decisions/0073-bitwise-int-uses-the-fixed-width-pattern.md",
+                    "docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md"
+                  ],
+                  "assessment_kind": "Independent static model assessment against the primary statement; not an equivalence proof or execution pass."
+                },
+                "implementation": {
+                  "status": "missing"
+                },
+                "denominator_weight": 1
+              },
+              "catalog_matches": true,
+              "catalog_row_matches": true,
+              "context_matches": false,
+              "implementation_snapshot_matches": true,
+              "current_inputs": false
+            }
+          ]
+        },
+        "verification": {
+          "status": "not-run",
+          "timeout_seconds": null,
+          "observations": []
+        }
+      },
+      "source_time": "n and the answer are Uint32, so every pattern is a value and shifts discard the bits that leave the width. A 32-step shift-and-or loop: O(1) time, O(1) space.",
+      "source_auxiliary_storage": "n and the answer are Uint32, so every pattern is a value and shifts discard the bits that leave the width. A 32-step shift-and-or loop: O(1) time, O(1) space."
+    },
+    {
+      "id": 191,
+      "directory": "lc0191_number_of_one_bits",
+      "source": "evals/leetcode/problems/lc0191_number_of_one_bits.wzi",
+      "source_sha256": "8d7868fdf0ac7f6570c35c5a7c692e7002232f96a479c99312dd76fc67732b5d",
+      "solver": "hamming_weight",
+      "solver_sha256": "4b2d4dd89c90fb64342fecf0450e8fc7af2fcac5d6ee28b3c58642bb09322fcd",
+      "solver_region_sha256": "4b2d4dd89c90fb64342fecf0450e8fc7af2fcac5d6ee28b3c58642bb09322fcd",
+      "helpers": [],
+      "declarations": [],
+      "statement": "https://leetcode.com/problems/number-of-1-bits/description/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
+        }
+      ],
+      "original_domain": "a positive integer 1 <= n <= 2^31 - 1; answer the number of set bits in its binary representation.",
+      "original_manifest_row": {
+        "file": "lc0191_number_of_1_bits.wzi",
+        "id": 191,
+        "catalog": {
+          "id": 191,
+          "slug": "number-of-1-bits",
+          "title": "Number of 1 Bits",
+          "difficulty": "Easy",
+          "category": "Bit Manipulation",
+          "lists": [
+            "blind75",
+            "neetcode150"
+          ],
+          "needs": [
+            "bit ops (and, shift right)",
+            "32-bit unsigned input held in Int64"
+          ],
+          "wizzy_scope": "in",
+          "scope_reason": "Popcount loop; Int64 holds the unsigned 32-bit input without sign issues.",
+          "differentiation_potential": "low"
+        },
+        "present": false,
+        "source_sha256": null,
+        "authoring": {
+          "reported_status": "unreported",
+          "evidence": "historical agent reports; not current verification",
+          "records": []
+        },
+        "implementation_review": {
+          "status": "not-reviewed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": []
+        },
+        "scope_review": {
+          "status": "review-inputs-changed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": [
+            {
+              "review": "results/scope-review-2026-09-05.json",
+              "review_sha256": "3a85a7c2f06cb30a7f3f9cb60b663012bfe1ae986aeffa752def2a7db27c07a2",
+              "kind": "scope",
+              "problem_id": 191,
+              "record": {
+                "id": 191,
+                "slug": "number-of-1-bits",
+                "title": "Number of 1 Bits",
+                "category": "Bit Manipulation",
+                "original_prediction": {
+                  "wizzy_scope": "in",
+                  "scope_reason": "Popcount loop; Int64 holds the unsigned 32-bit input without sign issues.",
+                  "needs": [
+                    "bit ops (and, shift right)",
+                    "32-bit unsigned input held in Int64"
+                  ]
+                },
+                "primary_source": {
+                  "id": 191,
+                  "url": "https://leetcode.com/problems/number-of-1-bits/description/",
+                  "status": "primary-statement-read",
+                  "accessed": "2026-09-05"
+                },
+                "original_model": "Positive integer -> count of set bits.",
+                "reviewed_scope": {
+                  "disposition": "value-numeric-candidate",
+                  "current_value_encoding": "Current Int exactly represents the positive inputs 1 through 2^31-1; named and/shift operations can count their set bits.",
+                  "correction_to_prediction": "The accessed statement uses positive signed-range inputs rather than the catalog's historical full unsigned 32-bit interface.",
+                  "proof_and_test_obligations": [
+                    "Retain the positive input range and check single-bit and densely set patterns.",
+                    "Compare a digit-string or division-based oracle independently; any broader unsigned or negative-pattern interface must be labeled as an extension."
+                  ],
+                  "law_sources": [
+                    "docs/spec/02-bindings-and-mutation.md",
+                    "docs/spec/03-types.md",
+                    "docs/decisions/0073-bitwise-int-uses-the-fixed-width-pattern.md",
+                    "docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md"
+                  ],
+                  "assessment_kind": "Independent static model assessment against the primary statement; not an equivalence proof or execution pass."
+                },
+                "implementation": {
+                  "status": "missing"
+                },
+                "denominator_weight": 1
+              },
+              "catalog_matches": true,
+              "catalog_row_matches": true,
+              "context_matches": false,
+              "implementation_snapshot_matches": true,
+              "current_inputs": false
+            }
+          ]
+        },
+        "verification": {
+          "status": "not-run",
+          "timeout_seconds": null,
+          "observations": []
+        }
+      },
+      "source_time": "n is an Int32, the width of the original signature. Clearing the lowest set bit with n & (n - 1) costs one step per set bit: O(1) time (at most 31 steps), O(1) space.",
+      "source_auxiliary_storage": "n is an Int32, the width of the original signature. Clearing the lowest set bit with n & (n - 1) costs one step per set bit: O(1) time (at most 31 steps), O(1) space."
+    },
+    {
+      "id": 215,
+      "directory": "lc0215_kth_largest_element_in_an_array",
+      "source": "evals/leetcode/problems/lc0215_kth_largest_element_in_an_array.wzi",
+      "source_sha256": "dc8b49eca7aa0f1322a5fa87a885551b468199606b2a9c6954817caa33f246a9",
+      "solver": "find_kth_largest",
+      "solver_sha256": "b84ba607c61efac9b977f574ce88fed379dcc75bccb6ee4420ac49fd11d43c1f",
+      "solver_region_sha256": "b84ba607c61efac9b977f574ce88fed379dcc75bccb6ee4420ac49fd11d43c1f",
+      "helpers": [],
+      "declarations": [],
+      "statement": "https://leetcode.com/problems/kth-largest-element-in-an-array/description/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
+        }
+      ],
+      "original_domain": "1 <= k <= nums.length <= 100000 and -10000 <= nums[i] <= 10000; answer the kth largest element in sorted order, counting duplicates, preferably without sorting.",
+      "original_manifest_row": {
+        "file": "lc0215_kth_largest_element_in_an_array.wzi",
+        "id": 215,
+        "catalog": {
+          "id": 215,
+          "slug": "kth-largest-element-in-an-array",
+          "title": "Kth Largest Element in an Array",
+          "difficulty": "Medium",
+          "category": "Heap",
+          "lists": [
+            "neetcode150"
+          ],
+          "needs": [
+            "min-heap of size k or sort with Desc key"
+          ],
+          "wizzy_scope": "in",
+          "scope_reason": "Size-k min-heap; Desc sort is a one-liner alternative.",
+          "differentiation_potential": "medium"
+        },
+        "present": false,
+        "source_sha256": null,
+        "authoring": {
+          "reported_status": "unreported",
+          "evidence": "historical agent reports; not current verification",
+          "records": []
+        },
+        "implementation_review": {
+          "status": "not-reviewed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": []
+        },
+        "scope_review": {
+          "status": "review-inputs-changed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": [
+            {
+              "review": "results/scope-review-2026-09-05.json",
+              "review_sha256": "3a85a7c2f06cb30a7f3f9cb60b663012bfe1ae986aeffa752def2a7db27c07a2",
+              "kind": "scope",
+              "problem_id": 215,
+              "record": {
+                "id": 215,
+                "slug": "kth-largest-element-in-an-array",
+                "title": "Kth Largest Element in an Array",
+                "category": "Heap",
+                "original_prediction": {
+                  "wizzy_scope": "in",
+                  "scope_reason": "Size-k min-heap; Desc sort is a one-liner alternative.",
+                  "needs": [
+                    "min-heap of size k or sort with Desc key"
+                  ]
+                },
+                "primary_source": {
+                  "id": 215,
+                  "url": "https://leetcode.com/problems/kth-largest-element-in-an-array/description/",
+                  "status": "primary-statement-read",
+                  "accessed": "2026-09-05"
+                },
+                "original_model": "Integer array and k -> kth largest element counting duplicates; nonsorting follow-up.",
+                "reviewed_scope": {
+                  "disposition": "value-array-candidate",
+                  "current_value_encoding": "Lists of the original scalar values, tuple/struct records and a declared scalar/list result adapter preserve the input/output data model.",
+                  "correction_to_prediction": "No categorical value-model exclusion found in the stated input/output observations; implementation correctness and costs are not established by this review.",
+                  "proof_and_test_obligations": [
+                    "Preserve original index base, multiplicity, ordering and sentinel conventions. Complexity restrictions and operation bans remain separate obligations."
+                  ],
+                  "law_sources": [
+                    "docs/spec/02-bindings-and-mutation.md",
+                    "docs/spec/03-types.md"
+                  ],
+                  "assessment_kind": "Independent static model assessment against the primary statement; not an equivalence proof or execution pass."
+                },
+                "implementation": {
+                  "status": "missing"
+                },
+                "denominator_weight": 1
+              },
+              "catalog_matches": true,
+              "catalog_row_matches": true,
+              "context_matches": false,
+              "implementation_snapshot_matches": true,
+              "current_inputs": false
+            }
+          ]
+        },
+        "verification": {
+          "status": "not-run",
+          "timeout_seconds": null,
+          "observations": []
+        }
+      },
+      "source_time": "nums is a value. A min-heap keeps the k largest values seen so far, so its top is the answer: O(n log k) time, O(k) space.",
+      "source_auxiliary_storage": "nums is a value. A min-heap keeps the k largest values seen so far, so its top is the answer: O(n log k) time, O(k) space."
+    },
+    {
+      "id": 371,
+      "directory": "lc0371_sum_of_two_integers",
+      "source": "evals/leetcode/problems/lc0371_sum_of_two_integers.wzi",
+      "source_sha256": "0d264869ad46afc9cae6d3af54519ce33fa6a9ec644fa8822acc4e0c7bdf5bdd",
+      "solver": "get_sum",
+      "solver_sha256": "0aa438a9c4eb35b2639085cc76519309ab5ce6e7aa5fdb5c791d44bbe300bd67",
+      "solver_region_sha256": "0aa438a9c4eb35b2639085cc76519309ab5ce6e7aa5fdb5c791d44bbe300bd67",
+      "helpers": [],
+      "declarations": [],
+      "statement": "https://leetcode.com/problems/sum-of-two-integers/description/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
+        }
+      ],
+      "original_domain": "-1000 <= a, b <= 1000; answer a + b without using the operators + and -.",
+      "original_manifest_row": {
+        "file": "lc0371_sum_of_two_integers.wzi",
+        "id": 371,
+        "catalog": {
+          "id": 371,
+          "slug": "sum-of-two-integers",
+          "title": "Sum of Two Integers",
+          "difficulty": "Medium",
+          "category": "Bit Manipulation",
+          "lists": [
+            "blind75",
+            "neetcode150"
+          ],
+          "needs": [
+            "bit ops add loop (xor, and, shift left)",
+            "32-bit two's-complement masking",
+            "shift semantics on a trapping 64-bit Int (carry must shift out, not trap)"
+          ],
+          "wizzy_scope": "stretch",
+          "scope_reason": "The carry loop's termination with negatives depends on wrapping shift and mask semantics that an overflow-trapping Int64 may not provide.",
+          "differentiation_potential": "low"
+        },
+        "present": false,
+        "source_sha256": null,
+        "authoring": {
+          "reported_status": "unreported",
+          "evidence": "historical agent reports; not current verification",
+          "records": []
+        },
+        "implementation_review": {
+          "status": "not-reviewed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": []
+        },
+        "scope_review": {
+          "status": "review-inputs-changed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": [
+            {
+              "review": "results/scope-review-2026-09-05.json",
+              "review_sha256": "3a85a7c2f06cb30a7f3f9cb60b663012bfe1ae986aeffa752def2a7db27c07a2",
+              "kind": "scope",
+              "problem_id": 371,
+              "record": {
+                "id": 371,
+                "slug": "sum-of-two-integers",
+                "title": "Sum of Two Integers",
+                "category": "Bit Manipulation",
+                "original_prediction": {
+                  "wizzy_scope": "stretch",
+                  "scope_reason": "The carry loop's termination with negatives depends on wrapping shift and mask semantics that an overflow-trapping Int64 may not provide.",
+                  "needs": [
+                    "bit ops add loop (xor, and, shift left)",
+                    "32-bit two's-complement masking",
+                    "shift semantics on a trapping 64-bit Int (carry must shift out, not trap)"
+                  ]
+                },
+                "primary_source": {
+                  "id": 371,
+                  "url": "https://leetcode.com/problems/sum-of-two-integers/description/",
+                  "status": "primary-statement-read",
+                  "accessed": "2026-09-05"
+                },
+                "original_model": "Two integers in -1000..1000 -> their sum without plus or minus operators.",
+                "reviewed_scope": {
+                  "disposition": "value-numeric-candidate",
+                  "current_value_encoding": "Current bit_xor, bit_and and truncating shl operate on fixed 64-bit patterns; a carry loop can compute this bounded sum without plus/minus.",
+                  "correction_to_prediction": "ADR 0073 explicitly defines discarded shift-out bits. The catalog's speculative shift-overflow blocker is resolved; no 32-bit mask is required for this bounded mathematical result.",
+                  "proof_and_test_obligations": [
+                    "No plus/minus in the solution, including a disguised whole-number helper.",
+                    "Check mixed signs, zero and bounds; distinguish fixed-word cost from future numeric-surface G-048."
+                  ],
+                  "law_sources": [
+                    "docs/spec/02-bindings-and-mutation.md",
+                    "docs/spec/03-types.md",
+                    "docs/decisions/0073-bitwise-int-uses-the-fixed-width-pattern.md",
+                    "docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md"
+                  ],
+                  "assessment_kind": "Independent static model assessment against the primary statement; not an equivalence proof or execution pass."
+                },
+                "implementation": {
+                  "status": "missing"
+                },
+                "denominator_weight": 1
+              },
+              "catalog_matches": true,
+              "catalog_row_matches": true,
+              "context_matches": false,
+              "implementation_snapshot_matches": true,
+              "current_inputs": false
+            }
+          ]
+        },
+        "verification": {
+          "status": "not-run",
+          "timeout_seconds": null,
+          "observations": []
+        }
+      },
+      "source_time": "a, b and the answer are Int32, the width of the original signature. The fixed-width carry loop: xor adds without carries, and carries move up with << 1, which discards the bit that leaves the 32-bit width, so a negative carry ends after at most 32 rounds without any mask. O(1) time (at most 32 rounds), O(1) space. The solver uses no + or -; the tests use them only to check it.",
+      "source_auxiliary_storage": "a, b and the answer are Int32, the width of the original signature. The fixed-width carry loop: xor adds without carries, and carries move up with << 1, which discards the bit that leaves the 32-bit width, so a negative carry ends after at most 32 rounds without any mask. O(1) time (at most 32 rounds), O(1) space. The solver uses no + or -; the tests use them only to check it."
+    },
+    {
+      "id": 435,
+      "directory": "lc0435_non_overlapping_intervals",
+      "source": "evals/leetcode/problems/lc0435_non_overlapping_intervals.wzi",
+      "source_sha256": "9b3606ef469c86f6e1196167185d86a430d487cce7d661e459434993c178b040",
+      "solver": "erase_overlap_intervals",
+      "solver_sha256": "5ec0593066514eab777163e4a5200f6bda3204bc6acc62a324b304c500488828",
+      "solver_region_sha256": "5ec0593066514eab777163e4a5200f6bda3204bc6acc62a324b304c500488828",
+      "helpers": [],
+      "declarations": [],
+      "statement": "https://leetcode.com/problems/non-overlapping-intervals/description/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
+        }
+      ],
+      "original_domain": "1 <= intervals.length <= 100000, each interval [start, end] with -50000 <= start < end <= 50000; answer the fewest removals that leave the rest non-overlapping, where intervals that only touch at a point do not overlap.",
+      "original_manifest_row": {
+        "file": "lc0435_non_overlapping_intervals.wzi",
+        "id": 435,
+        "catalog": {
+          "id": 435,
+          "slug": "non-overlapping-intervals",
+          "title": "Non-overlapping Intervals",
+          "difficulty": "Medium",
+          "category": "Intervals",
+          "lists": [
+            "blind75",
+            "neetcode150"
+          ],
+          "needs": [
+            "sorting with custom key (end)",
+            "greedy count"
+          ],
+          "wizzy_scope": "in",
+          "scope_reason": "Sort by end, count overlaps removed.",
+          "differentiation_potential": "low"
+        },
+        "present": false,
+        "source_sha256": null,
+        "authoring": {
+          "reported_status": "unreported",
+          "evidence": "historical agent reports; not current verification",
+          "records": []
+        },
+        "implementation_review": {
+          "status": "not-reviewed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": []
+        },
+        "scope_review": {
+          "status": "review-inputs-changed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": [
+            {
+              "review": "results/scope-review-2026-09-05.json",
+              "review_sha256": "3a85a7c2f06cb30a7f3f9cb60b663012bfe1ae986aeffa752def2a7db27c07a2",
+              "kind": "scope",
+              "problem_id": 435,
+              "record": {
+                "id": 435,
+                "slug": "non-overlapping-intervals",
+                "title": "Non-overlapping Intervals",
+                "category": "Intervals",
+                "original_prediction": {
+                  "wizzy_scope": "in",
+                  "scope_reason": "Sort by end, count overlaps removed.",
+                  "needs": [
+                    "sorting with custom key (end)",
+                    "greedy count"
+                  ]
+                },
+                "primary_source": {
+                  "id": 435,
+                  "url": "https://leetcode.com/problems/non-overlapping-intervals/description/",
+                  "status": "primary-statement-read",
+                  "accessed": "2026-09-05"
+                },
+                "original_model": "Interval array -> fewest removals to avoid overlap; touching endpoints are allowed.",
+                "reviewed_scope": {
+                  "disposition": "value-array-candidate",
+                  "current_value_encoding": "Lists of the original scalar values, tuple/struct records and a declared scalar/list result adapter preserve the input/output data model.",
+                  "correction_to_prediction": "No categorical value-model exclusion found in the stated input/output observations; implementation correctness and costs are not established by this review.",
+                  "proof_and_test_obligations": [
+                    "Preserve original index base, multiplicity, ordering and sentinel conventions. Complexity restrictions and operation bans remain separate obligations."
+                  ],
+                  "law_sources": [
+                    "docs/spec/02-bindings-and-mutation.md",
+                    "docs/spec/03-types.md"
+                  ],
+                  "assessment_kind": "Independent static model assessment against the primary statement; not an equivalence proof or execution pass."
+                },
+                "implementation": {
+                  "status": "missing"
+                },
+                "denominator_weight": 1
+              },
+              "catalog_matches": true,
+              "catalog_row_matches": true,
+              "context_matches": false,
+              "implementation_snapshot_matches": true,
+              "current_inputs": false
+            }
+          ]
+        },
+        "verification": {
+          "status": "not-run",
+          "timeout_seconds": null,
+          "observations": []
+        }
+      },
+      "source_time": "each interval is an (Int, Int) tuple instead of a two-element array; the caller's list is a value and stays unchanged. Greedy by earliest end after a key sort: O(n log n) time, O(n) for the sorted copy.",
+      "source_auxiliary_storage": "each interval is an (Int, Int) tuple instead of a two-element array; the caller's list is a value and stays unchanged. Greedy by earliest end after a key sort: O(n log n) time, O(n) for the sorted copy."
+    },
+    {
+      "id": 678,
+      "directory": "lc0678_valid_parenthesis_string",
+      "source": "evals/leetcode/problems/lc0678_valid_parenthesis_string.wzi",
+      "source_sha256": "9e890224447c3bf8b20402ea2cadbfed03c5b702efd24449b2782e88627c544c",
+      "solver": "check_valid_string",
+      "solver_sha256": "4625a0dc319bfe857420d1f9407c9a33d6bbb0fa2945eda0adc7dd72461940d8",
+      "solver_region_sha256": "4625a0dc319bfe857420d1f9407c9a33d6bbb0fa2945eda0adc7dd72461940d8",
+      "helpers": [],
+      "declarations": [],
+      "statement": "https://leetcode.com/problems/valid-parenthesis-string/description/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
+        }
+      ],
+      "original_domain": "1 <= s.length <= 100, each character \"(\", \")\" or \"*\"; answer whether some reading of every \"*\" as \"(\", \")\" or nothing makes s a balanced parenthesis string.",
+      "original_manifest_row": {
+        "file": "lc0678_valid_parenthesis_string.wzi",
+        "id": 678,
+        "catalog": {
+          "id": 678,
+          "slug": "valid-parenthesis-string",
+          "title": "Valid Parenthesis String",
+          "difficulty": "Medium",
+          "category": "Greedy",
+          "lists": [
+            "neetcode150"
+          ],
+          "needs": [
+            "chars() to List<String>",
+            "min/max open counters"
+          ],
+          "wizzy_scope": "in",
+          "scope_reason": "Two-counter greedy over chars().",
+          "differentiation_potential": "low"
+        },
+        "present": false,
+        "source_sha256": null,
+        "authoring": {
+          "reported_status": "unreported",
+          "evidence": "historical agent reports; not current verification",
+          "records": []
+        },
+        "implementation_review": {
+          "status": "not-reviewed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": []
+        },
+        "scope_review": {
+          "status": "review-inputs-changed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": [
+            {
+              "review": "results/scope-review-2026-09-05.json",
+              "review_sha256": "3a85a7c2f06cb30a7f3f9cb60b663012bfe1ae986aeffa752def2a7db27c07a2",
+              "kind": "scope",
+              "problem_id": 678,
+              "record": {
+                "id": 678,
+                "slug": "valid-parenthesis-string",
+                "title": "Valid Parenthesis String",
+                "category": "Greedy",
+                "original_prediction": {
+                  "wizzy_scope": "in",
+                  "scope_reason": "Two-counter greedy over chars().",
+                  "needs": [
+                    "chars() to List<String>",
+                    "min/max open counters"
+                  ]
+                },
+                "primary_source": {
+                  "id": 678,
+                  "url": "https://leetcode.com/problems/valid-parenthesis-string/description/",
+                  "status": "primary-statement-read",
+                  "accessed": "2026-09-05"
+                },
+                "original_model": "Parenthesis/star string -> whether some replacement of stars produces balanced parentheses.",
+                "reviewed_scope": {
+                  "disposition": "value-string-candidate",
+                  "current_value_encoding": "String and character Lists encode the original alphabet, with arrays/tuples/Option only through a declared result adapter.",
+                  "correction_to_prediction": "No categorical value-model exclusion found in the stated input/output observations; implementation correctness and costs are not established by this review.",
+                  "proof_and_test_obligations": [
+                    "Preserve original alphabet, multiplicity, indices and sentinel values. Charge character materialization/slicing and keep Unicode extensions separate."
+                  ],
+                  "law_sources": [
+                    "docs/spec/02-bindings-and-mutation.md",
+                    "docs/spec/03-types.md"
+                  ],
+                  "assessment_kind": "Independent static model assessment against the primary statement; not an equivalence proof or execution pass."
+                },
+                "implementation": {
+                  "status": "missing"
+                },
+                "denominator_weight": 1
+              },
+              "catalog_matches": true,
+              "catalog_row_matches": true,
+              "context_matches": false,
+              "implementation_snapshot_matches": true,
+              "current_inputs": false
+            }
+          ]
+        },
+        "verification": {
+          "status": "not-run",
+          "timeout_seconds": null,
+          "observations": []
+        }
+      },
+      "source_time": "s.chars() gives one-character strings. Greedy range of possible open counts: low assumes stars close, high assumes they open; fail when high goes negative, accept when low ends at 0. O(n) time, O(n) for the character list.",
+      "source_auxiliary_storage": "s.chars() gives one-character strings. Greedy range of possible open counts: low assumes stars close, high assumes they open; fail when high goes negative, accept when low ends at 0. O(n) time, O(n) for the character list."
+    },
+    {
+      "id": 763,
+      "directory": "lc0763_partition_labels",
+      "source": "evals/leetcode/problems/lc0763_partition_labels.wzi",
+      "source_sha256": "867e193bdf7eed21fb35f0f853314194ac61ae69be288d9b908ccc85aa6d5508",
+      "solver": "partition_labels",
+      "solver_sha256": "00c11da14b44ca2cd3621d7b2d83f1790ffb94e17672f974ace37798129c4aee",
+      "solver_region_sha256": "00c11da14b44ca2cd3621d7b2d83f1790ffb94e17672f974ace37798129c4aee",
+      "helpers": [],
+      "declarations": [],
+      "statement": "https://leetcode.com/problems/partition-labels/description/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
+        }
+      ],
+      "original_domain": "1 <= s.length <= 500, lowercase English letters; split s into as many parts as possible so each letter appears in at most one part, and answer the part sizes in order.",
+      "original_manifest_row": {
+        "file": "lc0763_partition_labels.wzi",
+        "id": 763,
+        "catalog": {
+          "id": 763,
+          "slug": "partition-labels",
+          "title": "Partition Labels",
+          "difficulty": "Medium",
+          "category": "Greedy",
+          "lists": [
+            "neetcode150"
+          ],
+          "needs": [
+            "chars() to List<String>",
+            "Map of last index",
+            "greedy partition scan"
+          ],
+          "wizzy_scope": "in",
+          "scope_reason": "Last-index Map then a single sweep.",
+          "differentiation_potential": "low"
+        },
+        "present": false,
+        "source_sha256": null,
+        "authoring": {
+          "reported_status": "unreported",
+          "evidence": "historical agent reports; not current verification",
+          "records": []
+        },
+        "implementation_review": {
+          "status": "not-reviewed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": []
+        },
+        "scope_review": {
+          "status": "review-inputs-changed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": [
+            {
+              "review": "results/scope-review-2026-09-05.json",
+              "review_sha256": "3a85a7c2f06cb30a7f3f9cb60b663012bfe1ae986aeffa752def2a7db27c07a2",
+              "kind": "scope",
+              "problem_id": 763,
+              "record": {
+                "id": 763,
+                "slug": "partition-labels",
+                "title": "Partition Labels",
+                "category": "Greedy",
+                "original_prediction": {
+                  "wizzy_scope": "in",
+                  "scope_reason": "Last-index Map then a single sweep.",
+                  "needs": [
+                    "chars() to List<String>",
+                    "Map of last index",
+                    "greedy partition scan"
+                  ]
+                },
+                "primary_source": {
+                  "id": 763,
+                  "url": "https://leetcode.com/problems/partition-labels/description/",
+                  "status": "primary-statement-read",
+                  "accessed": "2026-09-05"
+                },
+                "original_model": "String -> lengths of the greatest number of contiguous parts containing all occurrences of each letter.",
+                "reviewed_scope": {
+                  "disposition": "value-string-candidate",
+                  "current_value_encoding": "String and character Lists encode the original alphabet, with arrays/tuples/Option only through a declared result adapter.",
+                  "correction_to_prediction": "No categorical value-model exclusion found in the stated input/output observations; implementation correctness and costs are not established by this review.",
+                  "proof_and_test_obligations": [
+                    "Preserve original alphabet, multiplicity, indices and sentinel values. Charge character materialization/slicing and keep Unicode extensions separate."
+                  ],
+                  "law_sources": [
+                    "docs/spec/02-bindings-and-mutation.md",
+                    "docs/spec/03-types.md"
+                  ],
+                  "assessment_kind": "Independent static model assessment against the primary statement; not an equivalence proof or execution pass."
+                },
+                "implementation": {
+                  "status": "missing"
+                },
+                "denominator_weight": 1
+              },
+              "catalog_matches": true,
+              "catalog_row_matches": true,
+              "context_matches": false,
+              "implementation_snapshot_matches": true,
+              "current_inputs": false
+            }
+          ]
+        },
+        "verification": {
+          "status": "not-run",
+          "timeout_seconds": null,
+          "observations": []
+        }
+      },
+      "source_time": "s.chars() gives the letters as one-character strings; a Map holds each letter's last index, then one sweep closes a part where the running farthest last index is reached. O(n) time, O(n) for the letter list and O(1) (26 entries) for the Map.",
+      "source_auxiliary_storage": "s.chars() gives the letters as one-character strings; a Map holds each letter's last index, then one sweep closes a part where the running farthest last index is reached. O(n) time, O(n) for the letter list and O(1) (26 entries) for the Map."
+    },
+    {
+      "id": 1851,
+      "directory": "lc1851_minimum_interval_to_include_each_query",
+      "source": "evals/leetcode/problems/lc1851_minimum_interval_to_include_each_query.wzi",
+      "source_sha256": "cacbe102b4f867e9d05dad762c653d5aacdafe1cef9fe8017d1bfa66ede48d28",
+      "solver": "min_interval",
+      "solver_sha256": "fbb42e5de273751063fa65a8a56abfc55192171af8ed65ea9f6d3ef251a53633",
+      "solver_region_sha256": "fbb42e5de273751063fa65a8a56abfc55192171af8ed65ea9f6d3ef251a53633",
+      "helpers": [],
+      "declarations": [],
+      "statement": "https://leetcode.com/problems/minimum-interval-to-include-each-query/description/",
+      "prior_reviews": [
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
+        }
+      ],
+      "original_domain": "1 <= intervals.length <= 100000 and 1 <= queries.length <= 100000; each interval [left, right] has 1 <= left <= right <= 10000000 and each query is in 1..10000000. Answer, per query in input order, the size right - left + 1 of the smallest interval containing it, or -1 when none does.",
+      "original_manifest_row": {
+        "file": "lc1851_minimum_interval_to_include_each_query.wzi",
+        "id": 1851,
+        "catalog": {
+          "id": 1851,
+          "slug": "minimum-interval-to-include-each-query",
+          "title": "Minimum Interval to Include Each Query",
+          "difficulty": "Hard",
+          "category": "Intervals",
+          "lists": [
+            "neetcode150"
+          ],
+          "needs": [
+            "sorting intervals and queries with custom key",
+            "min-heap of (size, end) pairs",
+            "Map<Int, Int> query to answer",
+            "sentinel -1"
+          ],
+          "wizzy_scope": "in",
+          "scope_reason": "Offline sweep with a heap of pairs and a result Map.",
+          "differentiation_potential": "medium"
+        },
+        "present": false,
+        "source_sha256": null,
+        "authoring": {
+          "reported_status": "unreported",
+          "evidence": "historical agent reports; not current verification",
+          "records": []
+        },
+        "implementation_review": {
+          "status": "not-reviewed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": []
+        },
+        "scope_review": {
+          "status": "review-inputs-changed",
+          "evidence": "static review only; no executable verification or pass credit",
+          "observations": [
+            {
+              "review": "results/scope-review-2026-09-05.json",
+              "review_sha256": "3a85a7c2f06cb30a7f3f9cb60b663012bfe1ae986aeffa752def2a7db27c07a2",
+              "kind": "scope",
+              "problem_id": 1851,
+              "record": {
+                "id": 1851,
+                "slug": "minimum-interval-to-include-each-query",
+                "title": "Minimum Interval to Include Each Query",
+                "category": "Intervals",
+                "original_prediction": {
+                  "wizzy_scope": "in",
+                  "scope_reason": "Offline sweep with a heap of pairs and a result Map.",
+                  "needs": [
+                    "sorting intervals and queries with custom key",
+                    "min-heap of (size, end) pairs",
+                    "Map<Int, Int> query to answer",
+                    "sentinel -1"
+                  ]
+                },
+                "primary_source": {
+                  "id": 1851,
+                  "url": "https://leetcode.com/problems/minimum-interval-to-include-each-query/description/",
+                  "status": "primary-statement-read",
+                  "accessed": "2026-09-05"
+                },
+                "original_model": "Inclusive intervals and queries -> smallest covering interval length for each query or -1.",
+                "reviewed_scope": {
+                  "disposition": "value-array-candidate",
+                  "current_value_encoding": "Lists of the original scalar values, tuple/struct records and a declared scalar/list result adapter preserve the input/output data model.",
+                  "correction_to_prediction": "No categorical value-model exclusion found in the stated input/output observations; implementation correctness and costs are not established by this review.",
+                  "proof_and_test_obligations": [
+                    "Preserve original index base, multiplicity, ordering and sentinel conventions. Complexity restrictions and operation bans remain separate obligations."
+                  ],
+                  "law_sources": [
+                    "docs/spec/02-bindings-and-mutation.md",
+                    "docs/spec/03-types.md"
+                  ],
+                  "assessment_kind": "Independent static model assessment against the primary statement; not an equivalence proof or execution pass."
+                },
+                "implementation": {
+                  "status": "missing"
+                },
+                "denominator_weight": 1
+              },
+              "catalog_matches": true,
+              "catalog_row_matches": true,
+              "context_matches": false,
+              "implementation_snapshot_matches": true,
+              "current_inputs": false
+            }
+          ]
+        },
+        "verification": {
+          "status": "not-run",
+          "timeout_seconds": null,
+          "observations": []
+        }
+      },
+      "source_time": "intervals are (Int, Int) tuples. Offline sweep: intervals by left, queries by value, and a min-heap of (size, right) with stale tops discarded. O((n + q) log(n + q)) time, O(n + q) space.",
+      "source_auxiliary_storage": "intervals are (Int, Int) tuples. Offline sweep: intervals by left, queries by value, and a min-heap of (size, right) with stale tops discarded. O((n + q) log(n + q)) time, O(n + q) space."
+    }
+  ]
+}

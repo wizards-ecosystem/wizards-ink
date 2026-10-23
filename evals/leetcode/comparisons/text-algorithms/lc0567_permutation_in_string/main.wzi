@@ -1,7 +1,7 @@
 // WZAUDIT: preserved original text solvers with counted scalar transport.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn check_inclusion(s1: String, s2: String) -> Bool {
     let pattern = s1.chars()
@@ -15,7 +15,7 @@ fn check_inclusion(s1: String, s2: String) -> Bool {
         balance[pattern[i].letter()] -= 1
         balance[text[i].letter()] += 1
     }
-    var unbalanced = balance.filter(fn(b) { b != 0 }).len()
+    var unbalanced = balance.count(fn(b) { b != 0 })
     for right in width..text.len() {
         if unbalanced == 0 {
             return true

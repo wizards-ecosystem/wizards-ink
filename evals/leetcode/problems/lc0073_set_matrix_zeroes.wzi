@@ -1,26 +1,19 @@
 // WZAUDIT: LeetCode 73 "Set Matrix Zeroes" (Medium, Math & Geometry)
-// Source: https://leetcode.com/problems/set-matrix-zeroes/description/
-// Contract: 1..200 rows and columns, signed 32-bit cells; mutate the caller's matrix.
-// Candidate: O(rows * columns) time and O(1) marker state in the first row and column.
-// Value-semantic COW may detach O(rows * columns) shared storage; no allocation bound is measured.
-// Oracle: inspect each cell's original row and column in an immutable snapshot.
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: an m x n matrix with 1 <= m, n <= 200 and signed 32-bit cells; wherever a
+// cell is 0, set its entire row and column to 0, in place.
+// Model: the in-place mutation is an inout parameter. The first row and column hold the
+// markers, with two flags for themselves: O(m * n) time and O(1) marker state. A retained
+// value snapshot of the caller's matrix can make copy-on-write detach O(m * n) storage.
+// zeroes_from_snapshot inspects each cell's original row and column as the checker.
 // Verification: source-bound records are retained in ../results/.
+// Findings: none
 
 fn set_matrix_zeroes(matrix: inout List<List<Int>>) {
     let rows = matrix.len()
     let cols = matrix[0].len()
-    var first_row_zero = false
-    var first_col_zero = false
-    for col in 0..cols {
-        if matrix[0][col] == 0 {
-            first_row_zero = true
-        }
-    }
-    for row in 0..rows {
-        if matrix[row][0] == 0 {
-            first_col_zero = true
-        }
-    }
+    let first_row_zero = matrix[0].contains(0)
+    let first_col_zero = !matrix.all(fn(row) { row[0] != 0 })
     for row in 1..rows {
         for col in 1..cols {
             if matrix[row][col] == 0 {

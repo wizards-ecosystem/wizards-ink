@@ -1,7 +1,7 @@
 // WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn num_islands(grid: List<List<String>>) -> Int {
     var sea = grid
@@ -25,8 +25,7 @@ fn sink(sea: inout List<List<String>>, r: Int, c: Int) {
     let steps = [(-1, 0), (1, 0), (0, -1), (0, 1)]
     var stack = [(r, c)]
     sea[r][c] = "0"
-    loop {
-        let (y, x) = stack.pop() ?? break
+    while let Some((y, x)) = stack.pop() {
         for (dy, dx) in steps {
             let ny = y + dy
             let nx = x + dx

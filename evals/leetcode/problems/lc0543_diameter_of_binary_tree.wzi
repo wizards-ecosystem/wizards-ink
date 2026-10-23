@@ -1,0 +1,186 @@
+// WZAUDIT: LeetCode 543 "Diameter of Binary Tree" (Easy, Trees)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given the root of a binary tree of 1 to 10^4 nodes with values in -100..=100,
+// answer the number of edges on the longest path between any two nodes.
+// Model: recursive struct values with `Tree?` children; only the edge count is observed.
+// One post-order pass returns each subtree's (height, best diameter) pair: O(n) time and
+// O(height) frames. The deepest lawful tree is a 10^4-node chain, well inside the 65,536
+// guest-call budget, so the recursion is kept.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+struct Tree {
+    value: Int
+    left: Tree?
+    right: Tree?
+}
+
+fn diameter_of_binary_tree(root: Tree?) -> Int {
+    let (_, diameter) = height_and_diameter(root)
+    diameter
+}
+
+fn height_and_diameter(node: Tree?) -> (Int, Int) {
+    let Tree(left, right, ..) = node ?? return (0, 0)
+    let (left_height, left_best) = height_and_diameter(left)
+    let (right_height, right_best) = height_and_diameter(right)
+    let through = left_height + right_height
+    (1 + max(left_height, right_height), max(through, max(left_best, right_best)))
+}
+
+fn from_level_order(entries: List<Int?>) -> Tree? {
+    // LeetCode's serialization: the k-th present entry's children sit at slots 2k + 1 and
+    // 2k + 2. Built from the last slot back, so no builder frame depends on the depth.
+    var ranks = List<Int>()
+    var present = 0
+    for entry in entries {
+        ranks.push(present)
+        if entry.is_some() {
+            present += 1
+        }
+    }
+    var built: List<Tree?> = filled(entries.len(), None)
+    for back in 0..entries.len() {
+        let slot = entries.len() - 1 - back
+        let value = entries[slot] ?? continue
+        let first = 2 * ranks[slot] + 1
+        let left = built.get(first) ?? None
+        let right = built.get(first + 1) ?? None
+        built[slot] = Some(Tree(value, left, right))
+    }
+    built.get(0) ?? None
+}
+
+// Child indices of a random tree on nodes 0..n, every child after its parent; -1 is none.
+fn random_links(n: Int, seed: Int) -> (List<Int>, List<Int>) {
+    var lefts = filled(n, -1)
+    var rights = filled(n, -1)
+    var free = [(0, 0), (0, 1)]
+    var state = seed
+    for child in 1..n {
+        state = (state * 1103515245 + 12345) % 2147483648
+        let pick = state / 65536 % free.len()
+        free.swap(pick, free.len() - 1)
+        let (parent, side) = free.pop() ?? break
+        if side == 0 {
+            lefts[parent] = child
+        } else {
+            rights[parent] = child
+        }
+        free.push((child, 0))
+        free.push((child, 1))
+    }
+    (lefts, rights)
+}
+
+fn assemble(values: List<Int>, lefts: List<Int>, rights: List<Int>) -> Tree? {
+    var built: List<Tree?> = filled(values.len(), None)
+    for back in 0..values.len() {
+        let i = values.len() - 1 - back
+        let left = if lefts[i] < 0 { None } else { built[lefts[i]] }
+        let right = if rights[i] < 0 { None } else { built[rights[i]] }
+        built[i] = Some(Tree(value: values[i], left, right))
+    }
+    built.get(0) ?? None
+}
+
+// Every pair of nodes, measured by climbing parent links to their meeting point.
+fn longest_pair_path(lefts: List<Int>, rights: List<Int>) -> Int {
+    let n = lefts.len()
+    var parent = filled(n, -1)
+    var depth = filled(n, 0)
+    for i in 0..n {
+        for child in [lefts[i], rights[i]] {
+            if child >= 0 {
+                parent[child] = i
+                depth[child] = depth[i] + 1
+            }
+        }
+    }
+    var best = 0
+    for a in 0..n {
+        for b in 0..n {
+            var (x, y, edges) = (a, b, 0)
+            while x != y {
+                if depth[x] >= depth[y] {
+                    x = parent[x]
+                } else {
+                    y = parent[y]
+                }
+                edges += 1
+            }
+            best = max(best, edges)
+        }
+    }
+    best
+}
+
+fn path(n: Int, turn: Int) -> Tree? {
+    // A path of n nodes; turn 0 hangs every child left, 1 right, 2 alternates.
+    var root: Tree? = None
+    for k in 0..n {
+        let side = if turn == 2 { k % 2 } else { turn }
+        let value = k % 201 - 100
+        root = if side == 0 {
+            Some(Tree(value, left: root, right: None))
+        } else {
+            Some(Tree(value, left: None, right: root))
+        }
+    }
+    root
+}
+
+test "leetcode examples" {
+    assert diameter_of_binary_tree(
+        from_level_order([Some(1), Some(2), Some(3), Some(4), Some(5)]),
+    )
+        == 3
+    assert diameter_of_binary_tree(from_level_order([Some(1), Some(2)])) == 1
+}
+
+test "single node, value endpoints and a diameter away from the root" {
+    assert diameter_of_binary_tree(Some(Tree(value: -100, left: None, right: None))) == 0
+    // The root's right child is a leaf; the longest path runs through its left child only.
+    let deep_left = from_level_order(
+        [
+            Some(100),
+            Some(-100),
+            Some(0),
+            Some(1),
+            Some(2),
+            None,
+            None,
+            Some(3),
+            None,
+            None,
+            Some(4),
+            Some(5),
+            None,
+            None,
+            Some(6),
+        ],
+    )
+    assert diameter_of_binary_tree(deep_left) == 6
+}
+
+test "original maximum: 10^4 nodes as chains, two long arms and a complete tree" {
+    assert diameter_of_binary_tree(path(10000, 0)) == 9999
+    assert diameter_of_binary_tree(path(10000, 1)) == 9999
+    assert diameter_of_binary_tree(path(10000, 2)) == 9999
+    let arms = Some(Tree(value: 0, left: path(5000, 0), right: path(4999, 1)))
+    assert diameter_of_binary_tree(arms) == 9999
+    var complete = List<Int?>()
+    for i in 0..10000 {
+        complete.push(Some(i % 201 - 100))
+    }
+    assert diameter_of_binary_tree(from_level_order(complete)) == 25
+}
+
+test "independent oracle: every pair of nodes in 300 random trees" {
+    for seed in 0..300 {
+        let n = seed % 24 + 1
+        let (lefts, rights) = random_links(n, seed)
+        let tree = assemble(filled(n, 7), lefts, rights)
+        assert diameter_of_binary_tree(tree) == longest_pair_path(lefts, rights)
+    }
+}

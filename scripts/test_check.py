@@ -113,6 +113,12 @@ class PlanTests(unittest.TestCase):
     def test_an_example_runs_the_corpus(self):
         self.assertEqual(self.plan("examples/v0.1/hello.wzi"), [("cargo", "test", "-p", "wizc", "--locked", "--test", "corpus")])
 
+    def test_an_audit_file_runs_its_pins_and_harness_tests(self):
+        harness = (check.PY, "-m", "unittest", "discover", "-s", "evals/leetcode/harness", "-p", "test_*.py")
+        pins = ("cargo", "test", "-p", "wizc", "--locked", "--test", "leetcode")
+        self.assertEqual(self.plan("evals/leetcode/qualification.json"), [pins, harness])
+        self.assertEqual(self.plan("evals/leetcode/problems/lc0001_two_sum.wzi"), [pins, harness])
+
 
 class MergePlanTests(unittest.TestCase):
     ROOT = Path(__file__).resolve().parent.parent

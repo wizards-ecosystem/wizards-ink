@@ -20,8 +20,7 @@ fn shortest_times(times: List<(Int, Int, Int)>, n: Int, source: Int) -> List<Int
     var settled: List<Int?> = filled(n + 1, None)
     var pending = Heap<(Int, Int)>()
     pending.push((0, source))
-    loop {
-        let (time, node) = pending.pop() ?? break
+    while let Some((time, node)) = pending.pop() {
         if settled[node].is_some() {
             continue
         }

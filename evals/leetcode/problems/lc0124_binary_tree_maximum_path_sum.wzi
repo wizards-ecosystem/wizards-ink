@@ -1,0 +1,195 @@
+// WZAUDIT: LeetCode 124 "Binary Tree Maximum Path Sum" (Hard, Trees)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given the root of a binary tree of 1 to 3 * 10^4 nodes with values in
+// -1000..=1000, answer the largest sum of node values on any non-empty path (a sequence
+// of adjacent nodes, each used at most once, not necessarily through the root).
+// Model: recursive struct values with `Tree?` children; only the sum is observed. The
+// root is `Tree`, not `Tree?`, because the contract promises a node. One post-order pass
+// returns each subtree's best downward gain and records the best path through each node
+// in an `inout` maximum: O(n) time and O(height) frames. The deepest lawful tree is a
+// 3 * 10^4-node chain, under half of the 65,536 guest-call budget, so the recursion is
+// kept.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+struct Tree {
+    value: Int
+    left: Tree?
+    right: Tree?
+}
+
+fn max_path_sum(root: Tree) -> Int {
+    var best = root.value
+    let _ = max_gain(Some(root), &best)
+    best
+}
+
+fn max_gain(node: Tree?, best: inout Int) -> Int {
+    let Tree(value, left, right) = node ?? return 0
+    let from_left = max(max_gain(left, &best), 0)
+    let from_right = max(max_gain(right, &best), 0)
+    best = max(best, value + from_left + from_right)
+    value + max(from_left, from_right)
+}
+
+fn from_level_order(entries: List<Int?>) -> Tree? {
+    // LeetCode's serialization: the k-th present entry's children sit at slots 2k + 1 and
+    // 2k + 2. Built from the last slot back, so no builder frame depends on the depth.
+    var ranks = List<Int>()
+    var present = 0
+    for entry in entries {
+        ranks.push(present)
+        if entry.is_some() {
+            present += 1
+        }
+    }
+    var built: List<Tree?> = filled(entries.len(), None)
+    for back in 0..entries.len() {
+        let slot = entries.len() - 1 - back
+        let value = entries[slot] ?? continue
+        let first = 2 * ranks[slot] + 1
+        let left = built.get(first) ?? None
+        let right = built.get(first + 1) ?? None
+        built[slot] = Some(Tree(value, left, right))
+    }
+    built.get(0) ?? None
+}
+
+// Child indices of a random tree on nodes 0..n, every child after its parent; -1 is none.
+fn random_links(n: Int, seed: Int) -> (List<Int>, List<Int>) {
+    var lefts = filled(n, -1)
+    var rights = filled(n, -1)
+    var free = [(0, 0), (0, 1)]
+    var state = seed
+    for child in 1..n {
+        state = (state * 1103515245 + 12345) % 2147483648
+        let pick = state / 65536 % free.len()
+        free.swap(pick, free.len() - 1)
+        let (parent, side) = free.pop() ?? break
+        if side == 0 {
+            lefts[parent] = child
+        } else {
+            rights[parent] = child
+        }
+        free.push((child, 0))
+        free.push((child, 1))
+    }
+    (lefts, rights)
+}
+
+fn assemble(values: List<Int>, lefts: List<Int>, rights: List<Int>) -> Tree? {
+    var built: List<Tree?> = filled(values.len(), None)
+    for back in 0..values.len() {
+        let i = values.len() - 1 - back
+        let left = if lefts[i] < 0 { None } else { built[lefts[i]] }
+        let right = if rights[i] < 0 { None } else { built[rights[i]] }
+        built[i] = Some(Tree(value: values[i], left, right))
+    }
+    built.get(0) ?? None
+}
+
+// Every path is fixed by its two end nodes: sum each one by climbing to the meeting point.
+fn best_pair_path(values: List<Int>, lefts: List<Int>, rights: List<Int>) -> Int {
+    let n = values.len()
+    var parent = filled(n, -1)
+    var depth = filled(n, 0)
+    for i in 0..n {
+        for child in [lefts[i], rights[i]] {
+            if child >= 0 {
+                parent[child] = i
+                depth[child] = depth[i] + 1
+            }
+        }
+    }
+    var best = values[0]
+    for a in 0..n {
+        for b in a..n {
+            var (x, y, sum) = (a, b, 0)
+            while x != y {
+                if depth[x] >= depth[y] {
+                    sum += values[x]
+                    x = parent[x]
+                } else {
+                    sum += values[y]
+                    y = parent[y]
+                }
+            }
+            best = max(best, sum + values[x])
+        }
+    }
+    best
+}
+
+fn path(n: Int, turn: Int, value: Int) -> Tree? {
+    // A path of n nodes; turn 0 hangs every child left, 1 right, 2 alternates. Values
+    // alternate between `value` and its negation, starting at the deepest node.
+    var root: Tree? = None
+    for k in 0..n {
+        let side = if turn == 2 { k % 2 } else { turn }
+        let label = if k % 2 == 0 { value } else { -value }
+        root = if side == 0 {
+            Some(Tree(value: label, left: root, right: None))
+        } else {
+            Some(Tree(value: label, left: None, right: root))
+        }
+    }
+    root
+}
+
+test "leetcode examples" {
+    assert max_path_sum(from_level_order([Some(1), Some(2), Some(3)]).unwrap()) == 6
+    let second = from_level_order(
+        [Some(-10), Some(9), Some(20), None, None, Some(15), Some(7)],
+    )
+    assert max_path_sum(second.unwrap()) == 42
+}
+
+test "single nodes, all-negative trees and a best path below the root" {
+    assert max_path_sum(Tree(value: -1000, left: None, right: None)) == -1000
+    assert max_path_sum(from_level_order([Some(-3), Some(-1), Some(-2)]).unwrap()) == -1
+    assert max_path_sum(
+        from_level_order([Some(-1000), Some(5), Some(4), Some(3)]).unwrap(),
+    )
+        == 8
+}
+
+test "original maximum: 3 * 10^4 nodes as chains, arms and a complete tree" {
+    var lows: Tree? = None
+    var highs: Tree? = None
+    for _ in 0..30000 {
+        lows = Some(Tree(value: -1000, left: lows, right: None))
+        highs = Some(Tree(value: 1000, left: None, right: highs))
+    }
+    assert max_path_sum(lows.unwrap()) == -1000
+    assert max_path_sum(highs.unwrap()) == 30000000
+    assert max_path_sum(path(30000, 2, 1000).unwrap()) == 1000
+    let arms = Tree(value: -1000, left: path(14999, 0, -1), right: path(15000, 1, 1))
+    assert max_path_sum(arms) == 1
+    var all_high: Tree? = None
+    var all_low: Tree? = None
+    for _ in 0..14999 {
+        all_high = Some(Tree(value: 1000, left: all_high, right: None))
+        all_low = Some(Tree(value: 1000, left: None, right: all_low))
+    }
+    let bridge = Tree(value: -1000, left: all_high, right: all_low)
+    assert max_path_sum(bridge) == 2 * 14999 * 1000 - 1000
+    var complete = List<Int?>()
+    for i in 0..30000 {
+        complete.push(Some(if i % 3 == 0 { -1000 } else { 1000 }))
+    }
+    let full = from_level_order(complete).unwrap()
+    assert max_path_sum(full) == 27000
+}
+
+test "independent oracle: every pair of end nodes in 300 random trees" {
+    for seed in 0..300 {
+        let n = seed % 20 + 1
+        let (lefts, rights) = random_links(n, seed)
+        var values = List<Int>()
+        for i in 0..n {
+            values.push((i * 37 + seed * 11) % 21 - 12)
+        }
+        let tree = assemble(values, lefts, rights).unwrap()
+        assert max_path_sum(tree) == best_pair_path(values, lefts, rights)
+    }
+}

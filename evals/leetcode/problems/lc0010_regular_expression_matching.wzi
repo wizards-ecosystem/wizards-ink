@@ -1,0 +1,148 @@
+// WZAUDIT: LeetCode 10 "Regular Expression Matching" (Hard, 2-D DP)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: s holds 1 to 20 lowercase letters; p holds 1 to 20 lowercase letters, "."
+// and "*", where every "*" follows a letter or "."; answer whether p matches all of s,
+// with "." matching any one letter and "x*" matching zero or more of x.
+// Model: a bottom-up table matches[i][j] (does the suffix s[i..] match the suffix
+// p[j..]) filled from the ends, O(|s| * |p|) time and space. Strings are read as
+// code-point lists through chars(). match_by_states is the independent reference: it
+// simulates the pattern as a set of automaton positions, one letter at a time.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn is_match(s: String, p: String) -> Bool {
+    let text = s.chars()
+    let pattern = p.chars()
+    var matches = filled(text.len() + 1, filled(pattern.len() + 1, false))
+    matches[text.len()][pattern.len()] = true
+    for back_i in 0..=text.len() {
+        let i = text.len() - back_i
+        for back_j in 0..pattern.len() {
+            let j = pattern.len() - 1 - back_j
+            let first = i < text.len() && (pattern[j] == text[i] || pattern[j] == ".")
+            matches[i][j] = if j + 1 < pattern.len() && pattern[j + 1] == "*" {
+                matches[i][j + 2] || first && matches[i + 1][j]
+            } else {
+                first && matches[i + 1][j + 1]
+            }
+        }
+    }
+    matches[0][0]
+}
+
+fn skip_starred(states: Set<Int>, starred: List<Bool>) -> Set<Int> {
+    var closed = Set<Int>()
+    for state in states {
+        var at = state
+        closed.add(at)
+        while at < starred.len() && starred[at] {
+            at += 1
+            closed.add(at)
+        }
+    }
+    closed
+}
+
+fn match_by_states(s: String, p: String) -> Bool {
+    let pattern = p.chars()
+    var atoms = List<String>()
+    var starred = List<Bool>()
+    var j = 0
+    while j < pattern.len() {
+        let star = j + 1 < pattern.len() && pattern[j + 1] == "*"
+        atoms.push(pattern[j])
+        starred.push(star)
+        j += if star { 2 } else { 1 }
+    }
+    var states = skip_starred([0].to_set(), starred)
+    for letter in s.chars() {
+        var next = Set<Int>()
+        for state in states {
+            if state < atoms.len() && (atoms[state] == letter || atoms[state] == ".") {
+                next.add(if starred[state] { state } else { state + 1 })
+            }
+        }
+        states = skip_starred(next, starred)
+    }
+    states.contains(atoms.len())
+}
+
+fn pseudo_random_values(count: Int, seed: Int, limit: Int) -> List<Int> {
+    var state = seed
+    var values = List<Int>()
+    for _ in 0..count {
+        state = (state * 1103515245 + 12345) % 2147483648
+        values.push(state / 65536 % limit)
+    }
+    values
+}
+
+fn random_pattern(count: Int, seed: Int) -> String {
+    let symbols = ["a", "b", ".", "*"]
+    var pieces = List<String>()
+    for draw in pseudo_random_values(count, seed, 4) {
+        let previous = pieces.last() ?? "*"
+        pieces.push(if draw == 3 && previous == "*" { "a" } else { symbols[draw] })
+    }
+    pieces.join("")
+}
+
+test "leetcode examples" {
+    assert !is_match("aa", "a")
+    assert is_match("aa", "a*")
+    assert is_match("ab", ".*")
+}
+
+test "empty stars, dots, anchoring and classic traps" {
+    assert is_match("aab", "c*a*b")
+    assert !is_match("mississippi", "mis*is*p*.")
+    assert !is_match("ab", ".*c")
+    assert is_match("aaa", "a*a")
+    assert is_match("aaa", "ab*a*c*a")
+    assert is_match("a", "ab*")
+    assert is_match("bbbba", ".*a*a")
+    assert is_match("ab", ".*..")
+    assert !is_match("a", ".*..")
+    assert is_match("a", "a")
+    assert !is_match("a", "b")
+    assert is_match("z", ".")
+    assert !is_match("ab", "a")
+    assert !is_match("a", "aa")
+}
+
+test "agrees with automaton simulation on random input" {
+    for seed in 1..=300 {
+        let draws = pseudo_random_values(1 + seed % 6, seed, 2)
+        let s = draws
+            .map(
+                fn(x) {
+                    if x == 0 { "a" } else { "b" }
+                },
+            )
+            .join("")
+        let p = random_pattern(1 + seed * 7 % 6, seed + 1000)
+        let want = match_by_states(s, p)
+        assert is_match(s, p) == want, "seed={seed} s={s} p={p}"
+    }
+}
+
+test "original maximum: 20 letters against 20-symbol patterns" {
+    let a = "a".repeat(20)
+    assert is_match(a, "a*".repeat(10))
+    assert !is_match(a, "{"a*".repeat(9)}ab")
+    assert is_match("ab".repeat(10), ".*".repeat(10))
+    assert !is_match("{"a".repeat(19)}b", "{".*".repeat(9)}ac")
+    assert is_match("z".repeat(20), "{".".repeat(19)}*")
+    assert is_match("abcdefghijklmnopqrst", "a.c.e.g.i.k.m.o.q.s.")
+    assert !is_match("abcdefghijklmnopqrst", "a.c.e.g.i.k.m.o.q.s")
+    assert match_by_states(a, "a*".repeat(10))
+    assert !match_by_states(a, "{"a*".repeat(9)}ab")
+}
+
+test "the input strings are values and are unchanged" {
+    let s = "aab"
+    let p = "c*a*b"
+    let before = (s, p)
+    assert is_match(s, p)
+    assert (s, p) == before
+}

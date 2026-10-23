@@ -1,0 +1,21 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "family": "intervals-bits-matrices",
+  "cases": [
+    {"name": "lc7-native-primary-example", "problem": 7, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [123]}},
+    {"name": "lc48-native-primary-example", "problem": 48, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [3, 3, 1, 2, 3, 4, 5, 6, 7, 8, 9]}},
+    {"name": "lc73-native-primary-example", "problem": 73, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [3, 3, 1, 1, 1, 1, 0, 1, 1, 1, 1]}},
+    {"name": "lc190-native-primary-example", "problem": 190, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [43261596]}},
+    {"name": "lc191-native-primary-example", "problem": 191, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [11]}},
+    {"name": "lc215-native-primary-example", "problem": 215, "domain": "original", "parameter": 2, "input": {"kind": "literal", "values": [6, 3, 2, 1, 5, 6, 4]}},
+    {"name": "lc371-native-primary-example", "problem": 371, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [1, 2]}},
+    {"name": "lc435-native-primary-example", "problem": 435, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [4, 1, 2, 2, 3, 3, 4, 1, 3]}},
+    {"name": "lc678-native-primary-example", "problem": 678, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [4, 40, 42, 41, 41]}},
+    {"name": "lc763-native-primary-example", "problem": 763, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [24, 97, 98, 97, 98, 99, 98, 97, 99, 97, 100, 101, 102, 101, 103, 100, 101, 104, 105, 106, 104, 107, 108, 105, 106]}},
+    {"name": "lc1851-native-primary-example", "problem": 1851, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [4, 1, 4, 2, 4, 3, 6, 4, 4, 4, 2, 3, 4, 5]}}
+  ],
+  "small_domains": [7, 48, 73, 190, 191, 215, 371, 435, 678, 763, 1851],
+  "maximum_domains": [7, 48, 73, 190, 191, 215, 371, 435, 678, 763, 1851],
+  "native_diagnostics": ["lc7-native-primary-example", "lc48-native-primary-example", "lc73-native-primary-example", "lc190-native-primary-example", "lc191-native-primary-example", "lc215-native-primary-example", "lc371-native-primary-example", "lc435-native-primary-example", "lc678-native-primary-example", "lc763-native-primary-example", "lc1851-native-primary-example"]
+}

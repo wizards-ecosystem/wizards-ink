@@ -2611,7 +2611,7 @@
                   {
                     "summary": "`spec` is a reserved identifier (claimed by the future contracts design), so naming the LeetCode serialization parameter `spec` was rejected at every one of its 16 uses.",
                     "snippet": "fn from_level_order(spec: List<Int?>) -> Tree? {\n    var ranks = List<Int>()\n    var seen = 0\n    for entry in spec {",
-                    "observed": "error[reserved-word]: `spec` is reserved \u2014 contracts and ghost code are the verification dial, ADR-0036\n  --> evals/leetcode/problems/lc0102_binary_tree_level_order_traversal.wzi:39:21\n39 | fn from_level_order(spec: List<Int?>) -> Tree? {\n   |                     ^^^^\n(the same error repeated once per use of the name, 16 times, from fmt, check, test and test --tree-walk alike)",
+                    "observed": "error[reserved-word]: `spec` is reserved — contracts and ghost code are the verification dial, ADR-0036\n  --> evals/leetcode/problems/lc0102_binary_tree_level_order_traversal.wzi:39:21\n39 | fn from_level_order(spec: List<Int?>) -> Tree? {\n   |                     ^^^^\n(the same error repeated once per use of the name, 16 times, from fmt, check, test and test --tree-walk alike)",
                     "law_checked": "spec/01-lexical.md, Keywords: \"Claimed by recorded future designs (cannot be used as identifiers now): actor shared query fip component requires ensures spec deterministic\"",
                     "classification": "author_error_fixed",
                     "workaround": "Renamed the parameter and the test locals to `encoded`. Cost one verify cycle. Observation, not a bug: one error per use rather than one at the binding site makes a single rename look like 16 problems.",
@@ -2993,7 +2993,7 @@
             {
               "summary": "`spec` is a reserved identifier (claimed by the future contracts design), so naming the LeetCode serialization parameter `spec` was rejected at every one of its 16 uses.",
               "snippet": "fn from_level_order(spec: List<Int?>) -> Tree? {\n    var ranks = List<Int>()\n    var seen = 0\n    for entry in spec {",
-              "observed": "error[reserved-word]: `spec` is reserved \u2014 contracts and ghost code are the verification dial, ADR-0036\n  --> evals/leetcode/problems/lc0102_binary_tree_level_order_traversal.wzi:39:21\n39 | fn from_level_order(spec: List<Int?>) -> Tree? {\n   |                     ^^^^\n(the same error repeated once per use of the name, 16 times, from fmt, check, test and test --tree-walk alike)",
+              "observed": "error[reserved-word]: `spec` is reserved — contracts and ghost code are the verification dial, ADR-0036\n  --> evals/leetcode/problems/lc0102_binary_tree_level_order_traversal.wzi:39:21\n39 | fn from_level_order(spec: List<Int?>) -> Tree? {\n   |                     ^^^^\n(the same error repeated once per use of the name, 16 times, from fmt, check, test and test --tree-walk alike)",
               "law_checked": "spec/01-lexical.md, Keywords: \"Claimed by recorded future designs (cannot be used as identifiers now): actor shared query fip component requires ensures spec deterministic\"",
               "classification": "author_error_fixed",
               "workaround": "Renamed the parameter and the test locals to `encoded`. Cost one verify cycle. Observation, not a bug: one error per use rather than one at the binding site makes a single rename look like 16 problems.",
@@ -4169,10 +4169,10 @@
       "id": 207,
       "directory": "lc0207_course_schedule",
       "source": "evals/leetcode/problems/lc0207_course_schedule.wzi",
-      "source_sha256": "8e0f0f96d01499967711773df5fbf3fa70b22bb1656bcdcb0964f7cf639a43e7",
+      "source_sha256": "3f89f8880258ea207849ff187ac1d4d858922bd9ec74462522daec10964fa92f",
       "solver": "can_finish",
-      "solver_sha256": "4e8bfeee348ddc25013da750825f05b5653dd4f9d20ff05aa5b99b0321ce0db8",
-      "solver_region_sha256": "0f8fad788fda319f4953a50b8a67c39957dcc9a40825284eebf156861149bd0f",
+      "solver_sha256": "a8e53e4284e4403362315f5ae551974cb9c76be760036c7f8e79a92b192e95d8",
+      "solver_region_sha256": "ee07ca2cd99e7272a340e0e1e95c4bf567a3086c2518239f5748cbb8c28686ab",
       "helpers": [],
       "declarations": [],
       "statement": "https://leetcode.com/problems/course-schedule/description/",
@@ -4184,6 +4184,14 @@
         {
           "path": "evals/leetcode/results/review-batch10-2026-09-05.json",
           "sha256": "f9383e8d4eca347c9686508595dcc804efcf411866de20d87245358c9cba5728"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
         }
       ],
       "original_domain": "1..2000 courses; 0..5000 unique directed prerequisite pairs; valid endpoints. Self-loops are not excluded.",
@@ -5083,7 +5091,7 @@
       "id": 295,
       "directory": "lc0295_find_median_from_data_stream",
       "source": "evals/leetcode/problems/lc0295_find_median_from_data_stream.wzi",
-      "source_sha256": "8b323c419de233344b1d93783d214ff0dc310cfabc3a1665da10e0987603fad0",
+      "source_sha256": "2d26175bb1c33a11f659a7b9d819ac57dacfac4550b6ffd365fb0004479a74fd",
       "solver": "median_finder",
       "solver_sha256": "b8b3688c4898bbf73ff070b4fe059cb476a76b3ed1b9f2ee2c9462659ba96784",
       "solver_region_sha256": "b8b3688c4898bbf73ff070b4fe059cb476a76b3ed1b9f2ee2c9462659ba96784",
@@ -5097,11 +5105,6 @@
           "name": "find_median",
           "sha256": "b010af17f51fc247f73f02e003b1db5313e869d0d049e9b76a802dd13242d29f",
           "region_sha256": "b010af17f51fc247f73f02e003b1db5313e869d0d049e9b76a802dd13242d29f"
-        },
-        {
-          "name": "inner",
-          "sha256": "0946d932f1ab13c32afba84f245d5291c26a691fc36291297738809acf19bc61",
-          "region_sha256": "0946d932f1ab13c32afba84f245d5291c26a691fc36291297738809acf19bc61"
         }
       ],
       "declarations": [
@@ -5120,6 +5123,14 @@
         {
           "path": "evals/leetcode/results/review-batch10-2026-09-05.json",
           "sha256": "f9383e8d4eca347c9686508595dcc804efcf411866de20d87245358c9cba5728"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
         }
       ],
       "original_domain": "Inserted values -100000..100000; every query follows >=1 insertion; <=50000 combined add/query calls. Public Float answer tolerance 1e-5.",
@@ -5595,15 +5606,15 @@
       "id": 743,
       "directory": "lc0743_network_delay_time",
       "source": "evals/leetcode/problems/lc0743_network_delay_time.wzi",
-      "source_sha256": "d7812a10568588bcc4a309d66ce509553e36e04b73912d75c9af989e4eb26720",
+      "source_sha256": "8e27fe138f2291147157429bd2226676d4a2b393f36db54e6456c0e28d5a0d7e",
       "solver": "network_delay_time",
       "solver_sha256": "886bae0f51c40305e470077ed48fb4871789ef08c28557415d7ac8707057d398",
       "solver_region_sha256": "dbb257a6abae455eaa7eef833a5bd1efb41503990822186c77a215fbdd0118e5",
       "helpers": [
         {
           "name": "shortest_times",
-          "sha256": "dca925eef8855f3d6a76e4f8b3ed5c3f5aa80c86fc2c86c6354932381f6297c9",
-          "region_sha256": "dca925eef8855f3d6a76e4f8b3ed5c3f5aa80c86fc2c86c6354932381f6297c9"
+          "sha256": "5262bbc32a80fa4d0853e429228c70345474d18861342eab3dc2a7001534b7d4",
+          "region_sha256": "5262bbc32a80fa4d0853e429228c70345474d18861342eab3dc2a7001534b7d4"
         }
       ],
       "declarations": [],
@@ -5616,6 +5627,14 @@
         {
           "path": "evals/leetcode/results/review-batch2-2026-09-05.json",
           "sha256": "2a9fc01b51080299e4091cd101e786a1ecc48f5d64f3633f653756e491ca42d2"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
         }
       ],
       "original_domain": "Source 1..n<=100; 1..6000 distinct directed edges, no self-loop, endpoint 1..n, weight 0..100.",
@@ -5994,10 +6013,10 @@
       "id": 853,
       "directory": "lc0853_car_fleet",
       "source": "evals/leetcode/problems/lc0853_car_fleet.wzi",
-      "source_sha256": "ab0a2d118a0f6f43deb77ac8ea9c3a9f803ac341c9878aca151a49195f5dc2ba",
+      "source_sha256": "ef02546e427f2399ce617f3b8b6cfe241fe4d3aab6ef866968e2dca5203a2f1a",
       "solver": "car_fleet",
-      "solver_sha256": "3d0ef9ae0dd85229dbac2a492bc88fc76af36be0537652c713a736eb96cfaa22",
-      "solver_region_sha256": "3d0ef9ae0dd85229dbac2a492bc88fc76af36be0537652c713a736eb96cfaa22",
+      "solver_sha256": "60c0dda80a821ad76147b1e2481b24f5b8d45ea7e07bbe1f3d3a97c8685b6949",
+      "solver_region_sha256": "60c0dda80a821ad76147b1e2481b24f5b8d45ea7e07bbe1f3d3a97c8685b6949",
       "helpers": [],
       "declarations": [],
       "statement": "https://leetcode.com/problems/car-fleet/description/",
@@ -6013,6 +6032,14 @@
         {
           "path": "evals/leetcode/results/review-batch8-2026-09-05.json",
           "sha256": "116092282688cede9763d98680b20f155d3325989ea0ab10da06e7c0c9d4b6a0"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
         }
       ],
       "original_domain": "1..100000 cars; target 1..1000000; distinct positions 0<=position<target; speed 1..1000000.",
@@ -6407,10 +6434,10 @@
       "id": 1046,
       "directory": "lc1046_last_stone_weight",
       "source": "evals/leetcode/problems/lc1046_last_stone_weight.wzi",
-      "source_sha256": "0e0cb1210ff88155fb7d6c0c7f72de5d2143e37d5f267b5dbdb5d949ed14f338",
+      "source_sha256": "f857b60d1813ccae6b000ddec0ef9972e693f4afa301a189fc2036d53517a38e",
       "solver": "last_stone_weight",
-      "solver_sha256": "af8bd43d0fc58aa0de96d33a070e99b80b790bea01bbfbfb426c3ecc0d21c073",
-      "solver_region_sha256": "af8bd43d0fc58aa0de96d33a070e99b80b790bea01bbfbfb426c3ecc0d21c073",
+      "solver_sha256": "5928aeeae6cd895dd22376c4e75e0cdffcb4fe05cef434666d12140914556d0f",
+      "solver_region_sha256": "5928aeeae6cd895dd22376c4e75e0cdffcb4fe05cef434666d12140914556d0f",
       "helpers": [],
       "declarations": [],
       "statement": "https://leetcode.com/problems/last-stone-weight/description/",
@@ -6418,6 +6445,14 @@
         {
           "path": "evals/leetcode/results/review-batch12-2026-10-11.json",
           "sha256": "d95c5d000e68bd4100230a0c66413b309f742421b8a701f05bba14f8faeb1fef"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
         }
       ],
       "original_domain": "1..30 stones, each weight1..1000.",

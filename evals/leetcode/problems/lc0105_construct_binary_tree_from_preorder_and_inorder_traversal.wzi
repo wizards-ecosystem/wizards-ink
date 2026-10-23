@@ -1,0 +1,194 @@
+// WZAUDIT: LeetCode 105 "Construct Binary Tree from Preorder and Inorder Traversal" (Medium, Trees)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given the preorder and inorder traversals (1 to 3000 values each, unique,
+// in -3000..=3000) of one binary tree, build and return that tree.
+// Model: recursive struct values with `Tree?` children; the whole built structure is
+// observed. A Map from value to inorder position lets each preorder value split its
+// inorder range, with the preorder cursor threaded as `inout`: O(n) time, O(n) map and
+// result, O(height) frames. The deepest lawful tree is a 3000-node chain, well inside the
+// 65,536 guest-call budget, so the recursion is kept.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+struct Tree {
+    value: Int
+    left: Tree?
+    right: Tree?
+}
+
+fn build_tree(preorder: List<Int>, inorder: List<Int>) -> Tree? {
+    var position = Map<Int, Int>()
+    for i in 0..inorder.len() {
+        position[inorder[i]] = i
+    }
+    var next = 0
+    build_range(preorder, position, &next, 0, inorder.len())
+}
+
+fn build_range(
+    preorder: List<Int>,
+    position: Map<Int, Int>,
+    next: inout Int,
+    low: Int,
+    high: Int,
+) -> Tree? {
+    if low == high {
+        return None
+    }
+    let value = preorder[next]
+    next += 1
+    let middle = position[value].unwrap()
+    let left = build_range(preorder, position, &next, low, middle)
+    let right = build_range(preorder, position, &next, middle + 1, high)
+    Some(Tree(value, left, right))
+}
+
+fn from_level_order(entries: List<Int?>) -> Tree? {
+    // LeetCode's serialization: the k-th present entry's children sit at slots 2k + 1 and
+    // 2k + 2. Built from the last slot back, so no builder frame depends on the depth.
+    var ranks = List<Int>()
+    var present = 0
+    for entry in entries {
+        ranks.push(present)
+        if entry.is_some() {
+            present += 1
+        }
+    }
+    var built: List<Tree?> = filled(entries.len(), None)
+    for back in 0..entries.len() {
+        let slot = entries.len() - 1 - back
+        let value = entries[slot] ?? continue
+        let first = 2 * ranks[slot] + 1
+        let left = built.get(first) ?? None
+        let right = built.get(first + 1) ?? None
+        built[slot] = Some(Tree(value, left, right))
+    }
+    built.get(0) ?? None
+}
+
+// Child indices of a random tree on nodes 0..n, every child after its parent; -1 is none.
+fn random_links(n: Int, seed: Int) -> (List<Int>, List<Int>) {
+    var lefts = filled(n, -1)
+    var rights = filled(n, -1)
+    var free = [(0, 0), (0, 1)]
+    var state = seed
+    for child in 1..n {
+        state = (state * 1103515245 + 12345) % 2147483648
+        let pick = state / 65536 % free.len()
+        free.swap(pick, free.len() - 1)
+        let (parent, side) = free.pop() ?? break
+        if side == 0 {
+            lefts[parent] = child
+        } else {
+            rights[parent] = child
+        }
+        free.push((child, 0))
+        free.push((child, 1))
+    }
+    (lefts, rights)
+}
+
+fn assemble(values: List<Int>, lefts: List<Int>, rights: List<Int>) -> Tree? {
+    var built: List<Tree?> = filled(values.len(), None)
+    for back in 0..values.len() {
+        let i = values.len() - 1 - back
+        let left = if lefts[i] < 0 { None } else { built[lefts[i]] }
+        let right = if rights[i] < 0 { None } else { built[rights[i]] }
+        built[i] = Some(Tree(value: values[i], left, right))
+    }
+    built.get(0) ?? None
+}
+
+// Both traversals of an index-linked tree, walked with explicit stacks.
+fn traversals(
+    values: List<Int>,
+    lefts: List<Int>,
+    rights: List<Int>,
+) -> (List<Int>, List<Int>) {
+    var preorder = List<Int>()
+    var pending = [0]
+    while let Some(at) = pending.pop() {
+        preorder.push(values[at])
+        for child in [rights[at], lefts[at]] {
+            if child >= 0 {
+                pending.push(child)
+            }
+        }
+    }
+    var inorder = List<Int>()
+    var spine = List<Int>()
+    var at = 0
+    while at >= 0 || spine.len() > 0 {
+        while at >= 0 {
+            spine.push(at)
+            at = lefts[at]
+        }
+        let top = spine.pop() ?? break
+        inorder.push(values[top])
+        at = rights[top]
+    }
+    (preorder, inorder)
+}
+
+fn labels(n: Int, seed: Int) -> List<Int> {
+    var values = List<Int>()
+    for i in 0..n {
+        values.push((i * 2654435761 + seed) % 6001 - 3000)
+    }
+    values
+}
+
+test "leetcode examples" {
+    let expected = from_level_order(
+        [Some(3), Some(9), Some(20), None, None, Some(15), Some(7)],
+    )
+    assert build_tree([3, 9, 20, 15, 7], [9, 3, 15, 20, 7]) == expected
+    assert build_tree([-1], [-1]) == from_level_order([Some(-1)])
+}
+
+test "one-sided shapes and value endpoints" {
+    assert build_tree([-3000, 3000], [3000, -3000])
+        == from_level_order([Some(-3000), Some(3000)])
+    assert build_tree([-3000, 3000], [-3000, 3000])
+        == from_level_order([Some(-3000), None, Some(3000)])
+    assert build_tree([1, 2, 3], [2, 3, 1])
+        == from_level_order([Some(1), Some(2), None, None, Some(3)])
+}
+
+test "original maximum: 3000 nodes as chains and as a complete tree" {
+    var increasing = List<Int>()
+    var decreasing = List<Int>()
+    var left_chain: Tree? = None
+    var right_chain: Tree? = None
+    for k in 0..3000 {
+        increasing.push(k * 2 - 3000)
+        decreasing.push(2998 - k * 2)
+        left_chain = Some(Tree(value: k * 2 - 3000, left: left_chain, right: None))
+        right_chain = Some(Tree(value: 2998 - k * 2, left: None, right: right_chain))
+    }
+    assert build_tree(decreasing, increasing) == left_chain
+    assert build_tree(increasing, increasing) == right_chain
+    let n = 3000
+    var lefts = List<Int>()
+    var rights = List<Int>()
+    for i in 0..n {
+        lefts.push(if 2 * i + 1 < n { 2 * i + 1 } else { -1 })
+        rights.push(if 2 * i + 2 < n { 2 * i + 2 } else { -1 })
+    }
+    var values = List<Int>()
+    for i in 0..n {
+        values.push(i * 2 - 3000)
+    }
+    let (preorder, inorder) = traversals(values, lefts, rights)
+    assert build_tree(preorder, inorder) == assemble(values, lefts, rights)
+}
+
+test "independent oracle: rebuilding 300 random trees from their traversals" {
+    for seed in 0..300 {
+        let n = seed % 40 + 1
+        let (lefts, rights) = random_links(n, seed)
+        let values = labels(n, seed)
+        let (preorder, inorder) = traversals(values, lefts, rights)
+        assert build_tree(preorder, inorder) == assemble(values, lefts, rights)
+    }
+}

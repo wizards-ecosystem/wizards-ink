@@ -1,0 +1,156 @@
+// WZAUDIT: LeetCode 199 "Binary Tree Right Side View" (Medium, Trees)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given the root of a binary tree of 0 to 100 nodes with values in -100..=100,
+// answer the values seen from the right side, top to bottom: the last node of every level.
+// Model: recursive struct values with `Tree?` children; only the value list is observed.
+// Breadth-first levels with a Deque, reading each level's back before draining it: O(n)
+// time, O(width) queue and O(height) result.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+struct Tree {
+    value: Int
+    left: Tree?
+    right: Tree?
+}
+
+fn right_side_view(root: Tree?) -> List<Int> {
+    var view = List<Int>()
+    var level = Deque<Tree>()
+    level.push_back(root ?? return view)
+    while let Some(last) = level.back() {
+        view.push(last.value)
+        for _ in 0..level.len() {
+            let node = level.pop_front() ?? break
+            for child in [node.left, node.right] {
+                level.push_back(child ?? continue)
+            }
+        }
+    }
+    view
+}
+
+fn from_level_order(entries: List<Int?>) -> Tree? {
+    // LeetCode's serialization: the k-th present entry's children sit at slots 2k + 1 and
+    // 2k + 2. Built from the last slot back, so no builder frame depends on the depth.
+    var ranks = List<Int>()
+    var present = 0
+    for entry in entries {
+        ranks.push(present)
+        if entry.is_some() {
+            present += 1
+        }
+    }
+    var built: List<Tree?> = filled(entries.len(), None)
+    for back in 0..entries.len() {
+        let slot = entries.len() - 1 - back
+        let value = entries[slot] ?? continue
+        let first = 2 * ranks[slot] + 1
+        let left = built.get(first) ?? None
+        let right = built.get(first + 1) ?? None
+        built[slot] = Some(Tree(value, left, right))
+    }
+    built.get(0) ?? None
+}
+
+// Child indices of a random tree on nodes 0..n, every child after its parent; -1 is none.
+fn random_links(n: Int, seed: Int) -> (List<Int>, List<Int>) {
+    var lefts = filled(n, -1)
+    var rights = filled(n, -1)
+    var free = [(0, 0), (0, 1)]
+    var state = seed
+    for child in 1..n {
+        state = (state * 1103515245 + 12345) % 2147483648
+        let pick = state / 65536 % free.len()
+        free.swap(pick, free.len() - 1)
+        let (parent, side) = free.pop() ?? break
+        if side == 0 {
+            lefts[parent] = child
+        } else {
+            rights[parent] = child
+        }
+        free.push((child, 0))
+        free.push((child, 1))
+    }
+    (lefts, rights)
+}
+
+fn assemble(values: List<Int>, lefts: List<Int>, rights: List<Int>) -> Tree? {
+    var built: List<Tree?> = filled(values.len(), None)
+    for back in 0..values.len() {
+        let i = values.len() - 1 - back
+        let left = if lefts[i] < 0 { None } else { built[lefts[i]] }
+        let right = if rights[i] < 0 { None } else { built[rights[i]] }
+        built[i] = Some(Tree(value: values[i], left, right))
+    }
+    built.get(0) ?? None
+}
+
+// Depth-first, right child first: the first node met at each depth is the one seen.
+fn first_by_depth(values: List<Int>, lefts: List<Int>, rights: List<Int>) -> List<Int> {
+    var seen = List<Int>()
+    var pending = List<(Int, Int)>()
+    if values.len() > 0 {
+        pending.push((0, 0))
+    }
+    while let Some((node, depth)) = pending.pop() {
+        if depth == seen.len() {
+            seen.push(values[node])
+        }
+        for child in [lefts[node], rights[node]] {
+            if child >= 0 {
+                pending.push((child, depth + 1))
+            }
+        }
+    }
+    seen
+}
+
+test "leetcode examples" {
+    let first = from_level_order(
+        [Some(1), Some(2), Some(3), None, Some(5), None, Some(4)],
+    )
+    assert right_side_view(first) == [1, 3, 4]
+    let second = from_level_order(
+        [Some(1), Some(2), Some(3), Some(4), None, None, None, Some(5)],
+    )
+    assert right_side_view(second) == [1, 3, 4, 5]
+    assert right_side_view(from_level_order([Some(1), None, Some(3)])) == [1, 3]
+    assert right_side_view(from_level_order([])) == []
+}
+
+test "single node, value endpoints and a deeper left side" {
+    assert right_side_view(Some(Tree(value: -100, left: None, right: None))) == [-100]
+    let hidden = from_level_order([Some(100), Some(-100), Some(0), Some(7)])
+    assert right_side_view(hidden) == [100, 0, 7]
+}
+
+test "original maximum: 100 nodes deep and 100 nodes wide" {
+    var left_chain: Tree? = None
+    var expected = List<Int>()
+    for k in 0..100 {
+        let value = if k % 2 == 0 { -100 } else { 100 }
+        left_chain = Some(Tree(value, left: left_chain, right: None))
+        expected.push(value)
+    }
+    assert right_side_view(left_chain) == expected.reversed()
+    var complete = List<Int?>()
+    for i in 0..100 {
+        complete.push(Some(i - 50))
+    }
+    assert right_side_view(from_level_order(complete))
+        == [-50, -48, -44, -36, -20, 12, 49]
+}
+
+test "independent oracle: right-first depth-first search on 400 random trees" {
+    for seed in 0..400 {
+        let n = seed % 31
+        let (lefts, rights) = random_links(n, seed)
+        var values = List<Int>()
+        for i in 0..n {
+            values.push((i * 37 + seed) % 201 - 100)
+        }
+        let tree = assemble(values, lefts, rights)
+        assert right_side_view(tree) == first_by_depth(values, lefts, rights)
+    }
+}

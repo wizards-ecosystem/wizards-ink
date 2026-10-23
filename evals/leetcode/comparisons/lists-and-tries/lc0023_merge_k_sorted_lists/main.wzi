@@ -1,0 +1,71 @@
+import std.env
+import std.fs
+
+enum ListNode {
+    End
+    Node(Int, ListNode)
+}
+
+fn from_list(values: List<Int>) -> ListNode {
+    var out = End
+    let n = values.len()
+    for k in 0..n {
+        out = Node(values[n - 1 - k], out)
+    }
+    out
+}
+
+fn merge_k_lists(lists: List<ListNode>) -> ListNode {
+    var pending = Heap<(Int, Int, ListNode)>()
+    for i in 0..lists.len() {
+        if let Node(value, rest) = lists[i] {
+            pending.push((value, i, rest))
+        }
+    }
+    var merged = List<Int>()
+    while let Some((value, i, rest)) = pending.pop() {
+        merged.push(value)
+        if let Node(next, more) = rest {
+            pending.push((next, i, more))
+        }
+    }
+    from_list(merged)
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        var values = List<Int>()
+        for field in line.split(" ") {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        assert values.len() >= 2 && values[0] == 0
+        let k = values[1]
+        assert k >= 0
+        var cursor = 2
+        var lists = List<ListNode>()
+        for _ in 0..k {
+            assert cursor < values.len()
+            let count = values[cursor]
+            assert 0 <= count <= values.len() - cursor - 1
+            var head = ListNode.End
+            for j in 0..count {
+                head = Node(values[cursor + count - j], head)
+            }
+            lists.push(head)
+            cursor += count + 1
+        }
+        assert cursor == values.len()
+        var parts = ["R"]
+        var rest = merge_k_lists(lists)
+        while let Node(value, next) = rest {
+            parts.push("{value}")
+            rest = next
+        }
+        print(parts.join(" "))
+    }
+}

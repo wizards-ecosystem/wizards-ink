@@ -1,13 +1,10 @@
 // WZAUDIT: original solver with comparison input/output protocol.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn longest_consecutive(numbers: List<Int>) -> Int {
-    var present = Set<Int>()
-    for n in numbers {
-        present.add(n)
-    }
+    let present = numbers.to_set()
     var best = 0
     for start in present {
         if present.contains(start - 1) {

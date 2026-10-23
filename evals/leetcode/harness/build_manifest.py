@@ -282,7 +282,7 @@ def main(argv=None):
                "compiler_inputs_sha256": compiler, "review_artifacts": artifacts, "problems": entries}
     write_json(args.output, payload)
     args.summary.parent.mkdir(parents=True, exist_ok=True)
-    args.summary.write_text(summarize(entries, artifacts), encoding="utf-8")
+    args.summary.write_text(summarize(entries, artifacts), encoding="utf-8", newline="\n")
     print(f"reconciled {len(entries)} catalog problems; {sum(entry['present'] for entry in entries)} files present")
     return 0
 

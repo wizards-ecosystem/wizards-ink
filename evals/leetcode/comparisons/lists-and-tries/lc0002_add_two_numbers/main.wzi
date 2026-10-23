@@ -1,0 +1,75 @@
+import std.env
+import std.fs
+
+enum ListNode {
+    End
+    Node(Int, ListNode)
+}
+
+fn take_digit(list: inout ListNode) -> Int? {
+    match list {
+        End => None
+        Node(digit, next) => {
+            list = next
+            Some(digit)
+        }
+    }
+}
+
+fn add_two_numbers(l1: ListNode, l2: ListNode) -> ListNode {
+    var left = l1
+    var right = l2
+    var carry = 0
+    var digits = List<Int>()
+    loop {
+        let a = left.take_digit()
+        let b = right.take_digit()
+        if a.is_none() && b.is_none() && carry == 0 {
+            break
+        }
+        let total = (a ?? 0) + (b ?? 0) + carry
+        digits.push(total % 10)
+        carry = total / 10
+    }
+    var sum = ListNode.End
+    for digit in digits.reversed() {
+        sum = Node(digit, sum)
+    }
+    sum
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        var values = List<Int>()
+        for field in line.split(" ") {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        assert values[0] == 0
+        var cursor = 1
+        var lists = List<ListNode>()
+        for _ in 0..2 {
+            assert cursor < values.len()
+            let count = values[cursor]
+            assert 0 <= count <= values.len() - cursor - 1
+            var head = ListNode.End
+            for k in 0..count {
+                head = Node(values[cursor + count - k], head)
+            }
+            lists.push(head)
+            cursor += count + 1
+        }
+        assert cursor == values.len()
+        var parts = ["R"]
+        var rest = add_two_numbers(lists[0], lists[1])
+        while let Node(digit, next) = rest {
+            parts.push("{digit}")
+            rest = next
+        }
+        print(parts.join(" "))
+    }
+}

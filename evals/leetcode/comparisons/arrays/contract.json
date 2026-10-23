@@ -66,9 +66,9 @@
       "id": 128,
       "directory": "lc0128_longest_consecutive_sequence",
       "source": "evals/leetcode/problems/lc0128_longest_consecutive_sequence.wzi",
-      "source_sha256": "e3adad7258d13ed336d7bedd8fa4054bd43d5bfd143fb412a2489a9bfc3fc8d0",
+      "source_sha256": "bc076c8939b7c7281f2a45e41994d7a3c5bcb4af44fad153c54b3b533cae696c",
       "solver": "longest_consecutive",
-      "solver_sha256": "5784320d43cc9a77b1d2872154f298b28f5939b071b1d46e267b298e791e19ad",
+      "solver_sha256": "c05b369a19f58a1f2b04fc70b36a0e7c96edb04d6a8099f215396a602dbcaf07",
       "statement": "https://leetcode.com/problems/longest-consecutive-sequence/",
       "prior_reviews": [
         {
@@ -78,6 +78,14 @@
         {
           "path": "evals/leetcode/results/review-batch4-2026-09-05.json",
           "sha256": "1570cd5296444ee2c1e8a1d1dae86f8c8d5c96cba493f98aadfb69109a3657b5"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
         }
       ]
     },

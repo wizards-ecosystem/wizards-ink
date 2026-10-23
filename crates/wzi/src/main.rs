@@ -1073,22 +1073,12 @@ fn render_diagnostics_into_with_request<'request, 'source>(
     request.poll()
 }
 
-/// Prints every diagnostic; returns whether the program is clean.
-fn report(analyzed: &Analyzed, json: bool) -> Result<bool, CompilerError> {
-    // One answer, rendered two ways. Building the human list separately is
-    // exactly the drift tooling rule 1 forbids, and it had already happened:
-    // the text half hid every type error in a file with one missing bracket
-    // while the JSON half reported them.
+/// Prints every diagnostic to stderr; returns whether the program is clean.
+fn report(analyzed: &Analyzed) -> Result<bool, CompilerError> {
     let found = analyzed.session_diagnostics()?;
-    if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&found).expect("diagnostics serialize")
-        );
-    } else {
-        // `check`'s product is the report, so it goes to stdout.
-        print!("{}", rendered_diagnostics(&analyzed.modules, &found)?);
-    }
+    // `run` and `build` produce the program's output and an artifact, so a
+    // warning must not land in either stream a caller redirects.
+    eprint!("{}", rendered_diagnostics(&analyzed.modules, &found)?);
     // A warning is worth printing and not worth stopping for.
     Ok(found
         .iter()
@@ -1591,7 +1581,7 @@ fn run(
         Ok(a) => a,
         Err(code) => return code,
     };
-    match report(&analyzed, false) {
+    match report(&analyzed) {
         Ok(true) => {}
         Ok(false) => return ExitCode::FAILURE,
         Err(error) => return fail(Format::Human, error),
@@ -1706,7 +1696,7 @@ fn build(file: Option<&Path>, output: &Path) -> ExitCode {
         Ok(analyzed) => analyzed,
         Err(code) => return code,
     };
-    match report(&analyzed, false) {
+    match report(&analyzed) {
         Ok(true) => {}
         Ok(false) => return ExitCode::FAILURE,
         Err(error) => return fail(Format::Human, error),

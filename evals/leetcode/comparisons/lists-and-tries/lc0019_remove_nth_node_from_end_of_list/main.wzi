@@ -1,0 +1,64 @@
+import std.env
+import std.fs
+
+enum ListNode {
+    End
+    Node(Int, ListNode)
+}
+
+fn remove_nth_from_end(head: ListNode, n: Int) -> ListNode {
+    var lead = head
+    for _ in 0..n {
+        if let Node(_, next) = lead {
+            lead = next
+        }
+    }
+    var trail = head
+    var passed = ListNode.End
+    while let (Node(_, ahead), Node(value, next)) = (lead, trail) {
+        lead = ahead
+        passed = Node(value, passed)
+        trail = next
+    }
+    let rest = if let Node(_, after) = trail { after } else { End }
+    unwind_onto(passed, rest)
+}
+
+fn unwind_onto(stacked: ListNode, tail: ListNode) -> ListNode {
+    var out = tail
+    var rest = stacked
+    while let Node(value, next) = rest {
+        out = Node(value, out)
+        rest = next
+    }
+    out
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        var values = List<Int>()
+        for field in line.split(" ") {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        assert values.len() >= 2
+        let n = values[0]
+        let count = values[1]
+        assert count == values.len() - 2
+        var head = ListNode.End
+        for k in 0..count {
+            head = Node(values[values.len() - 1 - k], head)
+        }
+        var parts = ["R"]
+        var rest = remove_nth_from_end(head, n)
+        while let Node(value, next) = rest {
+            parts.push("{value}")
+            rest = next
+        }
+        print(parts.join(" "))
+    }
+}

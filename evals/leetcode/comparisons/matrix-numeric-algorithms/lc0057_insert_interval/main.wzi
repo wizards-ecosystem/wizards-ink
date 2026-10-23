@@ -1,7 +1,7 @@
 // WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn insert_interval(intervals: List<(Int, Int)>, added: (Int, Int)) -> List<(Int, Int)> {
     var (left, right) = added

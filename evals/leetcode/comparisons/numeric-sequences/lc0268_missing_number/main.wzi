@@ -1,12 +1,12 @@
 // WZAUDIT: unchanged original solver bodies with comparison input/output.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn missing_number(numbers: List<Int>) -> Int {
     var missing = numbers.len()
     for index in 0..numbers.len() {
-        missing = missing.bit_xor(index).bit_xor(numbers[index])
+        missing = missing ^ index ^ numbers[index]
     }
     missing
 }

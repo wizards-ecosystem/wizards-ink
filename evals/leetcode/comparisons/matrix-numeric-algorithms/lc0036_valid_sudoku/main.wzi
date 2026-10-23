@@ -1,7 +1,7 @@
 // WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn first_conflict(board: List<List<String>>) -> (Int, Int)? {
     var rows = Set<(Int, String)>()

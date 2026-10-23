@@ -15,7 +15,7 @@ REQUIRED_HELPERS = {
     104: {"max_depth_by_levels", "push_present", "from_level_order", "node_at", "leaf",
           "left_chain", "zigzag", "perfect", "scrambled"},
     146: {"unlink", "link_front", "get", "put"}, 242: {"letter_index"},
-    295: {"inner", "add_num", "find_median"}, 743: {"shortest_times"},
+    295: {"add_num", "find_median"}, 743: {"shortest_times"},
 }
 REQUIRED_STRUCTS = {51: {"Search"}, 98: {"Node"}, 100: {"Tree"}, 102: {"Tree"},
                     104: {"TreeNode"}, 146: {"Node", "LruCache"}, 295: {"MedianFinder"}}

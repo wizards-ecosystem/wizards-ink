@@ -1,0 +1,138 @@
+// WZAUDIT: LeetCode 787 "Cheapest Flights Within K Stops" (Medium, Advanced Graphs)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: n cities (1 <= n <= 100) and up to n * (n - 1) / 2 directed flights
+// (from, to, price) with from != to, 1 <= price <= 10^4 and at most one flight between two
+// cities; given src != dst and 0 <= k < n, return the cheapest price from src to dst using
+// at most k stops (k + 1 flights), or -1 when there is no such route.
+// Model: flights are (Int, Int, Int) tuples and the answer is Int?, None for LeetCode's -1.
+// Bellman-Ford runs k + 1 rounds; each round reads a `let before = cost` snapshot, which
+// value semantics makes a real copy, so one round never chains two flights. O(k * E) time,
+// O(n) space.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn find_cheapest_price(
+    n: Int,
+    flights: List<(Int, Int, Int)>,
+    src: Int,
+    dst: Int,
+    k: Int,
+) -> Int? {
+    var cost: List<Int?> = filled(n, None)
+    cost[src] = Some(0)
+    for _ in 0..=k {
+        let before = cost
+        for (from, to, price) in flights {
+            if let Some(paid) = before[from] {
+                let fare = paid + price
+                match cost[to] {
+                    Some(best) if best <= fare => {}
+                    _ => {
+                        cost[to] = Some(fare)
+                    }
+                }
+            }
+        }
+    }
+    cost[dst]
+}
+
+fn orientation(n: Int, code: Int) -> List<(Int, Int, Int)> {
+    var flights = List<(Int, Int, Int)>()
+    var rest = code
+    for a in 0..n {
+        for b in a + 1..n {
+            let price = 1 + (a * 7 + b * 3) % 5
+            if rest % 3 == 1 {
+                flights.push((a, b, price))
+            } else if rest % 3 == 2 {
+                flights.push((b, a, price + 2))
+            }
+            rest /= 3
+        }
+    }
+    flights
+}
+
+// Independent oracle: try every route of at most `flights_left` flights by recursion.
+fn cheapest_by_search(
+    flights: List<(Int, Int, Int)>,
+    at: Int,
+    dst: Int,
+    flights_left: Int,
+) -> Int? {
+    if at == dst {
+        return Some(0)
+    }
+    var best: Int? = None
+    if flights_left == 0 {
+        return best
+    }
+    for (from, to, price) in flights {
+        if from != at {
+            continue
+        }
+        if let Some(rest) = cheapest_by_search(flights, to, dst, flights_left - 1) {
+            best = Some(min(best ?? price + rest, price + rest))
+        }
+    }
+    best
+}
+
+test "leetcode examples" {
+    let first = [(0, 1, 100), (1, 2, 100), (2, 0, 100), (1, 3, 600), (2, 3, 200)]
+    assert find_cheapest_price(4, first, 0, 3, 1) == Some(700)
+    let second = [(0, 1, 100), (1, 2, 100), (0, 2, 500)]
+    assert find_cheapest_price(3, second, 0, 2, 1) == Some(200)
+    assert find_cheapest_price(3, second, 0, 2, 0) == Some(500)
+}
+
+test "unreachable cities, no flights, and the stop limit" {
+    assert find_cheapest_price(2, [], 0, 1, 0) == None
+    assert find_cheapest_price(2, [(1, 0, 5)], 0, 1, 1) == None
+    let chain = [(0, 1, 1), (1, 2, 1), (2, 3, 1)]
+    assert find_cheapest_price(4, chain, 0, 3, 1) == None
+    assert find_cheapest_price(4, chain, 0, 3, 2) == Some(3)
+    assert find_cheapest_price(4, chain, 0, 3, 3) == Some(3)
+    assert find_cheapest_price(4, chain, 3, 0, 3) == None
+}
+
+test "a round never chains two flights" {
+    let flights = [(0, 1, 1), (1, 2, 1), (0, 2, 10)]
+    assert find_cheapest_price(3, flights, 0, 2, 0) == Some(10)
+    let backwards = [(1, 2, 1), (0, 1, 1), (0, 2, 10)]
+    assert find_cheapest_price(3, backwards, 0, 2, 0) == Some(10)
+    assert find_cheapest_price(3, backwards, 0, 2, 1) == Some(2)
+}
+
+test "independent search oracle on every orientation of four cities" {
+    for code in 0..729 {
+        let flights = orientation(4, code)
+        for k in 0..3 {
+            assert find_cheapest_price(4, flights, 0, 3, k)
+                == cheapest_by_search(flights, 0, 3, k + 1), "code {code}, k {k}"
+            assert find_cheapest_price(4, flights, 2, 1, k)
+                == cheapest_by_search(flights, 2, 1, k + 1), "code {code}, k {k}"
+        }
+    }
+}
+
+test "original maximum: 100 cities, 4950 flights, prices up to 10^4" {
+    var forward = List<(Int, Int, Int)>()
+    for a in 0..100 {
+        for b in a + 1..100 {
+            forward.push((a, b, if b == a + 1 { 1 } else { 10000 }))
+        }
+    }
+    assert forward.len() == 4950
+    assert find_cheapest_price(100, forward, 0, 99, 0) == Some(10000)
+    assert find_cheapest_price(100, forward, 0, 99, 97) == Some(10000)
+    assert find_cheapest_price(100, forward, 0, 99, 99) == Some(99)
+    assert find_cheapest_price(100, forward, 99, 0, 99) == None
+    var dear = List<(Int, Int, Int)>()
+    for a in 0..99 {
+        dear.push((a, a + 1, 10000))
+    }
+    assert find_cheapest_price(100, dear, 0, 99, 98) == Some(990000)
+    assert find_cheapest_price(100, dear, 0, 99, 97) == None
+}

@@ -1,0 +1,118 @@
+import std.env
+import std.fs
+
+struct TrieNode {
+    children: Map<String, Int>
+    word: Int?
+}
+
+struct WordSearch {
+    nodes: List<TrieNode>
+    grid: List<List<String>>
+    words: List<String>
+    found: List<String>
+}
+
+fn find_words(board: List<List<String>>, words: List<String>) -> List<String> {
+    var nodes = [TrieNode(children: Map<String, Int>(), word: None)]
+    for i in 0..words.len() {
+        var node = 0
+        for c in words[i].chars() {
+            node = match nodes[node].children[c] {
+                Some(child) => child
+                None => {
+                    nodes.push(TrieNode(children: Map<String, Int>(), word: None))
+                    nodes[node].children[c] = nodes.len() - 1
+                    nodes.len() - 1
+                }
+            }
+        }
+        nodes[node].word = Some(i)
+    }
+    var search = WordSearch(nodes, grid: board, words, found: [])
+    for row in 0..board.len() {
+        for col in 0..board[row].len() {
+            search.explore(row, col, 0)
+        }
+    }
+    search.found
+}
+
+fn explore(search: inout WordSearch, row: Int, col: Int, parent: Int) {
+    let letter = search.grid[row][col]
+    let node = search.nodes[parent].children[letter] ?? return
+    if let Some(i) = search.nodes[node].word {
+        search.found.push(search.words[i])
+        search.nodes[node].word = None
+    }
+    search.grid[row][col] = "#"
+    if row > 0 {
+        search.explore(row - 1, col, node)
+    }
+    if row + 1 < search.grid.len() {
+        search.explore(row + 1, col, node)
+    }
+    if col > 0 {
+        search.explore(row, col - 1, node)
+    }
+    if col + 1 < search.grid[row].len() {
+        search.explore(row, col + 1, node)
+    }
+    search.grid[row][col] = letter
+    if search.nodes[node].children.len() == 0 && search.nodes[node].word.is_none() {
+        let _ = search.nodes[parent].children.remove(letter)
+    }
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        var values = List<Int>()
+        for field in line.split(" ") {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        assert values.len() >= 3 && values[0] == 0
+        let rows = values[1]
+        let cols = values[2]
+        assert rows >= 0 && cols >= 0 && 3 + rows * cols < values.len()
+        var board = List<List<String>>()
+        for r in 0..rows {
+            var row = List<String>()
+            for code in values[3 + r * cols..3 + r * cols + cols] {
+                row.push(code.character().unwrap())
+            }
+            board.push(row)
+        }
+        var cursor = 3 + rows * cols
+        let count = values[cursor]
+        assert count >= 0
+        cursor += 1
+        var words = List<String>()
+        for _ in 0..count {
+            assert cursor < values.len()
+            let size = values[cursor]
+            assert 0 <= size <= values.len() - cursor - 1
+            var letters = List<String>()
+            for code in values[cursor + 1..cursor + 1 + size] {
+                letters.push(code.character().unwrap())
+            }
+            words.push(letters.join(""))
+            cursor += size + 1
+        }
+        assert cursor == values.len()
+        let found = find_words(board, words)
+        var parts = ["R", "{found.len()}"]
+        for word in found {
+            let letters = word.chars()
+            parts.push("{letters.len()}")
+            for letter in letters {
+                parts.push("{letter.code_point()}")
+            }
+        }
+        print(parts.join(" "))
+    }
+}

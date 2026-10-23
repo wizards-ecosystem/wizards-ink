@@ -1,7 +1,7 @@
 // WZAUDIT: original solver with comparison input/output protocol.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn two_sum_sorted(numbers: List<Int>, target: Int) -> (Int, Int)? {
     var lo = 0

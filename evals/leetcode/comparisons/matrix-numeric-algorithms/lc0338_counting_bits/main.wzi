@@ -1,12 +1,12 @@
 // WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn count_bits(n: Int) -> List<Int> {
     var bits = filled(n + 1, 0)
     for i in 1..=n {
-        bits[i] = bits[i.shr(1)] + i.bit_and(1)
+        bits[i] = bits[i >> 1] + (i & 1)
     }
     bits
 }

@@ -1,0 +1,201 @@
+// WZAUDIT: LeetCode 211 "Design Add and Search Words Data Structure" (Medium, Tries)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: add_word(word) and search(word) -> Bool, where a "." in a searched word
+// matches any one letter. 1 <= len <= 25; added words are lowercase letters, searched
+// words lowercase letters or "."; at most 2 dots per search; at most 10,000 calls.
+// Model: a mutable struct with a node table of private integer links, as in LC208. A
+// search walks the trie depth first, trying every child at a dot. add_word is O(len);
+// search is O(len) without dots and O(26^d * len) with d dots. Recursion depth is at
+// most len + 1 frames. chars() materializes O(len) character data per call.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+struct Node {
+    children: Map<String, Int>
+    terminal: Bool
+}
+
+struct WordDictionary {
+    nodes: List<Node>
+}
+
+fn leaf() -> Node {
+    Node(children: Map<String, Int>(), terminal: false)
+}
+
+fn word_dictionary() -> WordDictionary {
+    WordDictionary(nodes: [leaf()])
+}
+
+fn add_child(dictionary: inout WordDictionary, parent: Int, c: String) -> Int {
+    let fresh = dictionary.nodes.len()
+    dictionary.nodes.push(leaf())
+    dictionary.nodes[parent].children[c] = fresh
+    fresh
+}
+
+fn add_word(dictionary: inout WordDictionary, word: String) {
+    var node = 0
+    for c in word.chars() {
+        node = dictionary.nodes[node].children[c] ?? dictionary.add_child(node, c)
+    }
+    dictionary.nodes[node].terminal = true
+}
+
+fn search(dictionary: WordDictionary, word: String) -> Bool {
+    dictionary.matches(0, word.chars(), 0)
+}
+
+fn matches(
+    dictionary: WordDictionary,
+    node: Int,
+    letters: List<String>,
+    at: Int,
+) -> Bool {
+    if at == letters.len() {
+        return dictionary.nodes[node].terminal
+    }
+    if letters[at] == "." {
+        for (_, child) in dictionary.nodes[node].children {
+            if dictionary.matches(child, letters, at + 1) {
+                return true
+            }
+        }
+        return false
+    }
+    match dictionary.nodes[node].children[letters[at]] {
+        Some(child) => dictionary.matches(child, letters, at + 1)
+        None => false
+    }
+}
+
+fn pseudo_word(index: Int, length: Int) -> String {
+    let alphabet = "abcdefghijklmnopqrstuvwxyz".chars()
+    var seed = index
+    var letters = List<String>()
+    for _ in 0..length {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        letters.push(alphabet[(seed / 65536) % 26])
+    }
+    letters.join("")
+}
+
+fn fits(candidate: String, pattern: String) -> Bool {
+    let a = candidate.chars()
+    let b = pattern.chars()
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if b[i] != "." && b[i] != a[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn with_dots(word: String, first: Int, second: Int) -> String {
+    var letters = word.chars()
+    letters[first] = "."
+    letters[second] = "."
+    letters.join("")
+}
+
+test "leetcode example" {
+    var dictionary = word_dictionary()
+    dictionary.add_word("bad")
+    dictionary.add_word("dad")
+    dictionary.add_word("mad")
+    assert !dictionary.search("pad")
+    assert dictionary.search("bad")
+    assert dictionary.search(".ad")
+    assert dictionary.search("b..")
+}
+
+test "single letters, dots only, and prefixes that are not words" {
+    var dictionary = word_dictionary()
+    assert !dictionary.search("a")
+    assert !dictionary.search(".")
+    dictionary.add_word("a")
+    assert dictionary.search("a")
+    assert dictionary.search(".")
+    assert !dictionary.search("..")
+    dictionary.add_word("abc")
+    assert !dictionary.search("ab")
+    assert !dictionary.search("a.")
+    assert dictionary.search("a.c")
+    assert dictionary.search("..c")
+    assert !dictionary.search("..b")
+    assert !dictionary.search("abcd")
+    dictionary.add_word("abc")
+    assert dictionary.nodes.len() == 4
+}
+
+test "dots branch across siblings until one matches" {
+    var dictionary = word_dictionary()
+    for word in ["xa", "xb", "ya", "zc"] {
+        dictionary.add_word(word)
+    }
+    assert dictionary.search(".c")
+    assert dictionary.search("x.")
+    assert dictionary.search("z.")
+    assert !dictionary.search("y.b")
+    assert !dictionary.search(".d")
+    assert dictionary.search("..")
+}
+
+test "matches a flat pattern scan on a small dictionary" {
+    var dictionary = word_dictionary()
+    var added = List<String>()
+    let probes = [
+        "a",
+        "b",
+        ".",
+        "ab",
+        "a.",
+        ".b",
+        "..",
+        "ba",
+        "abc",
+        "a.c",
+        "..c",
+        "...",
+        "b.a",
+    ]
+    for word in ["ab", "b", "abc", "bba", "ba", "aac"] {
+        dictionary.add_word(word)
+        added.push(word)
+        for probe_word in probes {
+            let expected = added.count(fn(candidate) { fits(candidate, probe_word) }) > 0
+            assert dictionary.search(probe_word) == expected, "search {probe_word}"
+        }
+    }
+}
+
+test "original maximum: 10,000 calls on 25-letter words with two dots" {
+    var dictionary = word_dictionary()
+    var words = List<String>()
+    for i in 0..5000 {
+        let word = pseudo_word(i, 25)
+        words.push(word)
+        dictionary.add_word(word)
+    }
+    for i in 0..2499 {
+        assert dictionary.search(with_dots(words[i], i % 25, (i * 7 + 3) % 25))
+        assert !dictionary.search(with_dots(pseudo_word(i + 5000, 25), 0, 24))
+    }
+    assert dictionary.search(with_dots(words[4999], 23, 24))
+    assert dictionary.search(with_dots(words[0], 0, 1))
+}
+
+test "value semantics: a copy keeps its own words" {
+    var dictionary = word_dictionary()
+    dictionary.add_word("cat")
+    let snapshot = dictionary
+    dictionary.add_word("cot")
+    assert dictionary.search("c.t")
+    assert dictionary.search("cot")
+    assert !snapshot.search("cot")
+    assert snapshot.search("c.t")
+    assert snapshot.nodes.len() + 2 == dictionary.nodes.len()
+}

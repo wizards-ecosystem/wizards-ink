@@ -1,5 +1,5 @@
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 struct MedianFinder {
     low: Heap<Desc<Int>>
@@ -27,12 +27,6 @@ fn find_median(finder: MedianFinder) -> Float? {
     }
     let high_top = finder.high.peek() ?? return None
     Some(Float(low_top.inner() + high_top) / 2.0)
-}
-
-fn inner(wrapped: Desc<Int>) -> Int {
-    match wrapped {
-        Desc(value) => value
-    }
 }
 
 fn main() uses env, fs.read, io {

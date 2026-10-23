@@ -1,0 +1,160 @@
+// WZAUDIT: LeetCode 1448 "Count Good Nodes in Binary Tree" (Medium, Trees)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given the root of a binary tree of 1 to 10^5 nodes with values in
+// -10^4..=10^4, count the good nodes: those with no greater value on their path from the
+// root.
+// Model: recursive struct values with `Tree?` children; only the count is observed.
+// Depth-first walk with an explicit stack of (subtree, highest value above it): O(n) time
+// and O(height) stack. A 10^5-node chain is lawful and would pass the 65,536 guest-call
+// budget as recursion, so the walk keeps no guest frame per level.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+struct Tree {
+    value: Int
+    left: Tree?
+    right: Tree?
+}
+
+fn good_nodes(root: Tree?) -> Int {
+    let first = root ?? return 0
+    var good = 0
+    var pending = [(first, first.value)]
+    while let Some((node, highest)) = pending.pop() {
+        if node.value >= highest {
+            good += 1
+        }
+        let above = max(highest, node.value)
+        for child in [node.left, node.right] {
+            pending.push((child ?? continue, above))
+        }
+    }
+    good
+}
+
+fn from_level_order(entries: List<Int?>) -> Tree? {
+    // LeetCode's serialization: the k-th present entry's children sit at slots 2k + 1 and
+    // 2k + 2. Built from the last slot back, so no builder frame depends on the depth.
+    var ranks = List<Int>()
+    var present = 0
+    for entry in entries {
+        ranks.push(present)
+        if entry.is_some() {
+            present += 1
+        }
+    }
+    var built: List<Tree?> = filled(entries.len(), None)
+    for back in 0..entries.len() {
+        let slot = entries.len() - 1 - back
+        let value = entries[slot] ?? continue
+        let first = 2 * ranks[slot] + 1
+        let left = built.get(first) ?? None
+        let right = built.get(first + 1) ?? None
+        built[slot] = Some(Tree(value, left, right))
+    }
+    built.get(0) ?? None
+}
+
+// Child indices of a random tree on nodes 0..n, every child after its parent; -1 is none.
+fn random_links(n: Int, seed: Int) -> (List<Int>, List<Int>) {
+    var lefts = filled(n, -1)
+    var rights = filled(n, -1)
+    var free = [(0, 0), (0, 1)]
+    var state = seed
+    for child in 1..n {
+        state = (state * 1103515245 + 12345) % 2147483648
+        let pick = state / 65536 % free.len()
+        free.swap(pick, free.len() - 1)
+        let (parent, side) = free.pop() ?? break
+        if side == 0 {
+            lefts[parent] = child
+        } else {
+            rights[parent] = child
+        }
+        free.push((child, 0))
+        free.push((child, 1))
+    }
+    (lefts, rights)
+}
+
+fn assemble(values: List<Int>, lefts: List<Int>, rights: List<Int>) -> Tree? {
+    var built: List<Tree?> = filled(values.len(), None)
+    for back in 0..values.len() {
+        let i = values.len() - 1 - back
+        let left = if lefts[i] < 0 { None } else { built[lefts[i]] }
+        let right = if rights[i] < 0 { None } else { built[rights[i]] }
+        built[i] = Some(Tree(value: values[i], left, right))
+    }
+    built.get(0) ?? None
+}
+
+// A node is good when no ancestor, found by climbing parent links, is greater.
+fn climbing_count(values: List<Int>, lefts: List<Int>, rights: List<Int>) -> Int {
+    var parent = filled(values.len(), -1)
+    for i in 0..values.len() {
+        for child in [lefts[i], rights[i]] {
+            if child >= 0 {
+                parent[child] = i
+            }
+        }
+    }
+    var good = 0
+    for i in 0..values.len() {
+        var at = parent[i]
+        while at >= 0 && values[at] <= values[i] {
+            at = parent[at]
+        }
+        if at < 0 {
+            good += 1
+        }
+    }
+    good
+}
+
+test "leetcode examples" {
+    let first = from_level_order(
+        [Some(3), Some(1), Some(4), Some(3), None, Some(1), Some(5)],
+    )
+    assert good_nodes(first) == 4
+    assert good_nodes(from_level_order([Some(3), Some(3), None, Some(4), Some(2)])) == 3
+    assert good_nodes(from_level_order([Some(1)])) == 1
+}
+
+test "ties count, value endpoints and a smaller value under a larger one" {
+    assert good_nodes(from_level_order([Some(-10000), Some(-10000), Some(10000)])) == 3
+    assert good_nodes(from_level_order([Some(10000), Some(-10000), Some(9999)])) == 1
+    assert good_nodes(from_level_order([Some(0), Some(-1), None, Some(0)])) == 2
+}
+
+test "original maximum: 10^5-node chains, rising, falling and alternating" {
+    var rising: Tree? = None
+    var falling: Tree? = None
+    var zigzag: Tree? = None
+    for k in 0..100000 {
+        let high = 10000 - k / 5
+        rising = Some(Tree(value: high, left: None, right: rising))
+        falling = Some(Tree(value: -high, left: falling, right: None))
+        let value = if k % 2 == 0 { -10000 } else { 10000 }
+        zigzag = if k % 2 == 0 {
+            Some(Tree(value, left: zigzag, right: None))
+        } else {
+            Some(Tree(value, left: None, right: zigzag))
+        }
+    }
+    assert good_nodes(rising) == 100000
+    assert good_nodes(falling) == 5
+    assert good_nodes(zigzag) == 50000
+}
+
+test "independent oracle: climbing parent links on 400 random trees" {
+    for seed in 0..400 {
+        let n = seed % 30 + 1
+        let (lefts, rights) = random_links(n, seed)
+        var values = List<Int>()
+        for i in 0..n {
+            values.push((i * 7 + seed * 3) % 9 - 4)
+        }
+        let tree = assemble(values, lefts, rights)
+        assert good_nodes(tree) == climbing_count(values, lefts, rights)
+    }
+}

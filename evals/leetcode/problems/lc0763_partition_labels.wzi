@@ -1,0 +1,98 @@
+// WZAUDIT: LeetCode 763 "Partition Labels" (Medium, Greedy)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: 1 <= s.length <= 500, lowercase English letters; split s into as many parts as
+// possible so each letter appears in at most one part, and answer the part sizes in order.
+// Model: s.chars() gives the letters as one-character strings; a Map holds each letter's
+// last index, then one sweep closes a part where the running farthest last index is
+// reached. O(n) time, O(n) for the letter list and O(1) (26 entries) for the Map.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn partition_labels(s: String) -> List<Int> {
+    let letters = s.chars()
+    var last = Map<String, Int>()
+    for i in 0..letters.len() {
+        last[letters[i]] = i
+    }
+    var sizes = List<Int>()
+    var start = 0
+    var end = 0
+    for i in 0..letters.len() {
+        end = max(end, last[letters[i]].unwrap())
+        if i == end {
+            sizes.push(end - start + 1)
+            start = i + 1
+        }
+    }
+    sizes
+}
+
+fn sizes_by_cut_points(s: String) -> List<Int> {
+    // The finest split cuts after i exactly when no letter occurs on both sides.
+    let letters = s.chars()
+    var sizes = List<Int>()
+    var start = 0
+    for i in 0..letters.len() {
+        var crossing = false
+        for left in letters[0..i + 1] {
+            if letters[i + 1..letters.len()].contains(left) {
+                crossing = true
+            }
+        }
+        if !crossing {
+            sizes.push(i + 1 - start)
+            start = i + 1
+        }
+    }
+    sizes
+}
+
+test "leetcode examples" {
+    assert partition_labels("ababcbacadefegdehijhklij") == [9, 7, 8]
+    assert partition_labels("eccbbbbdec") == [10]
+}
+
+test "single letters, repeats and the whole alphabet" {
+    assert partition_labels("a") == [1]
+    assert partition_labels("aaaa") == [4]
+    assert partition_labels("abcdefghijklmnopqrstuvwxyz") == filled(26, 1)
+    assert partition_labels("abccba") == [6]
+    assert partition_labels("abac") == [3, 1]
+}
+
+test "every string of up to six letters over a..c matches the cut-point oracle" {
+    let alphabet = ["a", "b", "c"]
+    var checked = 0
+    var strings = 1
+    for size in 1..=6 {
+        strings *= 3
+        for code in 0..strings {
+            var parts = List<String>()
+            var rest = code
+            for _ in 0..size {
+                parts.push(alphabet[rest % 3])
+                rest /= 3
+            }
+            let s = parts.join("")
+            assert partition_labels(s) == sizes_by_cut_points(s)
+            checked += 1
+        }
+    }
+    assert checked == 1092
+}
+
+test "original maximum: 500 letters" {
+    var cycle = List<String>()
+    for i in 0..500 {
+        cycle.push((97 + i % 26).character().unwrap())
+    }
+    assert partition_labels(cycle.join("")) == [500]
+    var blocks = List<String>()
+    for i in 0..500 {
+        blocks.push((97 + i * 26 / 500).character().unwrap())
+    }
+    let s = blocks.join("")
+    assert partition_labels(s) == sizes_by_cut_points(s)
+    assert partition_labels(s).len() == 26
+    assert partition_labels("z".repeat(500)) == [500]
+}

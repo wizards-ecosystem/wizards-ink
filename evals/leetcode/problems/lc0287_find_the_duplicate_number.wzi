@@ -1,0 +1,111 @@
+// WZAUDIT: LeetCode 287 "Find the Duplicate Number" (Medium, Linked List)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: nums holds n + 1 integers, 1 <= n <= 100000, each in 1..=n; exactly one
+// value repeats, possibly more than twice. Return it without modifying nums, using O(1)
+// extra space. Follow-up: better than O(n^2) time.
+// Model: nums is an immutable List parameter, so it cannot be modified. Floyd cycle
+// detection on the function i -> nums[i]: index 0 is never a target, so the walk from 0
+// enters a cycle whose entry is the duplicate. O(n) operations, O(1) extra space.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn find_duplicate(nums: List<Int>) -> Int {
+    var slow = nums[0]
+    var fast = nums[nums[0]]
+    while slow != fast {
+        slow = nums[slow]
+        fast = nums[nums[fast]]
+    }
+    slow = 0
+    while slow != fast {
+        slow = nums[slow]
+        fast = nums[fast]
+    }
+    slow
+}
+
+fn repeated_by_count(nums: List<Int>) -> Int? {
+    var seen = Set<Int>()
+    for value in nums {
+        if seen.contains(value) {
+            return Some(value)
+        }
+        seen.add(value)
+    }
+    None
+}
+
+fn lawful(nums: List<Int>) -> Bool {
+    let n = nums.len() - 1
+    var counts = filled(n + 1, 0)
+    for value in nums {
+        if !(1 <= value <= n) {
+            return false
+        }
+        counts[value] += 1
+    }
+    counts.count(fn(c) { c >= 2 }) == 1
+}
+
+test "leetcode examples" {
+    assert find_duplicate([1, 3, 4, 2, 2]) == 2
+    assert find_duplicate([3, 1, 3, 4, 2]) == 3
+    assert find_duplicate([3, 3, 3, 3, 3]) == 3
+}
+
+test "smallest n and duplicate positions" {
+    assert find_duplicate([1, 1]) == 1
+    assert find_duplicate([1, 2, 2]) == 2
+    assert find_duplicate([2, 2, 1]) == 2
+    assert find_duplicate([2, 1, 2]) == 2
+    assert find_duplicate([1, 1, 2]) == 1
+    assert find_duplicate([2, 1, 1]) == 1
+}
+
+test "matches a seen-set scan on every lawful array up to n = 4" {
+    for n in 1..=4 {
+        var total = 1
+        for _ in 0..n + 1 {
+            total *= n
+        }
+        for code in 0..total {
+            var nums = List<Int>()
+            var rest = code
+            for _ in 0..n + 1 {
+                nums.push(rest % n + 1)
+                rest /= n
+            }
+            if lawful(nums) {
+                assert Some(find_duplicate(nums)) == repeated_by_count(nums)
+            }
+        }
+    }
+}
+
+test "original maximum: n = 100,000 with the duplicate at either end and repeated" {
+    let n = 100000
+    let ramp = (1..=n).to_list()
+    assert find_duplicate(ramp.concat([n])) == n
+    assert find_duplicate([1].concat(ramp)) == 1
+    var cycle = List<Int>()
+    for i in 0..=n {
+        cycle.push(if i == n { 50000 } else { i * 7919 % n + 1 })
+    }
+    assert lawful(cycle)
+    assert find_duplicate(cycle) == repeated_by_count(cycle).unwrap()
+    var heavy = List<Int>()
+    for i in 0..=n {
+        heavy.push(if i % 2 == 0 { 2 } else { i })
+    }
+    assert lawful(heavy)
+    assert find_duplicate(heavy) == 2
+    assert find_duplicate(filled(n + 1, n)) == n
+}
+
+test "the input is unchanged" {
+    let nums = [3, 1, 3, 4, 2]
+    let copy = nums
+    assert find_duplicate(nums) == 3
+    assert nums == copy
+    assert nums == [3, 1, 3, 4, 2]
+}

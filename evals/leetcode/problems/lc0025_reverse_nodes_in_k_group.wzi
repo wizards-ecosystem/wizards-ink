@@ -1,0 +1,136 @@
+// WZAUDIT: LeetCode 25 "Reverse Nodes in k-Group" (Hard, Linked List)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: reverse the nodes of a singly linked list k at a time and answer the head;
+// a final group shorter than k keeps its order; values are not changed, only nodes.
+// 1 <= k <= n <= 5000 nodes, values in 0..=1000. Follow-up: O(1) extra memory.
+// Model: recursive enum values. One pass records the head of every complete group (each is
+// a shared suffix, not a copy); the short tail is kept as it is. Walking the groups from
+// last to first, each group's k values are prepended onto the answer built so far, which
+// reverses that group. O(n) operations, O(n / k) group cursors and O(n - n % k) new
+// nodes. The O(1) follow-up needs node relinking, which value semantics cannot express.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+enum ListNode {
+    End
+    Node(Int, ListNode)
+}
+
+fn reverse_k_group(head: ListNode, k: Int) -> ListNode {
+    var starts = List<ListNode>()
+    var group = head
+    var cursor = head
+    var run = 0
+    while let Node(_, next) = cursor {
+        cursor = next
+        run += 1
+        if run == k {
+            starts.push(group)
+            group = cursor
+            run = 0
+        }
+    }
+    var out = group
+    for start in starts.reversed() {
+        out = prepend_reversed(start, k, out)
+    }
+    out
+}
+
+fn prepend_reversed(group: ListNode, k: Int, onto: ListNode) -> ListNode {
+    var out = onto
+    var rest = group
+    for _ in 0..k {
+        if let Node(value, next) = rest {
+            out = Node(value, out)
+            rest = next
+        }
+    }
+    out
+}
+
+fn from_list(values: List<Int>) -> ListNode {
+    var head = ListNode.End
+    for value in values.reversed() {
+        head = Node(value, head)
+    }
+    head
+}
+
+fn to_list(head: ListNode) -> List<Int> {
+    var out = List<Int>()
+    var rest = head
+    while let Node(value, next) = rest {
+        out.push(value)
+        rest = next
+    }
+    out
+}
+
+fn by_slices(values: List<Int>, k: Int) -> List<Int> {
+    var out = List<Int>()
+    let full = values.len() / k * k
+    for start in 0..values.len() / k {
+        for value in values[start * k..start * k + k].reversed() {
+            out.push(value)
+        }
+    }
+    for value in values[full..values.len()] {
+        out.push(value)
+    }
+    out
+}
+
+fn regrouped(values: List<Int>, k: Int) -> List<Int> {
+    from_list(values).reverse_k_group(k).to_list()
+}
+
+test "leetcode examples" {
+    assert regrouped([1, 2, 3, 4, 5], 2) == [2, 1, 4, 3, 5]
+    assert regrouped([1, 2, 3, 4, 5], 3) == [3, 2, 1, 4, 5]
+}
+
+test "k of one, k equal to n, and exact multiples" {
+    assert regrouped([1, 2, 3], 1) == [1, 2, 3]
+    assert regrouped([1, 2, 3], 3) == [3, 2, 1]
+    assert regrouped([7], 1) == [7]
+    assert regrouped([1, 2, 3, 4, 5, 6], 2) == [2, 1, 4, 3, 6, 5]
+    assert regrouped([1, 2, 3, 4, 5, 6], 3) == [3, 2, 1, 6, 5, 4]
+    assert regrouped([1, 2, 3, 4, 5, 6, 7], 4) == [4, 3, 2, 1, 5, 6, 7]
+}
+
+test "matches slice reversal for every n up to 12 and every k" {
+    for n in 1..=12 {
+        let values = (0..n).to_list()
+        for k in 1..=n {
+            assert regrouped(values, k) == by_slices(values, k)
+        }
+    }
+}
+
+test "original maximum: 5,000 nodes at the value extremes, k from 1 to n" {
+    var values = List<Int>()
+    for i in 0..5000 {
+        values.push(if i % 3 == 0 { 1000 } else { i % 1000 })
+    }
+    for k in [1, 2, 3, 7, 64, 2499, 2500, 2501, 4999, 5000] {
+        assert regrouped(values, k) == by_slices(values, k)
+    }
+    assert regrouped(values, 5000) == values.reversed()
+    assert regrouped(values, 1) == values
+}
+
+test "value semantics: the input list is unchanged and the short tail is shared" {
+    let head = from_list([1, 2, 3, 4, 5])
+    let flipped = head.reverse_k_group(2)
+    assert head.to_list() == [1, 2, 3, 4, 5]
+    assert flipped.to_list() == [2, 1, 4, 3, 5]
+    assert head.reverse_k_group(2) == flipped
+    assert flipped.reverse_k_group(2) == head
+}
+
+test "stress beyond the original node and value bounds" {
+    let values = (0..100000).to_list()
+    assert regrouped(values, 3) == by_slices(values, 3)
+    assert regrouped(values, 100000) == values.reversed()
+}

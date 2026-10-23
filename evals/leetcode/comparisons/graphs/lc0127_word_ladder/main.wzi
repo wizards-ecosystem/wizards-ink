@@ -1,0 +1,87 @@
+import std.env
+import std.fs
+
+fn ladder_length(begin_word: String, end_word: String, word_list: List<String>) -> Int {
+    if !word_list.contains(end_word) {
+        return 0
+    }
+    var buckets = Map<String, List<String>>()
+    for word in word_list {
+        for key in wildcard_keys(word) {
+            buckets.insert_if_absent(key, [])
+            buckets[key].push(word)
+        }
+    }
+    var seen = Set<String>()
+    seen.add(begin_word)
+    var frontier = [begin_word]
+    var length = 1
+    while frontier.len() > 0 {
+        length += 1
+        var next = List<String>()
+        for word in frontier {
+            for key in wildcard_keys(word) {
+                for neighbour in buckets.remove(key) ?? [] {
+                    if neighbour == end_word {
+                        return length
+                    }
+                    if !seen.contains(neighbour) {
+                        seen.add(neighbour)
+                        next.push(neighbour)
+                    }
+                }
+            }
+        }
+        frontier = next
+    }
+    0
+}
+
+fn wildcard_keys(word: String) -> List<String> {
+    let letters = word.chars()
+    var keys = List<String>()
+    for i in 0..letters.len() {
+        var pattern = letters
+        pattern[i] = "*"
+        keys.push(pattern.join(""))
+    }
+    keys
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        var values = List<Int>()
+        for field in line.split(" ") {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        assert values.len() >= 1 && values[0] == 0
+        var cursor = 1
+        var texts = List<String>()
+        var wanted = 2
+        while texts.len() < wanted {
+            assert cursor < values.len()
+            let length = values[cursor]
+            cursor += 1
+            assert length >= 0 && length <= values.len() - cursor
+            texts.push(
+                values[cursor..cursor + length]
+                    .map(fn(point) { point.character().unwrap() })
+                    .join(""),
+            )
+            cursor += length
+            if texts.len() == 2 {
+                assert cursor < values.len() && values[cursor] >= 0
+                wanted += values[cursor]
+                cursor += 1
+            }
+        }
+        assert cursor == values.len()
+        let answer = ladder_length(texts[0], texts[1], texts[2..texts.len()])
+        print("R {answer}")
+    }
+}

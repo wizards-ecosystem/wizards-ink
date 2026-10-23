@@ -1,0 +1,59 @@
+// WZAUDIT: LeetCode 191 "Number of 1 Bits" (Easy, Bit Manipulation)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: a positive integer 1 <= n <= 2^31 - 1; answer the number of set bits in its
+// binary representation.
+// Model: n is an Int32, the width of the original signature. Clearing the lowest set bit
+// with n & (n - 1) costs one step per set bit: O(1) time (at most 31 steps), O(1) space.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn hamming_weight(n: Int32) -> Int {
+    var rest = n
+    var count = 0
+    while rest != 0 {
+        rest = rest & (rest - 1)
+        count += 1
+    }
+    count
+}
+
+fn ones_by_shifting(n: Int32) -> Int {
+    var count = 0
+    for bit in 0..32 {
+        if (n >> bit) & 1 == 1 {
+            count += 1
+        }
+    }
+    count
+}
+
+test "leetcode examples" {
+    assert hamming_weight(11) == 3
+    assert hamming_weight(128) == 1
+    assert hamming_weight(2147483645) == 30
+}
+
+test "original value bounds 1 and 2^31 - 1, and every single bit" {
+    assert hamming_weight(1) == 1
+    assert hamming_weight(2147483647) == 31
+    assert hamming_weight(1073741824) == 1
+    for bit in 0..31 {
+        assert hamming_weight(Int32(1) << bit) == 1
+        assert hamming_weight((Int32(1) << bit) - 1) == bit
+    }
+}
+
+test "every n through 2^12 and a stride to the original maximum match two other counts" {
+    for value in 1..=4096 {
+        let n = Int32(value)
+        assert hamming_weight(n) == ones_by_shifting(n)
+        assert hamming_weight(n) == n.count_ones()
+    }
+    var value = 2147483647
+    while value > 0 {
+        let n = Int32(value)
+        assert hamming_weight(n) == ones_by_shifting(n)
+        assert hamming_weight(n) == n.count_ones()
+        value -= 99991
+    }
+}

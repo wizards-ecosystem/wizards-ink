@@ -117,18 +117,18 @@ Their signatures remain governed by the current spec and prelude inventory.
 | Swap | `xs.swap(i, j)`; `(a, b) = (b, a)` on two `var`s |
 | In-place loop | `for inout x in &xs { x *= 2 }` (List only, plain name binder) |
 | Map | `var m = Map<String, Int>()`; `m[k] = v`; `m[k]` is `Option`; `m[k] ?? 0`; `m.remove(k)`; `m.contains_key(k)`; `m.keys()`; `m.values()`; `for (k, v) in m` in insertion order |
-| Map of lists | `var g = m[k] ?? []` then `g.push(x)` then `m[k] = g` |
+| Map of lists | `m.insert_if_absent(k, [])` then `m[k].push(x)`; a push through an indexed or keyed place currently copies the inner list (WZA-010) |
 | Set | `var s = Set<(Int, Int)>()`; `s.add(p)`; `s.contains(p)`; `s.remove(p)`; iteration in insertion order |
-| Stack | a `List` with `push` and `pop`; `let top = stack.pop() ?? break` |
+| Stack | a `List` with `push` and `pop`; `while let Some(top) = stack.pop() { ... }`; `stack.last()` peeks |
 | Queue, deque | `Deque<T>()` with `push_back`, `push_front`, `pop_front`, `pop_back`, `front`, `back`, `len` |
 | Min-heap | `var h = Heap<Int>()`; `h.push(v)`; `h.pop()`, `h.peek()` are `Option` |
-| Max-heap | `Heap<Desc<Int>>()`; `h.push(Desc(v))`; `match h.pop() { Some(Desc(v)) => ... None => break }` |
+| Max-heap | `Heap<Desc<Int>>()`; `h.push(Desc(v))`; `h.pop()?.inner()` reads the value back |
 | Heap of pairs | `Heap<(Int, String)>()` orders lexicographically; `Heap<(Desc<Int>, String)>()` mixes directions |
 | Tuples | construct `(a, b)`; read only by destructuring `let (a, b) = p`; no `.0` |
 | Pattern match | literals, ranges `1..=9`, or `0 \| 1`, guards `x if x > 0`, tuple `(0, _)`, variant `Some(x)`, struct `User(name, ..)` |
-| Absent | `Option`: `?? default`, `?? return None`, `?? break`, `?? continue`, `.unwrap()`, `.is_some()`, `.map(f)` |
+| Absent | `Option`: `?? default`, `?? return None`, `?? break`, `?? continue`, `.unwrap()`, `.is_some()`, `.map(f)`, `if let Some(x) = o { } else { }` |
 | Failure | `Result`: `try f()` inside a `Result`-returning fn; `.unwrap_or(v)` |
-| Strings | `s.chars()` is `List<String>`; `s.chars()[i]`; `s.len()` counts code points; `s.slice(a..b)`; `s.split(",")`; `parts.join("")`; `s.trim()`; `s.contains(t)`; `s.starts_with(t)`; `s.replace(a, b)`; `s.to_lower()`; `s.repeat(n)`; `"a".code_point()`; `97.character()`; `"42".parse_int()` is `Result`; `"{x}"` renders any `Show` value |
+| Strings | `s.chars()` is `List<String>`; `s.chars()[i]`; `s.len()` counts code points; `s.slice(a..b)`; `s.split(",")`; `parts.join("")`; `s.trim()`; `s.contains(t)`; `s.starts_with(t)`; `s.replace(a, b)`; `s.to_lower()`; `s.repeat(n)`; `"a".code_point()`; `97.character()` is `String?`; `"42".parse_int()` is `Result`; `"{x}"` renders any `Show` value |
 | Build a string | push pieces to a `List<String>` and `join`; there is no string `+` |
 | Char arithmetic | `c.code_point() - "a".code_point()` |
 | ASCII classes | `c.is_ascii_digit()`, `c.is_ascii_alpha()`, `c.is_ascii_alphanumeric()`, `c.is_ascii_space()` |
@@ -136,7 +136,10 @@ Their signatures remain governed by the current spec and prelude inventory.
 | Floats | `Float(n)`, `Int(x)` truncates, `sqrt(x)`; `Int` and `Float` never mix silently |
 | Recursion | ordinary; recursive `struct` through `List<Node>` or `Node?`; recursive `enum` directly |
 | Closures | `xs.filter(fn(x) { x > 1 }).map(fn(x) { x * 10 })`; a callback passed straight to `map`, `filter`, `sort_by_key` may mutate captured `var`s |
-| Loops | `for x in xs`, `for i in 0..n`, `for i in 0..=n`, `while cond`, `loop { ... break }`; `break`/`continue` take no label |
+| Loops | `for x in xs`, `for i in 0..n`, `for i in 0..=n`, `while cond`, `while let PAT = e`, `loop { ... break }`; `break`/`continue` take no label |
+| Comparisons and bits | `0 <= i < n` chains in one direction; `a & b`, `a ^ b`, `x >> 1`, `x.count_ones()`; there is no `&=` or `\|=` |
+| List helpers | `xs.sum()` (List<Int>), `xs.count(f)`, `xs.all(f)`, `xs.last()`, `xs.reversed()`, `xs.to_set()`, `(a..b).to_list()`; prefer `xs[a..b]` to `xs.slice(a..b)` in a loop (WZA-011) |
+| Imports | `import std.env` and `import std.fs`; an `as env` alias that repeats the last segment is a warning |
 | Early exit | `return` anywhere; `return` and `break` are `Never`, so `let v = opt ?? return None` |
 | Tests | `test "name" { assert cond }`; `assert a == b` prints both sides on failure; `assert cond, "msg {x}"` |
 | Structs | `struct P { x: Int, y: Int }` on separate lines; `P(x: 1, y: 2)`; `var p = ...; p.x = 3`; functions taking `inout P` are dot-callable: `p.record(4)` |
@@ -162,7 +165,6 @@ when reporting an incomplete result; the old symptom is not a current run.
 | `s[0]` rejected | strings are not indexable (spec/08) | `s.chars()[0]` |
 | `a + b` on strings rejected | no string `+` (spec/08) | `"{a}{b}"` or push and `join` |
 | `unused-result` on a bare call | discarded values must be written `let _ = f()` | do that |
-| `if let` or `while let` is a parse error | absent in v0.1 (spec/06); scheduled by ADR-0136 | `match`, or `?? break` |
 | `p.0` is a parse error | tuples destructure only (spec/04) | `let (a, b) = p` |
 | `1 + 2.0` rejected | no numeric coercion (spec/03) | `Float(1) + 2.0` |
 | `xs.push(..)` on a `let` | `let` is immutable (spec/02) | `var` |
@@ -178,14 +180,15 @@ cases as missing coverage until an unchanged full requirement is implemented and
 ## Prelude surface not present
 
 These are absent from `docs/spec/prelude-inventory.md` today. Note each one you miss as a
-friction item with the workaround you used; do not invent one.
+friction item with the spelling you used; do not invent one. WZA-015 keeps the current
+evidence for each.
 
-`reverse`, `last`, `first`, `insert(i, v)`, `remove(i)` on lists, `sum`, `fold`/`reduce`,
-`enumerate`, `zip`, `any`, `all`, `count`, `flatten`, `dedup`, `chunks`, `windows`,
-reversed ranges, `index_of`/`find` on `String`, `char_at`, `reverse` on `String`,
+`any`, `first`, `insert(i, v)`, `remove(i)` on lists, `fold`/`reduce`, `enumerate`,
+`zip`, `flatten`, `dedup`, `chunks`, `windows`, reversed ranges, open-ended slices
+(`xs[i..]`), `index_of`/`find` on `String`, `char_at`, `reverse` on `String`,
 `to_string` (use `"{x}"`), `pow`, `gcd`, `log2`, `Int` parsing with a radix, `sort_by`
 with a comparator (only `sort_by_key`), binary search by key (only `insertion_point`),
-`Map.entries()` (use `for (k, v) in m`), `Map.get_or_insert`, `Set.to_list()` (iterate).
+`Map.entries()` (use `for (k, v) in m`), `Set.to_list()` (iterate).
 
 ## What to return
 

@@ -1,7 +1,7 @@
 // WZAUDIT: preserved original text solvers with counted scalar transport.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn longest_palindrome(text: String) -> String {
     let letters = text.chars()

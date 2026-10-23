@@ -1,0 +1,174 @@
+// WZAUDIT: LeetCode 417 "Pacific Atlantic Water Flow" (Medium, Graphs)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given an m x n grid of heights (1 <= m, n <= 200, 0 <= height <= 10^5), where
+// the Pacific touches the top and left edges, the Atlantic the bottom and right edges, and
+// water flows to a 4-directionally adjacent cell of equal or lower height, return every
+// cell from which water can reach both oceans, in any order.
+// Model: the grid is a List<List<Int>> value and the answer a List<(Int, Int)> of (row,
+// column) in row-major order. Two searches climb from each ocean's shore over cells of
+// equal or greater height, each with an explicit List stack because a 40,000-cell climb
+// is one long path; the answer is the intersection of the two reached grids. O(m*n) time
+// and space.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn pacific_atlantic(heights: List<List<Int>>) -> List<(Int, Int)> {
+    let rows = heights.len()
+    let cols = heights[0].len()
+    var pacific = List<(Int, Int)>()
+    var atlantic = List<(Int, Int)>()
+    for r in 0..rows {
+        pacific.push((r, 0))
+        atlantic.push((r, cols - 1))
+    }
+    for c in 0..cols {
+        pacific.push((0, c))
+        atlantic.push((rows - 1, c))
+    }
+    let to_pacific = uphill_reach(heights, pacific)
+    let to_atlantic = uphill_reach(heights, atlantic)
+    var both = List<(Int, Int)>()
+    for r in 0..rows {
+        for c in 0..cols {
+            if to_pacific[r][c] && to_atlantic[r][c] {
+                both.push((r, c))
+            }
+        }
+    }
+    both
+}
+
+fn uphill_reach(heights: List<List<Int>>, shore: List<(Int, Int)>) -> List<List<Bool>> {
+    let rows = heights.len()
+    let cols = heights[0].len()
+    let steps = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+    var reached = filled(rows, filled(cols, false))
+    var stack = List<(Int, Int)>()
+    for (r, c) in shore {
+        if !reached[r][c] {
+            reached[r][c] = true
+            stack.push((r, c))
+        }
+    }
+    while let Some((r, c)) = stack.pop() {
+        for (dr, dc) in steps {
+            let y = r + dr
+            let x = c + dc
+            if 0 <= y < rows && 0 <= x < cols && !reached[y][x]
+                && heights[y][x] >= heights[r][c] {
+                reached[y][x] = true
+                stack.push((y, x))
+            }
+        }
+    }
+    reached
+}
+
+fn grid_from_code(rows: Int, cols: Int, code: Int, base: Int) -> List<List<Int>> {
+    var grid = filled(rows, filled(cols, 0))
+    var rest = code
+    for r in 0..rows {
+        for c in 0..cols {
+            grid[r][c] = rest % base
+            rest /= base
+        }
+    }
+    grid
+}
+
+// Independent oracle: from every cell, follow water downhill by its own search and record
+// which oceans that one search touches.
+fn cells_by_descent(heights: List<List<Int>>) -> List<(Int, Int)> {
+    let rows = heights.len()
+    let cols = heights[0].len()
+    var both = List<(Int, Int)>()
+    for r in 0..rows {
+        for c in 0..cols {
+            var seen = Set<(Int, Int)>()
+            seen.add((r, c))
+            var pending = [(r, c)]
+            var pacific = false
+            var atlantic = false
+            while let Some((y, x)) = pending.pop() {
+                pacific = pacific || y == 0 || x == 0
+                atlantic = atlantic || y == rows - 1 || x == cols - 1
+                for (ny, nx) in [(y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)] {
+                    if 0 <= ny < rows && 0 <= nx < cols && !seen.contains((ny, nx))
+                        && heights[ny][nx] <= heights[y][x] {
+                        seen.add((ny, nx))
+                        pending.push((ny, nx))
+                    }
+                }
+            }
+            if pacific && atlantic {
+                both.push((r, c))
+            }
+        }
+    }
+    both
+}
+
+test "leetcode examples" {
+    let first = [
+        [1, 2, 2, 3, 5],
+        [3, 2, 3, 4, 4],
+        [2, 4, 5, 3, 1],
+        [6, 7, 1, 4, 5],
+        [5, 1, 1, 2, 4],
+    ]
+    assert pacific_atlantic(first)
+        == [(0, 4), (1, 3), (1, 4), (2, 2), (3, 0), (3, 1), (4, 0)]
+    assert pacific_atlantic([[1]]) == [(0, 0)]
+}
+
+test "single rows and columns touch both oceans everywhere" {
+    assert pacific_atlantic([[3, 1, 4, 1, 5]]) == [(0, 0), (0, 1), (0, 2), (0, 3), (0, 4)]
+    assert pacific_atlantic([[2], [7], [1]]) == [(0, 0), (1, 0), (2, 0)]
+    assert pacific_atlantic([[1, 2], [4, 3]]) == [(0, 1), (1, 0), (1, 1)]
+    assert pacific_atlantic([[0, 0], [0, 0]]) == [(0, 0), (0, 1), (1, 0), (1, 1)]
+}
+
+test "independent descent oracle on 729 sampled 3 x 3 grids of three heights and every 2 x 4 binary grid" {
+    for k in 0..729 {
+        let heights = grid_from_code(3, 3, 27 * k + k % 27, 3)
+        assert pacific_atlantic(heights)
+            == cells_by_descent(heights), "code {27 * k + k % 27}"
+    }
+    for code in 0..256 {
+        let heights = grid_from_code(2, 4, code, 2)
+        assert pacific_atlantic(heights) == cells_by_descent(heights), "2 x 4 code {code}"
+    }
+}
+
+test "original maximum: 200 x 200 grids and heights up to 10^5" {
+    let flat = filled(200, filled(200, 100000))
+    assert pacific_atlantic(flat).len() == 40000
+    var bowl = filled(200, filled(200, 0))
+    for r in 0..200 {
+        for c in 0..200 {
+            bowl[r][c] = 100000 - 250 * min(min(r, 199 - r), min(c, 199 - c))
+        }
+    }
+    let rim = pacific_atlantic(bowl)
+    assert rim.len() == 4 * 199
+    assert rim.all(
+        fn(cell) {
+            let (r, c) = cell
+            r == 0 || r == 199 || c == 0 || c == 199
+        },
+    )
+    var ramp = filled(200, filled(200, 0))
+    for r in 0..200 {
+        for c in 0..200 {
+            ramp[r][c] = (r + c) * 250
+        }
+    }
+    let ridge = pacific_atlantic(ramp)
+    assert ridge.len() == 399
+    assert ridge.all(
+        fn(cell) {
+            let (r, c) = cell
+            r == 199 || c == 199
+        },
+    )
+}

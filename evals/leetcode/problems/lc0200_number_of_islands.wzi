@@ -9,7 +9,7 @@
 // neighbours, so no adjacency list is built. Each island is sunk on a local copy of the
 // grid by a flood fill over an explicit List stack: O(m*n) time, O(m*n) extra space in
 // the worst case. Iterative on purpose: the serpentine test walks one 45,150-cell path,
-// far deeper than the 4,000-frame call-depth limit allows (WZA-002).
+// far deeper than the historical 4,000-frame call-depth limit allowed (WZA-002).
 
 fn num_islands(grid: List<List<String>>) -> Int {
     var sea = grid
@@ -33,8 +33,7 @@ fn sink(sea: inout List<List<String>>, r: Int, c: Int) {
     let steps = [(-1, 0), (1, 0), (0, -1), (0, 1)]
     var stack = [(r, c)]
     sea[r][c] = "0"
-    loop {
-        let (y, x) = stack.pop() ?? break
+    while let Some((y, x)) = stack.pop() {
         for (dy, dx) in steps {
             let ny = y + dy
             let nx = x + dx

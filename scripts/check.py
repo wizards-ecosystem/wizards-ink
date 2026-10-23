@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PY = sys.executable
 DOC_TESTS = ("law", "thesis", "program", "records", "claims", "links", "core_law")
 LANE_FILES = ("ROADMAP.md", "docs/lanes.md")
+AUDIT_HARNESS = "evals/leetcode/harness"
 
 MERGE = (
     ("cargo", "fmt", "--all", "--", "--check"),
@@ -92,7 +93,7 @@ def module_of(parts: list[str]) -> str | None:
 
 def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
     crates: dict[str, Scope] = {}
-    rust = workspace = docs = lanes = False
+    rust = workspace = docs = lanes = audit = False
     scripts: set[str] = set()
     for path in paths:
         parts = path.split("/")
@@ -122,6 +123,9 @@ def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
                 scope.bins = not scope.whole_lib
         elif parts[0] == "examples":
             crates.setdefault("wizc", Scope()).tests.add("corpus")
+        elif parts[:2] == ["evals", "leetcode"]:
+            audit = True
+            crates.setdefault("wizc", Scope()).tests.add("leetcode")
         elif parts[0] == "scripts" and path.endswith(".py"):
             name = parts[-1]
             test = name if name.startswith("test_") else f"test_{name}"
@@ -158,6 +162,8 @@ def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
             plan.append(("cargo", "test", "-p", name, "--locked", *targets))
     for test in sorted(scripts):
         plan.append((PY, "-m", "unittest", "discover", "-s", "scripts", "-p", test))
+    if audit:
+        plan.append((PY, "-m", "unittest", "discover", "-s", AUDIT_HARNESS, "-p", "test_*.py"))
     if lanes:
         plan.append((PY, "scripts/lanes.py", "--check"))
     return plan

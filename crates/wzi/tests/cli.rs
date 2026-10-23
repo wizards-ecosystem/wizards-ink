@@ -497,6 +497,35 @@ fn a_program_that_does_not_check_fails_and_says_why() {
 }
 
 #[test]
+fn warnings_go_to_stderr_unless_the_report_is_the_product() {
+    let root = project("warning-stream");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "import std.fs as fs\n\nfn answer() -> Int {\n    42\n}\n\nfn main() uses io {\n    print(\"{answer()}\")\n}\n\ntest \"answer\" {\n    assert answer() == 42\n}\n",
+    )
+    .expect("write");
+    for args in [&["run"][..], &["run", "--tree-walk"][..]] {
+        let output = wzi(&root, args);
+        assert!(output.status.success(), "{}", out(&output));
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "42\n");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("redundant-import-alias"),
+            "{}",
+            out(&output)
+        );
+    }
+    let tested = wzi(&root, &["test"]);
+    assert!(tested.status.success(), "{}", out(&tested));
+    assert!(!String::from_utf8_lossy(&tested.stdout).contains("redundant-import-alias"));
+    assert!(String::from_utf8_lossy(&tested.stderr).contains("redundant-import-alias"));
+    let checked = wzi(&root, &["check"]);
+    assert!(String::from_utf8_lossy(&checked.stdout).contains("redundant-import-alias"));
+    let refused = wzi(&root, &["check", "--deny-warnings"]);
+    assert!(!refused.status.success(), "{}", out(&refused));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
 fn a_missing_file_is_a_message_and_not_a_stack_trace() {
     let root = project("missing");
     let output = wzi(&root, &["check", "nowhere.wzi"]);

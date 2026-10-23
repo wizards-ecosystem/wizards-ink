@@ -1,7 +1,7 @@
 // WZAUDIT: preserved original text solvers with counted scalar transport.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn longest_common_subsequence(text1: String, text2: String) -> Int {
     let a = text1.chars()

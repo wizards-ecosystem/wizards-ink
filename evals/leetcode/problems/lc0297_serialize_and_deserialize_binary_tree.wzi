@@ -1,0 +1,183 @@
+// WZAUDIT: LeetCode 297 "Serialize and Deserialize Binary Tree" (Hard, Trees)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: design a codec for binary trees of 0 to 10^4 nodes with values in
+// -1000..=1000: serialize a tree to a string and deserialize that string back to the
+// same tree; the format is free.
+// Model: recursive struct values with `Tree?` children; the codec is two functions
+// rather than a class, and the observed answer is the whole structure of
+// deserialize(serialize(root)). Preorder with `#` for each absent child, joined by commas;
+// decoding threads a token cursor as `inout`. O(n) time and text, O(height) frames. The
+// deepest lawful tree is a 10^4-node chain, well inside the 65,536 guest-call budget, so
+// both directions recurse.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+struct Tree {
+    value: Int
+    left: Tree?
+    right: Tree?
+}
+
+fn serialize(root: Tree?) -> String {
+    var tokens = List<String>()
+    tokens.write_preorder(root)
+    tokens.join(",")
+}
+
+fn write_preorder(tokens: inout List<String>, node: Tree?) {
+    match node {
+        None => tokens.push("#")
+        Some(Tree(value, left, right)) => {
+            tokens.push("{value}")
+            tokens.write_preorder(left)
+            tokens.write_preorder(right)
+        }
+    }
+}
+
+fn deserialize(data: String) -> Tree? {
+    var next = 0
+    read_preorder(data.split(","), &next)
+}
+
+fn read_preorder(tokens: List<String>, next: inout Int) -> Tree? {
+    let token = tokens[next]
+    next += 1
+    if token == "#" {
+        return None
+    }
+    let value = token.parse_int().unwrap()
+    let left = read_preorder(tokens, &next)
+    let right = read_preorder(tokens, &next)
+    Some(Tree(value, left, right))
+}
+
+fn from_level_order(entries: List<Int?>) -> Tree? {
+    // LeetCode's serialization: the k-th present entry's children sit at slots 2k + 1 and
+    // 2k + 2. Built from the last slot back, so no builder frame depends on the depth.
+    var ranks = List<Int>()
+    var present = 0
+    for entry in entries {
+        ranks.push(present)
+        if entry.is_some() {
+            present += 1
+        }
+    }
+    var built: List<Tree?> = filled(entries.len(), None)
+    for back in 0..entries.len() {
+        let slot = entries.len() - 1 - back
+        let value = entries[slot] ?? continue
+        let first = 2 * ranks[slot] + 1
+        let left = built.get(first) ?? None
+        let right = built.get(first + 1) ?? None
+        built[slot] = Some(Tree(value, left, right))
+    }
+    built.get(0) ?? None
+}
+
+// Child indices of a random tree on nodes 0..n, every child after its parent; -1 is none.
+fn random_links(n: Int, seed: Int) -> (List<Int>, List<Int>) {
+    var lefts = filled(n, -1)
+    var rights = filled(n, -1)
+    var free = [(0, 0), (0, 1)]
+    var state = seed
+    for child in 1..n {
+        state = (state * 1103515245 + 12345) % 2147483648
+        let pick = state / 65536 % free.len()
+        free.swap(pick, free.len() - 1)
+        let (parent, side) = free.pop() ?? break
+        if side == 0 {
+            lefts[parent] = child
+        } else {
+            rights[parent] = child
+        }
+        free.push((child, 0))
+        free.push((child, 1))
+    }
+    (lefts, rights)
+}
+
+fn assemble(values: List<Int>, lefts: List<Int>, rights: List<Int>) -> Tree? {
+    var built: List<Tree?> = filled(values.len(), None)
+    for back in 0..values.len() {
+        let i = values.len() - 1 - back
+        let left = if lefts[i] < 0 { None } else { built[lefts[i]] }
+        let right = if rights[i] < 0 { None } else { built[rights[i]] }
+        built[i] = Some(Tree(value: values[i], left, right))
+    }
+    built.get(0) ?? None
+}
+
+// The expected text, written from the index links with an explicit stack.
+fn stacked_text(values: List<Int>, lefts: List<Int>, rights: List<Int>) -> String {
+    var tokens = List<String>()
+    var pending = if values.len() > 0 { [0] } else { [-1] }
+    while let Some(at) = pending.pop() {
+        if at < 0 {
+            tokens.push("#")
+        } else {
+            tokens.push("{values[at]}")
+            pending.push(rights[at])
+            pending.push(lefts[at])
+        }
+    }
+    tokens.join(",")
+}
+
+test "leetcode examples" {
+    let root = from_level_order([Some(1), Some(2), Some(3), None, None, Some(4), Some(5)])
+    assert serialize(root) == "1,2,#,#,3,4,#,#,5,#,#"
+    assert deserialize(serialize(root)) == root
+    assert serialize(None) == "#"
+    assert deserialize(serialize(None)) == None
+}
+
+test "value endpoints, negative tokens and one-sided shapes" {
+    let ends = from_level_order([Some(-1000), Some(1000), None, Some(0)])
+    assert serialize(ends) == "-1000,1000,0,#,#,#,#"
+    assert deserialize(serialize(ends)) == ends
+    let right = from_level_order([Some(-1), None, Some(-2), None, Some(-3)])
+    assert deserialize(serialize(right)) == right
+}
+
+test "original maximum: 10^4 nodes as chains, a zigzag and a complete tree" {
+    var left_chain: Tree? = None
+    var right_chain: Tree? = None
+    var zigzag: Tree? = None
+    for k in 0..10000 {
+        let value = k % 2001 - 1000
+        left_chain = Some(Tree(value, left: left_chain, right: None))
+        right_chain = Some(Tree(value, left: None, right: right_chain))
+        zigzag = if k % 2 == 0 {
+            Some(Tree(value, left: zigzag, right: None))
+        } else {
+            Some(Tree(value, left: None, right: zigzag))
+        }
+    }
+    for tree in [left_chain, right_chain, zigzag] {
+        let text = serialize(tree)
+        assert text.split(",").len() == 20001
+        assert deserialize(text) == tree
+    }
+    var complete = List<Int?>()
+    for i in 0..10000 {
+        complete.push(Some(if i % 2 == 0 { -1000 } else { 1000 }))
+    }
+    let full = from_level_order(complete)
+    assert deserialize(serialize(full)) == full
+}
+
+test "independent oracle: explicit-stack text and round trips on 300 random trees" {
+    for seed in 0..300 {
+        let n = seed % 40
+        let (lefts, rights) = random_links(n, seed)
+        var values = List<Int>()
+        for i in 0..n {
+            values.push((i * 997 + seed * 31) % 2001 - 1000)
+        }
+        let tree = assemble(values, lefts, rights)
+        let text = serialize(tree)
+        assert text == stacked_text(values, lefts, rights)
+        assert deserialize(text) == tree
+    }
+}

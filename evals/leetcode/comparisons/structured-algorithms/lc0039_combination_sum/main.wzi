@@ -1,5 +1,5 @@
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn combination_sum(candidates: List<Int>, target: Int) -> List<List<Int>> {
     var answer = List<List<Int>>()

@@ -217,7 +217,8 @@ class OutputBoundary(unittest.TestCase):
 
     def wizzy_observer_rows(self):
         counters = dict.fromkeys(("allocations", "system_allocations", "reuses", "retains", "releases", "logical_frees",
-                                  "system_frees", "cow_clones", "immortal_allocations", "immortal_hits", "live", "peak_live",
+                                  "system_frees", "cow_clones", "byte_slices", "byte_slice_retained", "bytes_copied",
+                                  "crossing_moves", "crossing_copies", "crossing_promotes", "immortal_allocations", "immortal_hits", "live", "peak_live",
                                   "pooled", "peak_pooled", "deferred", "peak_deferred", "deferred_enqueued", "deferred_drained",
                                   "deferred_turns", "max_deferred_batch", "unbudgeted_drained"), 0)
         transitions = dict.fromkeys(("call_exits", "spawn_exits", "vm_fallbacks", "region_starts", "closure_starts", "exports",

@@ -1,0 +1,107 @@
+// WZAUDIT: LeetCode 518 "Coin Change II" (Medium, 2-D DP)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: 0 <= amount <= 5000 and 1 to 300 distinct coins, each in 1..=5000; answer
+// how many multisets of coins sum to amount. The answer is promised to fit a signed
+// 32-bit integer.
+// Model: a rolling table ways[total] over 0..=amount, coin-outer so each multiset is
+// counted once, O(amount * len(coins)) time and O(amount) space. The promise covers only
+// the answer: lawful inputs such as even coins with an odd amount build partial counts
+// past 2^64, so the table adds with wrapping_add, which is exact modulo 2^64 and
+// therefore exact for an answer below 2^31. count_by_choice is the exhaustive reference.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn change(amount: Int, coins: List<Int>) -> Int {
+    var ways = filled(amount + 1, 0)
+    ways[0] = 1
+    for coin in coins {
+        for total in coin..=amount {
+            ways[total] = ways[total].wrapping_add(ways[total - coin])
+        }
+    }
+    ways[amount]
+}
+
+fn count_by_choice(coins: List<Int>, index: Int, remaining: Int) -> Int {
+    if index == coins.len() {
+        return if remaining == 0 { 1 } else { 0 }
+    }
+    var count = 0
+    var spent = 0
+    while spent <= remaining {
+        count += count_by_choice(coins, index + 1, remaining - spent)
+        spent += coins[index]
+    }
+    count
+}
+
+fn pseudo_random_values(count: Int, seed: Int, limit: Int) -> List<Int> {
+    var state = seed
+    var values = List<Int>()
+    for _ in 0..count {
+        state = (state * 1103515245 + 12345) % 2147483648
+        values.push(state / 65536 % limit)
+    }
+    values
+}
+
+test "leetcode examples" {
+    assert change(5, [1, 2, 5]) == 4
+    assert change(3, [2]) == 0
+    assert change(10, [10]) == 1
+}
+
+test "zero amount, unreachable amounts and coins above the amount" {
+    assert change(0, [1]) == 1
+    assert change(0, [5000]) == 1
+    assert change(1, [2, 3]) == 0
+    assert change(4, [5000]) == 0
+    assert change(5000, [5000]) == 1
+    assert change(7, [2, 5, 3, 6]) == 2
+    assert change(10, [5, 2, 3]) == 4
+    assert change(100, [99, 1]) == 2
+}
+
+test "agrees with exhaustive choice of counts on random input" {
+    for seed in 1..=120 {
+        let draws = pseudo_random_values(5, seed, 12)
+        let coins = draws[0..4].map(fn(x) { x + 1 }).to_set()
+        var distinct = List<Int>()
+        for coin in coins {
+            distinct.push(coin)
+        }
+        let amount = draws[4] * 3
+        let want = count_by_choice(distinct, 0, amount)
+        assert change(amount, distinct) == want, "seed={seed} coins={distinct}"
+    }
+}
+
+test "original maximum: 300 coins, amount 5000 and answers near 2^31" {
+    var middle = List<Int>()
+    var largest = List<Int>()
+    for k in 0..300 {
+        middle.push(700 + k)
+        largest.push(4701 + k)
+    }
+    assert change(5000, middle) == 1762843309
+    assert change(5000, [5, 2, 1]) == 1252001
+    assert change(5000, largest) == 1
+    assert change(0, largest) == 1
+    assert change(5000, [1, 2, 5]) == 1252001
+    assert change(5000, [1, 2, 5, 10]) == 209460251
+}
+
+test "original maximum: partial counts past 2^64 still give an exact answer" {
+    var even = List<Int>()
+    for k in 0..300 {
+        even.push(2 + 2 * k)
+    }
+    assert change(4999, even) == 0
+}
+
+test "the coin list is a value and is unchanged" {
+    let coins = [5, 1, 2]
+    let before = coins
+    assert change(5, coins) == 4
+    assert coins == before
+}

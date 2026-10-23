@@ -1,0 +1,58 @@
+import std.env
+import std.fs
+
+fn find_itinerary(tickets: List<(String, String)>) -> List<String> {
+    var departures = Map<String, List<String>>()
+    for (from, to) in tickets.sorted().reversed() {
+        departures.insert_if_absent(from, [])
+        departures[from].push(to)
+    }
+    var route = List<String>()
+    var stack = ["JFK"]
+    while let Some(airport) = stack.last() {
+        if (departures[airport] ?? []).len() > 0 {
+            stack.push(departures[airport].pop().unwrap())
+        } else {
+            route.push(airport)
+            let _ = stack.pop()
+        }
+    }
+    route.reversed()
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        var values = List<Int>()
+        for field in line.split(" ") {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        assert values.len() >= 2 && values[0] == 0
+        let count = values[1]
+        assert count >= 0 && values.len() == 2 + 6 * count
+        let letters = values[2..values.len()].map(
+            fn(point) { point.character().unwrap() },
+        )
+        var tickets = List<(String, String)>()
+        for i in 0..count {
+            tickets.push(
+                (
+                    letters[6 * i..6 * i + 3].join(""),
+                    letters[6 * i + 3..6 * i + 6].join(""),
+                ),
+            )
+        }
+        let route = find_itinerary(tickets)
+        var parts = ["R", "{route.len()}"]
+        for name in route {
+            for letter in name.chars() {
+                parts.push("{letter.code_point()}")
+            }
+        }
+        print(parts.join(" "))
+    }
+}

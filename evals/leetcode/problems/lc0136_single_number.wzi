@@ -8,7 +8,7 @@
 fn single_number(numbers: List<Int>) -> Int {
     var result = 0
     for value in numbers {
-        result = result.bit_xor(value)
+        result = result ^ value
     }
     result
 }

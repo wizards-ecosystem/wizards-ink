@@ -1,0 +1,154 @@
+// WZAUDIT: LeetCode 332 "Reconstruct Itinerary" (Hard, Advanced Graphs)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given 1 to 300 tickets (from, to) between airports named by three uppercase
+// English letters, with from != to, repeats allowed, and at least one itinerary from "JFK"
+// that uses every ticket exactly once, return the lexically smallest such itinerary.
+// Model: tickets are (String, String) tuples and the itinerary a List<String>. Each
+// airport's departures are kept in a Map<String, List<String>> sorted from largest to
+// smallest, so `pop()` takes the smallest. Hierholzer's algorithm runs on an explicit List
+// stack and emits airports in post-order, reversed at the end. O(E log E) time for the
+// sort, O(E) space.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn find_itinerary(tickets: List<(String, String)>) -> List<String> {
+    var departures = Map<String, List<String>>()
+    for (from, to) in tickets.sorted().reversed() {
+        departures.insert_if_absent(from, [])
+        departures[from].push(to)
+    }
+    var route = List<String>()
+    var stack = ["JFK"]
+    while let Some(airport) = stack.last() {
+        if (departures[airport] ?? []).len() > 0 {
+            stack.push(departures[airport].pop().unwrap())
+        } else {
+            route.push(airport)
+            let _ = stack.pop()
+        }
+    }
+    route.reversed()
+}
+
+fn tickets_of(pairs: List<String>) -> List<(String, String)> {
+    pairs.map(
+        fn(pair) {
+            let ends = pair.split("-")
+            (ends[0], ends[1])
+        },
+    )
+}
+
+// Independent oracle: try every order of the tickets and keep the smallest one that forms
+// a route from "JFK".
+fn smallest_by_permutation(tickets: List<(String, String)>) -> List<String>? {
+    var best: List<String>? = None
+    var order = (0..tickets.len()).to_list()
+    var counters = filled(tickets.len(), 0)
+    var at = 0
+    loop {
+        var route = ["JFK"]
+        for i in order {
+            let (from, to) = tickets[i]
+            if route.last() == Some(from) {
+                route.push(to)
+            }
+        }
+        if route.len() == tickets.len() + 1 && (best == None || Some(route) < best) {
+            best = Some(route)
+        }
+        while at < order.len() && counters[at] >= at {
+            counters[at] = 0
+            at += 1
+        }
+        if at >= order.len() {
+            break
+        }
+        if at % 2 == 0 {
+            order.swap(0, at)
+        } else {
+            order.swap(counters[at], at)
+        }
+        counters[at] += 1
+        at = 0
+    }
+    best
+}
+
+fn airport(index: Int) -> String {
+    [index / 676, index / 26 % 26, index % 26]
+        .map(fn(digit) { (65 + digit).character().unwrap() })
+        .join("")
+}
+
+test "leetcode examples" {
+    let first = tickets_of(["MUC-LHR", "JFK-MUC", "SFO-SJC", "LHR-SFO"])
+    assert find_itinerary(first) == ["JFK", "MUC", "LHR", "SFO", "SJC"]
+    let second = tickets_of(["JFK-SFO", "JFK-ATL", "SFO-ATL", "ATL-JFK", "ATL-SFO"])
+    assert find_itinerary(second) == ["JFK", "ATL", "JFK", "SFO", "ATL", "SFO"]
+}
+
+test "one ticket, repeated tickets, and the dead end left for last" {
+    assert find_itinerary(tickets_of(["JFK-AAA"])) == ["JFK", "AAA"]
+    assert find_itinerary(tickets_of(["JFK-KUL", "JFK-NRT", "NRT-JFK"]))
+        == ["JFK", "NRT", "JFK", "KUL"]
+    let repeated = tickets_of(["JFK-ABC", "ABC-JFK", "JFK-ABC", "ABC-JFK"])
+    assert find_itinerary(repeated) == ["JFK", "ABC", "JFK", "ABC", "JFK"]
+    let trap = tickets_of(["JFK-AAA", "JFK-BBB", "BBB-CCC", "CCC-JFK"])
+    assert find_itinerary(trap) == ["JFK", "BBB", "CCC", "JFK", "AAA"]
+}
+
+test "independent permutation oracle on generated ticket sets of up to 6 tickets" {
+    let names = ["JFK", "AAA", "BBB", "CCC"]
+    var checked = 0
+    for seed in 1..=400 {
+        var state = seed
+        var tickets = List<(String, String)>()
+        var here = 0
+        for _ in 0..1 + seed % 6 {
+            state = (state * 1103515245 + 12345) % 2147483648
+            let there = (here + 1 + state % 3) % 4
+            tickets.push((names[here], names[there]))
+            here = there
+        }
+        state = (state * 1103515245 + 12345) % 2147483648
+        if state % 2 == 0 {
+            tickets = tickets.reversed()
+        }
+        let want = smallest_by_permutation(tickets)
+        assert want != None
+        assert Some(find_itinerary(tickets)) == want, "seed {seed}"
+        checked += 1
+    }
+    assert checked == 400
+}
+
+test "original maximum: 300 tickets" {
+    var star = List<(String, String)>()
+    for k in 0..150 {
+        let name = airport(1000 + 149 - k)
+        star.push(("JFK", name))
+        star.push((name, "JFK"))
+    }
+    let tour = find_itinerary(star)
+    assert tour.len() == 301
+    assert tour[0] == "JFK" && tour[1] == airport(1000) && tour[299] == airport(1149)
+        && tour[300] == "JFK"
+    var ring = List<(String, String)>()
+    for k in 0..299 {
+        ring.push((airport(k + 7000), airport(k + 7001)))
+    }
+    ring.push(("JFK", airport(7000)))
+    let line = find_itinerary(ring.reversed())
+    assert line.len() == 301
+    assert line[300] == airport(7299)
+    var looped = List<(String, String)>()
+    for _ in 0..100 {
+        looped.push(("JFK", "AAA"))
+        looped.push(("AAA", "ZZZ"))
+        looped.push(("ZZZ", "JFK"))
+    }
+    let loops = find_itinerary(looped)
+    assert loops.len() == 301
+    assert loops[0..4] == ["JFK", "AAA", "ZZZ", "JFK"]
+}

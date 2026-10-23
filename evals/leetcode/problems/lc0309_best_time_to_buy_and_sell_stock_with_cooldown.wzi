@@ -1,0 +1,116 @@
+// WZAUDIT: LeetCode 309 "Best Time to Buy and Sell Stock with Cooldown" (Medium, 2-D DP)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: prices holds 1 to 5000 daily prices, each in 0..=1000; answer the largest
+// profit from any number of buy-then-sell transactions, holding at most one share, where
+// the day after a sale cannot be a purchase.
+// Model: a three-state rolling table (held, just sold, resting) updated once per day,
+// O(n) time and O(1) space. profit_by_search is the exhaustive reference that tries every
+// buy, sell and wait decision.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn max_profit(prices: List<Int>) -> Int {
+    var held = -prices[0]
+    var sold = 0
+    var resting = 0
+    for price in prices {
+        (held, sold, resting) = (
+            max(held, resting - price),
+            held + price,
+            max(resting, sold),
+        )
+    }
+    max(sold, resting)
+}
+
+fn profit_by_search(prices: List<Int>, day: Int, holding: Bool) -> Int {
+    if day >= prices.len() {
+        return 0
+    }
+    let wait = profit_by_search(prices, day + 1, holding)
+    if holding {
+        max(wait, prices[day] + profit_by_search(prices, day + 2, false))
+    } else {
+        max(wait, profit_by_search(prices, day + 1, true) - prices[day])
+    }
+}
+
+fn pseudo_random_values(count: Int, seed: Int, limit: Int) -> List<Int> {
+    var state = seed
+    var values = List<Int>()
+    for _ in 0..count {
+        state = (state * 1103515245 + 12345) % 2147483648
+        values.push(state / 65536 % limit)
+    }
+    values
+}
+
+test "leetcode examples" {
+    assert max_profit([1, 2, 3, 0, 2]) == 3
+    assert max_profit([1]) == 0
+}
+
+test "single day, falling, flat and cooldown-bound prices" {
+    assert max_profit([0]) == 0
+    assert max_profit([1000]) == 0
+    assert max_profit([5, 4, 3, 2, 1]) == 0
+    assert max_profit([7, 7, 7, 7]) == 0
+    assert max_profit([0, 1000]) == 1000
+    assert max_profit([1000, 0, 1000]) == 1000
+    assert max_profit([1, 4, 2, 7]) == 6
+    assert max_profit([1, 2, 4]) == 3
+    assert max_profit([2, 1, 4, 1, 5]) == 4
+    assert max_profit([0, 1000, 0, 1000, 0, 1000]) == 2000
+}
+
+test "agrees with exhaustive decision search on random input" {
+    for seed in 1..=150 {
+        let prices = pseudo_random_values(1 + seed % 10, seed, 1001)
+        let want = profit_by_search(prices, 0, false)
+        assert max_profit(prices) == want, "seed={seed} prices={prices}"
+    }
+}
+
+test "exhaustive over every price list of length 1 to 5 with values 0 to 2" {
+    for size in 1..=5 {
+        var codes = 1
+        for _ in 0..size {
+            codes *= 3
+        }
+        for code in 0..codes {
+            var prices = List<Int>()
+            var rest = code
+            for _ in 0..size {
+                prices.push(rest % 3)
+                rest /= 3
+            }
+            let want = profit_by_search(prices, 0, false)
+            assert max_profit(prices) == want, "prices={prices}"
+        }
+    }
+}
+
+test "original maximum: 5000 days at the price endpoints" {
+    var alternating = List<Int>()
+    var ramps = List<Int>()
+    for day in 0..5000 {
+        alternating.push(day % 2 * 1000)
+        ramps.push(day % 1001)
+    }
+    assert max_profit(alternating) == 1250000
+    assert max_profit(ramps) == 4991
+    assert max_profit(filled(5000, 1000)) == 0
+    assert max_profit(pseudo_random_values(5000, 309, 1001)) == 654921
+    var falling = List<Int>()
+    for day in 0..5000 {
+        falling.push(1000 - day * 1000 / 4999)
+    }
+    assert max_profit(falling) == 0
+}
+
+test "the input list is a value and is unchanged" {
+    let prices = [3, 1, 4, 1, 5, 9, 2, 6]
+    let before = prices
+    assert max_profit(prices) == 8
+    assert prices == before
+}

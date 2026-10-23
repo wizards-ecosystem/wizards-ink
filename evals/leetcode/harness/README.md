@@ -16,6 +16,27 @@ historical reports. No comparison family rewrites `problems/manifest.json`.
 Numeric, text, matrix and structured native observations are bounded diagnostics; arrays keep their
 required full native population.
 
+The 2026-10-22 families `lists-and-tries`, `trees`, `graphs`, `dynamic-tables` and
+`intervals-bits-matrices` use the same runner through the family table in
+`compare_arrays.py`. Their oracles share the transports and the admission, expectation
+and inventory functions at the end of `comparison_inputs.py`, and each binds struct and
+enum declarations as well as functions.
+
+Three tools turn finished work into the qualification record:
+
+```sh
+py -3 evals/leetcode/harness/bind_contract.py FAMILY --review evals/leetcode/results/REVIEW.json
+py -3 evals/leetcode/harness/compare_arrays.py --family FAMILY --build-drivers --output BUILD.json
+py -3 evals/leetcode/harness/compare_arrays.py --family FAMILY --run --build-receipt BUILD.json --wzi-receipt WZI.json --output RUN.json
+py -3 evals/leetcode/harness/qualify.py --run FAMILY=RUN.json ... --previous PREVIOUS.json --catalogue CATALOGUE.json
+```
+
+`bind_contract.py` recomputes every source, region and historical-manifest binding of a
+family contract from the current files and prints what it rebound. `qualify.py` accepts
+only completed runs for every family; it counts lines with `source_size.py`, one rule for
+all four languages: the solver's declarations and everything they name, transitively,
+nonblank and not comments.
+
 Text uses counted Unicode scalar integers for input strings and complete output
 strings/groups. LC3 follows scalar String semantics without an ASCII restriction;
 the other text tasks retain their original ASCII alphabets. Its closed selected

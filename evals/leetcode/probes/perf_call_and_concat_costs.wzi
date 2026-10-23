@@ -1,0 +1,44 @@
+// WZAUDIT: probe for WZA-013 and WZA-014: builtin call overhead and tree-walk concat cost.
+
+fn with_max(n: Int) -> Int {
+    var best = 0
+    for i in 0..n {
+        best = max(best, i % 1000)
+    }
+    best
+}
+
+fn with_if(n: Int) -> Int {
+    var best = 0
+    for i in 0..n {
+        let value = i % 1000
+        if value > best {
+            best = value
+        }
+    }
+    best
+}
+
+fn concatenated(n: Int) -> Int {
+    var out = List<Int>()
+    for i in 0..n {
+        out = out.concat([i])
+    }
+    out.len()
+}
+
+test "max, 3000000 calls" {
+    assert with_max(3000000) == 999
+}
+
+test "comparison, 3000000 steps" {
+    assert with_if(3000000) == 999
+}
+
+test "concat, 10000 appends" {
+    assert concatenated(10000) == 10000
+}
+
+test "concat, 20000 appends" {
+    assert concatenated(20000) == 20000
+}

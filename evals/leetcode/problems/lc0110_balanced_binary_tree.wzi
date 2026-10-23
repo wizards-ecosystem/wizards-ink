@@ -1,0 +1,167 @@
+// WZAUDIT: LeetCode 110 "Balanced Binary Tree" (Easy, Trees)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given the root of a binary tree of 0 to 5000 nodes with values in
+// -10^4..=10^4, answer whether it is height-balanced: at every node the two subtree heights
+// differ by at most one.
+// Model: recursive struct values with `Tree?` children; only the Bool is observed.
+// One post-order pass answers a subtree's height, or None as soon as any subtree is
+// unbalanced: O(n) time and O(height) frames. The deepest lawful tree is a 5000-node
+// chain, well inside the 65,536 guest-call budget, so the recursion is kept.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+struct Tree {
+    value: Int
+    left: Tree?
+    right: Tree?
+}
+
+fn is_balanced(root: Tree?) -> Bool {
+    balanced_height(root).is_some()
+}
+
+fn balanced_height(node: Tree?) -> Int? {
+    let Tree(left, right, ..) = node ?? return Some(0)
+    let left_height = balanced_height(left) ?? return None
+    let right_height = balanced_height(right) ?? return None
+    if abs(left_height - right_height) > 1 {
+        None
+    } else {
+        Some(1 + max(left_height, right_height))
+    }
+}
+
+fn from_level_order(entries: List<Int?>) -> Tree? {
+    // LeetCode's serialization: the k-th present entry's children sit at slots 2k + 1 and
+    // 2k + 2. Built from the last slot back, so no builder frame depends on the depth.
+    var ranks = List<Int>()
+    var present = 0
+    for entry in entries {
+        ranks.push(present)
+        if entry.is_some() {
+            present += 1
+        }
+    }
+    var built: List<Tree?> = filled(entries.len(), None)
+    for back in 0..entries.len() {
+        let slot = entries.len() - 1 - back
+        let value = entries[slot] ?? continue
+        let first = 2 * ranks[slot] + 1
+        let left = built.get(first) ?? None
+        let right = built.get(first + 1) ?? None
+        built[slot] = Some(Tree(value, left, right))
+    }
+    built.get(0) ?? None
+}
+
+fn leaf(value: Int) -> Tree? {
+    Some(Tree(value, left: None, right: None))
+}
+
+// Every shape of n nodes, labeled 0.
+fn shapes(n: Int) -> List<Tree?> {
+    if n == 0 {
+        return [None]
+    }
+    var answer = List<Tree?>()
+    for left_size in 0..n {
+        for left in shapes(left_size) {
+            for right in shapes(n - 1 - left_size) {
+                answer.push(Some(Tree(value: 0, left, right)))
+            }
+        }
+    }
+    answer
+}
+
+fn naive_height(node: Tree?) -> Int {
+    let Tree(left, right, ..) = node ?? return 0
+    1 + max(naive_height(left), naive_height(right))
+}
+
+// The definition read top down: recompute both heights at every node.
+fn naive_balanced(node: Tree?) -> Bool {
+    let Tree(left, right, ..) = node ?? return true
+    abs(naive_height(left) - naive_height(right)) <= 1 && naive_balanced(left)
+        && naive_balanced(right)
+}
+
+// The sparsest balanced tree of a height: its subtrees have heights h - 1 and h - 2.
+fn sparse(height: Int, value: Int) -> Tree? {
+    if height <= 0 {
+        return None
+    }
+    Some(Tree(value, left: sparse(height - 1, -value), right: sparse(height - 2, value)))
+}
+
+fn count(node: Tree?) -> Int {
+    let Tree(left, right, ..) = node ?? return 0
+    1 + count(left) + count(right)
+}
+
+test "leetcode examples" {
+    let first = from_level_order(
+        [Some(3), Some(9), Some(20), None, None, Some(15), Some(7)],
+    )
+    assert is_balanced(first)
+    let second = from_level_order(
+        [Some(1), Some(2), Some(2), Some(3), Some(3), None, None, Some(4), Some(4)],
+    )
+    assert !is_balanced(second)
+    assert is_balanced(from_level_order([]))
+}
+
+test "short paths, value endpoints and an imbalance hidden below a balanced root" {
+    assert is_balanced(leaf(-10000))
+    assert is_balanced(from_level_order([Some(10000), Some(-10000)]))
+    assert !is_balanced(from_level_order([Some(1), Some(2), None, Some(3)]))
+    // Root heights are 3 and 3, but node 2 has a left path of two and no right child.
+    let hidden = Some(
+        Tree(
+            value: 1,
+            left: Some(
+                Tree(value: 2, left: from_level_order([Some(3), Some(4)]), right: None),
+            ),
+            right: from_level_order([Some(5), Some(6), Some(7), Some(8)]),
+        ),
+    )
+    assert !is_balanced(hidden)
+    assert naive_height(hidden) == 4
+}
+
+test "original maximum: 5000-node chain, complete tree and sparsest balanced tree" {
+    var chain: Tree? = None
+    for k in 0..5000 {
+        let value = if k % 2 == 0 { -10000 } else { 10000 }
+        chain = Some(Tree(value, left: None, right: chain))
+    }
+    assert !is_balanced(chain)
+    var complete = List<Int?>()
+    for i in 0..5000 {
+        complete.push(Some(i * 4 - 10000))
+    }
+    assert is_balanced(from_level_order(complete))
+    let deepest = sparse(17, 10000)
+    assert count(deepest) == 4180
+    assert is_balanced(deepest)
+    let tipped = Some(Tree(value: 0, left: sparse(16, 1), right: sparse(14, -1)))
+    assert count(tipped) == 3570
+    assert !is_balanced(tipped)
+}
+
+test "independent oracle: top-down recomputation on every shape of up to 8 nodes" {
+    var checked = 0
+    var balanced = 0
+    for n in 0..9 {
+        for tree in shapes(n) {
+            assert is_balanced(tree) == naive_balanced(tree)
+            checked += 1
+            if naive_balanced(tree) {
+                balanced += 1
+            }
+        }
+    }
+    // Catalan numbers 1 to 1430 sum to 2056; 68 of those shapes are height-balanced.
+    assert checked == 2056
+    assert balanced == 68
+}

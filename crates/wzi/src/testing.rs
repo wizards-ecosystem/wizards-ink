@@ -188,7 +188,7 @@ pub(super) fn test(run: &TestRun) -> ExitCode {
                 Ok(rendered) => rendered,
                 Err(error) => return fail(Format::of(json), error),
             };
-            print!("{rendered}");
+            eprint!("{rendered}");
         }
     }
     if refusing {
