@@ -3,8 +3,8 @@
 //! [tests/differential.rs] holds the two backends to each other, which a
 //! defect both share passes. This holds each backend to itself: a generated
 //! program and a rewrite of it that means the same by construction must print
-//! the same, panic the same and exit the same, on the tree walker, on the VM,
-//! and natively for the first programs of each seed. The rewrites are the five
+//! the same, panic the same and exit the same, on the tree walker, on the VM
+//! and on the VM with native code. The rewrites are the five
 //! classes of G-023: rename a bound name, reorder independent pieces, inline a
 //! `let`, extract a function, add a dead branch. Each works on the generator's
 //! pieces, which record what every piece binds, reads, prints and may trap, so
@@ -45,36 +45,6 @@ fn extracting_a_run_of_statements_into_a_function_changes_nothing() {
 #[test]
 fn adding_a_dead_branch_changes_nothing() {
     metamorphic::holds(Relation::DeadBranch);
-}
-
-#[cfg(not(target_family = "wasm"))]
-#[test]
-fn renaming_a_bound_name_changes_nothing_natively() {
-    metamorphic::holds_natively(Relation::Rename);
-}
-
-#[cfg(not(target_family = "wasm"))]
-#[test]
-fn reordering_independent_pieces_changes_nothing_natively() {
-    metamorphic::holds_natively(Relation::Reorder);
-}
-
-#[cfg(not(target_family = "wasm"))]
-#[test]
-fn inlining_a_pure_let_read_once_changes_nothing_natively() {
-    metamorphic::holds_natively(Relation::Inline);
-}
-
-#[cfg(not(target_family = "wasm"))]
-#[test]
-fn extracting_a_run_of_statements_into_a_function_changes_nothing_natively() {
-    metamorphic::holds_natively(Relation::Extract);
-}
-
-#[cfg(not(target_family = "wasm"))]
-#[test]
-fn adding_a_dead_branch_changes_nothing_natively() {
-    metamorphic::holds_natively(Relation::DeadBranch);
 }
 
 /// A rewrite that changes meaning is caught and shrunk: here a branch that is

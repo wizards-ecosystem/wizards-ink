@@ -1224,157 +1224,190 @@ pub type NativeObserved = (String, String, String);
 #[cfg(not(target_family = "wasm"))]
 pub type NativeRan = (NativeObserved, NativeObserved);
 
-/// Runs one program on both backends, or says why it never ran.
+/// How much of a native-enabled run ran as compiled code.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Admission {
+    /// `main` entered compiled code at its first instruction and no chunk of
+    /// it handed an instruction back to the VM.
+    Complete,
+    /// Compiled code ran some regions and the VM ran the rest.
+    Regional,
+    /// The VM ran the whole program.
+    Vm,
+}
+
+/// A program that parses and checks, or why it does not.
 ///
 /// Fallible because the shrinker asks about programs the generator did not
 /// write: deleting a statement can leave a name unbound, and a candidate that
 /// no longer compiles is one the shrinker must reject rather than one the test
 /// should die on.
+fn front(source: String) -> Result<(Vec<project::ModuleData>, wizc::check::Checked), String> {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap();
+    for module in &modules {
+        let found = module.syntax_diagnostics();
+        if !found.is_empty() {
+            return Err(format!("bad syntax: {found:?}"));
+        }
+    }
+    let checked = project::check_modules(&modules, 0).unwrap();
+    for tables in checked.module_tables() {
+        // Errors only. A warning says the program is unfinished, not that
+        // it does not check, and a generator that binds a name it then
+        // chooses not to read has written an unfinished program, which
+        // still runs and is still worth running on both backends.
+        let refused: Vec<&wizc::diagnostics::Diagnostic> = tables
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == wizc::diagnostics::Severity::Error)
+            .collect();
+        if !refused.is_empty() {
+            return Err(format!("does not check: {refused:?}"));
+        }
+    }
+    Ok((modules, checked))
+}
+
+fn walk_and_compile(checked: &wizc::check::Checked, units: &[ModuleUnit<'_>]) -> Ran {
+    let args = vec!["main.wzi".to_string()];
+    let mut walked = Vec::new();
+    let walk_panic = interp::run_main(
+        checked,
+        units,
+        args.clone(),
+        interp::eval::TEST_SEED,
+        &mut walked,
+    )
+    .err()
+    .unwrap_or_default();
+    let mut compiled = Vec::new();
+    let vm_panic = vm::run_main(checked, units, args, interp::eval::TEST_SEED, &mut compiled)
+        .err()
+        .unwrap_or_default();
+    (
+        (String::from_utf8(walked).expect("utf-8"), walk_panic),
+        (String::from_utf8(compiled).expect("utf-8"), vm_panic),
+    )
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn native_runs(
+    checked: &wizc::check::Checked,
+    units: &[ModuleUnit<'_>],
+) -> Result<(NativeRan, Admission), String> {
+    let program = vm::compile(checked, units).map_err(|error| error.to_string())?;
+    let native = wizc::native::NativeProgram::compile(&program)?;
+    let twice = program
+        .bodies()
+        .iter()
+        .position(|body| body.name == "twice")
+        .map(|index| vm::code::BodyId(index as u32))
+        .ok_or_else(|| "generated program has no `twice` body".to_string())?;
+    if !native.supports(twice) {
+        return Err("generated scalar helper has no complete native lowering".to_string());
+    }
+    let main = checked
+        .main_fn()
+        .ok_or_else(|| "generated program has no main".to_string())?;
+    let entered = program
+        .fn_body(main)
+        .is_some_and(|body| native.supports_region(body, 0));
+
+    let mut outcomes = Vec::new();
+    for use_native in [false, true] {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let panic = {
+            let mut driver = wizc::runtime::ProductionDriver::new(
+                vec!["main.wzi".to_string()],
+                interp::eval::TEST_SEED,
+                &mut stdout,
+                &mut stderr,
+            );
+            let result = if use_native {
+                let mut machine = vm::Vm::new_native(&program, checked, &mut driver, &native)
+                    .map_err(|error| error.to_string())?;
+                wizc::native::reset_transitions();
+                // A host panic under native execution is an answer the
+                // shrinker can compare, not the end of the run.
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    machine.call_named_fn(main)
+                }))
+            } else {
+                let mut machine = vm::Vm::new(&program, checked, &mut driver)
+                    .map_err(|error| error.to_string())?;
+                Ok(machine.call_named_fn(main))
+            };
+            match result {
+                Ok(Ok(_)) => String::new(),
+                Ok(Err(panic)) => interp::render_panic(&panic, units),
+                Err(payload) => {
+                    format!(
+                        "host panic: {}",
+                        panic_message(&*payload).unwrap_or_default()
+                    )
+                }
+            }
+        };
+        outcomes.push((
+            String::from_utf8(stdout).expect("guest stdout is UTF-8"),
+            String::from_utf8(stderr).expect("guest stderr is UTF-8"),
+            panic,
+        ));
+    }
+    let transitions = wizc::native::transitions();
+    let admission = if entered && transitions.vm_fallbacks == 0 {
+        Admission::Complete
+    } else if transitions.region_starts > 0 {
+        Admission::Regional
+    } else {
+        Admission::Vm
+    };
+    let native = outcomes.pop().expect("native outcome");
+    let bytecode = outcomes.pop().expect("bytecode outcome");
+    Ok(((bytecode, native), admission))
+}
+
+/// Runs one program on both backends, or says why it never ran.
 pub fn outcome(source: &str) -> Result<Ran, String> {
     let source = source.to_string();
     std::thread::spawn(move || {
-        let modules = project::with_prelude(vec![
-            project::analyze_source("main", "main.wzi", source).unwrap(),
-        ])
-        .unwrap();
-        for module in &modules {
-            let found = module.syntax_diagnostics();
-            if !found.is_empty() {
-                return Err(format!("bad syntax: {found:?}"));
-            }
-        }
-        let checked = project::check_modules(&modules, 0).unwrap();
-        for tables in checked.module_tables() {
-            // Errors only. A warning says the program is unfinished, not that
-            // it does not check, and a generator that binds a name it then
-            // chooses not to read has written an unfinished program, which
-            // still runs and is still worth running on both backends.
-            let refused: Vec<&wizc::diagnostics::Diagnostic> = tables
-                .diagnostics
-                .iter()
-                .filter(|d| d.severity == wizc::diagnostics::Severity::Error)
-                .collect();
-            if !refused.is_empty() {
-                return Err(format!("does not check: {refused:?}"));
-            }
-        }
+        let (modules, checked) = front(source)?;
         let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
-
-        let args = vec!["main.wzi".to_string()];
-        let mut walked = Vec::new();
-        let walk_panic = interp::run_main(
-            &checked,
-            &units,
-            args.clone(),
-            interp::eval::TEST_SEED,
-            &mut walked,
-        )
-        .err()
-        .unwrap_or_default();
-        let mut compiled = Vec::new();
-        let vm_panic = vm::run_main(
-            &checked,
-            &units,
-            args,
-            interp::eval::TEST_SEED,
-            &mut compiled,
-        )
-        .err()
-        .unwrap_or_default();
-        Ok((
-            (String::from_utf8(walked).expect("utf-8"), walk_panic),
-            (String::from_utf8(compiled).expect("utf-8"), vm_panic),
-        ))
+        Ok(walk_and_compile(&checked, &units))
     })
     .join()
     .expect("the compiler thread finishes")
 }
 
+/// Runs one program on the VM and on the VM with native code.
 #[cfg(not(target_family = "wasm"))]
 pub fn native_outcome(source: &str) -> Result<NativeRan, String> {
     let source = source.to_string();
     std::thread::spawn(move || {
-        let modules = project::with_prelude(vec![
-            project::analyze_source("main", "main.wzi", source).unwrap(),
-        ])
-        .unwrap();
-        for module in &modules {
-            let found = module.syntax_diagnostics();
-            if !found.is_empty() {
-                return Err(format!("bad syntax: {found:?}"));
-            }
-        }
-        let checked = project::check_modules(&modules, 0).unwrap();
-        for tables in checked.module_tables() {
-            let refused: Vec<&wizc::diagnostics::Diagnostic> = tables
-                .diagnostics
-                .iter()
-                .filter(|diagnostic| diagnostic.severity == wizc::diagnostics::Severity::Error)
-                .collect();
-            if !refused.is_empty() {
-                return Err(format!("does not check: {refused:?}"));
-            }
-        }
-        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
-        let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
-        let native = wizc::native::NativeProgram::compile(&program)?;
-        let twice = program
-            .bodies()
-            .iter()
-            .position(|body| body.name == "twice")
-            .map(|index| vm::code::BodyId(index as u32))
-            .ok_or_else(|| "generated program has no `twice` body".to_string())?;
-        if !native.supports(twice) {
-            return Err("generated scalar helper has no complete native lowering".to_string());
-        }
-        let main = checked
-            .main_fn()
-            .ok_or_else(|| "generated program has no main".to_string())?;
+        let (modules, checked) = front(source)?;
+        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
+        native_runs(&checked, &units).map(|(ran, _)| ran)
+    })
+    .join()
+    .expect("the compiler thread finishes")
+}
 
-        let mut outcomes = Vec::new();
-        for use_native in [false, true] {
-            let mut stdout = Vec::new();
-            let mut stderr = Vec::new();
-            let panic = {
-                let mut driver = wizc::runtime::ProductionDriver::new(
-                    vec!["main.wzi".to_string()],
-                    interp::eval::TEST_SEED,
-                    &mut stdout,
-                    &mut stderr,
-                );
-                let result = if use_native {
-                    let mut machine = vm::Vm::new_native(&program, &checked, &mut driver, &native)
-                        .map_err(|error| error.to_string())?;
-                    // A host panic under native execution is an answer the
-                    // shrinker can compare, not the end of the run.
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        machine.call_named_fn(main)
-                    }))
-                } else {
-                    let mut machine = vm::Vm::new(&program, &checked, &mut driver)
-                        .map_err(|error| error.to_string())?;
-                    Ok(machine.call_named_fn(main))
-                };
-                match result {
-                    Ok(Ok(_)) => String::new(),
-                    Ok(Err(panic)) => interp::render_panic(&panic, &units),
-                    Err(payload) => {
-                        format!(
-                            "host panic: {}",
-                            panic_message(&*payload).unwrap_or_default()
-                        )
-                    }
-                }
-            };
-            outcomes.push((
-                String::from_utf8(stdout).expect("guest stdout is UTF-8"),
-                String::from_utf8(stderr).expect("guest stderr is UTF-8"),
-                panic,
-            ));
-        }
-        let native = outcomes.pop().expect("native outcome");
-        let bytecode = outcomes.pop().expect("bytecode outcome");
-        Ok((bytecode, native))
+/// Runs one program, checked once, on the tree walker, the VM and the VM with
+/// native code.
+#[cfg(not(target_family = "wasm"))]
+pub fn every_outcome(source: &str) -> Result<(Ran, NativeRan, Admission), String> {
+    let source = source.to_string();
+    std::thread::spawn(move || {
+        let (modules, checked) = front(source)?;
+        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
+        let ran = walk_and_compile(&checked, &units);
+        let (native, admission) = native_runs(&checked, &units)?;
+        Ok((ran, native, admission))
     })
     .join()
     .expect("the compiler thread finishes")

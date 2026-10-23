@@ -1,16 +1,16 @@
 //! A relation held over the generated corpus: each program and its rewrite
-//! run on the tree walker and the VM, the first of each seed's also natively,
-//! and every backend must answer the same for both.
+//! run on the tree walker, the VM and the VM with native code, and every
+//! backend must answer the same for both.
 
 pub mod transform;
 
 use std::fmt::Debug;
 
+#[cfg(target_family = "wasm")]
+use crate::generated::outcome;
 #[cfg(not(target_family = "wasm"))]
-use crate::generated::{NativeObserved, NativeRan, native_outcome};
-use crate::generated::{
-    Piece, Ran, Rng, SEEDS, assemble, both, first_line, outcome, per_seed, program,
-};
+use crate::generated::{Admission, NativeObserved, NativeRan, every_outcome};
+use crate::generated::{Piece, Ran, Rng, SEEDS, assemble, first_line, per_seed, program};
 use crate::shrink;
 use transform::Target;
 
@@ -34,6 +34,19 @@ impl Relation {
         }
     }
 
+    /// Half the native-enabled runs measured to run wholly as compiled code
+    /// when this floor was set.
+    #[cfg(not(target_family = "wasm"))]
+    fn complete_floor(self) -> usize {
+        match self {
+            Relation::Rename => 50,
+            Relation::Reorder => 51,
+            Relation::Inline => 45,
+            Relation::Extract => 46,
+            Relation::DeadBranch => 50,
+        }
+    }
+
     /// Mixed into a seed for this relation's choices, so the programs are the
     /// backend differential's and each relation rewrites them its own way.
     fn salt(self) -> u64 {
@@ -52,8 +65,6 @@ pub type Rewrite<'a> = &'a (dyn Fn(&[Piece], &Target) -> Option<Vec<Piece>> + Sy
 
 /// Rewritten programs per seed, as many as the backend differential runs.
 const CASES: usize = 60;
-/// Of those, the ones also run natively, as many as the native differential runs.
-const NATIVE_CASES: usize = 8;
 /// Programs a seed may draw to find its cases; inlining fits the fewest.
 const DRAWS: usize = 40 * CASES;
 
@@ -75,45 +86,74 @@ fn native_agrees(before: &NativeRan, after: &NativeRan) -> bool {
     same(&before.0, &after.0) && same(&before.1, &after.1)
 }
 
+/// What a program did on every backend, and how much of its native-enabled
+/// run was compiled code.
+#[derive(Debug)]
+pub struct Observed {
+    ran: Ran,
+    #[cfg(not(target_family = "wasm"))]
+    native: NativeRan,
+    #[cfg(not(target_family = "wasm"))]
+    admission: Admission,
+}
+
+fn observe(source: &str) -> Result<Observed, String> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let (ran, native, admission) = every_outcome(source)?;
+        Ok(Observed {
+            ran,
+            native,
+            admission,
+        })
+    }
+    #[cfg(target_family = "wasm")]
+    outcome(source).map(|ran| Observed { ran })
+}
+
+fn same(before: &Observed, after: &Observed) -> bool {
+    let same = agrees(&before.ran, &after.ran);
+    #[cfg(not(target_family = "wasm"))]
+    let same = same && native_agrees(&before.native, &after.native);
+    same
+}
+
 /// The rewrite every relation test applies: the relation's own.
 fn rewrite() -> Rewrite<'static> {
     &|pieces, target| target.apply(pieces)
 }
 
-/// Each seed's programs, until `relation` has rewritten `cases` of them, each
-/// handed to `check` with its seed, its case and the chosen target; `check`
-/// answers whether the original panicked.
-fn over_corpus(
+/// Each seed's programs, until `relation` has rewritten `CASES` of them, each
+/// handed to `check` with its seed, its case and the chosen target.
+fn over_corpus<T: Send>(
     relation: Relation,
-    cases: usize,
-    check: impl Fn(u64, usize, &[Piece], &Target) -> bool + Sync,
-) -> (usize, usize) {
-    let counts = per_seed(SEEDS, |seed| {
+    check: impl Fn(u64, usize, &[Piece], &Target) -> T + Sync,
+) -> Vec<T> {
+    per_seed(SEEDS, |seed| {
         let mut programs = Rng(seed);
         let mut choices = Rng(seed ^ relation.salt());
-        let (mut rewritten, mut trapped) = (0, 0);
+        let mut checked = Vec::with_capacity(CASES);
         for case in 0.. {
-            if rewritten == cases {
+            if checked.len() == CASES {
                 break;
             }
             assert!(
                 case < DRAWS,
-                "seed {seed}: {relation:?} fits only {rewritten} of {DRAWS} programs: \
-                 the generator has stopped writing what it rewrites"
+                "seed {seed}: {relation:?} fits only {} of {DRAWS} programs: \
+                 the generator has stopped writing what it rewrites",
+                checked.len()
             );
             let pieces = program(&mut programs);
             let Some(target) = relation.choose(&pieces, &mut choices) else {
                 continue;
             };
-            trapped += usize::from(check(seed, case, &pieces, &target));
-            rewritten += 1;
+            checked.push(check(seed, case, &pieces, &target));
         }
-        (rewritten, trapped)
-    });
-    (
-        counts.iter().map(|(rewritten, _)| rewritten).sum(),
-        counts.iter().map(|(_, trapped)| trapped).sum(),
-    )
+        checked
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// A program and its rewrite, as the sources a backend runs.
@@ -123,15 +163,17 @@ fn sources(seed: u64, case: usize, pieces: &[Piece], target: &Target) -> (String
     (assemble(pieces), assemble(&after))
 }
 
-/// `relation` on the tree walker and the VM, over `CASES` programs of every
-/// seed: a disagreement fails the run with the smallest program that still
-/// shows it.
+/// `relation` on every backend, over `CASES` programs of every seed: a
+/// disagreement fails the run with the smallest program that still shows it.
 pub fn holds(relation: Relation) {
-    let (rewritten, trapped) = over_corpus(relation, CASES, |seed, case, pieces, target| {
+    let observed = over_corpus(relation, |seed, case, pieces, target| {
         let (original, changed) = sources(seed, case, pieces, target);
-        let before = both(&original);
-        if !matches!(outcome(&changed), Ok(after) if agrees(&before, &after)) {
-            panic!(
+        let before = observe(&original).unwrap_or_else(|why| {
+            panic!("seed {seed}, case {case}: the generator wrote a program that {why}")
+        });
+        match observe(&changed) {
+            Ok(after) if same(&before, &after) => [before, after],
+            _ => panic!(
                 "{}",
                 report(
                     relation,
@@ -140,47 +182,47 @@ pub fn holds(relation: Relation) {
                     pieces,
                     target,
                     rewrite(),
-                    outcome,
-                    agrees
+                    observe,
+                    same
                 )
-            );
+            ),
         }
-        !before.0.1.is_empty()
     });
-    assert_eq!(rewritten, SEEDS.len() * CASES);
+    assert_eq!(observed.len(), SEEDS.len() * CASES);
+    let trapped = observed
+        .iter()
+        .filter(|[before, _]| !before.ran.0.1.is_empty())
+        .count();
     assert!(
         trapped > 10,
-        "only {trapped} of {rewritten} rewritten programs trapped: a panic is the observation \
-         a rewrite most easily moves"
+        "only {trapped} of {} rewritten programs trapped: a panic is the observation \
+         a rewrite most easily moves",
+        observed.len()
     );
+    #[cfg(not(target_family = "wasm"))]
+    admitted(relation, &observed);
 }
 
-/// `relation` natively and on the VM it falls back to, over the first
-/// `NATIVE_CASES` programs of every seed that `holds` rewrites.
+/// How many native-enabled runs, of the programs and their rewrites, ran
+/// wholly as compiled code; the rest fell back to the VM in part or whole.
 #[cfg(not(target_family = "wasm"))]
-pub fn holds_natively(relation: Relation) {
-    let (rewritten, _) = over_corpus(relation, NATIVE_CASES, |seed, case, pieces, target| {
-        let (original, changed) = sources(seed, case, pieces, target);
-        let before = native_outcome(&original)
-            .unwrap_or_else(|why| panic!("seed {seed}, case {case}: {why}\n{original}"));
-        if !matches!(native_outcome(&changed), Ok(after) if native_agrees(&before, &after)) {
-            panic!(
-                "{}",
-                report(
-                    relation,
-                    seed,
-                    case,
-                    pieces,
-                    target,
-                    rewrite(),
-                    native_outcome,
-                    native_agrees
-                )
-            );
-        }
-        !before.1.2.is_empty()
-    });
-    assert_eq!(rewritten, SEEDS.len() * NATIVE_CASES);
+fn admitted(relation: Relation, observed: &[[Observed; 2]]) {
+    let runs = 2 * observed.len();
+    let count = |admission| {
+        observed
+            .iter()
+            .flatten()
+            .filter(|run| run.admission == admission)
+            .count()
+    };
+    let (complete, regional) = (count(Admission::Complete), count(Admission::Regional));
+    let shares = format!(
+        "{relation:?}: of {runs} native-enabled runs, {complete} ran wholly as compiled code, \
+         {regional} in native regions with the VM running the rest, and {} on the VM alone",
+        runs - complete - regional
+    );
+    println!("{shares}");
+    assert!(complete >= relation.complete_floor(), "{shares}");
 }
 
 /// The smallest part of the program on which `rewrite` still changes what
