@@ -1,0 +1,19 @@
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("retired {name}")
+    }
+}
+
+fn main() uses io {
+    {
+        let ch: Channel<Ledger> = channel(3)
+        ch.send(Ledger(name: "a"))
+        ch.send(Ledger(name: "b"))
+        ch.send(Ledger(name: "c"))
+    }
+    print("after")
+}

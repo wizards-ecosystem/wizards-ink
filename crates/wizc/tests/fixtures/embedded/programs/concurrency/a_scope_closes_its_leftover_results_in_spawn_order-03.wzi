@@ -1,0 +1,36 @@
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("retired {name}")
+    }
+}
+
+fn open(name: String) -> Ledger uses io {
+    print("opened {name}")
+    Ledger(name: name)
+}
+
+fn boom() -> Int {
+    panic("boom")
+}
+
+fn count(to: Int) -> Int {
+    var spun = 0
+    while spun < to {
+        spun += 1
+    }
+    spun
+}
+
+fn main() uses io {
+    scope {
+        let _ = spawn open("a")
+        let _ = spawn open("b")
+        let _ = spawn open("c")
+        let _ = spawn boom()
+        let _ = count(1000000)
+    }
+}
