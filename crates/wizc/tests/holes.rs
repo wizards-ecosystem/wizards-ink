@@ -730,11 +730,12 @@ fn a_truncated_rehearsal_module_has_a_witness_that_checks_with_its_project() {
         .find(|file| file.ends_with("pipeline.wzi"))
         .unwrap();
     let source = project.source(&file).unwrap().unwrap().to_string();
-    for needle in [
-        "lines = [\"== {name}\"]",
-        "for text in diag.render_all(problems) {",
+    for (needle, past) in [
+        ("lines = [\"== {name}\"]", 1),
+        ("for text in diag.render_all(problems) {", 1),
+        ("Ok(answer) => lines.push(", 0),
     ] {
-        let at = end_of(&source, needle) + 1;
+        let at = end_of(&source, needle) + past;
         let answer = prefix(&project, &file, at).unwrap();
         assert_eq!(
             answer.verdict,
