@@ -1,0 +1,195 @@
+// WZAUDIT: LeetCode 329 "Longest Increasing Path in a Matrix" (Hard, 2-D DP)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: matrix has 1 to 200 rows and 1 to 200 columns of values in 0..=2^31 - 1;
+// answer the length of the longest path that moves up, down, left or right through
+// strictly increasing values.
+// Model: topological peeling instead of the usual memoized depth-first search. Each cell
+// counts its strictly higher neighbours; cells with none form the first layer, and
+// removing a layer releases the lower neighbours whose count reaches zero. The number of
+// layers is the answer: O(rows * cols) time and space, with constant call depth. The
+// memoized search nests one call per path cell, 40,000 on a monotone 200 x 200 snake;
+// that is inside the 65,536-frame guest budget, and depth_from runs it as the reference
+// at that size. longest_by_search is the exhaustive reference on small grids.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn longest_increasing_path(matrix: List<List<Int>>) -> Int {
+    let rows = matrix.len()
+    let cols = matrix[0].len()
+    let steps = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+    var higher = filled(rows, filled(cols, 0))
+    var layer = List<(Int, Int)>()
+    for r in 0..rows {
+        for c in 0..cols {
+            for (dr, dc) in steps {
+                let nr = r + dr
+                let nc = c + dc
+                if 0 <= nr < rows && 0 <= nc < cols && matrix[nr][nc] > matrix[r][c] {
+                    higher[r][c] += 1
+                }
+            }
+            if higher[r][c] == 0 {
+                layer.push((r, c))
+            }
+        }
+    }
+    var length = 0
+    while layer.len() > 0 {
+        length += 1
+        var next = List<(Int, Int)>()
+        for (r, c) in layer {
+            for (dr, dc) in steps {
+                let nr = r + dr
+                let nc = c + dc
+                if 0 <= nr < rows && 0 <= nc < cols && matrix[nr][nc] < matrix[r][c] {
+                    higher[nr][nc] -= 1
+                    if higher[nr][nc] == 0 {
+                        next.push((nr, nc))
+                    }
+                }
+            }
+        }
+        layer = next
+    }
+    length
+}
+
+fn longest_by_search(matrix: List<List<Int>>, r: Int, c: Int) -> Int {
+    var longest = 1
+    for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+        let nr = r + dr
+        let nc = c + dc
+        if 0 <= nr < matrix.len() && 0 <= nc < matrix[0].len()
+            && matrix[nr][nc] > matrix[r][c] {
+            longest = max(longest, 1 + longest_by_search(matrix, nr, nc))
+        }
+    }
+    longest
+}
+
+fn longest_anywhere(matrix: List<List<Int>>) -> Int {
+    var longest = 0
+    for r in 0..matrix.len() {
+        for c in 0..matrix[0].len() {
+            longest = max(longest, longest_by_search(matrix, r, c))
+        }
+    }
+    longest
+}
+
+fn depth_from(
+    matrix: List<List<Int>>,
+    memo: inout List<List<Int>>,
+    r: Int,
+    c: Int,
+) -> Int {
+    if memo[r][c] > 0 {
+        return memo[r][c]
+    }
+    var longest = 1
+    for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+        let nr = r + dr
+        let nc = c + dc
+        if 0 <= nr < matrix.len() && 0 <= nc < matrix[0].len()
+            && matrix[nr][nc] > matrix[r][c] {
+            longest = max(longest, 1 + depth_from(matrix, &memo, nr, nc))
+        }
+    }
+    memo[r][c] = longest
+    longest
+}
+
+fn longest_by_memo(matrix: List<List<Int>>) -> Int {
+    var memo = filled(matrix.len(), filled(matrix[0].len(), 0))
+    var longest = 0
+    for r in 0..matrix.len() {
+        for c in 0..matrix[0].len() {
+            longest = max(longest, depth_from(matrix, &memo, r, c))
+        }
+    }
+    longest
+}
+
+fn pseudo_random_values(count: Int, seed: Int, limit: Int) -> List<Int> {
+    var state = seed
+    var values = List<Int>()
+    for _ in 0..count {
+        state = (state * 1103515245 + 12345) % 2147483648
+        values.push(state / 65536 % limit)
+    }
+    values
+}
+
+fn grid(rows: Int, cols: Int, cells: List<Int>) -> List<List<Int>> {
+    var matrix = List<List<Int>>()
+    for r in 0..rows {
+        matrix.push(cells[r * cols..(r + 1) * cols])
+    }
+    matrix
+}
+
+fn snake(rows: Int, cols: Int, base: Int) -> List<List<Int>> {
+    var matrix = filled(rows, filled(cols, 0))
+    for r in 0..rows {
+        for c in 0..cols {
+            let along = if r % 2 == 0 { c } else { cols - 1 - c }
+            matrix[r][c] = base + r * cols + along
+        }
+    }
+    matrix
+}
+
+test "leetcode examples" {
+    assert longest_increasing_path([[9, 9, 4], [6, 6, 8], [2, 1, 1]]) == 4
+    assert longest_increasing_path([[3, 4, 5], [3, 2, 6], [2, 2, 1]]) == 4
+    assert longest_increasing_path([[1]]) == 1
+}
+
+test "flat, single-row, single-column and value-endpoint grids" {
+    assert longest_increasing_path([[7, 7], [7, 7]]) == 1
+    assert longest_increasing_path([[1, 2, 3, 4]]) == 4
+    assert longest_increasing_path([[4], [3], [2], [1]]) == 4
+    assert longest_increasing_path([[0, 2147483647]]) == 2
+    assert longest_increasing_path([[1, 2], [4, 3]]) == 4
+    assert longest_increasing_path([[1, 3], [2, 4]]) == 3
+}
+
+test "agrees with exhaustive path search on random grids" {
+    for seed in 1..=80 {
+        let rows = 1 + seed % 4
+        let cols = 1 + seed / 4 % 4
+        let matrix = grid(rows, cols, pseudo_random_values(rows * cols, seed, 5))
+        let want = longest_anywhere(matrix)
+        assert longest_increasing_path(matrix) == want, "seed={seed} matrix={matrix}"
+    }
+}
+
+test "original maximum: a 200 x 200 snake is one 40,000-cell path" {
+    assert longest_increasing_path(snake(200, 200, 0)) == 40000
+    assert longest_by_memo(snake(200, 200, 0)) == 40000
+    assert longest_increasing_path(snake(200, 200, 2147483647 - 39999)) == 40000
+}
+
+test "original maximum: flat, diagonal and random 200 x 200 grids" {
+    assert longest_increasing_path(filled(200, filled(200, 2147483647))) == 1
+    var diagonal = filled(200, filled(200, 0))
+    for r in 0..200 {
+        for c in 0..200 {
+            diagonal[r][c] = r + c
+        }
+    }
+    assert longest_increasing_path(diagonal) == 399
+    assert longest_increasing_path(
+        grid(200, 200, pseudo_random_values(40000, 329, 2147483647)),
+    )
+        == 14
+    assert longest_increasing_path(snake(1, 200, 0)) == 200
+    assert longest_increasing_path(snake(200, 1, 0)) == 200
+}
+
+test "the input matrix is a value and is unchanged" {
+    let matrix = [[9, 9, 4], [6, 6, 8], [2, 1, 1]]
+    let before = matrix
+    assert longest_increasing_path(matrix) == 4
+    assert matrix == before
+}

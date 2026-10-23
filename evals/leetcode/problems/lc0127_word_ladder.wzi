@@ -1,0 +1,207 @@
+// WZAUDIT: LeetCode 127 "Word Ladder" (Hard, Graphs)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given begin_word != end_word and a list of 1 to 5000 distinct words, all of
+// one length between 1 and 10 and all lowercase English letters, return the number of
+// words in the shortest sequence from begin_word to end_word in which consecutive words
+// differ in exactly one letter and every word after the first is in the list, or 0 when
+// there is none.
+// Model: words are Strings. Each word files itself under its wildcard patterns ("h*t")
+// in a Map<String, List<String>>; a breadth-first search over frontier Lists takes each
+// pattern's bucket out of the map the first time it is reached, so each bucket is scanned
+// once. O(N * L^2) time for N words of length L, O(N * L^2) space.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn ladder_length(begin_word: String, end_word: String, word_list: List<String>) -> Int {
+    if !word_list.contains(end_word) {
+        return 0
+    }
+    var buckets = Map<String, List<String>>()
+    for word in word_list {
+        for key in wildcard_keys(word) {
+            buckets.insert_if_absent(key, [])
+            buckets[key].push(word)
+        }
+    }
+    var seen = Set<String>()
+    seen.add(begin_word)
+    var frontier = [begin_word]
+    var length = 1
+    while frontier.len() > 0 {
+        length += 1
+        var next = List<String>()
+        for word in frontier {
+            for key in wildcard_keys(word) {
+                for neighbour in buckets.remove(key) ?? [] {
+                    if neighbour == end_word {
+                        return length
+                    }
+                    if !seen.contains(neighbour) {
+                        seen.add(neighbour)
+                        next.push(neighbour)
+                    }
+                }
+            }
+        }
+        frontier = next
+    }
+    0
+}
+
+fn wildcard_keys(word: String) -> List<String> {
+    let letters = word.chars()
+    var keys = List<String>()
+    for i in 0..letters.len() {
+        var pattern = letters
+        pattern[i] = "*"
+        keys.push(pattern.join(""))
+    }
+    keys
+}
+
+fn one_apart(a: String, b: String) -> Bool {
+    let x = a.chars()
+    let y = b.chars()
+    (0..x.len()).to_list().count(fn(i) { x[i] != y[i] }) == 1
+}
+
+// Independent oracle: breadth-first search that compares every pair of words letter by
+// letter instead of using patterns.
+fn length_by_pairs(begin_word: String, end_word: String, word_list: List<String>) -> Int {
+    var distance = Map<String, Int>()
+    distance[begin_word] = 1
+    var queue = Deque<String>()
+    queue.push_back(begin_word)
+    while let Some(word) = queue.pop_front() {
+        let here = distance[word] ?? 0
+        for other in word_list {
+            if !distance.contains_key(other) && one_apart(word, other) {
+                distance[other] = here + 1
+                queue.push_back(other)
+            }
+        }
+    }
+    distance[end_word] ?? 0
+}
+
+fn word_from_code(length: Int, code: Int, alphabet: Int) -> String {
+    var letters = List<String>()
+    var rest = code
+    for _ in 0..length {
+        letters.push((97 + rest % alphabet).character().unwrap())
+        rest /= alphabet
+    }
+    letters.join("")
+}
+
+// Words "aaaaaaa" followed by a reflected Gray code over three base-26 digits, so
+// consecutive words differ in one letter.
+fn gray_words(count: Int) -> List<String> {
+    var words = List<String>()
+    for i in 0..count {
+        let high = i / 676
+        let middle = if high % 2 == 0 { i / 26 % 26 } else { 25 - i / 26 % 26 }
+        let low = if (i / 26) % 2 == 0 { i % 26 } else { 25 - i % 26 }
+        let tail = [high, middle, low].map(
+            fn(digit) { (97 + digit).character().unwrap() },
+        )
+        words.push("aaaaaaa{tail.join("")}")
+    }
+    words
+}
+
+// Word k has its first k % 10 letters one past letter k / 10 (counting from "a") and the
+// rest at that letter, so word i and word j differ in min(j - i, 10) letters: the only
+// ladder from the first to the last is all 121 words, using letters "a" through "m".
+fn staircase_words() -> List<String> {
+    var words = List<String>()
+    for k in 0..121 {
+        var letters = List<String>()
+        for position in 0..10 {
+            let offset = if position < k % 10 { 1 } else { 0 }
+            letters.push((97 + k / 10 + offset).character().unwrap())
+        }
+        words.push(letters.join(""))
+    }
+    words
+}
+
+// Distinct words whose first four letters come from "n" through "z", at least four letters
+// away from every staircase word.
+fn padding_words(count: Int) -> List<String> {
+    var words = List<String>()
+    for i in 0..count {
+        let head = [i % 13, i / 13 % 13, i / 169 % 13, i / 2197 % 13].map(
+            fn(digit) { (110 + digit).character().unwrap() },
+        )
+        words.push("{head.join("")}aaaaaa")
+    }
+    words
+}
+
+test "leetcode examples" {
+    assert ladder_length("hit", "cog", ["hot", "dot", "dog", "lot", "log", "cog"]) == 5
+    assert ladder_length("hit", "cog", ["hot", "dot", "dog", "lot", "log"]) == 0
+}
+
+test "one letter, the begin word in the list, and dead ends" {
+    assert ladder_length("a", "c", ["a", "b", "c"]) == 2
+    assert ladder_length("hot", "dog", ["hot", "dog"]) == 0
+    assert ladder_length("hot", "dot", ["hot", "dot"]) == 2
+    assert ladder_length("ab", "cd", ["ad", "cd"]) == 3
+    assert ladder_length("ab", "cd", ["xy", "cd"]) == 0
+    assert ladder_length(
+        "leet",
+        "code",
+        ["lest", "leet", "lose", "code", "lode", "robe", "lost"],
+    )
+        == 6
+}
+
+test "gray words differ in one letter in sequence" {
+    let words = gray_words(5000)
+    assert words.to_set().len() == 5000
+    for i in 1..30 {
+        assert one_apart(words[i - 1], words[i])
+    }
+    assert one_apart(words[675], words[676])
+    assert one_apart(words[4998], words[4999])
+}
+
+test "independent pairwise oracle on every two-letter list over three letters" {
+    var all = List<String>()
+    for code in 0..9 {
+        all.push(word_from_code(2, code, 3))
+    }
+    for mask in 1..512 {
+        var words = List<String>()
+        for i in 0..9 {
+            if (mask >> i) & 1 == 1 {
+                words.push(all[i])
+            }
+        }
+        for (begin, end) in [(0, 8), (4, 2), (1, 3)] {
+            assert ladder_length(all[begin], all[end], words)
+                == length_by_pairs(all[begin], all[end], words), "mask {mask}"
+        }
+    }
+}
+
+test "original maximum: 5000 words of 10 letters" {
+    let stairs = staircase_words()
+    let crowded = stairs.concat(padding_words(5000 - 121))
+    assert crowded.to_set().len() == 5000
+    assert ladder_length(stairs[0], stairs[120], crowded) == 121
+    assert ladder_length(stairs[120], stairs[0], crowded.reversed()) == 121
+    assert ladder_length(
+        stairs[0],
+        stairs[120],
+        crowded[0..120].concat(crowded[121..5000]),
+    )
+        == 0
+    let gray = gray_words(5000)
+    assert ladder_length(gray[0], gray[4999], gray) == 4
+    assert ladder_length(gray[0], gray[25], gray) == 2
+    assert ladder_length(gray[0], gray[26], gray) == 3
+    assert ladder_length("zzzzzzzzzz", gray[4999], gray) == 0
+}

@@ -1,0 +1,61 @@
+// WZAUDIT: LeetCode 7 "Reverse Integer" (Medium, Bit Manipulation)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: a signed 32-bit integer -2^31 <= x <= 2^31 - 1; answer x with its decimal
+// digits reversed, keeping the sign, or 0 when the reversal leaves the signed 32-bit range.
+// The environment may not store 64-bit integers.
+// Model: x, the answer and every intermediate are Int32, so no wider type is involved;
+// checked_mul and checked_add answer None exactly when a step would leave Int32, and that
+// None is the 0 answer. Truncating % and / keep the sign on every digit. O(log10 |x|) time,
+// O(1) space.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn reverse(x: Int32) -> Int32 {
+    var rest = x
+    var reversed: Int32 = 0
+    while rest != 0 {
+        let shifted = reversed.checked_mul(10) ?? return 0
+        reversed = shifted.checked_add(rest % 10) ?? return 0
+        rest /= 10
+    }
+    reversed
+}
+
+fn reversed_by_text(x: Int) -> Int {
+    let digits = "{abs(x)}".chars().reversed().join("")
+    let magnitude = digits.parse_int().unwrap()
+    let answer = if x < 0 { -magnitude } else { magnitude }
+    if -2147483648 <= answer <= 2147483647 { answer } else { 0 }
+}
+
+test "leetcode examples" {
+    assert reverse(123) == 321
+    assert reverse(-123) == -321
+    assert reverse(120) == 21
+}
+
+test "original value bounds and the overflow edge" {
+    assert reverse(0) == 0
+    assert reverse(2147483647) == 0
+    assert reverse(-2147483648) == 0
+    assert reverse(1534236469) == 0
+    assert reverse(1463847412) == 2147483641
+    assert reverse(-1463847412) == -2147483641
+    assert reverse(1563847412) == 0
+    assert reverse(-1563847412) == 0
+    assert reverse(2147447412) == 2147447412
+    assert reverse(-2147447412) == -2147447412
+    assert reverse(1000000003) == 0
+    assert reverse(1000000002) == 2000000001
+}
+
+test "small values and a stride across the full range match a text reversal" {
+    for x in -2000..=2000 {
+        assert Int(reverse(Int32(x))) == reversed_by_text(x)
+    }
+    var x = -2147483648
+    while x <= 2147483647 {
+        assert Int(reverse(Int32(x))) == reversed_by_text(x)
+        x += 1000003
+    }
+}

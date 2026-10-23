@@ -1,0 +1,114 @@
+// WZAUDIT: LeetCode 1584 "Min Cost to Connect All Points" (Medium, Advanced Graphs)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given 1 <= n <= 1000 distinct points (x, y) with -10^6 <= x, y <= 10^6, where
+// joining two points costs their Manhattan distance, return the minimum total cost that
+// connects every point.
+// Model: points are (Int, Int) tuples. The graph is complete, so Prim's algorithm keeps a
+// dense List of each outside point's distance to the tree and scans it instead of using a
+// heap: O(n^2) time, O(n) space.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn min_cost_connect_points(points: List<(Int, Int)>) -> Int {
+    let n = points.len()
+    var joined = filled(n, false)
+    var distance = points.map(fn(point) { manhattan(points[0], point) })
+    joined[0] = true
+    var total = 0
+    for _ in 1..n {
+        var next = -1
+        for i in 0..n {
+            if !joined[i] && (next < 0 || distance[i] < distance[next]) {
+                next = i
+            }
+        }
+        joined[next] = true
+        total += distance[next]
+        for i in 0..n {
+            if !joined[i] {
+                distance[i] = min(distance[i], manhattan(points[next], points[i]))
+            }
+        }
+    }
+    total
+}
+
+fn manhattan(a: (Int, Int), b: (Int, Int)) -> Int {
+    let (ax, ay) = a
+    let (bx, by) = b
+    abs(ax - bx) + abs(ay - by)
+}
+
+fn scattered(count: Int, seed: Int, span: Int) -> List<(Int, Int)> {
+    var points = List<(Int, Int)>()
+    var seen = Set<(Int, Int)>()
+    var state = seed
+    while points.len() < count {
+        state = (state * 1103515245 + 12345) % 2147483648
+        let x = state % (2 * span + 1) - span
+        state = (state * 1103515245 + 12345) % 2147483648
+        let y = state % (2 * span + 1) - span
+        if !seen.contains((x, y)) {
+            seen.add((x, y))
+            points.push((x, y))
+        }
+    }
+    points
+}
+
+// Independent oracle: Kruskal's algorithm over every sorted pair, merging component labels.
+fn cost_by_kruskal(points: List<(Int, Int)>) -> Int {
+    let n = points.len()
+    var pairs = List<(Int, Int, Int)>()
+    for i in 0..n {
+        for j in i + 1..n {
+            pairs.push((manhattan(points[i], points[j]), i, j))
+        }
+    }
+    pairs.sort()
+    var label = (0..n).to_list()
+    var total = 0
+    for (cost, i, j) in pairs {
+        let keep = label[i]
+        let gone = label[j]
+        if keep == gone {
+            continue
+        }
+        total += cost
+        for inout value in &label {
+            if value == gone {
+                value = keep
+            }
+        }
+    }
+    total
+}
+
+test "leetcode examples" {
+    assert min_cost_connect_points([(0, 0), (2, 2), (3, 10), (5, 2), (7, 0)]) == 20
+    assert min_cost_connect_points([(3, 12), (-2, 5), (-4, 1)]) == 18
+}
+
+test "one and two points, ties, and lines" {
+    assert min_cost_connect_points([(5, -5)]) == 0
+    assert min_cost_connect_points([(0, 0), (1, 1)]) == 2
+    assert min_cost_connect_points([(0, 0), (1, 0), (0, 1), (1, 1)]) == 3
+    assert min_cost_connect_points([(0, 0), (0, 4), (0, 1), (0, 9)]) == 9
+    assert min_cost_connect_points([(-1000000, -1000000), (1000000, 1000000)]) == 4000000
+}
+
+test "independent Kruskal oracle on generated point sets" {
+    for seed in 1..=200 {
+        let count = 1 + seed % 9
+        let points = scattered(count, seed, 3 + seed % 20)
+        assert min_cost_connect_points(points) == cost_by_kruskal(points), "seed {seed}"
+    }
+}
+
+test "original maximum: 1000 points at the coordinate limits" {
+    var row = List<(Int, Int)>()
+    for i in 0..1000 {
+        row.push((-1000000 + i * 2000, if i % 2 == 0 { -1000000 } else { 1000000 }))
+    }
+    assert min_cost_connect_points(row) == 998 * 4000 + 2000 + 2000000
+}

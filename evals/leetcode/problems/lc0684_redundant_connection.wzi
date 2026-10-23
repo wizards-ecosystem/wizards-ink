@@ -1,0 +1,172 @@
+// WZAUDIT: LeetCode 684 "Redundant Connection" (Medium, Graphs)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: a tree on nodes 1..=n (3 <= n <= 1000) gained one extra edge; `edges` holds
+// the n distinct undirected edges (a, b) with 1 <= a < b <= n, and the graph is connected.
+// Return the edge whose removal leaves a tree, choosing the one that occurs last in
+// `edges` when several qualify.
+// Model: edges are (Int, Int) tuples. Union-find over a List<Int> parent array with path
+// halving and union by rank; the first edge that joins two nodes already connected is the
+// answer: O(n * alpha(n)) time, O(n) space. The result is (Int, Int)? because an acyclic
+// input, which the contract excludes, has no redundant edge.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn find_redundant_connection(edges: List<(Int, Int)>) -> (Int, Int)? {
+    var parent = (0..=edges.len()).to_list()
+    var rank = filled(edges.len() + 1, 0)
+    for (a, b) in edges {
+        let root_a = parent.find_root(a)
+        let root_b = parent.find_root(b)
+        if root_a == root_b {
+            return Some((a, b))
+        }
+        if rank[root_a] < rank[root_b] {
+            parent[root_a] = root_b
+        } else {
+            parent[root_b] = root_a
+            if rank[root_a] == rank[root_b] {
+                rank[root_a] += 1
+            }
+        }
+    }
+    None
+}
+
+fn find_root(parent: inout List<Int>, node: Int) -> Int {
+    var at = node
+    while parent[at] != at {
+        parent[at] = parent[parent[at]]
+        at = parent[at]
+    }
+    at
+}
+
+fn all_pairs(n: Int) -> List<(Int, Int)> {
+    var pairs = List<(Int, Int)>()
+    for a in 1..=n {
+        for b in a + 1..=n {
+            pairs.push((a, b))
+        }
+    }
+    pairs
+}
+
+fn path_edges(n: Int) -> List<(Int, Int)> {
+    var edges = List<(Int, Int)>()
+    for i in 1..n {
+        edges.push((i, i + 1))
+    }
+    edges
+}
+
+// Independent oracle: drop each edge from the last one backwards and keep the first whose
+// removal leaves every node reachable from node 1 by breadth-first search.
+fn redundant_by_removal(n: Int, edges: List<(Int, Int)>) -> (Int, Int)? {
+    for k in 0..edges.len() {
+        let skip = edges.len() - 1 - k
+        var adjacent = filled(n + 1, List<Int>())
+        for i in 0..edges.len() {
+            if i != skip {
+                let (a, b) = edges[i]
+                adjacent[a].push(b)
+                adjacent[b].push(a)
+            }
+        }
+        var seen = filled(n + 1, false)
+        seen[1] = true
+        var queue = Deque<Int>()
+        queue.push_back(1)
+        var reached = 1
+        while let Some(node) = queue.pop_front() {
+            for next in adjacent[node] {
+                if !seen[next] {
+                    seen[next] = true
+                    reached += 1
+                    queue.push_back(next)
+                }
+            }
+        }
+        if reached == n {
+            return Some(edges[skip])
+        }
+    }
+    None
+}
+
+test "leetcode examples" {
+    assert find_redundant_connection([(1, 2), (1, 3), (2, 3)]) == Some((2, 3))
+    assert find_redundant_connection([(1, 2), (2, 3), (3, 4), (1, 4), (1, 5)])
+        == Some((1, 4))
+}
+
+test "the last qualifying edge wins in every order of a triangle" {
+    let triangle = [(1, 2), (1, 3), (2, 3)]
+    for first in 0..3 {
+        for second in 0..3 {
+            if first == second {
+                continue
+            }
+            let order = [triangle[first], triangle[second], triangle[3 - first - second]]
+            assert find_redundant_connection(order) == Some(order[2])
+        }
+    }
+}
+
+test "edges outside the cycle never qualify" {
+    assert find_redundant_connection([(1, 2), (2, 3), (3, 4), (2, 4), (4, 5)])
+        == Some((2, 4))
+    assert find_redundant_connection([(3, 4), (1, 2), (2, 4), (1, 3), (4, 5)])
+        == Some((1, 3))
+    assert find_redundant_connection([(4, 5), (1, 4), (2, 4), (1, 2), (3, 4)])
+        == Some((1, 2))
+}
+
+test "independent removal oracle on every connected one-cycle graph of 4 and 5 nodes" {
+    var checked = 0
+    for n in 4..=5 {
+        let pairs = all_pairs(n)
+        for mask in 0..1 << pairs.len() {
+            if mask.count_ones() != n {
+                continue
+            }
+            var edges = List<(Int, Int)>()
+            for i in 0..pairs.len() {
+                if (mask >> i) & 1 == 1 {
+                    edges.push(pairs[i])
+                }
+            }
+            let want = redundant_by_removal(n, edges)
+            if want == None {
+                continue
+            }
+            assert find_redundant_connection(edges) == want
+            let backwards = edges.reversed()
+            assert find_redundant_connection(backwards)
+                == redundant_by_removal(n, backwards)
+            checked += 1
+        }
+    }
+    assert checked == 15 + 222
+}
+
+test "original maximum: 1000 nodes" {
+    var ring = path_edges(1000)
+    ring.push((1, 1000))
+    assert find_redundant_connection(ring) == Some((1, 1000))
+    var closed_first = [(1, 1000)]
+    for edge in path_edges(1000) {
+        closed_first.push(edge)
+    }
+    assert find_redundant_connection(closed_first) == Some((999, 1000))
+    var star = List<(Int, Int)>()
+    for leaf in 2..=1000 {
+        star.push((1, leaf))
+    }
+    star.push((999, 1000))
+    assert find_redundant_connection(star) == Some((999, 1000))
+    var tail = [(1, 2), (2, 3), (1, 3)]
+    for i in 3..1000 {
+        tail.push((i, i + 1))
+    }
+    assert find_redundant_connection(tail) == Some((1, 3))
+}

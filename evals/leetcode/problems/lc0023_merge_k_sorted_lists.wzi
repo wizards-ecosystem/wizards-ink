@@ -1,30 +1,18 @@
 // WZAUDIT: LeetCode 23 "Merge k Sorted Lists" (Hard, Linked List)
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Verification: source-bound records are retained in ../results/.
 // Contract: merge k sorted linked lists; 0 <= k <= 10000, each length <= 500,
 // total nodes <= 10000, values in [-10000, 10000]. The statement does not require reuse.
-// Model: recursive enum values encode finite list occurrences. The result is rebuilt
-// from payloads; sequence/multiplicity tests do not establish original-node identity.
-// Cost: O(k + N log(k + 1)) operations, O(k) cursors/heap and O(N) collected/result values.
-// The solver and its conversions use iterative traversals.
+// Model: recursive enum values encode finite list occurrences. A min-heap holds one
+// (value, list index, rest) entry per nonempty list; the index breaks ties, so the rest is
+// never compared. The result is rebuilt from payloads; sequence/multiplicity tests do not
+// establish original-node identity. Cost: O(k + N log(k + 1)) operations, O(k) heap
+// entries and O(N) collected/result values. Traversals are iterative.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
 
 enum ListNode {
     End
     Node(Int, ListNode)
-}
-
-fn head(list: ListNode) -> Int? {
-    match list {
-        Node(value, _) => Some(value)
-        End => None
-    }
-}
-
-fn tail(list: ListNode) -> ListNode {
-    match list {
-        Node(_, rest) => rest
-        End => End
-    }
 }
 
 fn from_list(values: List<Int>) -> ListNode {
@@ -52,19 +40,18 @@ fn to_list(list: ListNode) -> List<Int> {
 }
 
 fn merge_k_lists(lists: List<ListNode>) -> ListNode {
-    var remaining = lists
-    var pending = Heap<(Int, Int)>()
-    for i in 0..remaining.len() {
-        let value = remaining[i].head() ?? continue
-        pending.push((value, i))
+    var pending = Heap<(Int, Int, ListNode)>()
+    for i in 0..lists.len() {
+        if let Node(value, rest) = lists[i] {
+            pending.push((value, i, rest))
+        }
     }
     var merged = List<Int>()
-    loop {
-        let (value, i) = pending.pop() ?? break
+    while let Some((value, i, rest)) = pending.pop() {
         merged.push(value)
-        remaining[i] = remaining[i].tail()
-        let next = remaining[i].head() ?? continue
-        pending.push((next, i))
+        if let Node(next, more) = rest {
+            pending.push((next, i, more))
+        }
     }
     from_list(merged)
 }
@@ -108,6 +95,35 @@ test "thousands of tiny lists interleave with empty ones" {
         expected.push(v - 5000)
     }
     assert to_list(merge_k_lists(lists)) == expected
+}
+
+test "original maximum: 10,000 lists, 500-node lists, 10,000 nodes, value extremes" {
+    var singles = List<ListNode>()
+    var expected = List<Int>()
+    for j in 0..10000 {
+        let value = if j % 2 == 0 { 10000 - j } else { j - 10000 }
+        singles.push(Node(value, End))
+        expected.push(value)
+    }
+    expected.sort()
+    assert merge_k_lists(singles).to_list() == expected
+    var long = List<ListNode>()
+    expected = []
+    for j in 0..20 {
+        var values = List<Int>()
+        for step in 0..500 {
+            values.push(-10000 + j + step * 40)
+        }
+        expected = expected.concat(values)
+        long.push(from_list(values))
+    }
+    expected.sort()
+    assert merge_k_lists(long).to_list() == expected
+    let empties = filled(10000, ListNode.End)
+    assert merge_k_lists(empties) == End
+    let extremes = [from_list(filled(500, 10000)), from_list(filled(500, -10000))]
+    assert merge_k_lists(extremes).to_list()
+        == filled(500, -10000).concat(filled(500, 10000))
 }
 
 test "value merge matches flattening and sorting" {

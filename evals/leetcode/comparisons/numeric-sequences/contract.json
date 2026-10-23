@@ -4198,9 +4198,9 @@
       "id": 268,
       "directory": "lc0268_missing_number",
       "source": "evals/leetcode/problems/lc0268_missing_number.wzi",
-      "source_sha256": "fa66966607a160bbc60e8ccf4947597ab6f60d87bf9e7b75b74979559578912b",
+      "source_sha256": "8f6377d5188becc0499ec5647476ac5f209f143c5d72b0f71557c4e0b4477b84",
       "solver": "missing_number",
-      "solver_sha256": "a209d2001747631ea1d1f97f5e8f48cf53fd0091535598ae5658c60384ae221e",
+      "solver_sha256": "c0babe2f8b72801feef02d94e2408cda1cd2a8ebed0c7b3efa5f360380cd57bb",
       "helpers": [],
       "statement": "https://leetcode.com/problems/missing-number/",
       "prior_reviews": [
@@ -4211,6 +4211,14 @@
         {
           "path": "evals/leetcode/results/review-batch7-2026-09-05.json",
           "sha256": "3863e55618f9ef1ffe4ec576349443c3698c6a2c5260b7b923b6f8155e775d12"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
         }
       ],
       "original_domain": "1..10000 distinct members of0..n; exactly one missing",

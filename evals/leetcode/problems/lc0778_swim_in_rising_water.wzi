@@ -1,0 +1,164 @@
+// WZAUDIT: LeetCode 778 "Swim in Rising Water" (Hard, Advanced Graphs)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given an n x n grid (1 <= n <= 50) whose elevations are a permutation of
+// 0..n * n, where at time t one may swim between 4-directionally adjacent cells whose
+// elevations are both at most t, return the least t at which (n - 1, n - 1) can be reached
+// from (0, 0).
+// Model: the grid is a List<List<Int>> value. A Dijkstra-style search pops the lowest
+// frontier cell from a Heap<(Int, Int, Int)> of (elevation, row, column); the answer is the
+// highest elevation popped before the target. O(n^2 log n) time, O(n^2) space.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn swim_in_water(grid: List<List<Int>>) -> Int {
+    let n = grid.len()
+    let steps = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+    var seen = filled(n, filled(n, false))
+    var frontier = Heap<(Int, Int, Int)>()
+    frontier.push((grid[0][0], 0, 0))
+    seen[0][0] = true
+    var level = 0
+    while let Some((height, r, c)) = frontier.pop() {
+        level = max(level, height)
+        if r == n - 1 && c == n - 1 {
+            break
+        }
+        for (dr, dc) in steps {
+            let y = r + dr
+            let x = c + dc
+            if 0 <= y < n && 0 <= x < n && !seen[y][x] {
+                seen[y][x] = true
+                frontier.push((grid[y][x], y, x))
+            }
+        }
+    }
+    level
+}
+
+fn shuffled_grid(n: Int, seed: Int) -> List<List<Int>> {
+    var values = (0..n * n).to_list()
+    var state = seed
+    for k in 0..values.len() {
+        let i = values.len() - 1 - k
+        state = (state * 1103515245 + 12345) % 2147483648
+        values.swap(i, state % (i + 1))
+    }
+    var grid = List<List<Int>>()
+    for r in 0..n {
+        grid.push(values[r * n..(r + 1) * n])
+    }
+    grid
+}
+
+// Elevations rise along a serpentine path from (0, 0) to the far corner; every other cell
+// is higher than the whole path.
+fn serpentine_levels(n: Int) -> List<List<Int>> {
+    var grid = filled(n, filled(n, -1))
+    var next = 0
+    for r in 0..n {
+        if r % 2 == 0 {
+            for k in 0..n {
+                grid[r][if r % 4 == 0 { k } else { n - 1 - k }] = next
+                next += 1
+            }
+        } else {
+            grid[r][if r % 4 == 1 { n - 1 } else { 0 }] = next
+            next += 1
+        }
+    }
+    for r in 0..n {
+        for c in 0..n {
+            if grid[r][c] < 0 {
+                grid[r][c] = next
+                next += 1
+            }
+        }
+    }
+    grid
+}
+
+// Independent oracle: binary search on t, where a breadth-first search through cells of
+// elevation at most t decides whether the target is reachable.
+fn time_by_flooding(grid: List<List<Int>>) -> Int {
+    var low = 0
+    var high = grid.len() * grid.len() - 1
+    while low < high {
+        let t = (low + high) / 2
+        if reachable_by(grid, t) {
+            high = t
+        } else {
+            low = t + 1
+        }
+    }
+    low
+}
+
+fn reachable_by(grid: List<List<Int>>, t: Int) -> Bool {
+    let n = grid.len()
+    if grid[0][0] > t {
+        return false
+    }
+    var seen = filled(n, filled(n, false))
+    seen[0][0] = true
+    var queue = Deque<(Int, Int)>()
+    queue.push_back((0, 0))
+    while let Some((r, c)) = queue.pop_front() {
+        for (y, x) in [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)] {
+            if 0 <= y < n && 0 <= x < n && !seen[y][x] && grid[y][x] <= t {
+                seen[y][x] = true
+                queue.push_back((y, x))
+            }
+        }
+    }
+    seen[n - 1][n - 1]
+}
+
+test "leetcode examples" {
+    assert swim_in_water([[0, 2], [1, 3]]) == 3
+    let second = [
+        [0, 1, 2, 3, 4],
+        [24, 23, 22, 21, 5],
+        [12, 13, 14, 15, 16],
+        [11, 17, 18, 19, 20],
+        [10, 9, 8, 7, 6],
+    ]
+    assert swim_in_water(second) == 16
+}
+
+test "one cell and the start or target as the bottleneck" {
+    assert swim_in_water([[0]]) == 0
+    assert swim_in_water([[3, 0], [1, 2]]) == 3
+    assert swim_in_water([[0, 1], [2, 3]]) == 3
+    assert swim_in_water([[0, 8, 7], [1, 6, 5], [2, 3, 4]]) == 4
+}
+
+test "independent flooding oracle on every 2 x 2 and sampled 3 x 3 and 4 x 4 grid" {
+    for a in 0..4 {
+        for b in 0..4 {
+            for c in 0..4 {
+                if a != b && a != c && b != c {
+                    let grid = [[a, b], [c, 6 - a - b - c]]
+                    assert swim_in_water(grid) == time_by_flooding(grid)
+                }
+            }
+        }
+    }
+    for seed in 1..=300 {
+        let small = shuffled_grid(3, seed)
+        assert swim_in_water(small) == time_by_flooding(small), "3 x 3 seed {seed}"
+        let wider = shuffled_grid(4, seed)
+        assert swim_in_water(wider) == time_by_flooding(wider), "4 x 4 seed {seed}"
+    }
+}
+
+test "original maximum: 50 x 50 grids" {
+    var rising = List<List<Int>>()
+    for r in 0..50 {
+        rising.push((r * 50..(r + 1) * 50).to_list())
+    }
+    assert swim_in_water(rising) == 2499
+    let snake = serpentine_levels(50)
+    assert swim_in_water(snake) == 25 * 50 + 25 - 1
+    let mixed = shuffled_grid(50, 778)
+    assert swim_in_water(mixed) == time_by_flooding(mixed)
+}

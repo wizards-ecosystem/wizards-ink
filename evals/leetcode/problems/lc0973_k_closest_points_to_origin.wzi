@@ -7,8 +7,9 @@
 // squared distance is at most 2 * 10^8, Int never overflows, and sqrt is never needed.
 // Model: a point is the tuple (Int, Int). A bounded max-heap Heap<(Desc<Int>, Int, Int)>
 // keeps the k nearest points seen so far and evicts the farthest whenever it holds k + 1,
-// for O(n log(k + 1)) time and O(k) space. The answer is filled back to front so it comes out
-// nearest first; k <= 0 answers [] and k > n answers every point. Nothing recurses.
+// for O(n log(k + 1)) time and O(k) space. The heap pops farthest first, so the answer is
+// reversed to come out nearest first; k <= 0 answers [] and k > n answers every point.
+// Nothing recurses.
 
 fn squared_distance(point: (Int, Int)) -> Int {
     let (x, y) = point
@@ -23,13 +24,11 @@ fn k_closest(points: List<(Int, Int)>, k: Int) -> List<(Int, Int)> {
             let _ = farthest.pop()
         }
     }
-    let kept = farthest.len()
-    var out = filled(kept, (0, 0))
-    for slot in 0..kept {
-        let (_, x, y) = farthest.pop() ?? break
-        out[kept - 1 - slot] = (x, y)
+    var out = List<(Int, Int)>()
+    while let Some((_, x, y)) = farthest.pop() {
+        out.push((x, y))
     }
-    out
+    out.reversed()
 }
 
 fn distances(points: List<(Int, Int)>) -> List<Int> {

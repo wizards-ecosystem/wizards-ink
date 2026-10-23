@@ -25,8 +25,7 @@ fn can_finish(course_count: Int, prerequisites: List<(Int, Int)>) -> Bool {
         }
     }
     var taken = 0
-    loop {
-        let course = ready.pop_front() ?? break
+    while let Some(course) = ready.pop_front() {
         taken += 1
         for next in unlocks[course] {
             indegree[next] -= 1

@@ -1,7 +1,7 @@
 // WZAUDIT: original solver with comparison input/output protocol.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn product_except_self(numbers: List<Int>) -> List<Int> {
     let n = numbers.len()

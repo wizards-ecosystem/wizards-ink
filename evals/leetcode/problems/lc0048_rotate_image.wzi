@@ -1,14 +1,14 @@
 // WZAUDIT: LeetCode 48 "Rotate Image" (Medium, Math & Geometry)
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: an n x n matrix of Int, 1 <= n <= 20, cells in [-1000, 1000]; rotate it 90
+// degrees clockwise in place, without allocating another matrix.
+// Model: the in-place mutation is an inout parameter, rotate(inout List<List<Int>>),
+// dot-called on a var: transpose across the main diagonal, then reverse every row with
+// swaps. O(n^2) time and O(1) auxiliary values on unique storage; a retained value
+// snapshot of the caller's matrix can require O(n^2) copy-on-write storage. No rows is a
+// no-op. rotated(matrix) builds the answer fresh from the index formula as the checker.
 // Verification: source-bound records are retained in ../results/.
 // Findings: none
-// Contract: an n x n matrix of Int, 1 <= n <= 20, cells in [-1000, 1000]; rotate it 90
-// degrees clockwise by mutating the input matrix. The algorithm uses O(n^2) operations
-// and O(1) auxiliary values on unique storage; retained value snapshots can require
-// O(n^2) copy-on-write storage. An inout parameter exposes the mutation; no rows is a no-op.
-// Model: transpose across the main diagonal, then reverse every row with swaps;
-// rotate(inout List<List<Int>>) is dot-called on a var. rotated(matrix) builds the answer
-// fresh from the index formula and serves the tests as an independent checker.
 
 fn transpose(matrix: inout List<List<Int>>) {
     let n = matrix.len()
@@ -35,8 +35,8 @@ fn rotate(matrix: inout List<List<Int>>) {
     matrix.reverse_rows()
 }
 
-// Cell (i, j) of the rotation is cell (n - 1 - j, i) of the source.
 fn rotated(matrix: List<List<Int>>) -> List<List<Int>> {
+    // Cell (i, j) of the rotation is cell (n - 1 - j, i) of the source.
     let n = matrix.len()
     var out = filled(n, filled(n, 0))
     for i in 0..n {
@@ -91,10 +91,20 @@ test "four turns are the identity, the centre stays, and the source keeps its va
     assert m == source
 }
 
-test "extremes, duplicates, and every contract size agree with the index formula" {
+test "original maximum: extremes, duplicates, and every contract size through 20 agree with the index formula" {
     var edges = [[-1000, 1000, -1000], [1000, 0, 1000], [-1000, 1000, -1000]]
     edges.rotate()
     assert edges == [[-1000, 1000, -1000], [1000, 0, 1000], [-1000, 1000, -1000]]
+
+    var bounds = filled(20, filled(20, -1000))
+    bounds[0] = filled(20, 1000)
+    let source = bounds
+    bounds.rotate()
+    assert bounds == rotated(source)
+    for i in 0..20 {
+        assert bounds[i][19] == 1000
+        assert bounds[i][0..19] == filled(19, -1000)
+    }
 
     var x = 48
     for n in 1..=20 {

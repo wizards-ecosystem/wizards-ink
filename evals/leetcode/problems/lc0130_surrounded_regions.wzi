@@ -1,0 +1,192 @@
+// WZAUDIT: LeetCode 130 "Surrounded Regions" (Medium, Graphs)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given an m x n board (1 <= m, n <= 200) of "X" and "O", capture every region
+// of "O" cells (joined horizontally or vertically) that touches no edge of the board by
+// turning it into "X", modifying the board in place.
+// Model: the board is a List<List<String>> of one-character strings passed `inout`, which
+// is Wizzy's in-place mutation: the caller's variable holds the captured board after the
+// call, and any copy taken before it is unchanged. Edge-connected "O" cells are marked
+// safe by a search over an explicit List stack, since one winding region can hold 20,000
+// cells, then every unsafe cell becomes "X". O(m*n) time and space.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn solve(board: inout List<List<String>>) {
+    let rows = board.len()
+    let cols = board[0].len()
+    let steps = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+    var safe = filled(rows, filled(cols, false))
+    var stack = List<(Int, Int)>()
+    for r in 0..rows {
+        for c in 0..cols {
+            let edge = r == 0 || r == rows - 1 || c == 0 || c == cols - 1
+            if edge && board[r][c] == "O" {
+                safe[r][c] = true
+                stack.push((r, c))
+            }
+        }
+    }
+    while let Some((r, c)) = stack.pop() {
+        for (dr, dc) in steps {
+            let y = r + dr
+            let x = c + dc
+            if 0 <= y < rows && 0 <= x < cols && !safe[y][x] && board[y][x] == "O" {
+                safe[y][x] = true
+                stack.push((y, x))
+            }
+        }
+    }
+    for r in 0..rows {
+        for c in 0..cols {
+            if !safe[r][c] {
+                board[r][c] = "X"
+            }
+        }
+    }
+}
+
+fn from_rows(rows: List<String>) -> List<List<String>> {
+    rows.map(fn(row) { row.chars() })
+}
+
+fn solved(rows: List<String>) -> List<List<String>> {
+    var board = from_rows(rows)
+    solve(&board)
+    board
+}
+
+fn board_from_code(rows: Int, cols: Int, code: Int) -> List<List<String>> {
+    var board = filled(rows, filled(cols, "X"))
+    for r in 0..rows {
+        for c in 0..cols {
+            if (code >> (r * cols + c)) & 1 == 1 {
+                board[r][c] = "O"
+            }
+        }
+    }
+    board
+}
+
+// Independent oracle: each "O" cell runs its own breadth-first search and survives only
+// when that search reaches an edge cell.
+fn captured_by_search(board: List<List<String>>) -> List<List<String>> {
+    let rows = board.len()
+    let cols = board[0].len()
+    var result = board
+    for r in 0..rows {
+        for c in 0..cols {
+            if board[r][c] != "O" {
+                continue
+            }
+            var seen = Set<(Int, Int)>()
+            seen.add((r, c))
+            var queue = Deque<(Int, Int)>()
+            queue.push_back((r, c))
+            var escapes = false
+            while let Some((y, x)) = queue.pop_front() {
+                if y == 0 || y == rows - 1 || x == 0 || x == cols - 1 {
+                    escapes = true
+                    break
+                }
+                for (ny, nx) in [(y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)] {
+                    if board[ny][nx] == "O" && !seen.contains((ny, nx)) {
+                        seen.add((ny, nx))
+                        queue.push_back((ny, nx))
+                    }
+                }
+            }
+            if !escapes {
+                result[r][c] = "X"
+            }
+        }
+    }
+    result
+}
+
+// Even rows are "O" and odd rows keep one "O" at alternating ends: one winding region.
+fn serpentine(rows: Int, cols: Int) -> List<List<String>> {
+    var board = filled(rows, filled(cols, "X"))
+    for r in 0..rows {
+        if r % 2 == 0 {
+            board[r] = filled(cols, "O")
+        } else if r % 4 == 1 {
+            board[r][cols - 1] = "O"
+        } else {
+            board[r][0] = "O"
+        }
+    }
+    board
+}
+
+test "leetcode examples" {
+    assert solved(["XXXX", "XOOX", "XXOX", "XOXX"])
+        == from_rows(["XXXX", "XXXX", "XXXX", "XOXX"])
+    assert solved(["X"]) == from_rows(["X"])
+}
+
+test "edges, single lines, and nested regions" {
+    assert solved(["O"]) == from_rows(["O"])
+    assert solved(["OOO", "OOO", "OOO"]) == from_rows(["OOO", "OOO", "OOO"])
+    assert solved(["XXX", "XOX", "XXX"]) == from_rows(["XXX", "XXX", "XXX"])
+    assert solved(["OXO", "XOX", "OXO"]) == from_rows(["OXO", "XXX", "OXO"])
+    assert solved(["XOXOX"]) == from_rows(["XOXOX"])
+    assert solved(["XXXXX", "XOOOX", "XOXOX", "XOOOX", "XXOXX"])
+        == from_rows(["XXXXX", "XOOOX", "XOXOX", "XOOOX", "XXOXX"])
+    assert solved(["XXXXX", "XOOOX", "XOXOX", "XOOOX", "XXXXX"])
+        == from_rows(["XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX"])
+}
+
+test "inout writes back to the caller and leaves an earlier copy unchanged" {
+    var board = from_rows(["XXX", "XOX", "XXX"])
+    let before = board
+    solve(&board)
+    assert board == from_rows(["XXX", "XXX", "XXX"])
+    assert before == from_rows(["XXX", "XOX", "XXX"])
+    var nested = [from_rows(["XOX", "XOX"]), from_rows(["XXX", "XOX", "XXX"])]
+    solve(&nested[1])
+    assert nested == [from_rows(["XOX", "XOX"]), from_rows(["XXX", "XXX", "XXX"])]
+}
+
+test "independent search oracle on every 3 x 3 board and 512 sampled 4 x 4 boards" {
+    for code in 0..512 {
+        var board = board_from_code(3, 3, code)
+        let want = captured_by_search(board)
+        solve(&board)
+        assert board == want, "3 x 3 code {code}"
+    }
+    for k in 0..512 {
+        var board = board_from_code(4, 4, k * 127 % 65536)
+        let want = captured_by_search(board)
+        solve(&board)
+        assert board == want, "4 x 4 code {k * 127 % 65536}"
+    }
+}
+
+test "original maximum: 200 x 200 boards" {
+    var open = filled(200, filled(200, "O"))
+    solve(&open)
+    assert open == filled(200, filled(200, "O"))
+    var walled = filled(200, filled(200, "O"))
+    for i in 0..200 {
+        walled[0][i] = "X"
+        walled[199][i] = "X"
+        walled[i][0] = "X"
+        walled[i][199] = "X"
+    }
+    solve(&walled)
+    assert walled == filled(200, filled(200, "X"))
+    var snake = serpentine(200, 200)
+    solve(&snake)
+    assert snake == serpentine(200, 200)
+    var sealed = serpentine(200, 200)
+    for i in 0..200 {
+        sealed[0][i] = "X"
+        sealed[199][i] = "X"
+        sealed[i][0] = "X"
+        sealed[i][199] = "X"
+    }
+    let want = sealed
+    solve(&sealed)
+    assert sealed != want
+    assert sealed == filled(200, filled(200, "X"))
+}

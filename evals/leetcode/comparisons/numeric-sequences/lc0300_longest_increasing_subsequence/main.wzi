@@ -1,7 +1,7 @@
 // WZAUDIT: unchanged original solver bodies with comparison input/output.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn lis_length(numbers: List<Int>) -> Int {
     var tails = List<Int>()

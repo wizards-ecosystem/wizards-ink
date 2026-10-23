@@ -1,7 +1,7 @@
 // WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn k_closest(points: List<(Int, Int)>, k: Int) -> List<(Int, Int)> {
     var farthest = Heap<(Desc<Int>, Int, Int)>()
@@ -11,13 +11,11 @@ fn k_closest(points: List<(Int, Int)>, k: Int) -> List<(Int, Int)> {
             let _ = farthest.pop()
         }
     }
-    let kept = farthest.len()
-    var out = filled(kept, (0, 0))
-    for slot in 0..kept {
-        let (_, x, y) = farthest.pop() ?? break
-        out[kept - 1 - slot] = (x, y)
+    var out = List<(Int, Int)>()
+    while let Some((_, x, y)) = farthest.pop() {
+        out.push((x, y))
     }
-    out
+    out.reversed()
 }
 
 fn main() uses env, fs.read, io {

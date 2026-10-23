@@ -1,0 +1,35 @@
+import std.env
+import std.fs
+
+fn find_duplicate(nums: List<Int>) -> Int {
+    var slow = nums[0]
+    var fast = nums[nums[0]]
+    while slow != fast {
+        slow = nums[slow]
+        fast = nums[nums[fast]]
+    }
+    slow = 0
+    while slow != fast {
+        slow = nums[slow]
+        fast = nums[fast]
+    }
+    slow
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        var values = List<Int>()
+        for field in line.split(" ") {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        assert values.len() >= 2 && values[0] == 0
+        let count = values[1]
+        assert count == values.len() - 2
+        print("R {find_duplicate(values[2..values.len()])}")
+    }
+}

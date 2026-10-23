@@ -19,12 +19,6 @@ fn median_finder() -> MedianFinder {
     MedianFinder(low: Heap<Desc<Int>>(), high: Heap<Int>())
 }
 
-fn inner(wrapped: Desc<Int>) -> Int {
-    match wrapped {
-        Desc(value) => value
-    }
-}
-
 fn add_num(finder: inout MedianFinder, num: Int) {
     finder.low.push(Desc(num))
     let largest = finder.low.pop() ?? return

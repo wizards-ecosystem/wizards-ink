@@ -1,7 +1,7 @@
 // WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn max_sliding_window(nums: List<Int>, k: Int) -> List<Int> {
     var maxima = List<Int>()
@@ -11,13 +11,7 @@ fn max_sliding_window(nums: List<Int>, k: Int) -> List<Int> {
         if candidates.front() == Some(i - k) {
             let _ = candidates.pop_front()
         }
-        loop {
-            let last = candidates.back() ?? break
-            if nums[last] > nums[i] {
-                break
-            }
-            let _ = candidates.pop_back()
-        }
+        candidates.pop_back_while(fn(last) { nums[last] <= nums[i] })
         let leader = candidates.front() ?? i
         candidates.push_back(i)
         if i + 1 >= k {

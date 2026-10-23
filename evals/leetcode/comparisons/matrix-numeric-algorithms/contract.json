@@ -2926,10 +2926,10 @@
       "id": 84,
       "directory": "lc0084_largest_rectangle_in_histogram",
       "source": "evals/leetcode/problems/lc0084_largest_rectangle_in_histogram.wzi",
-      "source_sha256": "a8600001c28d5c618b0aca4ace092bdc1e077e1ebcd613162efb9ce228605013",
+      "source_sha256": "7354bdcb32ada7f35a3a93741ef46c672dc2aae0f16fac6698a5584c8dfd67f1",
       "solver": "largest_rectangle_area",
-      "solver_sha256": "56fa3fd654dfd69ca0cdfa71c4c205fc187293a561154552f851887d2cb153f1",
-      "solver_region_sha256": "56fa3fd654dfd69ca0cdfa71c4c205fc187293a561154552f851887d2cb153f1",
+      "solver_sha256": "a5aefc1a0b88504a00e7502fb3419e9741e81db8a554a82eebf5babf49f0fcb4",
+      "solver_region_sha256": "a5aefc1a0b88504a00e7502fb3419e9741e81db8a554a82eebf5babf49f0fcb4",
       "helpers": [],
       "statement": "https://leetcode.com/problems/largest-rectangle-in-histogram/",
       "prior_reviews": [
@@ -2940,6 +2940,14 @@
         {
           "path": "evals/leetcode/results/review-batch2-2026-09-05.json",
           "sha256": "2a9fc01b51080299e4091cd101e786a1ecc48f5d64f3633f653756e491ca42d2"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
         }
       ],
       "original_domain": "1..100000 heights 0..10000, unit width; maximum area 1000000000.",
@@ -3637,10 +3645,10 @@
       "id": 136,
       "directory": "lc0136_single_number",
       "source": "evals/leetcode/problems/lc0136_single_number.wzi",
-      "source_sha256": "bc2e793e0d15634a9f63255de67d4d1423e1b7a193542608947a7b915ab10667",
+      "source_sha256": "771814fe821eed9b0322be3a75c4b23a57b76924818a9eee6983fbfe4b4aa74d",
       "solver": "single_number",
-      "solver_sha256": "58f9588662b9344dde6f0cc790f4c9ff6aacabb26a2643e6e6677a649501c06a",
-      "solver_region_sha256": "58f9588662b9344dde6f0cc790f4c9ff6aacabb26a2643e6e6677a649501c06a",
+      "solver_sha256": "88019f689e8217612c9663d5a38ea7d0b145baa195ac78bb9c0cb8203ee81241",
+      "solver_region_sha256": "88019f689e8217612c9663d5a38ea7d0b145baa195ac78bb9c0cb8203ee81241",
       "helpers": [],
       "statement": "https://leetcode.com/problems/single-number/",
       "prior_reviews": [
@@ -3651,6 +3659,14 @@
         {
           "path": "evals/leetcode/results/review-batch7-2026-09-05.json",
           "sha256": "3863e55618f9ef1ffe4ec576349443c3698c6a2c5260b7b923b6f8155e775d12"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
         }
       ],
       "original_domain": "Length cap 30000 with one singleton and every other distinct value exactly twice, values -30000..30000; greatest lawful length 29999.",
@@ -3989,15 +4005,15 @@
       "id": 200,
       "directory": "lc0200_number_of_islands",
       "source": "evals/leetcode/problems/lc0200_number_of_islands.wzi",
-      "source_sha256": "112208e64a15d877558b4588ea40645914c04631503493dc4fd4d34d9ff0bbd9",
+      "source_sha256": "73c361e7bad02f4c3416e7ec0fefa9d3dd83fb92e478ad51d73f5ae29e624124",
       "solver": "num_islands",
       "solver_sha256": "92ac6a84b7914c85c04a791cf854ed5ca5e06b89fb95b9575c3640e464e96503",
       "solver_region_sha256": "92ac6a84b7914c85c04a791cf854ed5ca5e06b89fb95b9575c3640e464e96503",
       "helpers": [
         {
           "name": "sink",
-          "sha256": "0b188236a872f481a8735f4720b7d6bf5518dd87801cfaf4bd091b9208d3c801",
-          "region_sha256": "0b188236a872f481a8735f4720b7d6bf5518dd87801cfaf4bd091b9208d3c801"
+          "sha256": "06e400dce9beb043f29a8e73bcd6ad9eb2719404ab0a977e283ddf70d3069f01",
+          "region_sha256": "06e400dce9beb043f29a8e73bcd6ad9eb2719404ab0a977e283ddf70d3069f01"
         }
       ],
       "statement": "https://leetcode.com/problems/number-of-islands/",
@@ -4009,6 +4025,14 @@
         {
           "path": "evals/leetcode/results/review-batch2-2026-09-05.json",
           "sha256": "2a9fc01b51080299e4091cd101e786a1ecc48f5d64f3633f653756e491ca42d2"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
         }
       ],
       "original_domain": "Rectangular 1..300 by 1..300 binary-character grid; only orthogonal connectivity; outer boundary surrounded by water.",
@@ -4720,10 +4744,10 @@
       "id": 239,
       "directory": "lc0239_sliding_window_maximum",
       "source": "evals/leetcode/problems/lc0239_sliding_window_maximum.wzi",
-      "source_sha256": "634473375e7cb84f6cbfa2b615dd0be978fdad29845392c1abbf51a8c3c21030",
+      "source_sha256": "df6d34fbf4b4f00643c4de6cd3065db1396a096c51d9a77ec4639cd1950ddd77",
       "solver": "max_sliding_window",
-      "solver_sha256": "2e1e099603570ac09627f06c37808419572f0f151e3a3b3faabcea94c1fad67e",
-      "solver_region_sha256": "2e1e099603570ac09627f06c37808419572f0f151e3a3b3faabcea94c1fad67e",
+      "solver_sha256": "f069f5e108eb90bc47dd57945b3921ae97e727861c851c036ef2c4496b134e81",
+      "solver_region_sha256": "f069f5e108eb90bc47dd57945b3921ae97e727861c851c036ef2c4496b134e81",
       "helpers": [],
       "statement": "https://leetcode.com/problems/sliding-window-maximum/",
       "prior_reviews": [
@@ -4734,6 +4758,14 @@
         {
           "path": "evals/leetcode/results/review-batch2-2026-09-05.json",
           "sha256": "2a9fc01b51080299e4091cd101e786a1ecc48f5d64f3633f653756e491ca42d2"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
         }
       ],
       "original_domain": "1..100000 values -10000..10000; 1 <= k <= n; return every complete window in left-to-right order.",
@@ -5112,10 +5144,10 @@
       "id": 338,
       "directory": "lc0338_counting_bits",
       "source": "evals/leetcode/problems/lc0338_counting_bits.wzi",
-      "source_sha256": "dd18ab69fcb5686f082fd9ed849e0827a50fd81a8a851f862f2716da015303c7",
+      "source_sha256": "4ce1593687d2727b6ccae696a8e3ff20a07c6ad6bb5bd1fba90bcf9bb22a9091",
       "solver": "count_bits",
-      "solver_sha256": "fb95dd8ac072c51c00a29cad32365289e6a51de3cb9870ada312479d9f9c97f8",
-      "solver_region_sha256": "fb95dd8ac072c51c00a29cad32365289e6a51de3cb9870ada312479d9f9c97f8",
+      "solver_sha256": "4758c256caf093ff3280729855a3eb109694c9d6628ee690e1b1aa902b9e6a1d",
+      "solver_region_sha256": "4758c256caf093ff3280729855a3eb109694c9d6628ee690e1b1aa902b9e6a1d",
       "helpers": [],
       "statement": "https://leetcode.com/problems/counting-bits/",
       "prior_reviews": [
@@ -5126,6 +5158,14 @@
         {
           "path": "evals/leetcode/results/review-batch6-2026-09-05.json",
           "sha256": "93e100a8cf12af2c2cf9f495021f0586a07b6fa22f8eb7505ff0383b41c063f3"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
         }
       ],
       "original_domain": "n 0..100000; output counts for every index 0..n. Current primary prohibits builtin popcount; O(n)/single-pass is the follow-up, and original solver satisfies it.",
@@ -5928,10 +5968,10 @@
       "id": 973,
       "directory": "lc0973_k_closest_points_to_origin",
       "source": "evals/leetcode/problems/lc0973_k_closest_points_to_origin.wzi",
-      "source_sha256": "cfc98173d20508b3166397e065dc02711efe12e75222ba837901fb86d66e411a",
+      "source_sha256": "adf0073e507fd57b11c546e929536efb244794f5d18f4a92ebcacaaae53970f5",
       "solver": "k_closest",
-      "solver_sha256": "c91dc2122bcc4ec76a19a44829ec00d829f886aab44a58e4955b70888d474c0b",
-      "solver_region_sha256": "c91dc2122bcc4ec76a19a44829ec00d829f886aab44a58e4955b70888d474c0b",
+      "solver_sha256": "56e7f42a11d7ea0c1a162e6e18a3d13df041e45ace2256a9d2b8df10c7d3938d",
+      "solver_region_sha256": "56e7f42a11d7ea0c1a162e6e18a3d13df041e45ace2256a9d2b8df10c7d3938d",
       "helpers": [],
       "statement": "https://leetcode.com/problems/k-closest-points-to-origin/",
       "prior_reviews": [
@@ -5942,6 +5982,14 @@
         {
           "path": "evals/leetcode/results/review-batch6-2026-09-05.json",
           "sha256": "93e100a8cf12af2c2cf9f495021f0586a07b6fa22f8eb7505ff0383b41c063f3"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch13-2026-10-22.json",
+          "sha256": "4cd368e9b537da33a79deede12c57efab63113d9c2a0eb5af4c0c89d25fc0a34"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
+          "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
         }
       ],
       "original_domain": "1 <= k <= n <=10000; point coordinates -10000..10000; nearest returned coordinate multiset unique apart from order.",

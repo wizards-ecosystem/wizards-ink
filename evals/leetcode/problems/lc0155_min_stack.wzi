@@ -1,10 +1,12 @@
 // WZAUDIT: LeetCode 155 "Min Stack" (Medium, Stack (Design))
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: a stack of Int with push, pop, top and get_min, each O(1); up to 30,000
-// operations on values in [-2^31, 2^31 - 1]. top, pop and get_min answer Option, None
-// on an empty stack, instead of a sentinel.
+// Contract: a stack of Int with push, pop, top and get_min, each O(1); at most 30,000
+// calls on values in [-2^31, 2^31 - 1]; pop, top and get_min are only called on a
+// nonempty stack.
 // Model: a struct holding one List of Entry(value, floor), floor being the minimum at
 // and below that entry; top-level functions take it inout and are dot-called on a var.
+// top, pop and get_min answer Option, None on an empty stack, which the original never
+// asks; pop also answers the removed value. Every operation is O(1) amortized.
 // Verification: source-bound records are retained in ../results/.
 // Findings: none
 
@@ -19,10 +21,6 @@ struct MinStack {
 
 fn min_stack() -> MinStack {
     MinStack(entries: [])
-}
-
-fn last<T: Copy>(xs: List<T>) -> T? {
-    xs.get(xs.len() - 1)
 }
 
 fn push(s: inout MinStack, value: Int) {
@@ -119,7 +117,33 @@ test "duplicate minimums, extremes, and value semantics" {
     assert snapshot.top() == Some(high)
 }
 
-test "large pseudo-random input stays fast" {
+test "original maximum: 30,000 calls at the value extremes" {
+    // 29,504 calls: 11,000 pushes, 4,001 pops, and tops and minimums between them
+    let low = -2147483648
+    let high = 2147483647
+    var s = min_stack()
+    for i in 0..7000 {
+        s.push(high - i)
+        assert s.get_min() == Some(high - i)
+    }
+    for i in 0..4000 {
+        s.push(if i % 2 == 0 { low } else { high })
+        assert s.top() == Some(if i % 2 == 0 { low } else { high })
+    }
+    for _ in 0..3500 {
+        assert s.get_min() == Some(low)
+        let _ = s.pop()
+    }
+    for _ in 0..500 {
+        let _ = s.pop()
+    }
+    assert s.get_min() == Some(high - 6999)
+    assert s.top() == Some(high - 6999)
+    assert s.pop() == Some(high - 6999)
+    assert s.get_min() == Some(high - 6998)
+}
+
+test "stress beyond the original 30,000-call bound" {
     let n = 100000
     let ceiling = 10000
     var s = min_stack()

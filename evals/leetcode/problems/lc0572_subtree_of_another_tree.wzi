@@ -1,0 +1,178 @@
+// WZAUDIT: LeetCode 572 "Subtree of Another Tree" (Easy, Trees)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given the roots of two binary trees, root with 1 to 2000 nodes and subRoot with
+// 1 to 1000 nodes, values in -10^4..=10^4, answer whether some node of root has a subtree
+// with exactly subRoot's structure and values.
+// Model: recursive struct values with `Tree?` children, so "same structure and values" is
+// the derived structural `==`. It stops at the first difference, so one comparison costs
+// O(min(subtree size, m)) for m = |subRoot|; trying every node of root is O(n * m) time,
+// at most 2 * 10^6 node comparisons at the original maxima, and O(height) frames (at most
+// 2000 for the walk plus 1000 inside `==`, well inside the 65,536 guest-call budget).
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+struct Tree {
+    value: Int
+    left: Tree?
+    right: Tree?
+}
+
+fn is_subtree(root: Tree?, sub_root: Tree?) -> Bool {
+    let Tree(left, right, ..) = root ?? return false
+    root == sub_root || is_subtree(left, sub_root) || is_subtree(right, sub_root)
+}
+
+fn from_level_order(entries: List<Int?>) -> Tree? {
+    // LeetCode's serialization: the k-th present entry's children sit at slots 2k + 1 and
+    // 2k + 2. Built from the last slot back, so no builder frame depends on the depth.
+    var ranks = List<Int>()
+    var present = 0
+    for entry in entries {
+        ranks.push(present)
+        if entry.is_some() {
+            present += 1
+        }
+    }
+    var built: List<Tree?> = filled(entries.len(), None)
+    for back in 0..entries.len() {
+        let slot = entries.len() - 1 - back
+        let value = entries[slot] ?? continue
+        let first = 2 * ranks[slot] + 1
+        let left = built.get(first) ?? None
+        let right = built.get(first + 1) ?? None
+        built[slot] = Some(Tree(value, left, right))
+    }
+    built.get(0) ?? None
+}
+
+// Child indices of a random tree on nodes 0..n, every child after its parent; -1 is none.
+fn random_links(n: Int, seed: Int) -> (List<Int>, List<Int>) {
+    var lefts = filled(n, -1)
+    var rights = filled(n, -1)
+    var free = [(0, 0), (0, 1)]
+    var state = seed
+    for child in 1..n {
+        state = (state * 1103515245 + 12345) % 2147483648
+        let pick = state / 65536 % free.len()
+        free.swap(pick, free.len() - 1)
+        let (parent, side) = free.pop() ?? break
+        if side == 0 {
+            lefts[parent] = child
+        } else {
+            rights[parent] = child
+        }
+        free.push((child, 0))
+        free.push((child, 1))
+    }
+    (lefts, rights)
+}
+
+// The subtree at node `top` of an index-linked tree.
+fn assemble_at(
+    values: List<Int>,
+    lefts: List<Int>,
+    rights: List<Int>,
+    top: Int,
+) -> Tree? {
+    var built: List<Tree?> = filled(values.len(), None)
+    for back in 0..values.len() {
+        let i = values.len() - 1 - back
+        let left = if lefts[i] < 0 { None } else { built[lefts[i]] }
+        let right = if rights[i] < 0 { None } else { built[rights[i]] }
+        built[i] = Some(Tree(value: values[i], left, right))
+    }
+    built.get(top) ?? None
+}
+
+// A text code for every subtree, children before parents; equal codes mean equal subtrees.
+fn subtree_codes(values: List<Int>, lefts: List<Int>, rights: List<Int>) -> List<String> {
+    var codes = filled(values.len(), "")
+    for back in 0..values.len() {
+        let i = values.len() - 1 - back
+        let left = if lefts[i] < 0 { "-" } else { codes[lefts[i]] }
+        let right = if rights[i] < 0 { "-" } else { codes[rights[i]] }
+        codes[i] = "({left} {values[i]} {right})"
+    }
+    codes
+}
+
+fn path(n: Int, last: Int) -> Tree? {
+    // A right path of n nodes valued 1 whose deepest node has value `last`.
+    var root: Tree? = None
+    for k in 0..n {
+        let value = if k == 0 { last } else { 1 }
+        root = Some(Tree(value, left: None, right: root))
+    }
+    root
+}
+
+test "leetcode examples" {
+    let root = from_level_order([Some(3), Some(4), Some(5), Some(1), Some(2)])
+    let sub_root = from_level_order([Some(4), Some(1), Some(2)])
+    assert is_subtree(root, sub_root)
+    let deeper = from_level_order(
+        [Some(3), Some(4), Some(5), Some(1), Some(2), None, None, None, None, Some(0)],
+    )
+    assert !is_subtree(deeper, sub_root)
+}
+
+test "whole tree, leaves, value endpoints and equal values in another shape" {
+    let low = from_level_order([Some(-10000)])
+    assert is_subtree(low, low)
+    assert is_subtree(from_level_order([Some(10000), Some(-10000)]), low)
+    assert !is_subtree(low, from_level_order([Some(10000)]))
+    assert !is_subtree(
+        from_level_order([Some(1), Some(1)]),
+        from_level_order([Some(1), None, Some(1)]),
+    )
+    assert is_subtree(from_level_order([Some(1), Some(1)]), from_level_order([Some(1)]))
+}
+
+test "original maximum: 2000-node root and 1000-node subRoot" {
+    // Every node of the root path starts a 1000-deep run of equal values before failing.
+    let root = path(2000, 2)
+    assert is_subtree(root, path(1000, 2))
+    assert !is_subtree(root, path(1000, 3))
+    assert !is_subtree(path(2000, 1), path(1000, 2))
+    var complete = List<Int?>()
+    for i in 0..2000 {
+        complete.push(Some(i * 10 - 10000))
+    }
+    let tree = from_level_order(complete)
+    let left = tree?.left
+    assert is_subtree(tree, left)
+    assert is_subtree(tree, from_level_order([Some(9990)]))
+    assert !is_subtree(tree, from_level_order([Some(-9990), Some(-9970)]))
+}
+
+test "independent oracle: subtree text codes on 400 random pairs" {
+    for seed in 0..400 {
+        let n = seed % 12 + 1
+        let (lefts, rights) = random_links(n, seed)
+        var values = List<Int>()
+        for i in 0..n {
+            values.push((i * seed / 3 + seed) % 2)
+        }
+        let codes = subtree_codes(values, lefts, rights)
+        let root = assemble_at(values, lefts, rights, 0)
+        let m = seed % 4 + 1
+        let (sub_lefts, sub_rights) = random_links(m, seed + 1)
+        var sub_values = List<Int>()
+        for i in 0..m {
+            sub_values.push((i + seed / 7) % 2)
+        }
+        let other = assemble_at(sub_values, sub_lefts, sub_rights, 0)
+        let other_code = subtree_codes(sub_values, sub_lefts, sub_rights)[0]
+        assert is_subtree(root, other) == codes.contains(other_code)
+        let top = seed % n
+        assert is_subtree(root, assemble_at(values, lefts, rights, top))
+    }
+}
+
+test "value semantics: comparing leaves both trees unchanged" {
+    let root = path(10, 2)
+    let sub_root = path(4, 2)
+    let (root_copy, sub_copy) = (root, sub_root)
+    assert is_subtree(root, sub_root)
+    assert root == root_copy && sub_root == sub_copy
+}

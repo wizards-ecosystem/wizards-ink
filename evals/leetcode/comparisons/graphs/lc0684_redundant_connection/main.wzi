@@ -1,0 +1,55 @@
+import std.env
+import std.fs
+
+fn find_redundant_connection(edges: List<(Int, Int)>) -> (Int, Int)? {
+    var parent = (0..=edges.len()).to_list()
+    var rank = filled(edges.len() + 1, 0)
+    for (a, b) in edges {
+        let root_a = parent.find_root(a)
+        let root_b = parent.find_root(b)
+        if root_a == root_b {
+            return Some((a, b))
+        }
+        if rank[root_a] < rank[root_b] {
+            parent[root_a] = root_b
+        } else {
+            parent[root_b] = root_a
+            if rank[root_a] == rank[root_b] {
+                rank[root_a] += 1
+            }
+        }
+    }
+    None
+}
+
+fn find_root(parent: inout List<Int>, node: Int) -> Int {
+    var at = node
+    while parent[at] != at {
+        parent[at] = parent[parent[at]]
+        at = parent[at]
+    }
+    at
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        var values = List<Int>()
+        for field in line.split(" ") {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        assert values.len() >= 2 && values[0] == 0
+        let count = values[1]
+        assert count >= 0 && values.len() == 2 + 2 * count
+        var edges = List<(Int, Int)>()
+        for i in 0..count {
+            edges.push((values[2 + 2 * i], values[3 + 2 * i]))
+        }
+        let (a, b) = find_redundant_connection(edges).unwrap()
+        print("R {a} {b}")
+    }
+}

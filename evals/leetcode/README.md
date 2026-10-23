@@ -20,7 +20,7 @@ an audit program that disagrees with them is evidence, not a proposal.
 | `AUTHORING.md` | How a problem file is written, verified idioms, verified gotchas |
 | `RESEARCH.md` | External test systems and patterns, with sources, and the solution rubric |
 | `REPORT.md` | Interim evidence report; grades remain unassigned until their evidence is complete |
-| `qualification.json` | Compact 76-algorithm comparison evidence, all 150 dispositions, source-bound provenance and remaining acceptance |
+| `qualification.json` | The qualified comparison solutions with their sizes, readability, allocations, diagnostics, pinned examples and run bindings, plus all 150 dispositions; `crates/wizc/tests/leetcode.rs` pins it to the files |
 | `FINDINGS.md` | Index of every finding, one line each |
 | `findings/WZA-NNN-slug.md` | One finding per file: repro, expected, actual, law cited, action |
 | `problems/lcNNNN_slug.wzi` | One LeetCode problem per file with inline `test` blocks |
@@ -34,6 +34,11 @@ an audit program that disagrees with them is evidence, not a proposal.
 | `comparisons/text-algorithms/` | Seventeen original-domain text contracts with counted scalar input/output, independent complete-output relations, required VM/tree/reference evidence and separately bounded native diagnostics |
 | `comparisons/matrix-numeric-algorithms/` | Seventeen original-domain matrix, interval, scalar and tuple contracts with compact recipes, complete counted outputs, required VM/tree/reference evidence and 17 separate native diagnostics |
 | `comparisons/structured-algorithms/` | Seventeen generation, tree, graph and state contracts, including two new catalog programs; complete original-domain VM/tree/reference evidence and separately bounded native diagnostics |
+| `comparisons/lists-and-tries/` | Twelve linked-list, trie and stack-design contracts |
+| `comparisons/trees/` | Eleven binary-tree contracts |
+| `comparisons/graphs/` | Eleven grid, graph and shortest-path contracts |
+| `comparisons/dynamic-tables/` | Nine two-dimensional and one-dimensional table contracts |
+| `comparisons/intervals-bits-matrices/` | Eleven interval, fixed-width bit and in-place matrix contracts |
 | `results/` | Immutable historical records, new checkpointed runs, and reconciliation evidence; old `latest` files are retained historical artifacts |
 | `results/recovery-2026-09-05.json` | Historical worker returns, interruption counts, and artifact hashes recovered at takeover |
 
@@ -118,6 +123,16 @@ The report grades seven dimensions A to F. A grade without evidence rows is not 
 | P3 | Polish |
 
 ## Retained checkpoints
+
+The current evidence is the 2026-10-22 refresh. The
+[full-catalogue run](results/catalogue-2026-10-22.json) checks all 131 present programs at
+a 120-second process budget: 130 pass on both backends with 615 test blocks each, and LC271
+times out ([WZA-011](findings/WZA-011-unbounded-generic-list-argument-cost.md)). The
+[qualification record](qualification.json) qualifies 130 of the 150 tasks, up from 76:
+every comparison family ran its full original-domain population on the VM, the tree
+walker, Python, Go and Rust against an independent oracle, with allocation observers and
+one warmup and three timed samples. The [REPORT](REPORT.md) gives the counts per category
+and the findings. The sections below are history.
 
 Started 2026-09-05 against commit `d2e9519` on Windows 11 with the release `wzi` binary.
 

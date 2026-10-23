@@ -1,0 +1,88 @@
+// WZAUDIT: LeetCode 312 "Burst Balloons" (Hard, 2-D DP)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: nums holds 1 to 300 balloons, each in 0..=100; bursting balloon i earns
+// nums[i - 1] * nums[i] * nums[i + 1] with its current neighbours (1 past either end);
+// answer the most coins from bursting them all.
+// Model: an interval table best[left][right] over the list padded with 1 at both ends,
+// choosing the last balloon burst strictly inside each open interval, filled by
+// increasing width: O(n^3) time and O(n^2) space. coins_by_order is the exhaustive
+// reference that tries every burst order.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn max_coins(nums: List<Int>) -> Int {
+    let values = [1].concat(nums).concat([1])
+    let size = values.len()
+    var best = filled(size, filled(size, 0))
+    for width in 2..size {
+        for left in 0..size - width {
+            let right = left + width
+            let ends = values[left] * values[right]
+            var most = 0
+            for last in left + 1..right {
+                let coins = best[left][last] + best[last][right] + ends * values[last]
+                most = max(most, coins)
+            }
+            best[left][right] = most
+        }
+    }
+    best[0][size - 1]
+}
+
+fn coins_by_order(balloons: List<Int>) -> Int {
+    var most = 0
+    for i in 0..balloons.len() {
+        let left = if i > 0 { balloons[i - 1] } else { 1 }
+        let right = if i + 1 < balloons.len() { balloons[i + 1] } else { 1 }
+        let rest = balloons[0..i].concat(balloons[i + 1..balloons.len()])
+        most = max(most, left * balloons[i] * right + coins_by_order(rest))
+    }
+    most
+}
+
+fn pseudo_random_values(count: Int, seed: Int, limit: Int) -> List<Int> {
+    var state = seed
+    var values = List<Int>()
+    for _ in 0..count {
+        state = (state * 1103515245 + 12345) % 2147483648
+        values.push(state / 65536 % limit)
+    }
+    values
+}
+
+test "leetcode examples" {
+    assert max_coins([3, 1, 5, 8]) == 167
+    assert max_coins([1, 5]) == 10
+}
+
+test "single balloons, zeros and value endpoints" {
+    assert max_coins([0]) == 0
+    assert max_coins([100]) == 100
+    assert max_coins([0, 0, 0]) == 0
+    assert max_coins([100, 100]) == 10100
+    assert max_coins([7, 0, 7]) == 56
+    assert max_coins([0, 100, 0]) == 100
+    assert max_coins([100, 100, 100]) == 1010100
+}
+
+test "agrees with every burst order on random input" {
+    for seed in 1..=60 {
+        let balloons = pseudo_random_values(1 + seed % 6, seed, 101)
+        let want = coins_by_order(balloons)
+        assert max_coins(balloons) == want, "seed={seed} balloons={balloons}"
+    }
+}
+
+test "original maximum: 300 balloons with values 0 to 100" {
+    var balloons = pseudo_random_values(300, 312, 101)
+    balloons[0] = 0
+    balloons[1] = 100
+    assert max_coins(balloons) == 108193002
+}
+
+test "the input list is a value and is unchanged" {
+    let nums = [3, 1, 5, 8]
+    let before = nums
+    assert max_coins(nums) == 167
+    assert nums == before
+}

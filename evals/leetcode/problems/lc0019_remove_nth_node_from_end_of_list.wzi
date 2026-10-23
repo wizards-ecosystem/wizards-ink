@@ -1,0 +1,147 @@
+// WZAUDIT: LeetCode 19 "Remove Nth Node From End of List" (Medium, Linked List)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given the head of a singly linked list of sz nodes, 1 <= sz <= 30, values in
+// 0..=100, and 1 <= n <= sz, remove the n-th node from the end and answer the head.
+// Follow-up: do it in one pass.
+// Model: recursive enum values. One pass: a lead cursor starts n nodes ahead, and the
+// trailing cursor stacks each node it passes; when the lead reaches the end, the trailing
+// cursor's head is the node to drop, and the stacked prefix unwinds onto the rest, which is
+// shared rather than copied. O(sz) operations and O(sz - n) new nodes. LeetCode relinks one
+// pointer in O(1) extra space; value semantics rebuilds the prefix instead.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+enum ListNode {
+    End
+    Node(Int, ListNode)
+}
+
+fn remove_nth_from_end(head: ListNode, n: Int) -> ListNode {
+    var lead = head
+    for _ in 0..n {
+        if let Node(_, next) = lead {
+            lead = next
+        }
+    }
+    var trail = head
+    var passed = ListNode.End
+    while let (Node(_, ahead), Node(value, next)) = (lead, trail) {
+        lead = ahead
+        passed = Node(value, passed)
+        trail = next
+    }
+    let rest = if let Node(_, after) = trail { after } else { End }
+    unwind_onto(passed, rest)
+}
+
+fn unwind_onto(stacked: ListNode, tail: ListNode) -> ListNode {
+    var out = tail
+    var rest = stacked
+    while let Node(value, next) = rest {
+        out = Node(value, out)
+        rest = next
+    }
+    out
+}
+
+fn from_list(values: List<Int>) -> ListNode {
+    var head = ListNode.End
+    for value in values.reversed() {
+        head = Node(value, head)
+    }
+    head
+}
+
+fn to_list(head: ListNode) -> List<Int> {
+    var out = List<Int>()
+    var rest = head
+    while let Node(value, next) = rest {
+        out.push(value)
+        rest = next
+    }
+    out
+}
+
+fn without(values: List<Int>, index: Int) -> List<Int> {
+    var out = List<Int>()
+    for i in 0..values.len() {
+        if i != index {
+            out.push(values[i])
+        }
+    }
+    out
+}
+
+test "leetcode examples" {
+    assert from_list([1, 2, 3, 4, 5]).remove_nth_from_end(2).to_list() == [1, 2, 3, 5]
+    assert from_list([1]).remove_nth_from_end(1) == End
+    assert from_list([1, 2]).remove_nth_from_end(1).to_list() == [1]
+}
+
+test "head, tail, and two-node boundaries" {
+    assert from_list([1, 2]).remove_nth_from_end(2).to_list() == [2]
+    assert from_list([4, 5, 6]).remove_nth_from_end(3).to_list() == [5, 6]
+    assert from_list([4, 5, 6]).remove_nth_from_end(1).to_list() == [4, 5]
+    assert from_list([4, 5, 6]).remove_nth_from_end(2).to_list() == [4, 6]
+    assert from_list([7, 7, 7]).remove_nth_from_end(2).to_list() == [7, 7]
+}
+
+test "original maximum: 30 nodes at the value extremes, every n" {
+    var values = List<Int>()
+    for i in 0..30 {
+        values.push(if i % 2 == 0 { 0 } else { 100 })
+    }
+    let head = from_list(values)
+    for n in 1..=30 {
+        assert head.remove_nth_from_end(n).to_list() == without(values, 30 - n)
+    }
+    assert head.remove_nth_from_end(30).to_list() == values[1..30]
+    assert head.remove_nth_from_end(1).to_list() == values[0..29]
+}
+
+test "matches index removal on every list up to five nodes" {
+    for size in 1..=5 {
+        for code in 0..(1 << size) {
+            var values = List<Int>()
+            for bit in 0..size {
+                values.push(if code >> bit & 1 == 1 { 100 } else { bit })
+            }
+            for n in 1..=size {
+                let removed = from_list(values).remove_nth_from_end(n)
+                assert removed.to_list() == without(values, size - n)
+            }
+        }
+    }
+}
+
+test "value semantics: the input list is unchanged and the kept tail is equal" {
+    let head = from_list([1, 2, 3, 4, 5])
+    let removed = head.remove_nth_from_end(3)
+    assert head.to_list() == [1, 2, 3, 4, 5]
+    assert removed.to_list() == [1, 2, 4, 5]
+    assert head.remove_nth_from_end(3) == removed
+    var tail = head
+    var kept = removed
+    for _ in 0..2 {
+        if let Node(_, next) = tail {
+            tail = next
+        }
+        if let Node(_, next) = kept {
+            kept = next
+        }
+    }
+    if let Node(_, next) = tail {
+        tail = next
+    }
+    assert kept == tail
+    assert tail == from_list([4, 5])
+}
+
+test "stress beyond the original 30-node bound" {
+    let n = 100000
+    let values = (0..n).to_list()
+    let head = from_list(values)
+    assert head.remove_nth_from_end(1).to_list() == values[0..n - 1]
+    assert head.remove_nth_from_end(n).to_list() == values[1..n]
+    assert head.remove_nth_from_end(n / 2).to_list() == without(values, n - n / 2)
+}

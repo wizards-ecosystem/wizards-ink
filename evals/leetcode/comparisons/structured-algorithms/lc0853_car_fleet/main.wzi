@@ -1,5 +1,5 @@
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn car_fleet(target: Int, position: List<Int>, speed: List<Int>) -> Int {
     var cars = List<(Int, Int)>()
@@ -15,7 +15,7 @@ fn car_fleet(target: Int, position: List<Int>, speed: List<Int>) -> Int {
     var fleets = List<Float>()
     for (p, s) in cars {
         let arrival = Float(target - p) / Float(s)
-        match fleets.get(fleets.len() - 1) {
+        match fleets.last() {
             Some(leader) if arrival <= leader => continue
             _ => fleets.push(arrival)
         }

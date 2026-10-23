@@ -1,0 +1,200 @@
+// WZAUDIT: LeetCode 235 "Lowest Common Ancestor of a Binary Search Tree" (Medium, Trees)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given a binary search tree of 2 to 10^5 nodes with unique values in
+// -10^9..=10^9 and two distinct values p and q that both occur in it, answer their lowest
+// common ancestor, where a node counts as its own ancestor.
+// Model: recursive struct values with `Tree?` children. LeetCode passes p and q as nodes
+// and returns a node; nodes have no identity here, so p and q are passed by value and the
+// answer is the ancestor's subtree, observed through its value. Iterative descent from the
+// root: O(height) time and O(1) extra space, with no guest frame per level, as a
+// 10^5-node chain is lawful.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+struct Tree {
+    value: Int
+    left: Tree?
+    right: Tree?
+}
+
+fn lowest_common_ancestor(root: Tree?, p: Int, q: Int) -> Tree? {
+    var cursor = root
+    while let Some(node) = cursor {
+        if p < node.value && q < node.value {
+            cursor = node.left
+        } else if p > node.value && q > node.value {
+            cursor = node.right
+        } else {
+            return Some(node)
+        }
+    }
+    None
+}
+
+fn from_level_order(entries: List<Int?>) -> Tree? {
+    // LeetCode's serialization: the k-th present entry's children sit at slots 2k + 1 and
+    // 2k + 2. Built from the last slot back, so no builder frame depends on the depth.
+    var ranks = List<Int>()
+    var present = 0
+    for entry in entries {
+        ranks.push(present)
+        if entry.is_some() {
+            present += 1
+        }
+    }
+    var built: List<Tree?> = filled(entries.len(), None)
+    for back in 0..entries.len() {
+        let slot = entries.len() - 1 - back
+        let value = entries[slot] ?? continue
+        let first = 2 * ranks[slot] + 1
+        let left = built.get(first) ?? None
+        let right = built.get(first + 1) ?? None
+        built[slot] = Some(Tree(value, left, right))
+    }
+    built.get(0) ?? None
+}
+
+// Parent links of the search tree grown by inserting `values` in order; -1 for the root.
+fn insertion_parents(values: List<Int>) -> List<Int> {
+    var lefts = filled(values.len(), -1)
+    var rights = filled(values.len(), -1)
+    var parents = filled(values.len(), -1)
+    for i in 1..values.len() {
+        var at = 0
+        while parents[i] < 0 {
+            let side = if values[i] < values[at] { lefts[at] } else { rights[at] }
+            if side >= 0 {
+                at = side
+            } else {
+                parents[i] = at
+                if values[i] < values[at] {
+                    lefts[at] = i
+                } else {
+                    rights[at] = i
+                }
+            }
+        }
+    }
+    parents
+}
+
+// Children always follow parents in insertion order, so the last node is built first.
+fn assemble(values: List<Int>, parents: List<Int>) -> Tree? {
+    var built: List<Tree?> = filled(values.len(), None)
+    var lefts: List<Tree?> = filled(values.len(), None)
+    var rights: List<Tree?> = filled(values.len(), None)
+    for back in 0..values.len() {
+        let i = values.len() - 1 - back
+        built[i] = Some(Tree(value: values[i], left: lefts[i], right: rights[i]))
+        let parent = parents[i]
+        if parent >= 0 {
+            if values[i] < values[parent] {
+                lefts[parent] = built[i]
+            } else {
+                rights[parent] = built[i]
+            }
+        }
+    }
+    built.get(0) ?? None
+}
+
+// The first node on q's path to the root that also lies on p's path.
+fn shared_ancestor(values: List<Int>, parents: List<Int>, p: Int, q: Int) -> Int {
+    var on_path = Set<Int>()
+    var at = values.index_of(p) ?? -1
+    while at >= 0 {
+        on_path.add(at)
+        at = parents[at]
+    }
+    at = values.index_of(q) ?? -1
+    while !on_path.contains(at) {
+        at = parents[at]
+    }
+    values[at]
+}
+
+fn distinct(n: Int, seed: Int) -> List<Int> {
+    var seen = Set<Int>()
+    var values = List<Int>()
+    var state = seed
+    while values.len() < n {
+        state = (state * 1103515245 + 12345) % 2147483648
+        let value = state / 65536 % 61 - 30
+        if !seen.contains(value) {
+            seen.add(value)
+            values.push(value)
+        }
+    }
+    values
+}
+
+test "leetcode examples" {
+    let root = from_level_order(
+        [
+            Some(6),
+            Some(2),
+            Some(8),
+            Some(0),
+            Some(4),
+            Some(7),
+            Some(9),
+            None,
+            None,
+            Some(3),
+            Some(5),
+        ],
+    )
+    assert lowest_common_ancestor(root, 2, 8)?.value == Some(6)
+    assert lowest_common_ancestor(root, 2, 4)?.value == Some(2)
+    assert lowest_common_ancestor(from_level_order([Some(2), Some(1)]), 2, 1)?.value
+        == Some(2)
+}
+
+test "either order, value endpoints and an ancestor that is one of the pair" {
+    let ends = from_level_order([Some(0), Some(-1000000000), Some(1000000000)])
+    assert lowest_common_ancestor(ends, 1000000000, -1000000000)?.value == Some(0)
+    assert lowest_common_ancestor(ends, 0, 1000000000)?.value == Some(0)
+    let root = from_level_order([Some(6), Some(2), Some(8), Some(0), Some(4)])
+    assert lowest_common_ancestor(root, 4, 0)?.value == Some(2)
+    assert lowest_common_ancestor(root, 8, 4)?.value == Some(6)
+}
+
+test "original maximum: 10^5-node chains with the pair at the bottom" {
+    var right_chain: Tree? = None
+    var left_chain: Tree? = None
+    for i in 0..100000 {
+        right_chain = Some(
+            Tree(value: 1000000000 - i * 20000, left: None, right: right_chain),
+        )
+        left_chain = Some(
+            Tree(value: i * 20000 - 1000000000, left: left_chain, right: None),
+        )
+    }
+    // The right chain climbs from its root -999980000 to its deepest node 10^9.
+    let top = 1000000000 - 99999 * 20000
+    let deepest = 1000000000
+    assert lowest_common_ancestor(right_chain, deepest, deepest - 20000)?.value
+        == Some(deepest - 20000)
+    assert lowest_common_ancestor(right_chain, deepest, top)?.value == Some(top)
+    assert lowest_common_ancestor(left_chain, -deepest, -deepest + 20000)?.value
+        == Some(-deepest + 20000)
+    let answer = lowest_common_ancestor(right_chain, deepest, deepest - 40000)
+    assert answer?.left == None && answer?.right?.right?.value == Some(deepest)
+}
+
+test "independent oracle: shared root paths for every pair in 60 random search trees" {
+    for seed in 0..60 {
+        let n = seed % 20 + 2
+        let values = distinct(n, seed)
+        let parents = insertion_parents(values)
+        let tree = assemble(values, parents)
+        for p in values {
+            for q in values {
+                if p != q {
+                    let expected = shared_ancestor(values, parents, p, q)
+                    assert lowest_common_ancestor(tree, p, q)?.value == Some(expected)
+                }
+            }
+        }
+    }
+}

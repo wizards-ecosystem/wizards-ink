@@ -1,7 +1,7 @@
 // WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn locate(matrix: List<List<Int>>, target: Int) -> (Int, Int)? {
     let cols = matrix.get(0)?.len() ?? 0

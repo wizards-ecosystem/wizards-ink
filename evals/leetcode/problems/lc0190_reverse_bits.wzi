@@ -1,0 +1,60 @@
+// WZAUDIT: LeetCode 190 "Reverse Bits" (Easy, Bit Manipulation)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: n is a 32-bit unsigned integer, 0 <= n <= 2^32 - 1; answer the unsigned
+// integer whose 32-bit pattern is the pattern of n read backwards. The current statement
+// narrows inputs to even n <= 2^31 - 2, a subset of this domain; both example sets run.
+// Model: n and the answer are Uint32, so every pattern is a value and shifts discard the
+// bits that leave the width. A 32-step shift-and-or loop: O(1) time, O(1) space.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn reverse_bits(n: Uint32) -> Uint32 {
+    var rest = n
+    var reversed: Uint32 = 0
+    for _ in 0..32 {
+        reversed = (reversed << 1) | (rest & 1)
+        rest = rest >> 1
+    }
+    reversed
+}
+
+fn mirrored_bitwise(n: Uint32) -> Bool {
+    let answer = reverse_bits(n)
+    for bit in 0..32 {
+        if (answer >> bit) & 1 != (n >> (31 - bit)) & 1 {
+            return false
+        }
+    }
+    true
+}
+
+test "leetcode examples, classic and current" {
+    assert reverse_bits(43261596) == 964176192
+    assert reverse_bits(4294967293) == 3221225471
+    assert reverse_bits(2147483644) == 1073741822
+}
+
+test "original value bounds and single bits" {
+    assert reverse_bits(0) == 0
+    assert reverse_bits(4294967295) == 4294967295
+    assert reverse_bits(1) == 2147483648
+    assert reverse_bits(2147483648) == 1
+    for bit in 0..32 {
+        assert reverse_bits(Uint32(1) << bit) == Uint32(1) << (31 - bit)
+    }
+}
+
+test "low patterns and a stride across the full width match the bitwise mirror" {
+    for value in 0..2048 {
+        let n = Uint32(value)
+        assert mirrored_bitwise(n)
+        assert reverse_bits(reverse_bits(n)) == n
+    }
+    var value = 4294967295
+    while value >= 0 {
+        let n = Uint32(value)
+        assert mirrored_bitwise(n)
+        assert reverse_bits(reverse_bits(n)) == n
+        value -= 2000003
+    }
+}

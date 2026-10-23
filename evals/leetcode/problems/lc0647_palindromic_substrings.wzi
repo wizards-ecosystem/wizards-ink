@@ -1,0 +1,86 @@
+// WZAUDIT: LeetCode 647 "Palindromic Substrings" (Medium, 1-D DP)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: s holds 1 to 1000 lowercase letters; answer how many substrings, counted by
+// position, read the same forwards and backwards.
+// Model: expansion around each of the 2n - 1 centres (a letter or the gap between two),
+// counting one palindrome per successful step outwards: O(n^2) time and O(n) space for
+// the chars() list. count_by_reversal is the exhaustive reference that reverses every
+// substring.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn count_substrings(s: String) -> Int {
+    let letters = s.chars()
+    let n = letters.len()
+    var count = 0
+    for centre in 0..2 * n - 1 {
+        var left = centre / 2
+        var right = left + centre % 2
+        while 0 <= left && right < n && letters[left] == letters[right] {
+            count += 1
+            left -= 1
+            right += 1
+        }
+    }
+    count
+}
+
+fn count_by_reversal(s: String) -> Int {
+    let letters = s.chars()
+    var count = 0
+    for start in 0..letters.len() {
+        for end in start + 1..=letters.len() {
+            let piece = letters[start..end]
+            if piece == piece.reversed() {
+                count += 1
+            }
+        }
+    }
+    count
+}
+
+fn pseudo_random_text(count: Int, seed: Int, letters: Int) -> String {
+    var state = seed
+    var pieces = List<String>()
+    for _ in 0..count {
+        state = (state * 1103515245 + 12345) % 2147483648
+        pieces.push((97 + state / 65536 % letters).character().unwrap())
+    }
+    pieces.join("")
+}
+
+test "leetcode examples" {
+    assert count_substrings("abc") == 3
+    assert count_substrings("aaa") == 6
+}
+
+test "single letters, even and odd centres" {
+    assert count_substrings("a") == 1
+    assert count_substrings("z") == 1
+    assert count_substrings("ab") == 2
+    assert count_substrings("aa") == 3
+    assert count_substrings("abba") == 6
+    assert count_substrings("racecar") == 10
+}
+
+test "agrees with reversing every substring on random input" {
+    for seed in 1..=150 {
+        let s = pseudo_random_text(1 + seed % 14, seed, 1 + seed % 3)
+        let want = count_by_reversal(s)
+        assert count_substrings(s) == want, "seed={seed} s={s}"
+    }
+}
+
+test "original maximum: 1000 letters" {
+    assert count_substrings("a".repeat(1000)) == 500500
+    assert count_substrings("ab".repeat(500)) == 250500
+    assert count_substrings(pseudo_random_text(1000, 647, 26)) == 1075
+    assert count_substrings(pseudo_random_text(1000, 648, 3)) == 1965
+}
+
+test "the input string is a value and is unchanged" {
+    let s = "abba"
+    let before = s
+    assert count_substrings(s) == 6
+    assert s == before
+}

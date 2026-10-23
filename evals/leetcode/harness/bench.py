@@ -181,7 +181,7 @@ def main(argv=None):
         print(summary)
     else:
         write_json(output, payload)
-        output.with_suffix(".md").write_text(summary, encoding="utf-8")
+        output.with_suffix(".md").write_text(summary, encoding="utf-8", newline="\n")
     return 0 if payload["binary_stable"] and payload["compiler_inputs_stable"] and payload["tools_stable"] and all(record["outcome"] in ("ok", "outputs-agree") for record in payload["records"]) else 1
 
 

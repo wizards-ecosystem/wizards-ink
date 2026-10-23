@@ -1,0 +1,54 @@
+import std.env
+import std.fs
+
+fn is_match(s: String, p: String) -> Bool {
+    let text = s.chars()
+    let pattern = p.chars()
+    var matches = filled(text.len() + 1, filled(pattern.len() + 1, false))
+    matches[text.len()][pattern.len()] = true
+    for back_i in 0..=text.len() {
+        let i = text.len() - back_i
+        for back_j in 0..pattern.len() {
+            let j = pattern.len() - 1 - back_j
+            let first = i < text.len() && (pattern[j] == text[i] || pattern[j] == ".")
+            matches[i][j] = if j + 1 < pattern.len() && pattern[j + 1] == "*" {
+                matches[i][j + 2] || first && matches[i + 1][j]
+            } else {
+                first && matches[i + 1][j + 1]
+            }
+        }
+    }
+    matches[0][0]
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        var values = List<Int>()
+        for field in line.split(" ") {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        assert values.len() >= 1 && values[0] == 0
+        var cursor = 1
+        var texts = List<String>()
+        for _ in 0..2 {
+            assert cursor < values.len()
+            let length = values[cursor]
+            cursor += 1
+            assert 0 <= length <= values.len() - cursor
+            var pieces = List<String>()
+            for _ in 0..length {
+                pieces.push(values[cursor].character().unwrap())
+                cursor += 1
+            }
+            texts.push(pieces.join(""))
+        }
+        assert cursor == values.len()
+        let answer = if is_match(texts[0], texts[1]) { 1 } else { 0 }
+        print("R {answer}")
+    }
+}

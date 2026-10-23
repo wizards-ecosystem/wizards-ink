@@ -1,0 +1,43 @@
+// WZAUDIT: probe for WZA-010. A push through an indexed place copies the inner list.
+
+fn nested(n: Int) -> Int {
+    var lists = List<List<Int>>()
+    lists.push(List<Int>())
+    for i in 0..n {
+        lists[0].push(i)
+    }
+    lists[0].len()
+}
+
+fn keyed(n: Int) -> Int {
+    var groups = Map<Int, List<Int>>()
+    groups.insert_if_absent(0, [])
+    for i in 0..n {
+        groups[0].push(i)
+    }
+    (groups[0] ?? []).len()
+}
+
+struct Bag {
+    items: List<Int>
+}
+
+fn field(n: Int) -> Int {
+    var bag = Bag(items: [])
+    for i in 0..n {
+        bag.items.push(i)
+    }
+    bag.items.len()
+}
+
+test "indexed place, 20000 pushes" {
+    assert nested(20000) == 20000
+}
+
+test "map entry place, 20000 pushes" {
+    assert keyed(20000) == 20000
+}
+
+test "field place, 20000 pushes" {
+    assert field(20000) == 20000
+}

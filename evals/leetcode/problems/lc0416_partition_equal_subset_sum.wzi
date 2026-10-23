@@ -1,0 +1,97 @@
+// WZAUDIT: LeetCode 416 "Partition Equal Subset Sum" (Medium, 1-D DP)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: nums holds 1 to 200 values, each in 1..=100; answer whether nums splits into
+// two subsets with equal sums.
+// Model: a Bool table reachable[value] over 0..=sum / 2. Each number reads the previous
+// table through a value-semantic snapshot (before), so the update needs no descending
+// loop: O(n * sum) time and O(sum) space, with one table copy per number. It stops early
+// once half the sum is reachable. split_by_subsets is the exhaustive reference.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn can_partition(nums: List<Int>) -> Bool {
+    let total = nums.sum()
+    if total % 2 != 0 {
+        return false
+    }
+    let half = total / 2
+    var reachable = filled(half + 1, false)
+    reachable[0] = true
+    for num in nums {
+        let before = reachable
+        for value in num..=half {
+            if before[value - num] {
+                reachable[value] = true
+            }
+        }
+        if reachable[half] {
+            return true
+        }
+    }
+    false
+}
+
+fn split_by_subsets(nums: List<Int>) -> Bool {
+    let total = nums.sum()
+    for mask in 0..1 << nums.len() {
+        var chosen = 0
+        for i in 0..nums.len() {
+            if mask >> i & 1 == 1 {
+                chosen += nums[i]
+            }
+        }
+        if 2 * chosen == total {
+            return true
+        }
+    }
+    false
+}
+
+fn pseudo_random_values(count: Int, seed: Int, limit: Int) -> List<Int> {
+    var state = seed
+    var values = List<Int>()
+    for _ in 0..count {
+        state = (state * 1103515245 + 12345) % 2147483648
+        values.push(state / 65536 % limit)
+    }
+    values
+}
+
+test "leetcode examples" {
+    assert can_partition([1, 5, 11, 5])
+    assert !can_partition([1, 2, 3, 5])
+}
+
+test "single values, odd totals and value endpoints" {
+    assert !can_partition([1])
+    assert !can_partition([100])
+    assert can_partition([100, 100])
+    assert can_partition([1, 1])
+    assert !can_partition([1, 2])
+    assert !can_partition([2, 2, 3])
+    assert can_partition([3, 3, 3, 4, 5])
+    assert !can_partition([1, 1, 1, 100])
+}
+
+test "agrees with every subset on random input" {
+    for seed in 1..=120 {
+        let nums = pseudo_random_values(1 + seed % 12, seed, 20).map(fn(x) { x + 1 })
+        let want = split_by_subsets(nums)
+        assert can_partition(nums) == want, "seed={seed} nums={nums}"
+    }
+}
+
+test "original maximum: 200 numbers up to 100" {
+    assert can_partition(filled(200, 100))
+    assert can_partition(filled(200, 1))
+    assert !can_partition(filled(199, 100).concat([2]))
+    assert can_partition(pseudo_random_values(200, 416, 100).map(fn(x) { x + 1 }))
+    assert !can_partition(pseudo_random_values(200, 417, 100).map(fn(x) { x + 1 }))
+}
+
+test "the input list is a value and is unchanged" {
+    let nums = [1, 5, 11, 5]
+    let before = nums
+    assert can_partition(nums)
+    assert nums == before
+}

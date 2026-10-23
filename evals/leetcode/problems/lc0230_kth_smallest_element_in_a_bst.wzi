@@ -1,0 +1,163 @@
+// WZAUDIT: LeetCode 230 "Kth Smallest Element in a BST" (Medium, Trees)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given the root of a binary search tree of 1 to 10^4 nodes with values in
+// 0..=10^4 and an integer 1 <= k <= n, answer the kth smallest value (1-indexed).
+// Model: recursive struct values with `Tree?` children; only the value is observed.
+// Iterative in-order walk with an explicit stack of left spines that stops at the kth
+// node: O(height + k) time and O(height) stack. A 10^4-node chain is lawful, so the walk
+// keeps no guest frame per level. The follow-up (frequent updates) is not modeled.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+struct Tree {
+    value: Int
+    left: Tree?
+    right: Tree?
+}
+
+fn kth_smallest(root: Tree?, k: Int) -> Int {
+    var pending = List<Tree>()
+    pending.push_left_spine(root)
+    for _ in 1..k {
+        let node = pending.pop().unwrap()
+        pending.push_left_spine(node.right)
+    }
+    pending.pop().unwrap().value
+}
+
+fn push_left_spine(pending: inout List<Tree>, start: Tree?) {
+    var cursor = start
+    while let Some(node) = cursor {
+        pending.push(node)
+        cursor = node.left
+    }
+}
+
+fn from_level_order(entries: List<Int?>) -> Tree? {
+    // LeetCode's serialization: the k-th present entry's children sit at slots 2k + 1 and
+    // 2k + 2. Built from the last slot back, so no builder frame depends on the depth.
+    var ranks = List<Int>()
+    var present = 0
+    for entry in entries {
+        ranks.push(present)
+        if entry.is_some() {
+            present += 1
+        }
+    }
+    var built: List<Tree?> = filled(entries.len(), None)
+    for back in 0..entries.len() {
+        let slot = entries.len() - 1 - back
+        let value = entries[slot] ?? continue
+        let first = 2 * ranks[slot] + 1
+        let left = built.get(first) ?? None
+        let right = built.get(first + 1) ?? None
+        built[slot] = Some(Tree(value, left, right))
+    }
+    built.get(0) ?? None
+}
+
+// A binary search tree grown by inserting `values` in order into index-linked arrays.
+fn inserted(values: List<Int>) -> Tree? {
+    var lefts = filled(values.len(), -1)
+    var rights = filled(values.len(), -1)
+    for i in 1..values.len() {
+        var at = 0
+        loop {
+            if values[i] < values[at] {
+                if lefts[at] < 0 {
+                    lefts[at] = i
+                    break
+                }
+                at = lefts[at]
+            } else {
+                if rights[at] < 0 {
+                    rights[at] = i
+                    break
+                }
+                at = rights[at]
+            }
+        }
+    }
+    var built: List<Tree?> = filled(values.len(), None)
+    for back in 0..values.len() {
+        let i = values.len() - 1 - back
+        let left = if lefts[i] < 0 { None } else { built[lefts[i]] }
+        let right = if rights[i] < 0 { None } else { built[rights[i]] }
+        built[i] = Some(Tree(value: values[i], left, right))
+    }
+    built.get(0) ?? None
+}
+
+fn distinct(n: Int, seed: Int) -> List<Int> {
+    var seen = Set<Int>()
+    var values = List<Int>()
+    var state = seed
+    while values.len() < n {
+        state = (state * 1103515245 + 12345) % 2147483648
+        let value = state / 65536 % 10001
+        if !seen.contains(value) {
+            seen.add(value)
+            values.push(value)
+        }
+    }
+    values
+}
+
+test "leetcode examples" {
+    assert kth_smallest(from_level_order([Some(3), Some(1), Some(4), None, Some(2)]), 1)
+        == 1
+    let second = from_level_order(
+        [Some(5), Some(3), Some(6), Some(2), Some(4), None, None, Some(1)],
+    )
+    assert kth_smallest(second, 3) == 3
+}
+
+test "single node, first and last ranks and value endpoints" {
+    assert kth_smallest(from_level_order([Some(0)]), 1) == 0
+    let ends = from_level_order([Some(5000), Some(0), Some(10000)])
+    assert kth_smallest(ends, 1) == 0
+    assert kth_smallest(ends, 2) == 5000
+    assert kth_smallest(ends, 3) == 10000
+}
+
+test "original maximum: 10^4 nodes as both chains and a balanced tree" {
+    var right_chain: Tree? = None
+    var left_chain: Tree? = None
+    for i in 0..10000 {
+        right_chain = Some(Tree(value: 9999 - i, left: None, right: right_chain))
+        left_chain = Some(Tree(value: i + 1, left: left_chain, right: None))
+    }
+    for k in [1, 2, 5000, 9999, 10000] {
+        assert kth_smallest(right_chain, k) == k - 1
+        assert kth_smallest(left_chain, k) == k
+    }
+    var middle_first = List<Int>()
+    var width = 8192
+    while width >= 1 {
+        var at = width
+        while at <= 10000 {
+            if at % (2 * width) == width || width == 8192 {
+                middle_first.push(at)
+            }
+            at += width
+        }
+        width /= 2
+    }
+    assert middle_first.len() == 10000
+    let balanced = inserted(middle_first)
+    for k in [1, 4096, 8192, 10000] {
+        assert kth_smallest(balanced, k) == k
+    }
+}
+
+test "independent oracle: sorted order on 150 random search trees and every k" {
+    for seed in 0..150 {
+        let n = seed % 40 + 1
+        let values = distinct(n, seed)
+        let tree = inserted(values)
+        let sorted = values.sorted()
+        for k in 1..=n {
+            assert kth_smallest(tree, k) == sorted[k - 1]
+        }
+    }
+}

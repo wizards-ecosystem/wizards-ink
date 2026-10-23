@@ -8,6 +8,7 @@
 // can require whole-node-table detachment. chars() also materializes O(len) character data.
 // Persistent space is O(total distinct prefixes); the solver uses iterative traversals.
 // Verification: source-bound records are retained in ../results/.
+// Findings: none
 
 struct Node {
     children: Map<String, Int>
@@ -157,6 +158,34 @@ test "matches a flat word dictionary after each insertion" {
             assert trie.starts_with(probe_word) == prefix
         }
     }
+}
+
+test "original maximum: 30,000 calls, and 2,000-letter words" {
+    var words = List<String>()
+    for i in 0..15000 {
+        words.push(pseudo_word(i, 6))
+    }
+    var trie = new_trie()
+    for word in words[0..10000] {
+        trie.insert(word)
+    }
+    for i in 0..10000 {
+        assert trie.search(words[i + 5000]) == (i < 5000)
+        assert trie.starts_with(words[i].slice(0..1 + i % 6))
+    }
+    let base = "z".repeat(1999)
+    var long = new_trie()
+    for c in "abcdefghijklmnopqrstuvwxyz".chars() {
+        long.insert("{base}{c}")
+    }
+    long.insert(pseudo_word(7, 2000))
+    assert long.nodes.len() == 1 + 1999 + 26 + 2000
+    assert long.search("{base}q")
+    assert !long.search(base)
+    assert long.starts_with(base)
+    assert long.search(pseudo_word(7, 2000))
+    assert !long.search(pseudo_word(8, 2000))
+    assert long.starts_with(pseudo_word(7, 2000).slice(0..1000))
 }
 
 test "stress beyond original total operation bound" {

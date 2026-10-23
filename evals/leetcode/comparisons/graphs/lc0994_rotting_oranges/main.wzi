@@ -1,0 +1,62 @@
+import std.env
+import std.fs
+
+fn oranges_rotting(grid: List<List<Int>>) -> Int {
+    var cells = grid
+    let rows = grid.len()
+    let cols = grid[0].len()
+    var fresh = 0
+    var frontier = List<(Int, Int)>()
+    for r in 0..rows {
+        for c in 0..cols {
+            if grid[r][c] == 1 {
+                fresh += 1
+            } else if grid[r][c] == 2 {
+                frontier.push((r, c))
+            }
+        }
+    }
+    let steps = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+    var minutes = 0
+    while fresh > 0 && frontier.len() > 0 {
+        minutes += 1
+        var next = List<(Int, Int)>()
+        for (y, x) in frontier {
+            for (dy, dx) in steps {
+                let ny = y + dy
+                let nx = x + dx
+                if 0 <= ny < rows && 0 <= nx < cols && cells[ny][nx] == 1 {
+                    cells[ny][nx] = 2
+                    fresh -= 1
+                    next.push((ny, nx))
+                }
+            }
+        }
+        frontier = next
+    }
+    if fresh == 0 { minutes } else { -1 }
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        var values = List<Int>()
+        for field in line.split(" ") {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        assert values.len() >= 3 && values[0] == 0
+        let rows = values[1]
+        let cols = values[2]
+        assert rows > 0 && cols > 0 && rows * cols == values.len() - 3
+        var grid = List<List<Int>>()
+        for r in 0..rows {
+            grid.push(values[3 + r * cols..3 + (r + 1) * cols])
+        }
+        let answer = oranges_rotting(grid)
+        print("R {answer}")
+    }
+}

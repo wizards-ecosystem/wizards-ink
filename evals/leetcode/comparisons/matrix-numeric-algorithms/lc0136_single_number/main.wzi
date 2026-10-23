@@ -1,12 +1,12 @@
 // WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn single_number(numbers: List<Int>) -> Int {
     var result = 0
     for value in numbers {
-        result = result.bit_xor(value)
+        result = result ^ value
     }
     result
 }

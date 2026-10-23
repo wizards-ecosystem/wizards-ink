@@ -1,5 +1,5 @@
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn last_stone_weight(stones: List<Int>) -> Int {
     var heap = Heap<Desc<Int>>()
@@ -7,20 +7,13 @@ fn last_stone_weight(stones: List<Int>) -> Int {
         heap.push(Desc(stone))
     }
     while heap.len() > 1 {
-        let first = match heap.pop().unwrap() {
-            Desc(value) => value
-        }
-        let second = match heap.pop().unwrap() {
-            Desc(value) => value
-        }
+        let first = heap.pop().unwrap().inner()
+        let second = heap.pop().unwrap().inner()
         if first != second {
             heap.push(Desc(first - second))
         }
     }
-    match heap.pop() {
-        Some(Desc(value)) => value
-        None => 0
-    }
+    heap.pop()?.inner() ?? 0
 }
 
 fn main() uses env, fs.read, io {

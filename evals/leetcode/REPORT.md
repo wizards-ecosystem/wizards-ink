@@ -8,6 +8,84 @@ correctness grade. This report separates the historical run from work being comp
 against the current compiler. The [research method](RESEARCH.md) defines the evidence
 needed for the final assessment.
 
+## Refreshed qualification, 2026-10-22
+
+130 of the 150 catalogue tasks have a qualified comparison, up from 76: an idiomatic,
+complexity-appropriate Wizzy solution with equivalent Go, Rust and Python programs, each
+measured on lines, readability, allocations and diagnostics. The
+[qualification record](qualification.json) binds each one to its source bytes, its four
+drivers, the run that executed them and its review. The pin test
+`crates/wizc/tests/leetcode.rs` fails when a claimed file changes, stops checking clean, or
+no longer answers its recorded example on both backends; the commit tier runs it for any
+change under `evals/leetcode/`.
+
+| Category | Catalogue | Present | Qualified before | Qualified after |
+| --- | ---: | ---: | ---: | ---: |
+| Arrays & Hashing | 9 | 9 | 8 | 8 |
+| Two Pointers | 5 | 5 | 5 | 5 |
+| Sliding Window | 6 | 6 | 6 | 6 |
+| Stack | 7 | 7 | 6 | 7 |
+| Binary Search | 7 | 6 | 6 | 6 |
+| Linked List | 11 | 9 | 1 | 9 |
+| Trees | 15 | 15 | 4 | 15 |
+| Tries | 3 | 3 | 0 | 3 |
+| Heap | 7 | 4 | 3 | 4 |
+| Backtracking | 9 | 7 | 7 | 7 |
+| Graphs | 13 | 9 | 2 | 9 |
+| Advanced Graphs | 6 | 5 | 1 | 5 |
+| 1-D DP | 12 | 12 | 10 | 12 |
+| 2-D DP | 11 | 11 | 4 | 11 |
+| Greedy | 8 | 6 | 4 | 6 |
+| Intervals | 6 | 4 | 2 | 4 |
+| Math & Geometry | 8 | 6 | 4 | 6 |
+| Bit Manipulation | 7 | 7 | 3 | 7 |
+| **Total** | **150** | **131** | **76** | **130** |
+
+**What changed.** Five new comparison families hold 54 programs: 47 new problem files and
+the seven earlier programs that had no comparison (LC21, 23, 48, 73, 155, 206, 208). Fifteen
+qualified Wizzy solvers were rewritten for the current prelude and `while let` (`to_set`,
+`count`, `last`, `reversed`, `inner`, `insert_if_absent`, `pop_back_while` and the bit
+operators). An independent reviewer judged every rewrite equivalent or better, with three
+small constant-factor costs named (an extra key lookup in LC49, a closure per step in
+LC239, a second k-entry list in LC973); readability rose in 13 of 15. LC206's recursive
+follow-up now runs at the original 5,000 nodes.
+
+**How it was measured.** Each family ran its whole original-domain population on the
+Wizzy VM, the Wizzy tree walker, Python, Go and Rust, and the family oracle checked every
+complete output. One warmup and three timed samples per language follow, then allocation
+observers. One counting rule (`harness/source_size.py`) measures lines in all four
+languages. Readability scores come from reviewers who did not write the code
+([review-batch14](results/review-batch14-2026-10-22.json)); they are source judgments, not
+a reader study. Diagnostics are the exit status and stderr of every correctness route plus
+the authoring friction in [author-batch14](results/author-batch14-2026-10-22.json).
+
+**Full catalogue.** The [catalogue run](results/catalogue-2026-10-22.json) checks every
+present program at a 120-second process budget: 130 of 131 pass on both backends with 615
+agreeing test blocks each. LC271 times out
+([WZA-011](findings/WZA-011-unbounded-generic-list-argument-cost.md)).
+
+**Not qualified.** LC271 and the other premium-only statements (LC252, 253, 261, 269, 286,
+323) have no verifiable original contract. LC133, 138 and 141 are outside the catalogue's
+value model. The other ten absent tasks were not authored in this refresh. Each
+disposition and its reason is in `all150Dispositions`.
+
+**Obligations a qualified program does not cover.** LC210's complete 2,000-course
+prerequisite graph
+([WZA-010](findings/WZA-010-indexed-place-push-copies-inner-list.md)); LC208's
+60-million-symbol combined maximum; LC211's dense fan-out on every query; LC19's one-pass
+form in Rust; node identity and in-place relinking for the linked-list programs. Each is
+recorded beside its disposition.
+
+**Findings.** [WZA-010](findings/WZA-010-indexed-place-push-copies-inner-list.md) and
+[WZA-011](findings/WZA-011-unbounded-generic-list-argument-cost.md) are P1 runtime costs;
+[WZA-012](findings/WZA-012-run-prints-warnings-on-stdout.md), warnings on `wzi run`'s
+stdout, is repaired; [WZA-013](findings/WZA-013-builtin-call-overhead-in-tight-loops.md),
+[WZA-014](findings/WZA-014-tree-walk-concat-reassignment-is-quadratic.md) and
+[WZA-015](findings/WZA-015-remaining-library-gaps.md) record smaller costs and the
+remaining library gaps.
+
+The sections below are earlier checkpoints.
+
 ## Latest source-bound run at 0f3049a
 
 The [crucible run](results/crucible-0f3049a.json) at committed base

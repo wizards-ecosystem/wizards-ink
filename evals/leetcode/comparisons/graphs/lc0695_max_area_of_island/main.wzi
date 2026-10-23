@@ -1,0 +1,60 @@
+import std.env
+import std.fs
+
+fn max_area_of_island(grid: List<List<Int>>) -> Int {
+    var land = grid
+    var best = 0
+    for r in 0..grid.len() {
+        for c in 0..grid[r].len() {
+            if land[r][c] == 1 {
+                best = max(best, sink_island(&land, r, c))
+            }
+        }
+    }
+    best
+}
+
+fn sink_island(land: inout List<List<Int>>, r: Int, c: Int) -> Int {
+    let rows = land.len()
+    let cols = land[0].len()
+    let steps = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+    var stack = [(r, c)]
+    land[r][c] = 0
+    var area = 0
+    while let Some((y, x)) = stack.pop() {
+        area += 1
+        for (dy, dx) in steps {
+            let ny = y + dy
+            let nx = x + dx
+            if 0 <= ny < rows && 0 <= nx < cols && land[ny][nx] == 1 {
+                land[ny][nx] = 0
+                stack.push((ny, nx))
+            }
+        }
+    }
+    area
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        var values = List<Int>()
+        for field in line.split(" ") {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        assert values.len() >= 3 && values[0] == 0
+        let rows = values[1]
+        let cols = values[2]
+        assert rows > 0 && cols > 0 && rows * cols == values.len() - 3
+        var grid = List<List<Int>>()
+        for r in 0..rows {
+            grid.push(values[3 + r * cols..3 + (r + 1) * cols])
+        }
+        let answer = max_area_of_island(grid)
+        print("R {answer}")
+    }
+}

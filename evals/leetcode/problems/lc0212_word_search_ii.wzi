@@ -1,0 +1,225 @@
+// WZAUDIT: LeetCode 212 "Word Search II" (Hard, Tries)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given an m x n board of lowercase letters, 1 <= m, n <= 12, and 1 to 30,000
+// distinct lowercase words of 1 to 10 letters, return every word that can be spelled
+// along a path of horizontally or vertically adjacent cells, using no cell twice in one
+// word. Any order.
+// Model: the board is a List of rows of one-character Strings. A trie of the words, as a
+// node table with integer links, drives one depth-first search from every cell; a cell on
+// the current path is marked "#" in the search's own copy of the board. A found word is
+// cleared from its node, and a node left with no word and no children is unlinked from its
+// parent, so later searches skip exhausted branches. Building the trie is O(total word
+// letters); the search is O(m * n * 4 * 3^(L - 1)) for the longest word length L, with
+// recursion at most L + 1 frames deep.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+struct TrieNode {
+    children: Map<String, Int>
+    word: Int?
+}
+
+struct WordSearch {
+    nodes: List<TrieNode>
+    grid: List<List<String>>
+    words: List<String>
+    found: List<String>
+}
+
+fn find_words(board: List<List<String>>, words: List<String>) -> List<String> {
+    var nodes = [TrieNode(children: Map<String, Int>(), word: None)]
+    for i in 0..words.len() {
+        var node = 0
+        for c in words[i].chars() {
+            node = match nodes[node].children[c] {
+                Some(child) => child
+                None => {
+                    nodes.push(TrieNode(children: Map<String, Int>(), word: None))
+                    nodes[node].children[c] = nodes.len() - 1
+                    nodes.len() - 1
+                }
+            }
+        }
+        nodes[node].word = Some(i)
+    }
+    var search = WordSearch(nodes, grid: board, words, found: [])
+    for row in 0..board.len() {
+        for col in 0..board[row].len() {
+            search.explore(row, col, 0)
+        }
+    }
+    search.found
+}
+
+fn explore(search: inout WordSearch, row: Int, col: Int, parent: Int) {
+    let letter = search.grid[row][col]
+    let node = search.nodes[parent].children[letter] ?? return
+    if let Some(i) = search.nodes[node].word {
+        search.found.push(search.words[i])
+        search.nodes[node].word = None
+    }
+    search.grid[row][col] = "#"
+    if row > 0 {
+        search.explore(row - 1, col, node)
+    }
+    if row + 1 < search.grid.len() {
+        search.explore(row + 1, col, node)
+    }
+    if col > 0 {
+        search.explore(row, col - 1, node)
+    }
+    if col + 1 < search.grid[row].len() {
+        search.explore(row, col + 1, node)
+    }
+    search.grid[row][col] = letter
+    if search.nodes[node].children.len() == 0 && search.nodes[node].word.is_none() {
+        let _ = search.nodes[parent].children.remove(letter)
+    }
+}
+
+fn grid_of(rows: List<String>) -> List<List<String>> {
+    rows.map(fn(row) { row.chars() })
+}
+
+fn sorted_found(rows: List<String>, words: List<String>) -> List<String> {
+    find_words(grid_of(rows), words).sorted()
+}
+
+fn spells(
+    board: List<List<String>>,
+    word: List<String>,
+    at: Int,
+    row: Int,
+    col: Int,
+    used: Set<(Int, Int)>,
+) -> Bool {
+    if !(0 <= row < board.len() && 0 <= col < board[row].len())
+        || used.contains((row, col)) {
+        return false
+    }
+    if board[row][col] != word[at] {
+        return false
+    }
+    if at + 1 == word.len() {
+        return true
+    }
+    var next = used
+    next.add((row, col))
+    spells(board, word, at + 1, row - 1, col, next)
+        || spells(board, word, at + 1, row + 1, col, next)
+        || spells(board, word, at + 1, row, col - 1, next)
+        || spells(board, word, at + 1, row, col + 1, next)
+}
+
+fn spellable(board: List<List<String>>, word: String) -> Bool {
+    let letters = word.chars()
+    for row in 0..board.len() {
+        for col in 0..board[row].len() {
+            if spells(board, letters, 0, row, col, Set<(Int, Int)>()) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn found_by_paths(rows: List<String>, words: List<String>) -> List<String> {
+    let board = grid_of(rows)
+    words.filter(fn(word) { spellable(board, word) }).sorted()
+}
+
+fn pseudo_word(index: Int, length: Int, letters: List<String>) -> String {
+    var seed = index
+    var out = List<String>()
+    for _ in 0..length {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        out.push(letters[(seed / 65536) % letters.len()])
+    }
+    out.join("")
+}
+
+test "leetcode examples" {
+    let board = ["oaan", "etae", "ihkr", "iflv"]
+    assert sorted_found(board, ["oath", "pea", "eat", "rain"]) == ["eat", "oath"]
+    assert sorted_found(["ab", "cd"], ["abcb"]) == []
+}
+
+test "single cell, no reuse, and nested words" {
+    assert sorted_found(["a"], ["a", "b", "aa"]) == ["a"]
+    assert sorted_found(["ab"], ["aba", "ab", "ba", "b"]) == ["ab", "b", "ba"]
+    assert sorted_found(["aa", "aa"], ["a", "aa", "aaa", "aaaa", "aaaaa"])
+        == ["a", "aa", "aaa", "aaaa"]
+    assert sorted_found(["ab", "cd"], ["acdb", "abdc", "ad", "bc"]) == ["abdc", "acdb"]
+}
+
+test "matches a per-word path search on small boards" {
+    let letters = ["a", "b"]
+    for seed in 0..24 {
+        var rows = List<String>()
+        for r in 0..3 {
+            rows.push(pseudo_word(seed * 7 + r, 3, letters))
+        }
+        var words = Set<String>()
+        for i in 0..40 {
+            words.add(pseudo_word(seed * 101 + i, 1 + i % 6, letters))
+        }
+        var list = List<String>()
+        for word in words {
+            list.push(word)
+        }
+        assert sorted_found(rows, list) == found_by_paths(rows, list)
+    }
+}
+
+test "original maximum: 12 x 12 board, 30,000 words of up to 10 letters" {
+    let letters = "abcdefgh".chars()
+    var rows = List<String>()
+    for r in 0..12 {
+        rows.push(pseudo_word(r + 1, 12, letters))
+    }
+    let board = grid_of(rows)
+    var words = letters
+    for a in letters {
+        for b in letters {
+            words.push("{a}{b}")
+        }
+    }
+    var j = 0
+    while words.len() < 30000 {
+        var digits = List<String>()
+        var rest = j
+        for _ in 0..5 + j % 6 {
+            digits.push(letters[rest % 8])
+            rest /= 8
+        }
+        words.push(digits.join(""))
+        j += 1
+    }
+    assert words.to_set().len() == 30000
+    let found = find_words(board, words)
+    let hits = found.to_set()
+    assert found.len() == hits.len()
+    assert found.len() >= 72
+    for k in 0..100 {
+        let word = words[k * 293]
+        assert hits.contains(word) == spellable(board, word), "word {word}"
+    }
+    for word in found {
+        assert spellable(board, word)
+    }
+    let dense = find_words(
+        grid_of(filled(12, "a".repeat(12))),
+        ["a".repeat(10), "a".repeat(9)],
+    )
+    assert dense.sorted() == ["a".repeat(9), "a".repeat(10)]
+}
+
+test "value semantics: the board and word list are unchanged" {
+    let board = grid_of(["oaan", "etae", "ihkr", "iflv"])
+    let words = ["oath", "eat"]
+    let found = find_words(board, words)
+    assert found.sorted() == ["eat", "oath"]
+    assert board == grid_of(["oaan", "etae", "ihkr", "iflv"])
+    assert words == ["oath", "eat"]
+    assert find_words(board, words) == found
+}

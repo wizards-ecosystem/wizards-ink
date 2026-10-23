@@ -9,9 +9,8 @@
 // The statement does not explicitly require constant space or node reuse. Value-sequence
 // results alone still cannot demonstrate the behavior of aliases to original nodes.
 // Verification: source-bound records are retained in ../results/.
-// Gap: required recursive 5000-node coverage is missing.
-// History: WZA-001/WZA-002 motivated the preserved 2500-node recursive cap and commented
-// original-bound assertion. These historical reports are not current runtime results.
+// History: WZA-002 once capped the recursive follow-up at 2,500 nodes; the guest-call budget
+// now admits the original 5,000.
 
 enum ListNode {
     End
@@ -21,14 +20,9 @@ enum ListNode {
 fn reverse(head: ListNode) -> ListNode {
     var reversed = ListNode.End
     var rest = head
-    loop {
-        match rest {
-            End => break
-            Node(value, next) => {
-                reversed = Node(value, reversed)
-                rest = next
-            }
-        }
+    while let Node(value, next) = rest {
+        reversed = Node(value, reversed)
+        rest = next
     }
     reversed
 }
@@ -55,14 +49,9 @@ fn from_list(values: List<Int>) -> ListNode {
 fn to_list(head: ListNode) -> List<Int> {
     var out = List<Int>()
     var rest = head
-    loop {
-        match rest {
-            End => break
-            Node(value, next) => {
-                out.push(value)
-                rest = next
-            }
-        }
+    while let Node(value, next) = rest {
+        out.push(value)
+        rest = next
     }
     out
 }
@@ -121,10 +110,8 @@ test "stress beyond original node and payload bounds" {
     assert flipped.reverse() == head
 }
 
-test "recursive follow-up at 2,500 nodes" {
-    // Original assertion, bounded because of WZA-002 (see header):
-    // let n = 5000
-    let n = 2500
+test "recursive follow-up at the original 5,000 nodes" {
+    let n = 5000
     let head = from_list(ramp(n))
     assert head.reverse_recursive().to_list() == ramp_down(n)
     assert head.reverse_recursive() == head.reverse()

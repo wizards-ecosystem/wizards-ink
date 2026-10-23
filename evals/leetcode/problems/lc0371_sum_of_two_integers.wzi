@@ -1,0 +1,51 @@
+// WZAUDIT: LeetCode 371 "Sum of Two Integers" (Medium, Bit Manipulation)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: -1000 <= a, b <= 1000; answer a + b without using the operators + and -.
+// Model: a, b and the answer are Int32, the width of the original signature. The
+// fixed-width carry loop: xor adds without carries, and carries move up with << 1, which
+// discards the bit that leaves the 32-bit width, so a negative carry ends after at most 32
+// rounds without any mask. O(1) time (at most 32 rounds), O(1) space. The solver uses no
+// + or -; the tests use them only to check it.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn get_sum(a: Int32, b: Int32) -> Int32 {
+    var sum = a
+    var carry = b
+    while carry != 0 {
+        let both = sum & carry
+        sum = sum ^ carry
+        carry = both << 1
+    }
+    sum
+}
+
+test "leetcode examples" {
+    assert get_sum(1, 2) == 3
+    assert get_sum(2, 3) == 5
+}
+
+test "original value bounds, signs and zero" {
+    assert get_sum(1000, 1000) == 2000
+    assert get_sum(-1000, -1000) == -2000
+    assert get_sum(-1000, 1000) == 0
+    assert get_sum(1000, -1000) == 0
+    assert get_sum(0, 0) == 0
+    assert get_sum(-1, 1) == 0
+    assert get_sum(-1, -1) == -2
+    assert get_sum(0, -1000) == -1000
+    assert get_sum(-999, 1000) == 1
+}
+
+test "every pair within -64..64 and every a against the bounds match ordinary addition" {
+    for a in -64..=64 {
+        for b in -64..=64 {
+            assert get_sum(Int32(a), Int32(b)) == Int32(a + b)
+        }
+    }
+    for a in -1000..=1000 {
+        for b in [-1000, -513, -1, 0, 1, 512, 1000] {
+            assert get_sum(Int32(a), Int32(b)) == Int32(a + b)
+        }
+    }
+}

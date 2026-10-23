@@ -1,0 +1,177 @@
+// WZAUDIT: LeetCode 695 "Max Area of Island" (Medium, Graphs)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: given an m x n grid (1 <= m, n <= 50) whose cells are 0 (water) or 1 (land),
+// return the largest area of an island, a maximal group of land cells joined horizontally
+// or vertically, or 0 when there is no land.
+// Model: the grid is a List<List<Int>> value; each island is flood-filled on a local copy
+// with an explicit List stack, so the caller's grid is unchanged. The 2,500-cell maximum
+// would also fit the guest call budget recursively; the stack keeps one shape for every
+// grid size. O(m*n) time, O(m*n) extra space.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+fn max_area_of_island(grid: List<List<Int>>) -> Int {
+    var land = grid
+    var best = 0
+    for r in 0..grid.len() {
+        for c in 0..grid[r].len() {
+            if land[r][c] == 1 {
+                best = max(best, sink_island(&land, r, c))
+            }
+        }
+    }
+    best
+}
+
+fn sink_island(land: inout List<List<Int>>, r: Int, c: Int) -> Int {
+    let rows = land.len()
+    let cols = land[0].len()
+    let steps = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+    var stack = [(r, c)]
+    land[r][c] = 0
+    var area = 0
+    while let Some((y, x)) = stack.pop() {
+        area += 1
+        for (dy, dx) in steps {
+            let ny = y + dy
+            let nx = x + dx
+            if 0 <= ny < rows && 0 <= nx < cols && land[ny][nx] == 1 {
+                land[ny][nx] = 0
+                stack.push((ny, nx))
+            }
+        }
+    }
+    area
+}
+
+fn from_rows(rows: List<String>) -> List<List<Int>> {
+    rows.map(fn(row) { row.chars().map(fn(cell) { cell.code_point() - 48 }) })
+}
+
+// Independent oracle: every cell repeatedly takes the smallest label among its land
+// neighbours until nothing changes, then the most frequent label is the largest island.
+fn area_by_relabel(grid: List<List<Int>>) -> Int {
+    let rows = grid.len()
+    let cols = grid[0].len()
+    var label = filled(rows, filled(cols, -1))
+    for r in 0..rows {
+        for c in 0..cols {
+            if grid[r][c] == 1 {
+                label[r][c] = r * cols + c
+            }
+        }
+    }
+    var changed = true
+    while changed {
+        changed = false
+        for r in 0..rows {
+            for c in 0..cols {
+                if label[r][c] < 0 {
+                    continue
+                }
+                for (y, x) in [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)] {
+                    if 0 <= y < rows && 0 <= x < cols && 0 <= label[y][x] < label[r][c] {
+                        label[r][c] = label[y][x]
+                        changed = true
+                    }
+                }
+            }
+        }
+    }
+    var sizes = filled(rows * cols, 0)
+    for r in 0..rows {
+        for c in 0..cols {
+            if label[r][c] >= 0 {
+                sizes[label[r][c]] += 1
+            }
+        }
+    }
+    sizes.max() ?? 0
+}
+
+fn grid_from_code(rows: Int, cols: Int, code: Int) -> List<List<Int>> {
+    var grid = filled(rows, filled(cols, 0))
+    for r in 0..rows {
+        for c in 0..cols {
+            grid[r][c] = (code >> (r * cols + c)) & 1
+        }
+    }
+    grid
+}
+
+fn checkerboard(rows: Int, cols: Int) -> List<List<Int>> {
+    var grid = filled(rows, filled(cols, 0))
+    for r in 0..rows {
+        for c in 0..cols {
+            grid[r][c] = 1 - (r + c) % 2
+        }
+    }
+    grid
+}
+
+// Even rows are land and odd rows keep one land cell at alternating ends: one winding path.
+fn serpentine(rows: Int, cols: Int) -> List<List<Int>> {
+    var grid = filled(rows, filled(cols, 0))
+    for r in 0..rows {
+        if r % 2 == 0 {
+            grid[r] = filled(cols, 1)
+        } else if r % 4 == 1 {
+            grid[r][cols - 1] = 1
+        } else {
+            grid[r][0] = 1
+        }
+    }
+    grid
+}
+
+test "leetcode examples" {
+    let first = from_rows(
+        [
+            "0010000100000",
+            "0000000111000",
+            "0110100000000",
+            "0100110010100",
+            "0100110011100",
+            "0000000000100",
+            "0000000111000",
+            "0000000110000",
+        ],
+    )
+    assert max_area_of_island(first) == 6
+    assert max_area_of_island(from_rows(["00000000"])) == 0
+}
+
+test "single cells, lines, and diagonals" {
+    assert max_area_of_island([[1]]) == 1
+    assert max_area_of_island([[0]]) == 0
+    assert max_area_of_island(from_rows(["10", "01"])) == 1
+    assert max_area_of_island(from_rows(["101", "010", "101"])) == 1
+    assert max_area_of_island(from_rows(["11011", "10001", "11111"])) == 11
+    assert max_area_of_island(from_rows(["1", "1", "0", "1"])) == 2
+}
+
+test "the caller's grid is unchanged" {
+    let grid = from_rows(["110", "011", "001"])
+    assert max_area_of_island(grid) == 5
+    assert grid == from_rows(["110", "011", "001"])
+}
+
+test "independent relabelling oracle on every 3 x 3 and 2 x 5 grid" {
+    for code in 0..512 {
+        let grid = grid_from_code(3, 3, code)
+        assert max_area_of_island(grid) == area_by_relabel(grid), "3 x 3 code {code}"
+    }
+    for code in 0..1024 {
+        let grid = grid_from_code(2, 5, code)
+        assert max_area_of_island(grid) == area_by_relabel(grid), "2 x 5 code {code}"
+    }
+}
+
+test "original maximum: 50 x 50 grids" {
+    assert max_area_of_island(filled(50, filled(50, 1))) == 2500
+    assert max_area_of_island(filled(50, filled(50, 0))) == 0
+    assert max_area_of_island(checkerboard(50, 50)) == 1
+    assert max_area_of_island(serpentine(50, 50)) == 25 * 50 + 25
+    assert max_area_of_island(filled(1, filled(50, 1))) == 50
+    assert max_area_of_island(filled(50, filled(1, 1))) == 50
+}

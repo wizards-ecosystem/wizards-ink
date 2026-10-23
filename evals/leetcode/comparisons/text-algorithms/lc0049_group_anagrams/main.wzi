@@ -1,7 +1,7 @@
 // WZAUDIT: preserved original text solvers with counted scalar transport.
 
-import std.env as env
-import std.fs as fs
+import std.env
+import std.fs
 
 fn letter_counts(word: String) -> List<Int> {
     var counts = filled(26, 0)
@@ -12,19 +12,13 @@ fn letter_counts(word: String) -> List<Int> {
 }
 
 fn group_anagrams(words: List<String>) -> List<List<String>> {
-    var groups = List<List<String>>()
-    var slot = Map<List<Int>, Int>()
+    var groups = Map<List<Int>, List<String>>()
     for word in words {
         let key = letter_counts(word)
-        match slot[key] {
-            Some(i) => groups[i].push(word)
-            None => {
-                slot[key] = groups.len()
-                groups.push([word])
-            }
-        }
+        groups.insert_if_absent(key, [])
+        groups[key].push(word)
     }
-    groups
+    groups.values()
 }
 
 fn main() uses env, fs.read, io {

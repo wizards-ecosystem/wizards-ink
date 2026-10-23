@@ -15,12 +15,12 @@ fn largest_rectangle_area(heights: List<Int>) -> Int {
     for right in 0..=heights.len() {
         let bar = heights.get(right) ?? 0
         loop {
-            let top = rising.get(rising.len() - 1) ?? break
+            let top = rising.last() ?? break
             if heights[top] < bar {
                 break
             }
             let _ = rising.pop()
-            let left = rising.get(rising.len() - 1) ?? -1
+            let left = rising.last() ?? -1
             best = max(best, heights[top] * (right - left - 1))
         }
         rising.push(right)

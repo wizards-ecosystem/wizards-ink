@@ -206,7 +206,7 @@ def main(argv=None):
     summary = summarize(payload)
     if not args.no_write:
         write_json(output, payload)
-        output.with_suffix(".md").write_text(summary, encoding="utf-8")
+        output.with_suffix(".md").write_text(summary, encoding="utf-8", newline="\n")
     if args.quiet or args.no_write:
         print(summary)
     return 0 if payload["binary_stable"] and payload["compiler_inputs_stable"] and all(row["outcome"] in ("pass", "expected-rejection") for row in payload["records"]) else 1

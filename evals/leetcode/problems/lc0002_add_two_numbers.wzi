@@ -1,0 +1,120 @@
+// WZAUDIT: LeetCode 2 "Add Two Numbers" (Medium, Linked List)
+// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
+// Contract: two non-empty singly linked lists of digits, least significant first, 1 to 100
+// nodes each, digits 0..=9, no leading zero except the number 0 itself; answer the sum as a
+// list in the same order.
+// Model: recursive enum values. The answer is a new list, as LeetCode builds; no input node is
+// reused or observed by identity. O(n + m) operations and O(n + m) result and digit storage.
+// Verification: source-bound records are retained in ../results/.
+// Findings: none
+
+enum ListNode {
+    End
+    Node(Int, ListNode)
+}
+
+fn take_digit(list: inout ListNode) -> Int? {
+    match list {
+        End => None
+        Node(digit, next) => {
+            list = next
+            Some(digit)
+        }
+    }
+}
+
+fn add_two_numbers(l1: ListNode, l2: ListNode) -> ListNode {
+    var left = l1
+    var right = l2
+    var carry = 0
+    var digits = List<Int>()
+    loop {
+        let a = left.take_digit()
+        let b = right.take_digit()
+        if a.is_none() && b.is_none() && carry == 0 {
+            break
+        }
+        let total = (a ?? 0) + (b ?? 0) + carry
+        digits.push(total % 10)
+        carry = total / 10
+    }
+    var sum = ListNode.End
+    for digit in digits.reversed() {
+        sum = Node(digit, sum)
+    }
+    sum
+}
+
+fn from_list(values: List<Int>) -> ListNode {
+    var head = ListNode.End
+    for value in values.reversed() {
+        head = Node(value, head)
+    }
+    head
+}
+
+fn to_list(head: ListNode) -> List<Int> {
+    var out = List<Int>()
+    var rest = head
+    while let Node(value, next) = rest {
+        out.push(value)
+        rest = next
+    }
+    out
+}
+
+fn digits_of(n: Int) -> List<Int> {
+    var out = [n % 10]
+    var rest = n / 10
+    while rest > 0 {
+        out.push(rest % 10)
+        rest /= 10
+    }
+    out
+}
+
+test "leetcode examples" {
+    assert add_two_numbers(from_list([2, 4, 3]), from_list([5, 6, 4])).to_list()
+        == [7, 0, 8]
+    assert add_two_numbers(from_list([0]), from_list([0])).to_list() == [0]
+    assert add_two_numbers(
+        from_list([9, 9, 9, 9, 9, 9, 9]),
+        from_list([9, 9, 9, 9]),
+    ).to_list()
+        == [8, 9, 9, 9, 0, 0, 0, 1]
+}
+
+test "carries, unequal lengths, and value semantics" {
+    assert add_two_numbers(from_list([9]), from_list([1])).to_list() == [0, 1]
+    assert add_two_numbers(from_list([1]), from_list([9, 9, 9])).to_list() == [0, 0, 0, 1]
+    assert add_two_numbers(from_list([5]), from_list([5])).to_list() == [0, 1]
+    let a = from_list([1, 2, 3])
+    let b = from_list([4, 5])
+    assert add_two_numbers(a, b).to_list() == [5, 7, 3]
+    assert add_two_numbers(b, a) == add_two_numbers(a, b)
+    assert a.to_list() == [1, 2, 3]
+    assert b.to_list() == [4, 5]
+}
+
+test "matches integer addition on every pair below 1000" {
+    for x in 0..1000 {
+        for y in [0, 1, 9, 99, 450, 999] {
+            assert add_two_numbers(
+                from_list(digits_of(x)),
+                from_list(digits_of(y)),
+            ).to_list()
+                == digits_of(x + y)
+        }
+    }
+}
+
+test "original maximum: two 100-digit numbers" {
+    let nines = filled(100, 9)
+    assert add_two_numbers(from_list(nines), from_list(nines)).to_list()
+        == [8].concat(filled(99, 9)).concat([1])
+    assert add_two_numbers(from_list(nines), from_list([1])).to_list()
+        == filled(100, 0).concat([1])
+    let power = filled(99, 0).concat([1])
+    assert add_two_numbers(from_list(power), from_list(power)).to_list()
+        == filled(99, 0).concat([2])
+}

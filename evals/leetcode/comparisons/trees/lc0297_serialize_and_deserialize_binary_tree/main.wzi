@@ -1,0 +1,121 @@
+import std.env
+import std.fs
+
+struct Tree {
+    value: Int
+    left: Tree?
+    right: Tree?
+}
+
+fn serialize(root: Tree?) -> String {
+    var tokens = List<String>()
+    tokens.write_preorder(root)
+    tokens.join(",")
+}
+
+fn write_preorder(tokens: inout List<String>, node: Tree?) {
+    match node {
+        None => tokens.push("#")
+        Some(Tree(value, left, right)) => {
+            tokens.push("{value}")
+            tokens.write_preorder(left)
+            tokens.write_preorder(right)
+        }
+    }
+}
+
+fn deserialize(data: String) -> Tree? {
+    var next = 0
+    read_preorder(data.split(","), &next)
+}
+
+fn read_preorder(tokens: List<String>, next: inout Int) -> Tree? {
+    let token = tokens[next]
+    next += 1
+    if token == "#" {
+        return None
+    }
+    let value = token.parse_int().unwrap()
+    let left = read_preorder(tokens, &next)
+    let right = read_preorder(tokens, &next)
+    Some(Tree(value, left, right))
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        var values = List<Int>()
+        for field in line.split(" ") {
+            let value = field.parse_int().unwrap()
+            assert "{value}" == field
+            values.push(value)
+        }
+        let parameter = values[0]
+        var cursor = 1
+        var roots = List<Tree?>()
+        for _ in 0..1 {
+            assert cursor < values.len()
+            let count = values[cursor]
+            cursor += 1
+            assert count >= 0 && count <= values.len() - cursor
+            var labels = List<Int?>()
+            var ordinals = List<Int>()
+            var nodes = 0
+            var available = 1
+            for _ in 0..count {
+                assert available > 0 && cursor < values.len()
+                let tag = values[cursor]
+                cursor += 1
+                available -= 1
+                ordinals.push(nodes)
+                if tag == 0 {
+                    labels.push(None)
+                } else {
+                    assert tag == 1 && cursor < values.len()
+                    labels.push(Some(values[cursor]))
+                    cursor += 1
+                    nodes += 1
+                    available += 2
+                }
+            }
+            if count > 0 {
+                assert labels[0].is_some() && labels[count - 1].is_some()
+            }
+            var built: List<Tree?> = filled(count, None)
+            for reverse in 0..count {
+                let slot = count - 1 - reverse
+                let label = labels[slot] ?? continue
+                let first = 2 * ordinals[slot] + 1
+                let left = if first < count { built[first] } else { None }
+                let right = if first + 1 < count { built[first + 1] } else { None }
+                built[slot] = Some(Tree(value: label, left, right))
+            }
+            roots.push(if count == 0 { None } else { built[0] })
+        }
+        assert cursor == values.len() && parameter == 0
+        let answer = deserialize(serialize(roots[0]))
+        var slots = List<String>()
+        var kept_slots = 0
+        var kept_fields = 0
+        var seen = 0
+        var queue = Deque<Tree?>()
+        queue.push_back(answer)
+        while let Some(slot) = queue.pop_front() {
+            seen += 1
+            match slot {
+                Some(node) => {
+                    slots.push("1")
+                    slots.push("{node.value}")
+                    queue.push_back(node.left)
+                    queue.push_back(node.right)
+                    kept_slots = seen
+                    kept_fields = slots.len()
+                }
+                None => slots.push("0")
+            }
+        }
+        print(["R", "{kept_slots}"].concat(slots[0..kept_fields]).join(" "))
+    }
+}

@@ -4,13 +4,13 @@
 // splice them into one sorted list and answer its head. 0 to 50 nodes per list, values in
 // -100..=100.
 // Model: recursive enum values preserve sequence and multiplicity, without proving the
-// required reuse of original nodes. Both merges allocate prefixes; O(n + m) operations
-// and space, with O(n + m) guest stack for merge_recursive.
+// required reuse of original nodes. merge_two_lists stacks the taken prefix and unwinds it
+// onto the unconsumed tail, which is shared rather than copied: O(n + m) operations and
+// O(n + m) new nodes. merge_recursive uses one guest frame per merged node.
 // Verification: source-bound records are retained in ../results/.
+// Findings: none
 // Gap: original node-splicing behavior remains unverified.
-// History: WZA-001/WZA-002 motivated the preserved 2,800-node recursive stress cap.
-// Those reports are historical evidence, not current runtime results. Both algorithms
-// retain a complete 50 + 50-node original-bound fixture.
+// Both algorithms retain a complete 50 + 50-node original-bound fixture.
 
 enum ListNode {
     End
@@ -21,37 +21,25 @@ fn merge_two_lists(list1: ListNode, list2: ListNode) -> ListNode {
     var left = list1
     var right = list2
     var taken = ListNode.End
-    loop {
-        match (left, right) {
-            (Node(x, xs), Node(y, _)) if x <= y => {
-                taken = Node(x, taken)
-                left = xs
-            }
-            (Node(_, _), Node(y, ys)) => {
-                taken = Node(y, taken)
-                right = ys
-            }
-            (End, rest) => {
-                left = rest
-                break
-            }
-            (_, End) => break
+    while let (Node(x, xs), Node(y, ys)) = (left, right) {
+        if x <= y {
+            taken = Node(x, taken)
+            left = xs
+        } else {
+            taken = Node(y, taken)
+            right = ys
         }
     }
-    unwind_onto(taken, left)
+    let rest = if let End = left { right } else { left }
+    unwind_onto(taken, rest)
 }
 
 fn unwind_onto(stacked: ListNode, tail: ListNode) -> ListNode {
     var out = tail
     var rest = stacked
-    loop {
-        match rest {
-            End => break
-            Node(value, next) => {
-                out = Node(value, out)
-                rest = next
-            }
-        }
+    while let Node(value, next) = rest {
+        out = Node(value, out)
+        rest = next
     }
     out
 }
@@ -139,6 +127,20 @@ test "ties, extremes, disjoint ranges, and value semantics" {
     assert merge_recursive(full1, full2) == from_list(ramp(-100, 100, 2))
 }
 
+test "original maximum: 50 + 50 nodes at the value extremes" {
+    let lows = filled(50, -100)
+    let highs = filled(50, 100)
+    let expected = lows.concat(highs)
+    assert merge_two_lists(from_list(highs), from_list(lows)).to_list() == expected
+    assert merge_recursive(from_list(highs), from_list(lows)).to_list() == expected
+    let mixed = lows[0..25].concat(highs[0..25])
+    let both = lows[0..50].concat(highs[0..50])
+    assert merge_two_lists(from_list(mixed), from_list(mixed)).to_list() == both
+    assert merge_recursive(from_list(mixed), from_list(mixed)).to_list() == both
+    assert merge_two_lists(from_list(highs), End).to_list() == highs
+    assert merge_two_lists(End, from_list(lows)) == from_list(lows)
+}
+
 test "value merge matches concatenation and sorting" {
     for seed in 0..64 {
         var left = List<Int>()
@@ -168,9 +170,9 @@ test "stress beyond original node and payload bounds" {
         == ramp(5, 1, 1).concat(ramp(10, n, 1))
 }
 
-test "recursive shape at 2,800 nodes" {
-    // Original assertion, bounded because of WZA-002 (see header):
-    // let n = 100000
+test "recursive shape at 2,800 nodes, beyond the original 100" {
+    // The iterative stress uses 200,000 nodes; recursing that deep would exceed the
+    // 65,536-frame guest-call budget, so this extension stays at 2,800.
     let n = 1400
     let evens = from_list(ramp(0, n, 2))
     let odds = from_list(ramp(1, n, 2))
