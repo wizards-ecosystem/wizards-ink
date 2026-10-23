@@ -225,7 +225,7 @@ def build(runs, previous_path, reviews_path, authoring_path, catalogue_path):
                 "processSeconds": {language: value["median"] for language, value in entry["process_seconds"].items()},
                 "allocations": allocations(entry),
                 "diagnostics": {"routes": diagnostics(entry),
-                                "authoringFriction": friction or (previous_entry or {}).get("friction", []),
+                                "authoringFriction": friction or (previous_entry or {}).get("friction") or [],
                                 "frictionSource": ("author-batch14-2026-10-22" if friction else
                                                    "previous qualification" if previous_entry and previous_entry.get("friction") else "none reported")},
                 "review": {"verdict": review["verdict"] if review else "accepted in the previous qualification",
