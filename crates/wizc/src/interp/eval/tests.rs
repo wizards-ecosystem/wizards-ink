@@ -1107,7 +1107,7 @@ fn main() uses io {
 }
 
 #[test]
-fn copy_inout_transfer_requires_unobserved_direct_constant_storage() {
+fn copy_inout_transfer_requires_unobserved_direct_storage() {
     let source = include_str!(
         "../../../tests/fixtures/embedded/programs/wirm_ownership/ordinary_inout_seating_reuses_unique_list_backing-01.wzi"
     );
@@ -1137,6 +1137,12 @@ fn copy_inout_transfer_requires_unobserved_direct_constant_storage() {
     place.projs.push(Proj::Field(0));
     assert!(interp.can_move_copy_inout(&frame, call, &place));
     place.projs.push(Proj::ListIdx(0));
+    assert!(interp.can_move_copy_inout(&frame, call, &place));
+    place
+        .projs
+        .push(Proj::Key(MapKey::of(&Value::Int(0)).unwrap()));
+    assert!(interp.can_move_copy_inout(&frame, call, &place));
+    place.projs.push(Proj::Slice(Value::unit()));
     assert!(!interp.can_move_copy_inout(&frame, call, &place));
     place.projs.clear();
     frame.closing = true;

@@ -1,45 +1,126 @@
 use wizc::memory::RuntimeCounters;
 use wizc::{interp, vm};
 
-fn counted(source: String, tree: bool) -> (String, RuntimeCounters) {
+#[derive(Clone, Copy, Debug)]
+enum Backend {
+    Tree,
+    Vm,
+    #[cfg(not(target_family = "wasm"))]
+    Native,
+}
+
+const BACKENDS: &[Backend] = &[
+    Backend::Tree,
+    Backend::Vm,
+    #[cfg(not(target_family = "wasm"))]
+    Backend::Native,
+];
+
+fn observed(source: String, backend: Backend) -> (String, Option<String>, RuntimeCounters) {
+    observed_at_depth(
+        source,
+        backend,
+        wizc::execution::ExecutionOptions::DEFAULT_MAX_CALL_DEPTH,
+    )
+}
+
+fn observed_at_depth(
+    source: String,
+    backend: Backend,
+    max_call_depth: u32,
+) -> (String, Option<String>, RuntimeCounters) {
     std::thread::spawn(move || {
+        let profile = wizc::execution::ExecutionOptions { max_call_depth }
+            .validate()
+            .expect("valid fixture depth");
         let session = super::session(&source);
         let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
         let program = vm::compile(&session.checked, &units).expect("counter fixture compiles");
+        #[cfg(not(target_family = "wasm"))]
+        let native = matches!(backend, Backend::Native).then(|| {
+            wizc::native::NativeProgram::compile(&program).expect("fixture compiles natively")
+        });
         let mut output = Vec::new();
         wizc::memory::reset_runtime_counters();
-        let result = if tree {
-            interp::run_main(
-                &session.checked,
-                &units,
-                Vec::new(),
-                interp::eval::TEST_SEED,
-                &mut output,
-            )
-        } else {
-            let mut stderr = Vec::new();
+        #[cfg(not(target_family = "wasm"))]
+        wizc::native::reset_transitions();
+        let mut stderr = Vec::new();
+        let result = {
             let mut driver = wizc::runtime::ProductionDriver::new(
                 Vec::new(),
                 interp::eval::TEST_SEED,
                 &mut output,
                 &mut stderr,
             );
-            let mut machine = vm::Vm::new(&program, &session.checked, &mut driver)
-                .expect("program matches its check");
-            machine
-                .call_named_fn(session.checked.main_fn().expect("fixture main"))
-                .map(|_| ())
-                .map_err(|panic| panic.message)
+            match backend {
+                Backend::Tree => {
+                    let outcome = interp::run_main_with_profile(
+                        &session.checked,
+                        &units,
+                        &wizc::authority::Launch::unflagged(&session.checked),
+                        &mut driver,
+                        profile,
+                    );
+                    assert!(outcome.entry_error.is_none(), "{outcome:?}");
+                    assert!(outcome.configuration_error.is_none(), "{outcome:?}");
+                    outcome.failure.map_or(Ok(()), Err)
+                }
+                _ => {
+                    let machine = match backend {
+                        #[cfg(not(target_family = "wasm"))]
+                        Backend::Native => vm::Vm::new_native_with_profile(
+                            &program,
+                            &session.checked,
+                            &mut driver,
+                            native.as_ref().unwrap(),
+                            profile,
+                        ),
+                        _ => vm::Vm::new_with_profile(
+                            &program,
+                            &session.checked,
+                            &mut driver,
+                            profile,
+                        ),
+                    };
+                    machine
+                        .expect("program matches its check")
+                        .call_named_fn(session.checked.main_fn().expect("fixture main"))
+                        .map(|_| ())
+                        .map_err(|panic| interp::render_panic(&panic, &units))
+                }
+            }
         };
         let counters = wizc::memory::runtime_counters();
         wizc::memory::stop_runtime_counters();
-        result.expect("counter fixture runs");
-        assert_eq!(counters.live, 0);
-        assert_eq!(counters.allocations, counters.logical_frees);
-        (String::from_utf8(output).expect("utf-8"), counters)
+        #[cfg(not(target_family = "wasm"))]
+        if matches!(backend, Backend::Native) {
+            let transitions = wizc::native::transitions();
+            assert!(
+                transitions.region_starts + transitions.closure_starts > 0,
+                "no native execution: {transitions:?}"
+            );
+        }
+        assert_eq!(counters.live, 0, "{backend:?}: {counters:?}");
+        assert_eq!(counters.deferred, 0, "{backend:?}: {counters:?}");
+        assert_eq!(
+            counters.allocations, counters.logical_frees,
+            "{backend:?}: {counters:?}"
+        );
+        (
+            String::from_utf8(output).expect("utf-8"),
+            result.err(),
+            counters,
+        )
     })
     .join()
     .expect("counter worker finishes")
+}
+
+fn counted(source: String, tree: bool) -> (String, RuntimeCounters) {
+    let backend = if tree { Backend::Tree } else { Backend::Vm };
+    let (output, failure, counters) = observed(source, backend);
+    assert!(failure.is_none(), "{failure:?}");
+    (output, counters)
 }
 
 fn linear_traffic(template: &str, expected: impl Fn(u64) -> String) {
@@ -139,6 +220,83 @@ fn ordinary_snapshots_and_normal_cleanup_match_independent_values() {
             assert_eq!(
                 counters.system_allocations, counters.system_frees,
                 "{counters:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn indexed_and_keyed_pushes_keep_unique_storage() {
+    for template in [
+        include_str!("../fixtures/embedded/templates/memory/indexed_place_push-01.wzi"),
+        include_str!("../fixtures/embedded/templates/memory/keyed_place_push-01.wzi"),
+    ] {
+        for &backend in BACKENDS {
+            for count in [64, 128] {
+                let (output, failure, counters) =
+                    observed(template.replace("__COUNT__", &count.to_string()), backend);
+                assert!(failure.is_none(), "{backend:?}: {failure:?}");
+                assert_eq!(output, format!("{count}\n"), "{backend:?}");
+                assert_eq!(counters.cow_clones, 0, "{backend:?}: {counters:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn indexed_and_keyed_mutation_preserve_outer_and_inner_snapshots() {
+    let source = include_str!("../fixtures/embedded/programs/memory/indexed_keyed_aliases-01.wzi");
+    for &backend in BACKENDS {
+        let (output, failure, counters) = observed(source.to_string(), backend);
+        assert!(failure.is_none(), "{backend:?}: {failure:?}");
+        assert_eq!(output, "[[1]] [1] [[1, 2]] [1, 3] [1, 9]\n");
+        assert!(counters.cow_clones > 0, "{backend:?}: {counters:?}");
+    }
+}
+
+#[test]
+fn a_panic_retires_taken_indexed_and_keyed_arguments() {
+    let source = include_str!("../fixtures/embedded/programs/memory/indexed_keyed_panic-01.wzi");
+    for keyed in [false, true] {
+        let source = source.replace("let keyed = false", &format!("let keyed = {keyed}"));
+        for &backend in BACKENDS {
+            let (output, failure, _) = observed(source.clone(), backend);
+            assert_eq!(output, "closed callee\nclosed caller\n", "{backend:?}");
+            assert!(failure.unwrap().starts_with("panic: indexed place failed"));
+        }
+    }
+}
+
+#[test]
+fn cancellation_retires_taken_indexed_and_keyed_arguments() {
+    let source =
+        include_str!("../fixtures/embedded/programs/memory/indexed_keyed_cancellation-01.wzi");
+    for keyed in [false, true] {
+        let source = source.replace("let keyed = false", &format!("let keyed = {keyed}"));
+        for &backend in BACKENDS
+            .iter()
+            .filter(|backend| !matches!(backend, Backend::Tree))
+        {
+            let (output, failure, _) = observed(source.clone(), backend);
+            assert_eq!(output, "closed callee\nclosed worker\n", "{backend:?}");
+            assert!(failure.unwrap().starts_with("panic: child failed"));
+        }
+    }
+}
+
+#[test]
+fn depth_refusal_retires_taken_indexed_and_keyed_arguments() {
+    let source = include_str!("../fixtures/embedded/programs/memory/indexed_keyed_panic-01.wzi");
+    for keyed in [false, true] {
+        let source = source.replace("let keyed = false", &format!("let keyed = {keyed}"));
+        for &backend in BACKENDS {
+            let (output, failure, _) = observed_at_depth(source.clone(), backend, 1);
+            assert_eq!(output, "closed caller\n", "{backend:?}");
+            let failure = failure.expect("the callee is refused before its body");
+            assert!(failure.contains("call-depth"), "{backend:?}: {failure}");
+            assert!(
+                !failure.contains("indexed place failed"),
+                "{backend:?}: {failure}"
             );
         }
     }

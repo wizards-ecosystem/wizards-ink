@@ -1,0 +1,11 @@
+fn main() uses io {
+    var inner = [1]
+    var lists = [inner]
+    let saved = lists
+    let saved_inner = inner
+    var groups = [0: inner]
+    lists[0].push(2)
+    groups[0].push(3)
+    inner.push(9)
+    print("{saved} {saved_inner} {lists} {groups[0] ?? []} {inner}")
+}

@@ -1,0 +1,8 @@
+fn main() uses io {
+    let count = __COUNT__
+    var groups: Map<Int, List<Int>> = [0: [], 1: []]
+    for value in 0..count {
+        groups[value % 2].push(value)
+    }
+    print("{(groups[0] ?? []).len() + (groups[1] ?? []).len()}")
+}

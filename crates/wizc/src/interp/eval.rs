@@ -874,10 +874,10 @@ impl<'a> Interp<'a> {
         };
         if (frame.closing && slot == 0)
             || !matches!(frame.slots[slot as usize], Slot::Direct(_))
-            || !place
+            || place
                 .projs
                 .iter()
-                .all(|proj| matches!(proj, Proj::Field(_)))
+                .any(|proj| matches!(proj, Proj::Slice(_)))
         {
             return false;
         }
