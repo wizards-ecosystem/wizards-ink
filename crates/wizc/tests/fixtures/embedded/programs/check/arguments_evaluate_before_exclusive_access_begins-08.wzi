@@ -1,0 +1,7 @@
+fn main() uses io {
+    var xs = [1, 2, 3]
+    for inout value in &xs {
+        xs.push(value)
+    }
+    print("{xs}")
+}

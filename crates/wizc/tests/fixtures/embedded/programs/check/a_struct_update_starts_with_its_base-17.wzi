@@ -1,0 +1,13 @@
+struct Point {
+    x: Int
+    y: Int
+}
+
+enum Shape {
+    Point(x: Int, y: Int)
+    Circle(radius: Int)
+}
+
+fn f(shape: Shape) {
+    let _ = Point(..shape, x: 1)
+}

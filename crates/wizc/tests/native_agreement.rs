@@ -134,6 +134,36 @@ fn agree_group(
     native_body: &'static str,
     expected: &str,
 ) -> NativeTransitions {
+    let (vm, transitions) = observe_both(main, modules, native_body);
+    let outcome = vm.outcome.expect("the VM does not panic the host");
+    assert_eq!((outcome.code, outcome.failure), (0, None));
+    assert_eq!(vm.stdout, expected);
+    transitions
+}
+
+/// [`agree`] for a program whose run fails: both tiers print `expected` and
+/// fail with a message that starts with `failure`.
+fn agree_failing(
+    source: &'static str,
+    native_body: &'static str,
+    expected: &str,
+    failure: &str,
+) -> NativeTransitions {
+    let (vm, transitions) = observe_both(source, &[], native_body);
+    let outcome = vm.outcome.expect("the VM does not panic the host");
+    let message = outcome.failure.expect("the run fails");
+    assert!(message.starts_with(failure), "{message}");
+    assert_eq!(vm.stdout, expected);
+    transitions
+}
+
+/// The VM's observation, once the native run has observed the same, and the
+/// native run's transitions.
+fn observe_both(
+    main: &'static str,
+    modules: &'static [(&'static str, &'static str)],
+    native_body: &'static str,
+) -> (Observed, NativeTransitions) {
     let (vm, native, transitions) = std::thread::spawn(move || {
         let compiled = compile_group(main, modules).expect("the fixture is a program");
         let native = NativeProgram::compile(&compiled.program).expect("the fixture lowers");
@@ -156,10 +186,7 @@ fn agree_group(
     .join()
     .expect("the fixture runs");
     assert_eq!(native, vm);
-    let outcome = vm.outcome.expect("the VM does not panic the host");
-    assert_eq!((outcome.code, outcome.failure), (0, None));
-    assert_eq!(vm.stdout, expected);
-    transitions
+    (vm, transitions)
 }
 #[test]
 fn a_projected_option_field_compares_with_none_like_the_vm() {
@@ -271,6 +298,35 @@ fn two_phase_arguments_read_the_place_natively() {
         ),
         "fill",
         "[6, 2, 2, 4]\n",
+    );
+}
+
+/// A panic in an argument of a call in a native body, and a cancellation that
+/// reaches a suspended native loop inside an argument, both arrive before
+/// exclusive access begins: the frame that holds the ledger closes it without
+/// the call's write.
+#[test]
+fn a_failure_during_argument_evaluation_writes_nothing_back_natively() {
+    let panicked = agree_failing(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_failure_during_argument_evaluation_writes_nothing_back_natively-01.wzi"
+        ),
+        "fill",
+        "closed audit [1, 2, 2]\n",
+        "panic: stop",
+    );
+    let cancelled = agree_failing(
+        include_str!(
+            "fixtures/embedded/programs/concurrency/cancellation_during_argument_evaluation_writes_nothing_back-01.wzi"
+        ),
+        "forever",
+        "closed task [1]\n",
+        "panic: stop",
+    );
+    assert!(panicked.region_starts > 0, "{panicked:?}");
+    assert!(
+        cancelled.region_starts > 0 && cancelled.yields > 0,
+        "{cancelled:?}"
     );
 }
 

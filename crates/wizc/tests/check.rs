@@ -656,6 +656,54 @@ fn arguments_evaluate_before_exclusive_access_begins() {
     }
 }
 
+/// Two-phase evaluation moves when access begins, not what may escape once it
+/// has: a mutating loop's collection stays held for a call's arguments and
+/// receiver, a closure in the arguments still cannot reach the taken place,
+/// and a receiver overlaps a projection of itself. A closure reading a
+/// disjoint field is fine.
+#[test]
+fn exclusive_projections_stay_held_through_two_phase_calls() {
+    let held_by_loop = "`xs` is held for mutating iteration, so its collection cannot be accessed inside the loop body";
+    for (source, message) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-07.wzi"
+            ),
+            held_by_loop,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-08.wzi"
+            ),
+            held_by_loop,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-09.wzi"
+            ),
+            "`xs` is passed inout in this call, so a closure in its arguments cannot access it",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-10.wzi"
+            ),
+            "`p` is passed inout in this call, so a closure in its arguments cannot access it",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-11.wzi"
+            ),
+            "`xs` is passed inout twice with overlapping paths: two inout paths must be statically disjoint fields",
+        ),
+    ] {
+        assert_eq!(check_codes(source), ["exclusivity"], "{source}");
+        assert_eq!(check_messages(source), [message], "{source}");
+    }
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-12.wzi"
+    ));
+}
+
 // ---- structs and enums ----
 
 #[test]
@@ -878,6 +926,72 @@ fn a_struct_update_starts_with_its_base() {
             .iter()
             .all(|t| t.diagnostics.is_empty())
     );
+}
+
+/// Struct fields have no defaults, so every label in an update names a
+/// replacement: a repeated field, shorthand included, is `duplicate-arg`; a
+/// name that is no field, an external name among them, is `unknown-field` or,
+/// as shorthand, `labels-required`. A struct and a variant sharing a name
+/// resolve to the struct, and a base named like a field is only a base.
+#[test]
+fn struct_update_names_resolve_to_the_struct_fields() {
+    for (source, code, message) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-03.wzi"
+            ),
+            "unknown-field",
+            "`Point` has no field `z`",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-04.wzi"
+            ),
+            "duplicate-arg",
+            "field `x` is given twice",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-14.wzi"
+            ),
+            "duplicate-arg",
+            "field `x` is given twice",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-15.wzi"
+            ),
+            "labels-required",
+            "`Point` construction labels every field: `Point(field: value)`",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-16.wzi"
+            ),
+            "unknown-field",
+            "`User` has no field `user_name`",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-17.wzi"
+            ),
+            "type-mismatch",
+            "this expression has type Shape, but Point is required here",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-18.wzi"
+            ),
+            "update-target",
+            "`..base` updates a struct: write `Type(..base, field: value)` with a struct type",
+        ),
+    ] {
+        assert_eq!(check_codes(source), [code], "{source}");
+        assert_eq!(check_messages(source), [message], "{source}");
+    }
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/a_struct_update_starts_with_its_base-19.wzi"
+    ));
 }
 
 #[test]
