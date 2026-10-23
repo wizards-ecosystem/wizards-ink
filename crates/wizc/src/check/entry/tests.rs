@@ -99,6 +99,7 @@ fn caps_abi_uses_nominal_identity_and_by_value_admission() {
         label: None,
         pattern: ast::PatId(0),
         inout: false,
+        read: false,
         ty: Ty::Struct(world.caps, Vec::new()),
         default: None,
         span: Span::new(0, 0),
@@ -120,16 +121,19 @@ fn caps_abi_uses_nominal_identity_and_by_value_admission() {
             ..CompilerUsage::default()
         }
     );
-    for (inout, default, ty) in [
-        (true, None, Ty::Struct(world.caps, Vec::new())),
+    for (inout, read, default, ty) in [
+        (true, false, None, Ty::Struct(world.caps, Vec::new())),
+        (false, true, None, Ty::Struct(world.caps, Vec::new())),
         (
+            false,
             false,
             Some(ast::ExprId(0)),
             Ty::Struct(world.caps, Vec::new()),
         ),
-        (false, None, Ty::Struct(world.range, Vec::new())),
+        (false, false, None, Ty::Struct(world.range, Vec::new())),
     ] {
         world.fns[0].params[0].inout = inout;
+        world.fns[0].params[0].read = read;
         world.fns[0].params[0].default = default;
         world.fns[0].params[0].ty = ty;
         let request = CompilerControl::new(Default::default());

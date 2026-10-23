@@ -1,0 +1,12 @@
+fn inspect(ledgers: read List<Ledger>) -> Int {
+    if ledgers.len() > 1 {
+        panic("inspect failed")
+    }
+    ledgers.len()
+}
+
+fn main() uses io {
+    let ledgers = [Ledger(name: "first"), Ledger(name: "second")]
+    print("inspecting")
+    print("{inspect(ledgers)}")
+}

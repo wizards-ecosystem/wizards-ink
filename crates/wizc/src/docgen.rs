@@ -208,14 +208,14 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                         .params
                         .iter()
                         .map(|p| {
-                            let inout = if p.inout { "inout " } else { "" };
+                            let mode = p.mode_prefix();
                             let pattern = session.modules[index]
                                 .lowered
                                 .module
                                 .pat(p.pattern)
                                 .span
                                 .text(&session.modules[index].source);
-                            format!("{pattern}: {inout}{}", display(&p.ty, &names))
+                            format!("{pattern}: {mode}{}", display(&p.ty, &names))
                         })
                         .collect();
                     let ret = if requirement.ret == Ty::unit() {
@@ -275,8 +275,8 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 .iter()
                 .zip(&patterns)
                 .map(|(p, pattern)| {
-                    let inout = if p.inout { "inout " } else { "" };
-                    format!("{pattern}: {inout}{}", display(&p.ty, &names))
+                    let mode = p.mode_prefix();
+                    format!("{pattern}: {mode}{}", display(&p.ty, &names))
                 })
                 .collect();
             let function_types = function_type_notes(

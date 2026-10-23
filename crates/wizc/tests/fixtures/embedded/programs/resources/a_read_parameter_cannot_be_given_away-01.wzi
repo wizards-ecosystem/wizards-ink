@@ -1,0 +1,20 @@
+fn keep(ledgers: read List<Ledger>) -> List<Ledger> {
+    ledgers
+}
+
+fn bind(ledger: read Ledger) uses io {
+    let moved = ledger
+    close(moved)
+}
+
+fn drain(ledgers: read List<Ledger>) uses io {
+    for ledger in ledgers {
+        close(ledger)
+    }
+}
+
+fn pass(ledger: read Ledger) uses io {
+    close(ledger)
+}
+
+fn main() {}

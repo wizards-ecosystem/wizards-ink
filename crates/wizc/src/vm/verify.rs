@@ -105,7 +105,8 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     }
     for builtin in &program.builtins {
         site.require(
-            builtin.first_inout == crate::check::world::builtin_first_inout(builtin.kind),
+            builtin.first_inout == crate::check::world::builtin_first_inout(builtin.kind)
+                && builtin.first_read == crate::check::world::builtin_first_read(builtin.kind),
             "a builtin declaration matches its canonical parameter mode",
         )?;
     }
@@ -317,7 +318,7 @@ impl BodyVerifier<'_> {
             .body
             .params
             .iter()
-            .any(|param| param.ownership == super::code::OwnershipClass::Linear);
+            .any(super::code::ParamDecl::owns_linear);
         for (index, probe) in metadata.entry_probes.iter().enumerate() {
             let site = self.site.get(
                 &metadata.sites,

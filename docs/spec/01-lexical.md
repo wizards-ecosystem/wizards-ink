@@ -181,7 +181,9 @@ spawn scope resource opaque interface conform
 [ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md): they declare an
 interface and a type's conformance to it ([chapter 10](10-traits.md)). A program that uses
 either word as a name is refused with `keyword-name`, whose message names ADR-0133. `to`
-in `conform Point to Describe` stays an ordinary name everywhere else.
+in `conform Point to Describe` stays an ordinary name everywhere else, and so does `read`
+outside the parameter mode in `handles: read List<Handle>`
+([chapter 5](05-functions.md#read-parameters)).
 
 Claimed by recorded future designs (cannot be used as identifiers now):
 

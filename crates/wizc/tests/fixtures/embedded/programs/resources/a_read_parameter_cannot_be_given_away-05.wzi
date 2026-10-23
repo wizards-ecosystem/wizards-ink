@@ -1,0 +1,6 @@
+fn split((ledger, count): read (Ledger, Int)) -> Int uses io {
+    close(ledger)
+    count
+}
+
+fn main() {}

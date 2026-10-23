@@ -5038,6 +5038,7 @@ impl<'a> Vm<'a> {
     fn retained_call_args(
         &self,
         frame: usize,
+        callee: Callee,
         start: Reg,
         count: u32,
         writebacks: u32,
@@ -5053,6 +5054,7 @@ impl<'a> Vm<'a> {
         let mut retain = RetainMask::default();
         for offset in 0..count {
             let kept = ownership[(start + offset) as usize] == super::code::OwnershipClass::Linear
+                && !self.program.reads_param(callee, offset as usize)
                 || writebacks.iter().any(|entry| entry.param == offset);
             retain.push(kept);
         }
@@ -5204,7 +5206,7 @@ impl<'a> Vm<'a> {
             }
             Callee::Builtin(id) => {
                 let kind = self.checked.world.builtin(id).kind;
-                let retain = self.retained_call_args(frame, start, count, writebacks);
+                let retain = self.retained_call_args(frame, callee, start, count, writebacks);
                 let args = self.collect(base, start, count, blocking(kind));
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
                     let finished = !matches!(outcome, Ok(None));
@@ -5264,7 +5266,7 @@ impl<'a> Vm<'a> {
                 let restartable = matches!(&value, Value::Builtin(id)
                     if blocking(self.checked.world.builtin(*id).kind));
                 let retain = if matches!(&value, Value::Builtin(_)) {
-                    self.retained_call_args(frame, start, count, writebacks)
+                    self.retained_call_args(frame, callee, start, count, writebacks)
                 } else {
                     RetainMask::default()
                 };

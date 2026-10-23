@@ -79,6 +79,14 @@ sort(&scores)          // scores is now [1, 2, 3]
   back when the call returns. The implementation passes a pointer; the semantics never
   reveal that.
 
+## `read`: lending a value to a call
+
+A parameter declared `read` borrows its argument for the call and leaves it with the
+caller ([chapter 5](05-functions.md#read-parameters)). The call site writes nothing
+because nothing in the caller can change, so value semantics are untouched: for a value
+that can be copied, `read` and by value mean the same thing. The mode exists for linear
+values ([chapter 12](12-resources.md)), which a by-value parameter takes from the caller.
+
 ## Inout paths
 
 `&` accepts not just whole variables but **lvalue paths**, meaning fields, indexes, and

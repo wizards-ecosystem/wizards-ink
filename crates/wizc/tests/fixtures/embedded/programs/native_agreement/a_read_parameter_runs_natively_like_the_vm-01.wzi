@@ -1,0 +1,35 @@
+resource Token {
+    name: String
+}
+
+fn close(token: Token) uses io {
+    match token {
+        Token(name: name) => print("closed {name}")
+    }
+}
+
+fn total(values: read List<Int>, rounds: Int) -> Int {
+    var sum = 0
+    var round = 0
+    while round < rounds {
+        sum += values.len() + round
+        round += 1
+    }
+    sum
+}
+
+fn weigh(tokens: read List<Token>, rounds: Int) -> Int {
+    var sum = 0
+    var round = 0
+    while round < rounds {
+        sum += tokens.len() * round
+        round += 1
+    }
+    sum
+}
+
+fn main() uses io {
+    let values = [1, 2, 3]
+    let tokens = [Token(name: "first"), Token(name: "second")]
+    print("{total(values, 4)} {weigh(tokens, 4)} {values.len()} {tokens.len()}")
+}

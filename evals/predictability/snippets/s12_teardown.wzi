@@ -28,6 +28,10 @@ fn assemble(mic: String) -> Result<Rig, String> uses io {
     Ok(Rig(camera, lights, mic: microphone))
 }
 
+fn tally(lights: List<Handle>) -> Int uses io {
+    lights.len()
+}
+
 fn main() uses io {
     match assemble("boom!") {
         Ok(rig) => print("unexpected {rig.camera.name}")
@@ -36,6 +40,7 @@ fn main() uses io {
     print("second try")
     if let Ok(rig) = assemble("lapel") {
         print("recording with {rig.lights.len()} lights")
+        print("tallied {tally(rig.lights)}")
     }
     print("wrapped")
 }

@@ -1,0 +1,17 @@
+fn inspect_read(
+    ledgers: read List<Ledger> = [
+        Ledger(name: "default first"),
+        Ledger(name: "default second"),
+    ],
+) -> Int
+    uses io
+{
+    print("inspecting {ledgers.len()}")
+    panic("callee failed")
+}
+
+fn main() uses io {
+    let held = Ledger(name: "held")
+    print("{inspect_read()}")
+    close(held)
+}

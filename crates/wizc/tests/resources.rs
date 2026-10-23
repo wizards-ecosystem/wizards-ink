@@ -186,7 +186,13 @@ fn run_both_with_profile(
         let wizc::execution::FailureCause::ResourceLimit(limit) = failure.cause else {
             panic!("unexpected failure: {failure:?}");
         };
-        assert_eq!((limit.limit, limit.attempted), (4_000, 4_001));
+        assert_eq!(
+            (limit.limit, limit.attempted),
+            (
+                profile.max_call_depth(),
+                u64::from(profile.max_call_depth()) + 1,
+            ),
+        );
         outcome.failure.expect("rendered resource limit")
     };
     let mut walked = Vec::new();
@@ -293,6 +299,236 @@ fn inout_borrows_without_consuming() {
     clean(include_str!(
         "fixtures/embedded/programs/resources/inout_borrows_without_consuming-01.wzi"
     ));
+}
+
+#[test]
+fn a_read_query_leaves_its_receiver_open() {
+    let out = output(include_str!(
+        "fixtures/embedded/programs/resources/a_read_query_leaves_its_receiver_open-01.wzi"
+    ));
+    assert_eq!(
+        out,
+        "lights 2\nspare true false\nopened true false\nqueue 1\nshelf 1 true [\"a\"]\n\
+         using key\nclosed key\nusing fill\nclosed fill\nclosed camera\ndone\n\
+         closed shelved\nclosed queued\nclosed log\nclosed spare\n"
+    );
+}
+
+#[test]
+fn a_read_parameter_borrows_and_a_by_value_one_consumes() {
+    let out = output(include_str!(
+        "fixtures/embedded/programs/resources/a_read_parameter_borrows_and_a_by_value_one_consumes-01.wzi"
+    ));
+    assert_eq!(
+        out,
+        "names 0 1 \ncount 2 3\ntally 1 through 3\nfirst single\n\
+         closed fresh b\nclosed fresh a\nfresh 2\nclosed second\nclosed first\nconsumed 2\n\
+         closed wrapped\nwrapped 1\ndone\nclosed single\nclosed shelved\n"
+    );
+}
+
+#[test]
+fn a_panic_under_a_read_call_closes_the_caller_value_once() {
+    for (source, expected, primary) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_panic_under_a_read_call_closes_the_caller_value_once-01.wzi"
+            ),
+            "inspecting\nclosed second\nclosed first\n",
+            "panic: inspect failed\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_panic_under_a_read_call_closes_the_caller_value_once-02.wzi"
+            ),
+            "closed second\nclosed first\n",
+            "panic: argument failed\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_panic_under_a_read_call_closes_the_caller_value_once-03.wzi"
+            ),
+            "closed temporary b\nclosed temporary a\nclosed held\n",
+            "panic: argument failed\n",
+        ),
+    ] {
+        let (out, panic) = run_both(source);
+        assert_eq!(out, expected);
+        assert!(panic.starts_with(primary), "{panic}");
+    }
+}
+
+#[test]
+fn a_call_depth_panic_leaves_read_arguments_to_their_owner() {
+    let profile = wizc::execution::ExecutionOptions {
+        max_call_depth: 4_000,
+    }
+    .validate()
+    .expect("the original regression budget is supported");
+    let (out, panic) = run_both_with_profile(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_call_depth_panic_leaves_read_arguments_to_their_owner-01.wzi"
+        ),
+        Some(profile),
+    );
+    assert_eq!(out, "closed right\nclosed left\n");
+    assert!(
+        panic.contains("resource limit reached: guest-call-depth (limit 4000, attempted 4001)"),
+        "{panic}"
+    );
+}
+
+#[test]
+fn cancellation_closes_what_a_parked_read_call_borrowed() {
+    let (out, panic) = run_vm(include_str!(
+        "fixtures/embedded/programs/resources/cancellation_closes_what_a_parked_read_call_borrowed-01.wzi"
+    ));
+    assert_eq!(out, "closed held second\nclosed held first\n");
+    assert!(panic.starts_with("panic: child failed\n"), "{panic}");
+}
+
+#[test]
+fn a_read_default_stays_owned_by_the_call() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/a_read_default_stays_owned_by_the_call-01.wzi"
+        )),
+        "supplied 1\nclosed default second\nclosed default first\ndefault 2\ndone\nclosed supplied\n"
+    );
+    for (source, expected, primary) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_read_default_stays_owned_by_the_call-02.wzi"
+            ),
+            "inspecting 2\nclosed default second\nclosed default first\nclosed held\n",
+            "callee failed",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_read_default_stays_owned_by_the_call-03.wzi"
+            ),
+            "closed default second\nclosed default first\nclosed held\n",
+            "division by zero",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_read_default_stays_owned_by_the_call-04.wzi"
+            ),
+            "inspecting 2 with 1 default and 1 supplied\nclosing default second\nclosing default first\nclosed earlier default\nclosed supplied temporary\nclosed returned\nclosed held\n",
+            "default cleanup failed",
+        ),
+    ] {
+        let (out, panic) = run_both(source);
+        assert_eq!(out, expected);
+        assert!(panic.contains(primary), "{panic}");
+        if primary == "default cleanup failed" {
+            assert!(
+                panic.starts_with("panic: default cleanup failed\n"),
+                "{panic}"
+            );
+            assert_eq!(
+                panic
+                    .matches("suppressed panic: default cleanup failed")
+                    .count(),
+                1,
+                "{panic}",
+            );
+        }
+    }
+    let profile = wizc::execution::ExecutionOptions { max_call_depth: 1 }
+        .validate()
+        .expect("one admitted guest frame");
+    let (out, panic) = run_both_with_profile(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_read_default_stays_owned_by_the_call-02.wzi"
+        ),
+        Some(profile),
+    );
+    assert_eq!(
+        out,
+        "closed default second\nclosed default first\nclosed held\n",
+    );
+    assert!(
+        panic.contains("resource limit reached: guest-call-depth (limit 1, attempted 2)"),
+        "{panic}",
+    );
+    let recursive = include_str!(
+        "fixtures/embedded/programs/resources/a_read_default_stays_owned_by_the_call-05.wzi"
+    );
+    assert_eq!(
+        output(recursive),
+        "closed default second\nclosed default first\ncount 2\nclosed held\n",
+    );
+    let profile = wizc::execution::ExecutionOptions { max_call_depth: 3 }
+        .validate()
+        .expect("the default-backed call and its first recursive helper enter");
+    let (out, panic) = run_both_with_profile(recursive, Some(profile));
+    assert_eq!(
+        out,
+        "closed default second\nclosed default first\nclosed held\n",
+    );
+    assert!(
+        panic.contains("resource limit reached: guest-call-depth (limit 3, attempted 4)"),
+        "{panic}",
+    );
+}
+
+#[test]
+fn cancellation_closes_a_parked_read_default() {
+    let (out, panic) = run_vm(include_str!(
+        "fixtures/embedded/programs/resources/cancellation_closes_a_parked_read_default-01.wzi"
+    ));
+    assert_eq!(out, "closed default second\nclosed default first\n");
+    assert!(panic.starts_with("panic: child failed\n"), "{panic}");
+}
+
+#[test]
+fn a_read_default_requires_its_cleanup_authority() {
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/a_read_default_requires_its_cleanup_authority-01.wzi"
+        )),
+        ["missing-effect"]
+    );
+}
+
+#[test]
+fn a_read_parameter_cannot_be_given_away() {
+    let found = codes(include_str!(
+        "fixtures/embedded/programs/resources/a_read_parameter_cannot_be_given_away-01.wzi"
+    ));
+    assert_eq!(found, ["read-param-moved"; 4], "{found:?}");
+    let found = codes(include_str!(
+        "fixtures/embedded/programs/resources/a_read_parameter_cannot_be_given_away-02.wzi"
+    ));
+    assert_eq!(
+        found,
+        [
+            "immutable",
+            "read-fn-value",
+            "ref-not-inout",
+            "unused-binding"
+        ],
+        "{found:?}"
+    );
+    let found = diagnostics(include_str!(
+        "fixtures/embedded/programs/resources/a_read_parameter_cannot_be_given_away-03.wzi"
+    ));
+    assert!(
+        found
+            .iter()
+            .any(|diagnostic| diagnostic.starts_with("requirement-mismatch")
+                && diagnostic.contains("`read` in only one of them")),
+        "{found:?}"
+    );
+    let found = codes(include_str!(
+        "fixtures/embedded/programs/resources/a_read_parameter_cannot_be_given_away-04.wzi"
+    ));
+    assert_eq!(found, ["resource-borrow-conflict"; 2], "{found:?}");
+    let found = codes(include_str!(
+        "fixtures/embedded/programs/resources/a_read_parameter_cannot_be_given_away-05.wzi"
+    ));
+    assert_eq!(found, ["read-pattern"], "{found:?}");
 }
 
 #[test]
@@ -1309,13 +1545,13 @@ fn a_value_builtin_closes_only_what_it_does_not_return() {
             include_str!(
                 "fixtures/embedded/programs/resources/a_value_builtin_closes_only_what_it_does_not_return-04.wzi"
             ),
-            "closed second\nclosed first\n2\n",
+            "2\nclosed second\nclosed first\n",
         ),
         (
             include_str!(
                 "fixtures/embedded/programs/resources/a_value_builtin_closes_only_what_it_does_not_return-05.wzi"
             ),
-            "closed second\nclosed first\n2\n",
+            "2\nclosed second\nclosed first\n",
         ),
     ] {
         assert_eq!(output(source), expected);

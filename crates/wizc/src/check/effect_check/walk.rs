@@ -634,6 +634,27 @@ impl<'a> Walker<'a> {
 
     fn apply_call_summary(&mut self, expr: ExprId, found: &FnEffects) -> Result<(), CompilerError> {
         self.absorb_direct(found)?;
+        self.budget.lookup(4)?;
+        if let Some(res) = self.tables.call_res.get(&expr)
+            && let CallTarget::Fn(id) = res.target
+        {
+            let info = self.world.fn_info(id);
+            for (index, source) in res.args.iter().enumerate() {
+                self.budget.work(1)?;
+                if matches!(source, crate::check::ArgSource::Default(_)) && info.params[index].read
+                {
+                    self.budget.lookup(4)?;
+                    let args = self
+                        .tables
+                        .call_type_args
+                        .get(&expr)
+                        .map_or(&[][..], Vec::as_slice);
+                    let ty = info.params[index].ty.instantiate_in(args, self.budget)?;
+                    self.absorb_cleanup(&ty)?;
+                    self.retire_ty(ty)?;
+                }
+            }
+        }
         for &param in found.cleanup_params.iter() {
             self.budget.work(1)?;
             self.budget.lookup(4)?;

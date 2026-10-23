@@ -1,0 +1,7 @@
+fn tally_read(ledgers: read List<Ledger> = [Ledger(name: "default")]) -> Int {
+    ledgers.len()
+}
+
+fn main() {
+    let _ = tally_read()
+}

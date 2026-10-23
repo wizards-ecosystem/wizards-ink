@@ -89,7 +89,9 @@ impl State {
     fn entry(body: &Body) -> Self {
         let mut locals = vec![None; body.registers as usize];
         for (slot, parameter) in locals.iter_mut().zip(&body.params) {
-            *slot = Some(Payload::new(parameter.ownership));
+            let mut payload = Payload::new(parameter.ownership);
+            payload.borrowed = parameter.mode == ParamMode::Read;
+            *slot = Some(payload);
         }
         Self {
             locals,
@@ -579,7 +581,7 @@ fn verify_body(program: &Program, body: &Body, site: Site) -> Result<(), Executi
             !body
                 .params
                 .iter()
-                .any(|parameter| parameter.ownership == Class::Linear),
+                .any(crate::vm::code::ParamDecl::owns_linear),
             DISPOSE,
         );
     }
@@ -1043,8 +1045,13 @@ fn call(
         } else {
             let reg = start + parameter;
             let value = seated.local(reg, site)?.clone();
+            let read = program.reads_param(callee, parameter as usize);
+            site.require(
+                !read || value.borrowed || value.class != Class::Linear,
+                "a read parameter borrows its linear argument",
+            )?;
             if value.borrowed {
-                site.require(value.class != Class::Linear, COPY)?;
+                site.require(read || value.class != Class::Linear, COPY)?;
                 seated.changing(program, reg, site)?;
                 *seated.slot_mut(Root::Local(reg)) = None;
                 Payload::new(value.class)

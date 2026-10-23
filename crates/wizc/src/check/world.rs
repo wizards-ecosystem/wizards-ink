@@ -432,6 +432,7 @@ pub struct ParamSig {
     pub label: Option<String>,
     pub pattern: ast::PatId,
     pub inout: bool,
+    pub read: bool,
     pub ty: Ty,
     pub default: Option<ast::ExprId>,
     pub span: Span,
@@ -682,6 +683,7 @@ pub struct BuiltinSig {
     pub params: Vec<Ty>,
     pub ret: Ty,
     pub first_inout: bool,
+    pub first_read: bool,
     pub kind: Builtin,
 }
 
@@ -741,6 +743,11 @@ impl FnInfo {
 }
 
 impl ParamSig {
+    /// How a signature spells this parameter's mode before its type.
+    pub fn mode_prefix(&self) -> &'static str {
+        mode_prefix(self.inout, self.read)
+    }
+
     fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(1)?;
         if self.label.is_some() {
@@ -966,6 +973,33 @@ pub enum Builtin {
     ChanSend,
     ChanReceive,
     ChanClose,
+}
+
+pub fn mode_prefix(inout: bool, read: bool) -> &'static str {
+    if inout {
+        "inout "
+    } else if read {
+        "read "
+    } else {
+        ""
+    }
+}
+
+/// The queries whose receiver may hold a resource read it in place.
+pub(crate) fn builtin_first_read(kind: Builtin) -> bool {
+    use Builtin::*;
+    matches!(
+        kind,
+        ListLen
+            | DequeLen
+            | MapLen
+            | MapContainsKey
+            | MapKeys
+            | OptIsSome
+            | OptIsNone
+            | ResIsOk
+            | ResIsErr
+    )
 }
 
 pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
@@ -1275,9 +1309,7 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         B::ListSorted | B::ListInsertionPoint => pure(&[(0, Trait::Ord)]),
         B::ListContains | B::ListIndexOf => pure(&[(0, Trait::Eq)]),
         B::MapNew | B::MapRemove => pure(&[(0, Trait::Hash), (0, Trait::Copy)]),
-        B::MapLen | B::MapContainsKey | B::MapKeys => {
-            pure_cleanup(&[(0, Trait::Hash), (0, Trait::Copy)], &[1])
-        }
+        B::MapLen | B::MapContainsKey | B::MapKeys => pure(&[(0, Trait::Hash), (0, Trait::Copy)]),
         B::MapValues | B::MapFirst => pure(&[(0, Trait::Hash), (0, Trait::Copy), (1, Trait::Copy)]),
         B::SetNew
         | B::SetAdd
@@ -1357,11 +1389,12 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         | B::StrEncodeUtf8
         | B::BytesDecodeUtf8
         | B::OptUnwrap => pure(&[]),
-        B::ListLen | B::DequeLen | B::HeapLen | B::OptUnwrapOr | B::OptIsSome | B::OptIsNone => {
-            pure_cleanup(&[], &[0])
+        B::ListLen | B::DequeLen | B::OptIsSome | B::OptIsNone | B::ResIsOk | B::ResIsErr => {
+            pure(&[])
         }
+        B::HeapLen | B::OptUnwrapOr => pure_cleanup(&[], &[0]),
         B::ResUnwrap => pure_panic_cleanup(&[], &[1]),
-        B::ResUnwrapOr | B::ResIsOk | B::ResIsErr => pure_cleanup(&[], &[0, 1]),
+        B::ResUnwrapOr => pure_cleanup(&[], &[0, 1]),
     }
 }
 
@@ -1384,6 +1417,18 @@ pub fn builtin_effects(kind: Builtin) -> &'static [&'static str] {
 
 pub fn builtin_cleanup_params(kind: Builtin) -> &'static [u32] {
     builtin_metadata(kind).cleanup_params
+}
+
+/// A call through a function value passes a `read` argument by value, so that
+/// call cleans what the argument may hold.
+pub fn builtin_value_cleanup_params(kind: Builtin) -> &'static [u32] {
+    use Builtin as B;
+    match kind {
+        B::ListLen | B::DequeLen | B::OptIsSome | B::OptIsNone => &[0],
+        B::MapLen | B::MapContainsKey | B::MapKeys => &[1],
+        B::ResIsOk | B::ResIsErr => &[0, 1],
+        _ => builtin_cleanup_params(kind),
+    }
 }
 
 pub fn builtin_normal_cleanup_params(kind: Builtin) -> &'static [u32] {
@@ -1513,6 +1558,24 @@ impl Default for World {
 }
 
 impl World {
+    /// Whether a call's parameter is `read`: the caller keeps the argument.
+    pub fn param_is_read(&self, target: &crate::check::CallTarget, param: usize) -> bool {
+        use crate::check::CallTarget as T;
+        match target {
+            T::Fn(id) => self.fn_info(*id).params.get(param).is_some_and(|p| p.read),
+            T::Builtin(id) => param == 0 && self.builtin(*id).first_read,
+            T::Requirement {
+                interface,
+                requirement,
+                ..
+            } => self.interface_info(*interface).requirements[*requirement as usize]
+                .params
+                .get(param)
+                .is_some_and(|p| p.read),
+            T::StructCtor(_) | T::StructUpdate(_) | T::Variant(..) | T::Value => false,
+        }
+    }
+
     /// Whether this type is a resource: linear, non-copyable, must be
     /// consumed ([crate::check::linear]).
     pub fn is_resource(&self, ty: &Ty) -> bool {
@@ -1754,6 +1817,7 @@ impl World {
                     let close = self.fn_info(fn_id);
                     if close.params.len() == 1
                         && !close.params[0].inout
+                        && !close.params[0].read
                         && matches!(close.params[0].ty, Ty::Struct(got, _) if got == id)
                     {
                         named = Some(fn_id);
@@ -2689,6 +2753,7 @@ impl World {
                                 label,
                                 pattern: param.pattern,
                                 inout: param.inout,
+                                read: param.read,
                                 ty,
                                 default: param.default,
                                 span: pattern.span,

@@ -40,23 +40,24 @@ impl Compiled {
     /// Launches `main` through the one launcher, on the VM or natively. A host
     /// panic is recorded as its message, so it never counts as agreement.
     fn run(&self, native: Option<&NativeProgram>) -> Observed {
+        self.run_with_profile(native, ExecutionProfile::default())
+    }
+
+    fn run_with_profile(
+        &self,
+        native: Option<&NativeProgram>,
+        profile: ExecutionProfile,
+    ) -> Observed {
         let units = self.units();
         let launch = Launch::unflagged(&self.checked);
-        let mut driver = SimulationDriver::new(interp::eval::TEST_SEED);
+        let mut driver = SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
         driver.strategy = ScheduleStrategy::Fifo;
         let tier = native.map(|native| NativeTier {
             program: &self.program,
             native,
         });
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            vm::run_main_on(
-                &self.checked,
-                &units,
-                &launch,
-                &mut driver,
-                ExecutionProfile::default(),
-                tier,
-            )
+            vm::run_main_on(&self.checked, &units, &launch, &mut driver, profile, tier)
         }))
         .map_err(|panic| {
             let message = panic
@@ -272,6 +273,163 @@ fn two_phase_arguments_read_the_place_natively() {
         "fill",
         "[6, 2, 2, 4]\n",
     );
+}
+
+#[test]
+fn read_default_ownership_survives_native_calls_and_abnormal_exits() {
+    for (source, expected, failure) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_read_default_stays_owned_by_the_call-01.wzi"
+            ),
+            "supplied 1\nclosed default second\nclosed default first\ndefault 2\ndone\nclosed supplied\n",
+            None,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_read_default_stays_owned_by_the_call-02.wzi"
+            ),
+            "inspecting 2\nclosed default second\nclosed default first\nclosed held\n",
+            Some("callee failed"),
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_read_default_stays_owned_by_the_call-03.wzi"
+            ),
+            "closed default second\nclosed default first\nclosed held\n",
+            Some("division by zero"),
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_read_default_stays_owned_by_the_call-04.wzi"
+            ),
+            "inspecting 2 with 1 default and 1 supplied\nclosing default second\nclosing default first\nclosed earlier default\nclosed supplied temporary\nclosed returned\nclosed held\n",
+            Some("default cleanup failed"),
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/cancellation_closes_a_parked_read_default-01.wzi"
+            ),
+            "closed default second\nclosed default first\n",
+            Some("child failed"),
+        ),
+    ] {
+        let source = format!(
+            "{}{source}",
+            include_str!("fixtures/embedded/programs/resources/module-01.wzi")
+        );
+        let compiled = compile_group(&source, &[]).expect("the fixture is a program");
+        let native = NativeProgram::compile(&compiled.program).expect("the fixture lowers");
+        let vm = compiled.run(None);
+        wizc::native::reset_transitions();
+        let native = compiled.run(Some(&native));
+        assert!(wizc::native::transitions().region_starts > 0);
+        assert_eq!(native, vm);
+        assert_eq!(native.stdout, expected);
+        let outcome = native
+            .outcome
+            .expect("the native tier does not panic the host");
+        if let Some(failure) = failure {
+            assert!(outcome.failure.is_some_and(|found| found.contains(failure)));
+        } else {
+            assert_eq!((outcome.code, outcome.failure), (0, None));
+        }
+    }
+    let source = format!(
+        "{}{}",
+        include_str!("fixtures/embedded/programs/resources/module-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_read_default_stays_owned_by_the_call-05.wzi"
+        ),
+    );
+    let compiled = compile_group(&source, &[]).expect("the fixture is a program");
+    let native = NativeProgram::compile(&compiled.program).expect("the fixture lowers");
+    let down = compiled
+        .program
+        .bodies()
+        .iter()
+        .position(|body| body.name == "down")
+        .map(|index| vm::code::BodyId(index as u32))
+        .expect("the recursive helper exists");
+    let body = compiled.program.body(down);
+    let call_pc = body
+        .code
+        .iter()
+        .position(|op| {
+            matches!(op, vm::code::Op::Call(_, vm::code::Callee::Fn(function), _, _, 0)
+                if compiled.program.fn_body(*function) == Some(down))
+        })
+        .expect("the helper calls itself");
+    assert!(native.supports_region(down, 0));
+    assert!(native.supports_region(down, call_pc));
+    let vm = compiled.run(None);
+    wizc::native::reset_transitions();
+    let completed = compiled.run(Some(&native));
+    assert!(wizc::native::transitions().region_starts > 0);
+    assert_eq!(completed, vm);
+    assert_eq!(
+        completed.stdout,
+        "closed default second\nclosed default first\ncount 2\nclosed held\n",
+    );
+    let outcome = completed
+        .outcome
+        .expect("the native tier does not panic the host");
+    assert_eq!((outcome.code, outcome.failure), (0, None));
+
+    let profile = wizc::execution::ExecutionOptions { max_call_depth: 3 }
+        .validate()
+        .expect("the default-backed call and its first recursive helper enter");
+    let vm = compiled.run_with_profile(None, profile);
+    wizc::native::reset_transitions();
+    let refused = compiled.run_with_profile(Some(&native), profile);
+    let outcome = refused
+        .outcome
+        .as_ref()
+        .expect("the native tier does not panic the host");
+    assert!(outcome.configuration_error.is_none(), "{refused:?}");
+    assert!(outcome.entry_error.is_none(), "{refused:?}");
+    let transitions = wizc::native::transitions();
+    assert!(transitions.region_starts > 0);
+    assert_eq!(transitions.call_exits, 1);
+    assert_eq!(refused, vm);
+    assert_eq!(
+        refused.stdout,
+        "closed default second\nclosed default first\nclosed held\n",
+    );
+    let failure = refused
+        .outcome
+        .expect("the native tier does not panic the host")
+        .failure_detail
+        .expect("the recursive callee is refused");
+    let wizc::execution::FailureCause::ResourceLimit(limit) = failure.cause else {
+        panic!("unexpected failure: {failure:?}");
+    };
+    assert_eq!((limit.limit, limit.attempted), (3, 4));
+    assert_eq!(
+        limit.site,
+        wizc::execution::FailureSite::Source {
+            module: body.module,
+            span: body.spans[call_pc],
+        },
+    );
+    assert_eq!(
+        limit.callee,
+        wizc::execution::CallableIdentity {
+            module: body.module,
+            span: body.span,
+            name: body.name.clone(),
+        },
+    );
+}
+
+#[test]
+fn a_read_parameter_runs_natively_like_the_vm() {
+    let source = include_str!(
+        "fixtures/embedded/programs/native_agreement/a_read_parameter_runs_natively_like_the_vm-01.wzi"
+    );
+    let expected = "18 12 3 2\nclosed second\nclosed first\n";
+    agree(source, "total", expected);
+    agree(source, "weigh", expected);
 }
 
 #[test]

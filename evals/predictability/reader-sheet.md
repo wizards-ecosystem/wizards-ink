@@ -167,8 +167,9 @@ Every snippet starts with the same question:
 ### S12 (`s12_teardown.wzi`)
 
 - **Q1.** When line 27 fails, which handles are closed, and in what order?
-- **Q2.** What does `rig.lights.len()` on line 38 do to the lights?
-- **Q3.** Which handles are closed at the end of the `if let` block (line 39), and in what
+- **Q2.** What do `rig.lights.len()` on line 42 and `tally(rig.lights)` on line 43 each do
+  to the lights, and when are they closed?
+- **Q3.** Which handles are closed at the end of the `if let` block (line 44), and in what
   order?
 
 ### S13 (`s13_batches.wzi`)

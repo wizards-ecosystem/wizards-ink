@@ -475,12 +475,21 @@ impl Decomposition {
 pub enum ParamMode {
     ByValue,
     Inout,
+    /// The caller keeps the argument; the frame only reads it.
+    Read,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ParamDecl {
     pub mode: ParamMode,
     pub ownership: OwnershipClass,
+}
+
+impl ParamDecl {
+    /// A frame owns a linear parameter unless the caller lent it `read`.
+    pub(crate) fn owns_linear(&self) -> bool {
+        self.ownership == OwnershipClass::Linear && self.mode != ParamMode::Read
+    }
 }
 
 #[derive(Debug)]
@@ -505,6 +514,7 @@ pub struct CaptureDecl {
 pub(crate) struct BuiltinDecl {
     pub kind: Builtin,
     pub first_inout: bool,
+    pub first_read: bool,
 }
 
 /// One compiled body: a function, a test, a constant, a default, or a closure.
@@ -636,6 +646,17 @@ impl Program {
                 .get(index as usize)
                 .map(|decl| decl.params.as_slice()),
             _ => None,
+        }
+    }
+
+    /// Whether a call's parameter is `read`, so its argument may be borrowed.
+    pub(crate) fn reads_param(&self, callee: Callee, param: usize) -> bool {
+        match callee {
+            Callee::Builtin(id) => param == 0 && self.builtins[id.0 as usize].first_read,
+            _ => self
+                .call_params(callee)
+                .and_then(|params| params.get(param))
+                .is_some_and(|param| param.mode == ParamMode::Read),
         }
     }
 

@@ -397,6 +397,7 @@ pub struct FnDef {
 pub struct Param {
     pub pattern: PatId,
     pub inout: bool,
+    pub read: bool,
     pub ty: TypeId,
     pub default: Option<ExprId>,
 }

@@ -294,7 +294,7 @@ impl Outline {
     ) -> Result<(), CompilerError> {
         self.count(budget, params.len())?;
         for param in params {
-            self.scalar(budget, u64::from(param.inout))?;
+            self.scalar(budget, u64::from(param.inout) | u64::from(param.read) << 1)?;
             self.scalar(budget, u64::from(param.nonescaping))?;
             match &param.label {
                 Some(label) => {
@@ -377,7 +377,7 @@ impl Outline {
         output.witnesses(budget, world, keys, &info.witnesses)?;
         output.count(budget, info.params.len())?;
         for param in &info.params {
-            output.scalar(budget, u64::from(param.inout))?;
+            output.scalar(budget, u64::from(param.inout) | u64::from(param.read) << 1)?;
             match &param.label {
                 Some(label) => {
                     output.scalar(budget, 1)?;

@@ -141,6 +141,7 @@ fn lower(
                 .map(|builtin| BuiltinDecl {
                     kind: builtin.kind,
                     first_inout: builtin.first_inout,
+                    first_read: builtin.first_read,
                 })
                 .collect(),
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
@@ -919,6 +920,8 @@ impl<'a> Compiler<'a> {
                             .map(|param| ParamDecl {
                                 mode: if param.inout {
                                     ParamMode::Inout
+                                } else if param.read {
+                                    ParamMode::Read
                                 } else {
                                     ParamMode::ByValue
                                 },
@@ -1122,6 +1125,13 @@ impl<'a> Compiler<'a> {
         });
 
         for (index, pattern) in patterns.into_iter().enumerate() {
+            // A `read` parameter is one plain name already in its register.
+            if params
+                .get(index)
+                .is_some_and(|param| param.mode == ParamMode::Read)
+            {
+                continue;
+            }
             self.bind(pattern, index as Reg, span);
         }
         let mut moved_in = Vec::new();
@@ -1436,20 +1446,31 @@ impl<'a> Compiler<'a> {
     }
 
     fn complete_expr(&mut self, expr: ExprId, value: Reg, at: Span, discard: bool) {
+        self.complete_expr_with_owners(expr, value, at, discard, Vec::new());
+    }
+
+    fn complete_expr_with_owners(
+        &mut self,
+        expr: ExprId,
+        value: Reg,
+        at: Span,
+        discard: bool,
+        mut entries: Vec<CleanupDrop>,
+    ) {
         let module = self.module();
         let result = self.tables(module).linear_temps.get(&expr).copied();
-        let entries: Vec<_> = self
-            .tables(module)
-            .drops
-            .get(&at)
-            .into_iter()
-            .flatten()
-            .filter(|drop| (Some(drop.slot) == result) == discard)
-            .map(|drop| CleanupDrop {
-                slot: drop.slot,
-                moved: drop.moved.clone(),
-            })
-            .collect();
+        entries.extend(
+            self.tables(module)
+                .drops
+                .get(&at)
+                .into_iter()
+                .flatten()
+                .filter(|drop| (Some(drop.slot) == result) == discard)
+                .map(|drop| CleanupDrop {
+                    slot: drop.slot,
+                    moved: drop.moved.clone(),
+                }),
+        );
         if entries.is_empty() {
             return;
         }

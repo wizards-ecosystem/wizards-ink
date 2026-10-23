@@ -164,12 +164,13 @@ siblings.
 | Q | Answer | Evidence |
 | --- | --- | --- |
 | 1 | `fill light`, `key light`, `camera`. A failing `try` cleans up the newest owner first, and a list is cleaned back to front. | `out 1`, `out 2`, `out 3` |
-| 2 | It consumes them. `len` takes its list by value, so the lights move into the call and are closed back to front before the print runs. | `out 6`, `out 7`, `out 8` |
-| 3 | `lapel`, then `camera`. A struct is cleaned field by field back to front; `lights` was already moved, so it is skipped. | `out 9`, `out 10` |
+| 2 | `len` reads its receiver (`read`), so line 42 leaves the lights with `rig`. `tally` takes its list by value, so line 43 moves the lights into it, and they are closed back to front when `tally` returns, before `tallied 2` prints. | `out 6`, `out 7`, `out 8`, `out 9` |
+| 3 | `lapel`, then `camera`. A struct is cleaned field by field back to front; `lights` was already moved into `tally`, so it is skipped. | `out 10`, `out 11` |
 
-Trap: Rust readers expect struct fields and vector elements to be dropped front to back
-and expect `.len()` to borrow. This snippet is the first candidate for a material
-misconception: a call that reads like a query consumes a list of resources.
+Trap: Rust readers expect struct fields and vector elements to be dropped front to back.
+Go and Python readers expect a helper that only counts its argument to leave it alone:
+a by-value parameter takes a list of resources even when the body only reads it, and only
+a `read` parameter, as on the prelude's `len`, leaves it with the caller.
 
 ## S13 batches (L, M)
 

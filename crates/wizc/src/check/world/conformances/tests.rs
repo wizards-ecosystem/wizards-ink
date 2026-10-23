@@ -497,6 +497,7 @@ fn param(label: &str, inout: bool, ty: Ty, nonescaping: bool) -> ParamSig {
         label: Some(label.to_string()),
         pattern: ast::PatId(0),
         inout,
+        read: false,
         ty,
         default: None,
         span: Span::new(0, 0),

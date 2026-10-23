@@ -91,7 +91,7 @@ impl FailureMetadata {
         if body
             .params
             .iter()
-            .any(|param| param.ownership == OwnershipClass::Linear)
+            .any(crate::vm::code::ParamDecl::owns_linear)
         {
             let site = self.declare(FailureSiteKind::Cleanup, FailureOrigin::HostEntry);
             self.entry_probes.push(FailureProbe {

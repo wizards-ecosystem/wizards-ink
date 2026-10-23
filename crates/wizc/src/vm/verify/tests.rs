@@ -228,6 +228,7 @@ fn writeback_program() -> Program {
     program.builtins.push(crate::vm::code::BuiltinDecl {
         kind: Builtin::ListPush,
         first_inout: true,
+        first_read: false,
     });
     program.paths.push(Vec::new());
     program.writebacks.push(vec![Writeback {
@@ -258,9 +259,11 @@ fn the_default_program_holds_both_entry_zero_invariants() {
 fn builtin_modes_cannot_be_changed_by_program_metadata() {
     for (kind, first_inout) in [(Builtin::ListPush, true), (Builtin::Print, false)] {
         let mut program = program(vec![Op::Unit(0), Op::Return(0)]);
-        program
-            .builtins
-            .push(crate::vm::code::BuiltinDecl { kind, first_inout });
+        program.builtins.push(crate::vm::code::BuiltinDecl {
+            kind,
+            first_inout,
+            first_read: false,
+        });
         assert_eq!(verify_program(&program), Ok(()));
         program.builtins[0].first_inout = !first_inout;
         assert_eq!(

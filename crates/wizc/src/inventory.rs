@@ -267,7 +267,9 @@ fn collect_inventory(
                     info.name.as_str(),
                     &info.generic_names,
                     &info.bounds,
-                    info.params.iter().map(|param| (param.inout, &param.ty)),
+                    info.params
+                        .iter()
+                        .map(|param| (param.mode_prefix(), &param.ty)),
                     &info.ret,
                     &names,
                 )?;
@@ -351,7 +353,7 @@ fn collect_inventory(
                     requirement
                         .params
                         .iter()
-                        .map(|param| (param.inout, &param.ty)),
+                        .map(|param| (param.mode_prefix(), &param.ty)),
                     &requirement.ret,
                     &names,
                 )?;
@@ -497,11 +499,16 @@ fn builtin_signature(
         builtin.name,
         &names.values,
         &bounds.values,
-        builtin
-            .params
-            .iter()
-            .enumerate()
-            .map(|(index, ty)| (index == 0 && builtin.first_inout, ty)),
+        builtin.params.iter().enumerate().map(|(index, ty)| {
+            let first = index == 0;
+            (
+                crate::check::world::mode_prefix(
+                    first && builtin.first_inout,
+                    first && builtin.first_read,
+                ),
+                ty,
+            )
+        }),
         &builtin.ret,
         &names_with_types,
     );
@@ -519,7 +526,7 @@ fn function_signature<'a>(
     name: &str,
     generic_names: &[String],
     bounds: &[TraitSet],
-    params: impl IntoIterator<Item = (bool, &'a crate::check::types::Ty)>,
+    params: impl IntoIterator<Item = (&'static str, &'a crate::check::types::Ty)>,
     ret: &crate::check::types::Ty,
     type_names: &dyn TypeNames,
 ) -> Result<String, CompilerError> {
@@ -527,14 +534,12 @@ fn function_signature<'a>(
     signature.append_format(meter, format_args!("fn {name}"))?;
     append_generics(meter, &mut signature, generic_names, bounds)?;
     signature.append(meter, "(")?;
-    for (index, (inout, ty)) in params.into_iter().enumerate() {
+    for (index, (mode, ty)) in params.into_iter().enumerate() {
         meter.work(1)?;
         if index != 0 {
             signature.append(meter, ", ")?;
         }
-        if inout {
-            signature.append(meter, "inout ")?;
-        }
+        signature.append(meter, mode)?;
         append_displayed_type(meter, &mut signature, ty, type_names)?;
     }
     signature.append(meter, ") -> ")?;
