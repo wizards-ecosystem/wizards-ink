@@ -2210,6 +2210,7 @@ fn field_path_refuses_to_replace_the_owner_of_a_borrowed_source() {
 /// apart, so no reference out of a function's own code may be PC-relative:
 /// every symbol and called function is non-colocated, an absolute address.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run JIT code")]
 fn every_reference_out_of_a_function_is_absolute() {
     let mut program = super::tests::program(
         vec![

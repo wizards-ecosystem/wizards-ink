@@ -965,7 +965,7 @@ def fuzz_command(input_dir, output_dir, binary, seconds):
         "-m",
         "none",
         "-t",
-        f"{AFL_EXECUTION_TIMEOUT_MILLISECONDS}+",
+        str(AFL_EXECUTION_TIMEOUT_MILLISECONDS),
         "-V",
         str(seconds),
         "--",

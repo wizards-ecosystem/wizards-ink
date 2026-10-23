@@ -488,7 +488,7 @@ class CommandTests(unittest.TestCase):
                     "-m",
                     "none",
                     "-t",
-                    "30000+",
+                    "30000",
                     "-V",
                     "17",
                     "--",
