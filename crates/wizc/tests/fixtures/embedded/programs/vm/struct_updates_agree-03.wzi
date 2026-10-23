@@ -1,0 +1,17 @@
+struct Point {
+    x: Int
+    y: Int
+}
+
+let origin = Point(x: 0, y: 0)
+
+let unit_x = Point(..origin, x: 1)
+
+fn shift(p: Point = Point(..unit_x, y: 2), by: Int = 1) -> Point {
+    Point(..p, x: p.x + by)
+}
+
+fn main() uses io {
+    print("{origin} {unit_x}")
+    print("{shift()} {shift(by: 5)} {shift(origin)}")
+}

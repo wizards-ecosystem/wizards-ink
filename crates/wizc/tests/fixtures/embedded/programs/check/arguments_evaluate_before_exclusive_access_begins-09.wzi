@@ -1,0 +1,9 @@
+fn fill(xs: inout List<Int>, next: fn() -> Int) {
+    xs.push(next())
+}
+
+fn main() uses io {
+    var xs = [1, 2, 3]
+    xs.fill(fn() { xs.len() })
+    print("{xs}")
+}

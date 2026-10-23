@@ -1,0 +1,11 @@
+fn bump(a: inout Int, b: Int) {
+    a += b
+}
+
+fn main() uses io {
+    var xs = [1, 2, 3]
+    for inout value in &xs {
+        bump(&value, xs.len())
+    }
+    print("{xs}")
+}

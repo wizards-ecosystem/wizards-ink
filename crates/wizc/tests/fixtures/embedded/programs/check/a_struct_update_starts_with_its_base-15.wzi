@@ -1,0 +1,9 @@
+struct Point {
+    x: Int
+    y: Int
+}
+
+fn f(p: Point) {
+    let z = 3
+    let _ = Point(..p, z)
+}

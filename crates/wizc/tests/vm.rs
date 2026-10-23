@@ -1387,6 +1387,21 @@ fn two_phase_calls_agree() {
         assert_eq!(walked.0, printed, "{label}");
         assert!(walked.1.starts_with(failure), "{label}: {}", walked.1);
     }
+    // Cancellation needs a task, which the tree walker refuses by name.
+    let (walked, compiled) = both(
+        vec![(
+            "main".to_string(),
+            include_str!(
+                "fixtures/embedded/programs/concurrency/cancellation_during_argument_evaluation_writes_nothing_back-01.wzi"
+            )
+            .to_string(),
+        )],
+        vec!["main".to_string()],
+    );
+    assert_eq!(walked.0, "");
+    assert!(walked.1.contains(interp::VM_ONLY), "{}", walked.1);
+    assert_eq!(compiled.0, "closed task [1]\n");
+    assert!(compiled.1.starts_with("panic: stop"), "{}", compiled.1);
 }
 
 /// Labeled payloads: construction in any label order evaluates as written,
@@ -1458,6 +1473,17 @@ fn struct_updates_agree() {
     assert_eq!(walked, compiled);
     assert_eq!(walked.0, "renamed\nclosed b [1]\n");
     assert!(walked.1.starts_with("panic: stop"), "{}", walked.1);
+    // Fields have no defaults; an update builds a constant and a parameter
+    // default from a constant base, which keeps its value.
+    let out = agree(
+        "struct updates in constants and parameter defaults",
+        include_str!("fixtures/embedded/programs/vm/struct_updates_agree-03.wzi"),
+    );
+    assert_eq!(
+        out,
+        "Point(x: 0, y: 0) Point(x: 1, y: 0)\n\
+         Point(x: 2, y: 2) Point(x: 6, y: 2) Point(x: 1, y: 0)\n"
+    );
 }
 
 #[test]

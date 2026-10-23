@@ -1,0 +1,14 @@
+struct P {
+    x: Int
+    y: Int
+}
+
+fn set(a: inout Int, next: fn() -> Int) {
+    a = next()
+}
+
+fn main() uses io {
+    var p = P(x: 1, y: 2)
+    set(&p.x, fn() { p.x + 1 })
+    print("{p.x}")
+}
