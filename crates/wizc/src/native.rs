@@ -4483,6 +4483,35 @@ pub struct NativeProgram {
     program_identity: Arc<()>,
 }
 
+fn native_isa() -> Result<cranelift::codegen::isa::OwnedTargetIsa, String> {
+    let mut flags = settings::builder();
+    flags
+        .set("use_colocated_libcalls", "false")
+        .map_err(|error| error.to_string())?;
+    flags
+        .set("is_pic", "false")
+        .map_err(|error| error.to_string())?;
+    flags
+        .set("opt_level", "speed")
+        .map_err(|error| error.to_string())?;
+    // A frame larger than a guard page touches each page in order, so the
+    // platform commits stack, or reports overflow, before it is used.
+    flags
+        .set("enable_probestack", "true")
+        .map_err(|error| error.to_string())?;
+    flags
+        .set("probestack_strategy", "inline")
+        .map_err(|error| error.to_string())?;
+    // The invariant check on emitted code, kept in release builds too.
+    flags
+        .set("enable_verifier", "true")
+        .map_err(|error| error.to_string())?;
+    cranelift::native::builder()
+        .map_err(|error| error.to_string())?
+        .finish(settings::Flags::new(flags))
+        .map_err(|error| error.to_string())
+}
+
 impl NativeProgram {
     pub fn compile(program: &Program) -> Result<Self, String> {
         Self::compile_observed(program, &mut |_, _| {})
@@ -4530,29 +4559,7 @@ impl NativeProgram {
     ) -> Result<Result<Self, Vec<usize>>, String> {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("native.prepare");
-        let mut flags = settings::builder();
-        flags
-            .set("use_colocated_libcalls", "false")
-            .map_err(|error| error.to_string())?;
-        flags
-            .set("is_pic", "false")
-            .map_err(|error| error.to_string())?;
-        flags
-            .set("opt_level", "speed")
-            .map_err(|error| error.to_string())?;
-        // A frame larger than a guard page touches each page in order, so the
-        // platform commits stack, or reports overflow, before it is used.
-        flags
-            .set("enable_probestack", "true")
-            .map_err(|error| error.to_string())?;
-        flags
-            .set("probestack_strategy", "inline")
-            .map_err(|error| error.to_string())?;
-        let isa = cranelift::native::builder()
-            .map_err(|error| error.to_string())?
-            .finish(settings::Flags::new(flags))
-            .map_err(|error| error.to_string())?;
-        let mut jit = JITBuilder::with_isa(isa, default_libcall_names());
+        let mut jit = JITBuilder::with_isa(native_isa()?, default_libcall_names());
         jit.symbol(STRUCT_HELPER, construct_struct as *const u8);
         jit.symbol(STRUCT_PROJECT_HELPER, construct_project_struct as *const u8);
         jit.symbol(ENUM_HELPER, construct_enum as *const u8);
@@ -12522,6 +12529,43 @@ mod tests {
         );
         state.materialize_elided_allocations = true;
         state
+    }
+
+    fn returning(value: Type, isa: &dyn isa::TargetIsa) -> cranelift::codegen::ir::Function {
+        let mut signature = Signature::new(isa.default_call_conv());
+        signature.returns.push(AbiParam::new(types::I64));
+        let mut function = cranelift::codegen::ir::Function::with_name_signature(
+            UserFuncName::default(),
+            signature,
+        );
+        let mut context = FunctionBuilderContext::new();
+        let mut builder = FunctionBuilder::new(&mut function, &mut context);
+        let block = builder.create_block();
+        builder.switch_to_block(block);
+        builder.seal_block(block);
+        let result = builder.ins().iconst(value, 1);
+        builder.ins().return_(&[result]);
+        builder.finalize(isa.frontend_config());
+        function
+    }
+
+    #[test]
+    fn the_native_target_verifies_what_it_compiles_and_refuses_malformed_code() {
+        let isa = native_isa().expect("the host is a native target");
+        assert!(isa.flags().enable_verifier());
+        let compile = |value| {
+            let mut context = cranelift::codegen::Context::for_function(returning(value, &*isa));
+            context
+                .compile(&*isa, &mut Default::default())
+                .map(|_| ())
+                .map_err(|error| error.inner)
+        };
+        compile(types::I64).expect("a well-typed return compiles");
+        let refused = compile(types::I32).expect_err("an I32 returned as I64 is malformed");
+        assert!(
+            matches!(refused, cranelift::codegen::CodegenError::Verifier(_)),
+            "{refused:?}"
+        );
     }
 
     #[test]
