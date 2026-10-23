@@ -314,6 +314,17 @@ impl<'s> Parser<'s, '_, '_> {
         })
     }
 
+    /// Where the last token the parser took ends.
+    fn sig_end(&self) -> Result<u32, CompilerError> {
+        self.meter.work(1)?;
+        Ok(
+            match self.pos.checked_sub(1).and_then(|at| self.sig.get(at)) {
+                Some(&i) => self.lexed.tokens[i].span.end,
+                None => 0,
+            },
+        )
+    }
+
     fn cur_text(&self) -> Result<&'s str, CompilerError> {
         let text = self.cur_span()?.text(self.source);
         Ok(text)
@@ -439,6 +450,40 @@ impl<'s> Parser<'s, '_, '_> {
             None => self.meter.diagnostic("reserved-word", span, format_args!("`{text}` is reserved for a future version of Wizzy")),
         },
     }
+    }
+
+    /// `and` or `or` between operands, or `not` before one, which are names
+    /// everywhere else and refused only where they read as the operator.
+    fn word_operator(
+        &mut self,
+        word: Span,
+        canonical: &str,
+        edit: Span,
+    ) -> Result<(), CompilerError> {
+        let text = word.text(self.source);
+        let mut diagnostic = self.meter.diagnostic(
+            "no-word-operators",
+            word,
+            format_args!(
+                "Wizzy writes `{text}` as `{canonical}`: the boolean operators are `&&`, `||` and `!`"
+            ),
+        )?;
+        let replacement = self.meter.copy_text(canonical)?;
+        // `not a == b` groups as `(not a) == b` here, which is not what Python
+        // means by it, so only the infix words are rewritten unattended.
+        let applicability = if canonical == "!" {
+            Applicability::MaybeIncorrect
+        } else {
+            Applicability::MachineApplicable
+        };
+        self.meter.fixit(
+            &mut diagnostic,
+            &mut 0,
+            format_args!("write `{canonical}`"),
+            [(edit, replacement)],
+            applicability,
+        )?;
+        self.push_diagnostic(diagnostic)
     }
 
     fn too_deep(&mut self) -> Result<(), CompilerError> {
@@ -598,6 +643,10 @@ impl<'s> Parser<'s, '_, '_> {
         self.expect(T::Import)?;
         self.expect(T::Ident)?;
         while self.at(T::Dot)? {
+            if matches!(self.nth(1)?, T::Star | T::LBrace) {
+                self.import_list()?;
+                break;
+            }
             self.advance()?;
             self.expect(T::Ident)?;
         }
@@ -608,6 +657,49 @@ impl<'s> Parser<'s, '_, '_> {
             self.close(binding, ImportBinding)?;
         }
         self.close(m, ImportItem)?;
+        Ok(())
+    }
+
+    /// `.*` or `.{a, b}` after an import path. The import keeps the path
+    /// before it, which is what removing the list leaves.
+    fn import_list(&mut self) -> Result<(), CompilerError> {
+        let m = self.open()?;
+        let start = self.cur_span()?.start;
+        self.advance()?;
+        let glob = self.at(T::Star)?;
+        if glob {
+            self.advance()?;
+        } else {
+            self.skip_balanced(false)?;
+        }
+        let end = self.sig_end()?;
+        let span = Span::new(start, end);
+        let mut diagnostic = if glob {
+            self.meter.diagnostic(
+                "no-glob-imports",
+                span,
+                format_args!(
+                    "Wizzy has no glob imports: import the module and qualify what it declares, `import std.fs` and then `fs.read_text(path)`"
+                ),
+            )?
+        } else {
+            self.meter.diagnostic(
+                "no-glob-imports",
+                span,
+                format_args!(
+                    "Wizzy has no selective imports: import the module and qualify what it declares, `import std.fs` and then `fs.read_text(path)`"
+                ),
+            )?
+        };
+        self.meter.fixit(
+            &mut diagnostic,
+            &mut 0,
+            format_args!("import the module"),
+            [(span, String::new())],
+            Applicability::MaybeIncorrect,
+        )?;
+        self.push_diagnostic(diagnostic)?;
+        self.close(m, ErrorTree)?;
         Ok(())
     }
 
@@ -731,7 +823,9 @@ impl<'s> Parser<'s, '_, '_> {
         let m = self.open()?;
         self.eat(T::Pub)?;
         self.expect(T::Fn)?;
-        self.expect(T::Ident)?;
+        if !self.operator_name()? {
+            self.expect(T::Ident)?;
+        }
         if self.at(T::Lt)? {
             self.generic_params()?;
         }
@@ -751,6 +845,35 @@ impl<'s> Parser<'s, '_, '_> {
         self.block()?;
         self.close(m, FnItem)?;
         Ok(())
+    }
+
+    /// `fn +(...)` or `fn operator==(...)`: an operator declared as a function.
+    /// The function is then read without a name, so its body is still checked.
+    fn operator_name(&mut self) -> Result<bool, CompilerError> {
+        let named = self.at(T::Ident)? && self.text_is(self.cur_text()?, "operator")?;
+        let at = usize::from(named);
+        let mut end = at;
+        while is_operator_token(self.nth(end)?) {
+            end += 1;
+        }
+        if end == at || self.nth(end)? != T::LParen {
+            return Ok(false);
+        }
+        let m = self.open()?;
+        let start = self.cur_span()?.start;
+        for _ in 0..end {
+            self.advance()?;
+        }
+        let diagnostic = self.meter.diagnostic(
+            "no-operator-overloading",
+            Span::new(start, self.sig_end()?),
+            format_args!(
+                "Wizzy has no operator overloading: operators are built in and never run user code, so name the function, `fn plus(a: Vector, b: Vector)`, and call it as `a.plus(b)`"
+            ),
+        )?;
+        self.push_diagnostic(diagnostic)?;
+        self.close(m, ErrorTree)?;
+        Ok(true)
     }
 
     fn generic_params(&mut self) -> Result<(), CompilerError> {
@@ -1165,6 +1288,22 @@ fn ordering_direction(kind: TokenKind) -> Option<bool> {
     }
 }
 
+fn is_operator_token(kind: TokenKind) -> bool {
+    infix_bp(kind).is_some()
+        || matches!(
+            kind,
+            T::Bang
+                | T::Tilde
+                | T::LBracket
+                | T::RBracket
+                | T::PlusEq
+                | T::MinusEq
+                | T::StarEq
+                | T::SlashEq
+                | T::PercentEq
+        )
+}
+
 fn is_closer(kind: TokenKind) -> bool {
     matches!(
         kind,
@@ -1307,6 +1446,122 @@ mod tests {
             parse_codes("trait Visible {\n}\nimpl Visible {\n}\nunsafe"),
             vec!["no-user-traits", "no-user-traits", "no-unsafe"]
         );
+    }
+
+    /// The closed constructs of G-055 that the parser refuses, each once and
+    /// with the spelling Wizzy has, read so the construct around it survives.
+    #[test]
+    fn the_closed_syntax_teaches_its_replacement() {
+        fn refused(source: &str) -> Diagnostic {
+            let lexed = lex(source);
+            assert_eq!(lexed.diagnostics, vec![], "{source:?}");
+            let parsed = parse(source, &lexed);
+            assert_eq!(parsed.tree.reconstruct(&lexed, source), source, "lossless");
+            assert_eq!(
+                parsed.diagnostics.len(),
+                1,
+                "{source:?}: {:?}",
+                parsed.diagnostics
+            );
+            parsed.diagnostics[0].clone()
+        }
+        let fixed = |source: &str, applicability: Applicability| {
+            let diagnostic = refused(source);
+            assert_eq!(diagnostic.code, "no-word-operators", "{source:?}");
+            let fixit = &diagnostic.fixits[0];
+            assert_eq!(fixit.applicability, applicability, "{source:?}");
+            crate::diagnostics::apply(source, &fixit.edits)
+                .expect("edit application succeeds")
+                .expect("the edit applies")
+        };
+        assert_eq!(
+            fixed(
+                "fn f(a: Bool, b: Bool) -> Bool {\n    a and b\n}\n",
+                Applicability::MachineApplicable
+            ),
+            "fn f(a: Bool, b: Bool) -> Bool {\n    a && b\n}\n"
+        );
+        assert_eq!(
+            fixed(
+                "fn f(a: Bool, b: Bool) -> Bool {\n    a or\n        b\n}\n",
+                Applicability::MachineApplicable
+            ),
+            "fn f(a: Bool, b: Bool) -> Bool {\n    a ||\n        b\n}\n"
+        );
+        assert_eq!(
+            fixed(
+                "fn f(a: Bool) -> Bool {\n    not a\n}\n",
+                Applicability::MaybeIncorrect
+            ),
+            "fn f(a: Bool) -> Bool {\n    !a\n}\n"
+        );
+        assert_eq!(
+            refused("fn f(a: Bool) -> Bool {\n    a and b\n}\n").message,
+            "Wizzy writes `and` as `&&`: the boolean operators are `&&`, `||` and `!`"
+        );
+        parse_ok("fn f(and: Int, or: Int) -> Int {\n    let not = and + or\n    not(not)\n}\n");
+
+        for (source, code, message) in [
+            (
+                "fn f() {\n    loop {\n        break 1\n    }\n}\n",
+                "no-loop-values",
+                "`break` carries no value: a loop is a statement, so assign a `var` declared before the loop, or `return` the value from a function that holds the loop",
+            ),
+            (
+                "fn f() {\n    loop {\n        continue 1\n    }\n}\n",
+                "no-loop-values",
+                "`continue` carries no value: it starts the next pass of the nearest loop",
+            ),
+            (
+                "fn f() {\n    let x = while true {\n    }\n}\n",
+                "no-loop-values",
+                "a loop is a statement and has no value: assign a `var` declared before the loop, or `return` the value from a function that holds the loop",
+            ),
+            (
+                "import std.fs.*\n",
+                "no-glob-imports",
+                "Wizzy has no glob imports: import the module and qualify what it declares, `import std.fs` and then `fs.read_text(path)`",
+            ),
+            (
+                "import std.fs.{read_text, write_text}\n",
+                "no-glob-imports",
+                "Wizzy has no selective imports: import the module and qualify what it declares, `import std.fs` and then `fs.read_text(path)`",
+            ),
+            (
+                "fn *(a: Int, b: Int) -> Int {\n    a\n}\n",
+                "no-operator-overloading",
+                "Wizzy has no operator overloading: operators are built in and never run user code, so name the function, `fn plus(a: Vector, b: Vector)`, and call it as `a.plus(b)`",
+            ),
+            (
+                "fn f(p: *const Int) {\n}\n",
+                "no-pointers",
+                "Wizzy has no pointer types: a parameter the function changes is written `name: inout T`, and foreign memory stays behind a component boundary or a generated native binding (ADR-0128)",
+            ),
+            (
+                "fn f(p: &mut Int) {\n}\n",
+                "no-pointers",
+                "Wizzy has no reference types: a parameter the function changes is written `name: inout T`, and every other value is passed as itself",
+            ),
+            (
+                "fn f(p: Int) -> Int {\n    *p\n}\n",
+                "no-pointers",
+                "Wizzy has no pointers to dereference: a name holds its value, and a function that changes its caller's value takes it `inout`",
+            ),
+        ] {
+            let diagnostic = refused(source);
+            assert_eq!(
+                (diagnostic.code, diagnostic.message.as_str()),
+                (code, message),
+                "{source:?}"
+            );
+        }
+
+        let glob = refused("import std.fs.*\n");
+        let repaired = crate::diagnostics::apply("import std.fs.*\n", &glob.fixits[0].edits)
+            .expect("edit application succeeds")
+            .expect("the edit applies");
+        assert_eq!(repaired, "import std.fs\n");
+        assert_eq!(parse_codes("fn <T>(x: T) {\n}\n"), vec!["expected"]);
     }
 
     #[test]

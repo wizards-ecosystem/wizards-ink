@@ -188,7 +188,8 @@ impl Names<'_> {
         role: &str,
     ) -> Result<(), CompilerError> {
         self.budget.work(1)?;
-        if is_canonical_in(self.budget, &name.text, class)? {
+        // A missing name was refused where the parser met it.
+        if name.text.is_empty() || is_canonical_in(self.budget, &name.text, class)? {
             return Ok(());
         }
         let expected = match class {

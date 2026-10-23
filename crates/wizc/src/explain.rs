@@ -799,6 +799,44 @@ This keeps the exit condition next to the exit it controls.
 See docs/spec/04-expressions-and-control-flow.md.",
     ),
     (
+        "no-loop-labels",
+        "\
+Wizzy has no loop labels.
+
+`break` leaves the nearest enclosing loop and `continue` starts its next pass;
+neither names a loop. To leave an outer loop from an inner one, move the loops
+into a function and `return` from it, which also names what the search finds:
+
+    fn find_marked(grid: Grid) -> Cell? {
+        for row in grid.rows {
+            for cell in row {
+                if cell.marked { return Some(cell) }
+            }
+        }
+        None
+    }
+
+See docs/spec/04-expressions-and-control-flow.md.",
+    ),
+    (
+        "no-loop-values",
+        "\
+A loop is a statement, so it has no value, and `break` and `continue` carry none.
+
+To compute a value with a loop, assign a `var` declared before it, or move the
+loop into a function and `return` the value:
+
+    var found = 0
+    for x in xs {
+        if x % 2 == 0 {
+            found = x
+            break
+        }
+    }
+
+See docs/spec/04-expressions-and-control-flow.md.",
+    ),
+    (
         "no-increment",
         "\
 There is no `++`.
@@ -808,6 +846,20 @@ before-or-after version to remember. `++` and `--` exist in other languages as
 expressions with a value, which is where their sharp edges come from.
 
 See docs/decisions/0022-shortcuts.md.",
+    ),
+    (
+        "no-word-operators",
+        "\
+The boolean operators are `&&`, `||` and `!`; `and`, `or` and `not` are names.
+
+    if ready && !done { }       // fine
+    if ready and not done { }   // error: no-word-operators
+
+`wzi fix` rewrites `and` and `or`, which group exactly as `&&` and `||` do. A
+`not` is shown and left to you: `!` binds tighter than a comparison, so
+`!a == b` means `(!a) == b`, where Python reads `not a == b` the other way.
+
+See docs/decisions/0054-boolean-operators.md.",
     ),
     (
         "no-semicolons",
@@ -1211,6 +1263,43 @@ does not locally suspend the language's guarantees.
 
 See docs/decisions/0026-interop-components.md and
 docs/decisions/0128-there-are-two-foreign-boundaries.md.",
+    ),
+    (
+        "no-pointers",
+        "\
+Wizzy has no pointer or reference types and nothing to dereference.
+
+A value is passed as itself. A function that changes its caller's value takes
+the parameter `inout`, and the caller marks the argument with `&`:
+
+    fn bump(counter: inout Int) {
+        counter += 1
+    }
+
+    bump(&count)
+
+Foreign memory stays behind a component boundary or a generated native binding.
+
+See docs/spec/05-functions.md and
+docs/decisions/0128-there-are-two-foreign-boundaries.md.",
+    ),
+    (
+        "no-operator-overloading",
+        "\
+Operators are built in and never run user code.
+
+Arithmetic works on numbers, and comparison is structural, derived for your
+types by the compiler. A math-flavored operation on your own type is an
+ordinary function, which UFCS reads in operator order:
+
+    fn plus(a: Vector, b: Vector) -> Vector {
+        Vector(x: a.x + b.x, y: a.y + b.y)
+    }
+
+    let sum = v1.plus(v2)
+
+See docs/spec/04-expressions-and-control-flow.md and
+docs/decisions/0021-calls-and-constants.md.",
     ),
     (
         "comparison-chain",
@@ -1783,6 +1872,21 @@ Without `as`, an import binds the last segment of its path, so
 `import std.fs as fs` says `fs` twice. `as` is for a different name, such as
 `import compiler.diagnostics as diag`. `wzi fix` removes a repeating clause
 and never touches a rename.
+
+See docs/spec/09-modules.md.",
+    ),
+    (
+        "no-glob-imports",
+        "\
+An import names one module or one type, and binds one name.
+
+There are no glob imports (`import std.fs.*`) and no selective imports
+(`import std.fs.{read_text, write_text}`). Import the module and qualify what it
+declares, so every name in a file traces to one import line:
+
+    import std.fs
+
+    let text = try fs.read_text(path)
 
 See docs/spec/09-modules.md.",
     ),

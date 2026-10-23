@@ -193,7 +193,10 @@ or iterator type; it is the per-element ownership threading specified by
 
   A `Never` expression in statement position is not a discarded value, so
   `unused-result` does not apply to one.
-- They carry no value of their own and take **no labels**. Exiting an *outer* loop from a
+- They carry no value of their own and take **no labels**. A label, `'outer: loop` or
+  `outer: for` before a loop and `break 'outer` or `continue outer` after a jump, is
+  `no-loop-labels`; a value after `break` or `continue`, or a loop where an expression
+  goes (`let x = loop { }`), is `no-loop-values`. Exiting an *outer* loop from a
   nested one means extracting a function and using `return`, which is nearly always the
   more readable program anyway:
 
@@ -342,5 +345,7 @@ integer types only ([chapter 3](03-types.md#integer-arithmetic-and-bits)).
 ([ADR-0021](../decisions/0021-calls-and-constants.md)): arithmetic operators are
 built-in and purely numeric; comparison operators are structural, supplied by the
 compiler's derived `Eq`/`Ord` ([chapter 10](10-traits.md)), so `p1 == p2` and
-`points.sort()` work for your structs, but there is no operator overloading. Math-flavored APIs read via UFCS:
+`points.sort()` work for your structs, but there is no operator overloading: a function
+declared with an operator for its name, `fn +(a: V, b: V)` or `fn operator==(...)`, is
+`no-operator-overloading`, and its body is still checked. Math-flavored APIs read via UFCS:
 `v1.plus(v2)`, `p.offset(d).scaled(2.0)`.

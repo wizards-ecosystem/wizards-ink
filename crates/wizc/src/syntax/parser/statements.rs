@@ -231,6 +231,34 @@ impl Parser<'_, '_, '_> {
                     && !self.at_eof()?
                 {
                     work.push(Step::Parse(Rule::Expression(0)))?;
+                } else if kind != ReturnStmt
+                    && !self.at(T::Newline)?
+                    && !self.at(T::Comma)?
+                    && !self.at_eof()?
+                    && !is_closer(self.nth(0)?)
+                {
+                    if kind == ContinueStmt {
+                        self.err_here(
+                            "no-loop-values",
+                            format_args!(
+                                "{}",
+                                "`continue` carries no value: it starts the next pass of the nearest loop"
+                            ),
+                        )?;
+                    } else {
+                        self.err_here(
+                            "no-loop-values",
+                            format_args!(
+                                "{}",
+                                "`break` carries no value: a loop is a statement, so assign a `var` declared before the loop, or `return` the value from a function that holds the loop"
+                            ),
+                        )?;
+                    }
+                    let value = self.open()?;
+                    work.schedule([
+                        Step::Parse(Rule::Expression(0)),
+                        Step::Close(value, ErrorTree),
+                    ])?;
                 }
             }
         }

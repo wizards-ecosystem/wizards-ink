@@ -1,0 +1,6 @@
+fn read(p: *const Int) -> Int {
+    *p + 1
+}
+
+fn bump(counter: &mut Int, table: **Int) {
+}

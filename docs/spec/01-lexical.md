@@ -262,10 +262,22 @@ question-mark forms are `??` and `?.` ([ADR-0022](../decisions/0022-shortcuts.md
 error propagation is the `try` prefix ([chapter 7](07-errors.md)). `::` is permanently
 shut and produces a teaching diagnostic for Wizzy's `.` module paths.
 
+The boolean operators are spelled only `&&`, `||` and `!`
+([ADR-0054](../decisions/0054-boolean-operators.md)). `and`, `or` and `not` stay ordinary
+names, so they are not reserved; where one stands as an operator, `a and b`, `a or b`, or
+`not a` with an operand after it, it is `no-word-operators`, whose fix-it writes the
+punctuation (machine-applicable for `and` and `or`, offered for `not` because `!` binds
+tighter than a comparison).
+
 The rest of the punctuation surface is closed
 ([ADR-0056](../decisions/0056-reserved-ledger.md)). `;`, `@`, `#`, `$`, `'`, backtick,
 and a backslash outside a string each produce a teaching error that names the supported
-spelling or says that the construct does not exist. There is no compound assignment for
+spelling or says that the construct does not exist. An attribute, `@name(...)` or
+`#[...]`, is read whole as one refused token, "Wizzy has no attributes"
+([ADR-0047](../decisions/0047-diagnostics-are-answerable.md)). A `'` before a name that a
+`:` and a loop follow, or after `break` or `continue`, is a loop label, refused as
+`no-loop-labels` ([chapter 4](04-expressions-and-control-flow.md#break-and-continue)) and
+read past, so the loop stays intact. There is no compound assignment for
 the bit operators: `&=`, `|=`, `^=`, `<<=` and `>>=` are not tokens. `where`,
 `defer`, `trait`, `impl`, `unsafe`, and `extern` are likewise reserved for direct
 diagnostics, not future syntax commitments.

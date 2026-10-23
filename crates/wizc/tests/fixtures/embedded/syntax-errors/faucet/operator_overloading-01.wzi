@@ -1,0 +1,12 @@
+struct Vector {
+    x: Int
+    y: Int
+}
+
+fn +(a: Vector, b: Vector) -> Vector {
+    Vector(x: a.x + b.x, y: a.y + b.y)
+}
+
+fn operator==(a: Vector, b: Vector) -> Bool {
+    a.x == b.x && a.y == zzz_canary
+}

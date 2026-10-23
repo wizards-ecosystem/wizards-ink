@@ -178,13 +178,22 @@ impl Parser<'_, '_, '_> {
                     ])?;
                     return Ok(());
                 }
-                let Some((left, right)) = infix_bp(token) else {
+                let word = match token {
+                    T::Ident if self.text_is(self.cur_text()?, "and")? => Some((T::AmpAmp, "&&")),
+                    T::Ident if self.text_is(self.cur_text()?, "or")? => Some((T::PipePipe, "||")),
+                    _ => None,
+                };
+                let Some((left, right)) = infix_bp(word.map_or(token, |(kind, _)| kind)) else {
                     self.finish_chain(chain, work)?;
                     return Ok(());
                 };
                 if left < chain.min_bp {
                     self.finish_chain(chain, work)?;
                     return Ok(());
+                }
+                if let Some((_, canonical)) = word {
+                    let span = self.cur_span()?;
+                    self.word_operator(span, canonical, span)?;
                 }
                 if is_cmp(token)
                     && let Some(previous) = chain.lhs_cmp
@@ -246,6 +255,57 @@ impl Parser<'_, '_, '_> {
 
     fn expression_atom(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
         match self.nth(0)? {
+            T::Ident
+                if self.text_is(self.cur_text()?, "not")?
+                    && matches!(
+                        self.nth(1)?,
+                        T::Ident
+                            | T::Int
+                            | T::Float
+                            | T::True
+                            | T::False
+                            | T::StringOpen
+                            | T::Hole
+                            | T::Bang
+                            | T::Try
+                    ) =>
+            {
+                let mark = self.open()?;
+                let span = self.cur_span()?;
+                self.advance()?;
+                let operand = self.cur_span()?;
+                self.word_operator(span, "!", Span::new(span.start, operand.start))?;
+                work.schedule([
+                    Step::Parse(Rule::Expression(PREFIX_BP)),
+                    Step::Close(mark, UnaryExpr),
+                ])?;
+            }
+            T::Star => {
+                let mark = self.open()?;
+                self.err_here(
+                    "no-pointers",
+                    format_args!(
+                        "{}",
+                        "Wizzy has no pointers to dereference: a name holds its value, and a function that changes its caller's value takes it `inout`"
+                    ),
+                )?;
+                self.advance()?;
+                work.schedule([
+                    Step::Parse(Rule::Expression(PREFIX_BP)),
+                    Step::Close(mark, UnaryExpr),
+                ])?;
+            }
+            T::Loop | T::While | T::For => {
+                let mark = self.open()?;
+                self.err_here(
+                    "no-loop-values",
+                    format_args!(
+                        "{}",
+                        "a loop is a statement and has no value: assign a `var` declared before the loop, or `return` the value from a function that holds the loop"
+                    ),
+                )?;
+                work.schedule([Step::Parse(Rule::Statement), Step::Close(mark, ErrorTree)])?;
+            }
             T::Int | T::Float | T::True | T::False | T::Ident | T::Hole => {
                 let kind = match self.nth(0)? {
                     T::Ident => NameExpr,

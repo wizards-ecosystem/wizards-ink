@@ -1,0 +1,11 @@
+@inline
+fn small() {
+}
+
+#[test]
+fn checked() {
+    #[allow(unused)]
+    let _x = 1
+    @deprecated("use (other) instead")
+    let _y = 2
+}

@@ -52,6 +52,39 @@ impl Parser<'_, '_, '_> {
                 T::Reserved | T::Opaque | T::Interface | T::Conform => {
                     work.emit(self.reserved_error()?)?
                 }
+                T::Star | T::Amp => {
+                    let mark = self.open()?;
+                    if self.at(T::Star)? {
+                        self.err_here(
+                            "no-pointers",
+                            format_args!(
+                                "{}",
+                                "Wizzy has no pointer types: a parameter the function changes is written `name: inout T`, and foreign memory stays behind a component boundary or a generated native binding (ADR-0128)"
+                            ),
+                        )?;
+                    } else {
+                        self.err_here(
+                            "no-pointers",
+                            format_args!(
+                                "{}",
+                                "Wizzy has no reference types: a parameter the function changes is written `name: inout T`, and every other value is passed as itself"
+                            ),
+                        )?;
+                    }
+                    self.advance()?;
+                    while matches!(self.nth(0)?, T::Star | T::Amp)
+                        || (self.at(T::Ident)?
+                            && (self.text_is(self.cur_text()?, "const")?
+                                || self.text_is(self.cur_text()?, "mut")?)
+                            && matches!(
+                                self.nth(1)?,
+                                T::Ident | T::LParen | T::Fn | T::Star | T::Amp
+                            ))
+                    {
+                        self.advance()?;
+                    }
+                    work.schedule([Step::Parse(Rule::Type), Step::Close(mark, ErrorTree)])?;
+                }
                 _ => work.emit(self.advance_with_error(
                     "expected-type",
                     format_args!("{}", "expected a type"),

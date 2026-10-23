@@ -190,6 +190,11 @@ const CANDIDATES: &[&str] = &[
     "begin",
     "next",
     "step",
+    "and",
+    "or",
+    "not",
+    "operator",
+    "mut",
 ];
 
 /// A reserved word's diagnostic names the current record and the milestone

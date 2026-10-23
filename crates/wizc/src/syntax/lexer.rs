@@ -532,6 +532,8 @@ impl<'s> Lexer<'s, '_, '_> {
             }
             '^' => self.emit(TokenKind::Caret, start)?,
             '~' => self.emit(TokenKind::Tilde, start)?,
+            '\'' if self.quoted_label(start)? => {}
+            '@' | '#' if self.attribute(start, c)? => {}
             '@' | '#' | '$' | '\'' | '`' | '\\' => {
                 let message = match c {
                     '@' => {
@@ -674,6 +676,209 @@ impl<'s> Lexer<'s, '_, '_> {
         }
         self.push_diagnostic(diagnostic)?;
         self.emit(TokenKind::Comment, start)
+    }
+
+    /// `'outer` where a quote would otherwise open a Char literal.
+    fn quoted_label(&mut self, start: u32) -> Result<bool, CompilerError> {
+        let bytes = self.source.as_bytes();
+        let from = self.pos as usize;
+        if !bytes
+            .get(from)
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        {
+            return Ok(false);
+        }
+        let mut end = from;
+        while bytes
+            .get(end)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        {
+            self.meter.work(1)?;
+            end += 1;
+        }
+        if bytes.get(end) == Some(&b'\'') {
+            return Ok(false);
+        }
+        self.loop_label(start, end, true)
+    }
+
+    /// A loop label, quoted (`'outer: loop`, `break 'outer`) or bare
+    /// (`outer: loop`, `continue outer`), whose name ends at `name_end`.
+    ///
+    /// Taken as trivia, like a block comment, so the loop or the jump around it
+    /// reads as written and one mistake stays one diagnostic. A bare name after
+    /// `break` is a label only once a label of that name was refused, since
+    /// otherwise it reads as the loop value it would be anywhere else.
+    fn loop_label(
+        &mut self,
+        start: u32,
+        name_end: usize,
+        quoted: bool,
+    ) -> Result<bool, CompilerError> {
+        let bytes = self.source.as_bytes();
+        let name = &self.source[start as usize + usize::from(quoted)..name_end];
+        let jump = self
+            .tokens
+            .iter()
+            .rev()
+            .find(|token| !matches!(token.kind, TokenKind::Whitespace | TokenKind::Comment))
+            .map(|token| token.kind)
+            .filter(|kind| matches!(kind, TokenKind::Break | TokenKind::Continue));
+        let refers = match jump {
+            Some(TokenKind::Break) if !quoted => self.label_declared(name)?,
+            Some(_) => true,
+            None => false,
+        };
+        let mut colon = name_end;
+        let declares = !refers && {
+            colon = self.skip_blanks(colon)?;
+            bytes.get(colon) == Some(&b':')
+                && bytes.get(colon + 1) != Some(&b':')
+                && self.loop_keyword_at(colon + 1)?
+        };
+        if !refers && !declares {
+            return Ok(false);
+        }
+        let stop = if declares { colon + 1 } else { name_end };
+        while (self.pos as usize) < stop {
+            self.bump()?;
+        }
+        let span = Span::new(start, self.pos);
+        match jump.filter(|_| refers) {
+            Some(kind) => self.error_span(
+                "no-loop-labels",
+                span,
+                format_args!(
+                    "`{}` takes no label: it applies to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops",
+                    if kind == TokenKind::Break { "break" } else { "continue" }
+                ),
+            )?,
+            None => self.error_span(
+                "no-loop-labels",
+                span,
+                format_args!(
+                    "Wizzy has no loop labels: `break` and `continue` apply to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops"
+                ),
+            )?,
+        }
+        self.emit(TokenKind::Comment, start)?;
+        Ok(true)
+    }
+
+    fn skip_blanks(&self, mut at: usize) -> Result<usize, CompilerError> {
+        while matches!(self.source.as_bytes().get(at), Some(b' ' | b'\t')) {
+            self.meter.work(1)?;
+            at += 1;
+        }
+        Ok(at)
+    }
+
+    /// Whether `for`, `while` or `loop` starts at `at`, after any blanks.
+    fn loop_keyword_at(&self, at: usize) -> Result<bool, CompilerError> {
+        let at = self.skip_blanks(at)?;
+        let bytes = self.source.as_bytes();
+        let mut end = at;
+        while bytes
+            .get(end)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        {
+            self.meter.work(1)?;
+            end += 1;
+        }
+        Ok(matches!(
+            keyword(&self.source[at..end]),
+            Some(TokenKind::For | TokenKind::While | TokenKind::Loop)
+        ))
+    }
+
+    fn label_declared(&self, name: &str) -> Result<bool, CompilerError> {
+        for diagnostic in &self.diagnostics {
+            self.meter.work(1)?;
+            if diagnostic.code != "no-loop-labels" {
+                continue;
+            }
+            let text = diagnostic.span.text(self.source);
+            let text = text.strip_prefix('\'').unwrap_or(text);
+            let end = text
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(text.len());
+            self.meter.work(end as u64)?;
+            if &text[..end] == name {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// `@name(...)` or `#[...]`, read to its end so the refusal is one token.
+    fn attribute(&mut self, start: u32, c: char) -> Result<bool, CompilerError> {
+        let bytes = self.source.as_bytes();
+        let from = self.pos as usize;
+        let mut end = from;
+        if c == '@' {
+            while bytes
+                .get(end)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            {
+                self.meter.work(1)?;
+                end += 1;
+            }
+            if end == from {
+                return Ok(false);
+            }
+        } else {
+            if bytes.get(end) == Some(&b'!') {
+                end += 1;
+            }
+            if bytes.get(end) != Some(&b'[') {
+                return Ok(false);
+            }
+        }
+        if matches!(bytes.get(end), Some(b'(' | b'[')) {
+            let mut depth = 0u32;
+            while let Some(&b) = bytes.get(end) {
+                self.meter.work(1)?;
+                match b {
+                    b'\n' | b'\r' => break,
+                    b'(' | b'[' => depth += 1,
+                    b')' | b']' => depth -= 1,
+                    b'"' => {
+                        end += 1;
+                        while let Some(&inner) = bytes.get(end) {
+                            self.meter.work(1)?;
+                            match inner {
+                                b'\n' | b'\r' | b'"' => break,
+                                b'\\' => end += 1,
+                                _ => {}
+                            }
+                            end += 1;
+                        }
+                        if bytes.get(end) != Some(&b'"') {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                end += 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        let end = end.min(bytes.len());
+        while (self.pos as usize) < end {
+            self.bump()?;
+        }
+        let shape = if c == '@' { "`@`" } else { "`#[...]`" };
+        self.error_span(
+            "closed-punctuation",
+            Span::new(start, self.pos),
+            format_args!(
+                "Wizzy has no attributes: diagnostics are answered in code, not suppressed with {shape}"
+            ),
+        )?;
+        self.emit(TokenKind::Error, start)?;
+        Ok(true)
     }
 
     /// `raw "text"`, where the prefix must touch its quote.
@@ -829,7 +1034,11 @@ impl<'s> Lexer<'s, '_, '_> {
             return Ok(());
         }
         self.meter.lookup(text.len() as u64)?;
-        self.emit(keyword(text).unwrap_or(TokenKind::Ident), start)?;
+        match keyword(text) {
+            Some(kind) => self.emit(kind, start)?,
+            None if self.loop_label(start, self.pos as usize, false)? => {}
+            None => self.emit(TokenKind::Ident, start)?,
+        }
         Ok(())
     }
 
@@ -1516,6 +1725,93 @@ mod tests {
             "backticks quote neither strings nor identifiers: use `raw\"...\"` for a raw String or a canonical name"
         );
         assert_eq!(codes("*/"), vec!["no-block-comments"]);
+    }
+
+    /// An attribute is one refused token, whatever its arguments hold, so the
+    /// line after it reads as written.
+    #[test]
+    fn an_attribute_is_one_token_and_one_diagnostic() {
+        let attribute =
+            "Wizzy has no attributes: diagnostics are answered in code, not suppressed with `@`";
+        let bracketed = "Wizzy has no attributes: diagnostics are answered in code, not suppressed with `#[...]`";
+        for (source, message) in [
+            ("@", attribute),
+            ("@inline", attribute),
+            ("@deprecated(\"use (other) instead\")", attribute),
+            ("#[test]", bracketed),
+            ("#![allow(dead_code)]", bracketed),
+            ("#[doc = \"a ] b\"]", bracketed),
+        ] {
+            let lexed = lex(source);
+            let messages: Vec<_> = lexed
+                .diagnostics
+                .iter()
+                .map(|d| d.message.as_str())
+                .collect();
+            assert_eq!(messages, vec![message], "{source:?}");
+            assert_eq!(lexed.diagnostics[0].code, "closed-punctuation");
+            let kinds: Vec<_> = lexed.tokens.iter().map(|t| t.kind).collect();
+            assert_eq!(kinds, vec![Error, Eof], "{source:?}");
+        }
+        assert_eq!(
+            lex("# note").diagnostics[0].message,
+            "comments start with `//`; `#` has no syntax in Wizzy"
+        );
+    }
+
+    /// A loop label is trivia with one diagnostic, so the loop and the jump
+    /// read as written; a quote anywhere else is still the Char-literal mistake.
+    #[test]
+    fn a_loop_label_is_refused_and_read_past() {
+        let declared = "Wizzy has no loop labels: `break` and `continue` apply to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops";
+        let broken = "`break` takes no label: it applies to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops";
+        let continued = "`continue` takes no label: it applies to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops";
+        for (source, messages, rest) in [
+            (
+                "'outer: loop {}",
+                vec![declared],
+                vec![Loop, LBrace, RBrace],
+            ),
+            (
+                "outer : while x {}",
+                vec![declared],
+                vec![While, Ident, LBrace, RBrace],
+            ),
+            ("break 'outer", vec![broken], vec![Break]),
+            ("continue 'outer", vec![continued], vec![Continue]),
+            ("continue outer", vec![continued], vec![Continue]),
+            (
+                "outer: for x in xs {\n break outer\n}",
+                vec![declared, broken],
+                vec![For, Ident, In, Ident, LBrace, Break, RBrace],
+            ),
+            ("break outer", vec![], vec![Break, Ident]),
+            ("x: Int", vec![], vec![Ident, Colon, Ident]),
+            (
+                "std::io",
+                vec!["Wizzy paths are written with `.`: `std.io`, not `std::io`"],
+                vec![Ident, Error, Ident],
+            ),
+        ] {
+            let lexed = lex(source);
+            let found: Vec<_> = lexed
+                .diagnostics
+                .iter()
+                .map(|d| d.message.as_str())
+                .collect();
+            assert_eq!(found, messages, "{source:?}");
+            let kinds: Vec<_> = lexed
+                .tokens
+                .iter()
+                .map(|t| t.kind)
+                .filter(|k| !matches!(k, Whitespace | Newline | Comment | Eof))
+                .collect();
+            assert_eq!(kinds, rest, "{source:?}");
+        }
+        assert_eq!(
+            lex("let c = 'x'").diagnostics[0].message,
+            "Wizzy has no Char literals: use a one-character String like `\"x\"`"
+        );
     }
 
     #[test]

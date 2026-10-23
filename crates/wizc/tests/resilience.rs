@@ -95,6 +95,60 @@ fn do_has_no_loop_to_recover_into() {
     assert!(found.contains(&"no-do-while"), "{found:?}");
 }
 
+/// Each construct G-055 keeps out of the language is one diagnostic where it
+/// is written, and the program around it checks without a follow-on error.
+#[test]
+fn closed_syntax_is_refused_once_and_the_rest_still_checks() {
+    for (source, expected) in [
+        (
+            include_str!("fixtures/embedded/syntax-errors/faucet/word_operators-01.wzi"),
+            &["no-word-operators"; 3][..],
+        ),
+        (
+            include_str!("fixtures/embedded/syntax-errors/faucet/loop_labels-01.wzi"),
+            &["no-loop-labels"; 5][..],
+        ),
+        (
+            include_str!("fixtures/embedded/syntax-errors/faucet/loop_values-01.wzi"),
+            &["no-loop-values"; 3][..],
+        ),
+        (
+            include_str!("fixtures/embedded/syntax-errors/faucet/glob_imports-01.wzi"),
+            &["no-glob-imports"; 2][..],
+        ),
+        (
+            include_str!("fixtures/embedded/syntax-errors/faucet/operator_overloading-01.wzi"),
+            &[
+                "no-operator-overloading",
+                "no-operator-overloading",
+                "unknown-name",
+            ][..],
+        ),
+        (
+            include_str!("fixtures/embedded/syntax-errors/faucet/pointers-01.wzi"),
+            &["no-pointers"; 4][..],
+        ),
+        (
+            include_str!("fixtures/embedded/syntax-errors/faucet/attributes-01.wzi"),
+            &["closed-punctuation"; 4][..],
+        ),
+    ] {
+        assert_eq!(codes(source), expected, "{source}");
+        assert!(
+            wizc::explain::explain(expected[0]).is_some(),
+            "`{}` has no explanation",
+            expected[0]
+        );
+        assert!(
+            matches!(
+                wizc::fmt::format(source),
+                Err(wizc::fmt::FormatError::Diagnostics(_))
+            ),
+            "{source}"
+        );
+    }
+}
+
 fn deep(n: usize) -> String {
     format!(
         include_str!("fixtures/embedded/templates/resilience/deep-01.wzi"),

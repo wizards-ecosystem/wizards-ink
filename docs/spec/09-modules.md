@@ -92,7 +92,9 @@ import geometry.Shape               // a pub type inside that module; binds Shap
   or `unknown-type`. It binds nothing, but its name is a mark: uses of it report nothing
   further, and every query answers around it
   ([ADR-0119](../decisions/0119-a-rejected-import-is-a-mark.md)). There are no glob or
-  selective imports.
+  selective imports: `import std.fs.*` and `import std.fs.{read_text}` are
+  `no-glob-imports`, and the import is read as `import std.fs`, which is what its fix-it
+  writes.
 - Project module path components and their real `.wzi` filename stems are canonical
   `snake_case`. Renaming a module changes the path, filename, and every resolved import
   as one project transaction. An import without `as` binds the module's name, so the

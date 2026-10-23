@@ -214,16 +214,22 @@ impl Lowerer<'_, '_, '_> {
                 }
                 ExprKind::MapLit(entries)
             }
-            N::UnaryExpr => ExprKind::Unary {
-                op: if self.has(node, T::Bang)? {
-                    UnOp::Not
+            N::UnaryExpr => {
+                let operand = children.next().expect("a unary operand").expr();
+                let op = if self.has(node, T::Bang)? {
+                    Some(UnOp::Not)
                 } else if self.has(node, T::Tilde)? {
-                    UnOp::BitNot
+                    Some(UnOp::BitNot)
+                } else if self.has(node, T::Minus)? {
+                    Some(UnOp::Neg)
                 } else {
-                    UnOp::Neg
-                },
-                operand: children.next().expect("a unary operand").expr(),
-            },
+                    None
+                };
+                // The parser refused the operator (`not x`, `*p`): the operand is
+                // still checked, and the expression is a mark.
+                op.map(|op| ExprKind::Unary { op, operand })
+                    .unwrap_or(ExprKind::Missing)
+            }
             N::BinaryExpr if let Some(chain) = self.comparison_chain(node)? => ExprKind::Chain {
                 operands: collect(self.meter, children.map(Built::expr))?,
                 ops: chain.ops,
