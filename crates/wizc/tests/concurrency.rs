@@ -16,6 +16,23 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 /// Compiles and runs a program on the VM. Returns what it printed and the
 /// rendered panic, if it had one.
 fn run(source: &str) -> (String, String) {
+    run_on(source, vm::run_main)
+}
+
+/// The rendered panic of a program run on the tree walker.
+fn walk(source: &str) -> String {
+    run_on(source, wizc::interp::run_main).1
+}
+
+type RunMain = fn(
+    &wizc::check::Checked,
+    &[ModuleUnit<'_>],
+    Vec<String>,
+    u64,
+    &mut dyn std::io::Write,
+) -> Result<(), String>;
+
+fn run_on(source: &str, run_main: RunMain) -> (String, String) {
     let source = source.to_string();
     std::thread::spawn(move || {
         let modules = project::with_prelude(vec![
@@ -32,7 +49,7 @@ fn run(source: &str) -> (String, String) {
         );
         let units = units(&modules);
         let mut out = Vec::new();
-        let panic = vm::run_main(
+        let panic = run_main(
             &checked,
             &units,
             vec!["main.wzi".to_string()],
@@ -1245,6 +1262,9 @@ fn handoffs_agree_natively() {
             "fixtures/embedded/programs/concurrency/a_cancelled_receive_closes_its_delivery_in_the_receiver-01.wzi"
         ),
         include_str!(
+            "fixtures/embedded/programs/concurrency/a_dropped_channel_closes_its_buffer_oldest_first-01.wzi"
+        ),
+        include_str!(
             "fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_when_its_scope_exits-01.wzi"
         ),
         include_str!(
@@ -1258,6 +1278,27 @@ fn handoffs_agree_natively() {
         ),
         include_str!(
             "fixtures/embedded/programs/concurrency/a_join_after_its_scope_exits_fails-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_closes_its_leftover_results_in_spawn_order-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_closes_its_leftover_results_in_spawn_order-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_closes_its_leftover_results_in_spawn_order-03.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_closes_its_leftover_results_in_spawn_order-04.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_closes_its_leftover_results_in_spawn_order-05.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_closes_its_leftover_results_in_spawn_order-06.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_closes_its_leftover_results_in_spawn_order-07.wzi"
         ),
     ];
     let mut native_regions = 0;
@@ -1350,6 +1391,17 @@ main lets go
     );
 }
 
+/// A channel dropped with several messages buffered closes them oldest first.
+#[test]
+fn a_dropped_channel_closes_its_buffer_oldest_first() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/concurrency/a_dropped_channel_closes_its_buffer_oldest_first-01.wzi"
+        )),
+        "retired a\nretired b\nretired c\nafter\n"
+    );
+}
+
 /// A receive delivered a value and then cancelled by `exit` closes it in the
 /// receiver: the sender has already let go and the receiver never took it.
 #[test]
@@ -1397,6 +1449,83 @@ fn a_failing_scope_closes_its_unjoined_results_in_its_own_task() {
         let (out, failure) = run(source);
         assert_eq!(out, "sender owns a\nretired a\n");
         assert!(failure.starts_with("panic: boom"), "{failure}");
+    }
+}
+
+/// A scope closes every result no join took in spawn order on each way out:
+/// its normal end, around results it joined, a child's failure, its own
+/// panic, its cancellation by a failing sibling of its task, and `exit`.
+/// Nested scopes left by one unwind close innermost first. The tree walker
+/// refuses each program.
+#[test]
+fn a_scope_closes_its_leftover_results_in_spawn_order() {
+    const THREE: &str = "opened a\nopened b\nopened c\nretired a\nretired b\nretired c\n";
+    let cases = [
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_closes_its_leftover_results_in_spawn_order-01.wzi"
+            ),
+            format!("{THREE}after\n"),
+            None,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_closes_its_leftover_results_in_spawn_order-02.wzi"
+            ),
+            "opened a\nopened b\nopened c\nopened d\nopened e\nretired d\nretired b\njoined\n\
+             retired a\nretired c\nretired e\nafter\n"
+                .to_string(),
+            None,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_closes_its_leftover_results_in_spawn_order-03.wzi"
+            ),
+            THREE.to_string(),
+            Some("panic: boom"),
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_closes_its_leftover_results_in_spawn_order-04.wzi"
+            ),
+            THREE.to_string(),
+            Some("panic: boom"),
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_closes_its_leftover_results_in_spawn_order-05.wzi"
+            ),
+            THREE.to_string(),
+            Some("panic: boom"),
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_closes_its_leftover_results_in_spawn_order-06.wzi"
+            ),
+            THREE.to_string(),
+            None,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_closes_its_leftover_results_in_spawn_order-07.wzi"
+            ),
+            "opened a\nopened b\nopened c\nopened d\nretired c\nretired d\nretired a\nretired b\n"
+                .to_string(),
+            Some("panic: boom"),
+        ),
+    ];
+    for (source, expected, failure) in cases {
+        let (out, panic) = run(source);
+        assert_eq!(out, expected);
+        match failure {
+            Some(failure) => assert!(panic.starts_with(failure), "{panic}"),
+            None => assert!(panic.is_empty(), "{panic}"),
+        }
+        let refused = walk(source);
+        assert!(
+            refused.starts_with(&format!("panic: {}", wizc::interp::VM_ONLY)),
+            "{refused}"
+        );
     }
 }
 

@@ -2394,11 +2394,14 @@ impl<'a> Vm<'a> {
     }
 
     /// What identities that retired since the last step still owned, as
-    /// close calls.
+    /// close calls in the order they were handed over: a scope's results in
+    /// spawn order, a channel's buffer oldest first.
     fn retired_leaves(&mut self) -> VecDeque<(FnId, Value)> {
         let mut leaves = VecDeque::new();
         while heap::retirements_pending() {
-            leaves.extend(cleanup_values(heap::take_retired(), &self.checked.world));
+            for value in heap::take_retired() {
+                leaves.extend(cleanup_plan(value, &self.checked.world, &[]));
+            }
         }
         leaves
     }
@@ -7029,13 +7032,8 @@ impl<'a> Host for Vm<'a> {
     }
 }
 
-/// Whether a builtin can park, and so can be run more than once.
-///
-/// Every one of these is written to be restartable: waking up re-runs the
-/// instruction rather than resuming inside it, so a spurious wake-up costs
-/// nothing and the scheduler needs no resume points.
 /// Hands the results a scope exit took to the machine, which closes them in
-/// the exiting task before its next step.
+/// the exiting task, in the given order, before its next step.
 fn retire_results(results: Vec<Value>) {
     let mut uncollected = Vec::new();
     heap::retire_owned(results.into_iter(), &mut uncollected);
@@ -7045,6 +7043,11 @@ fn retire_results(results: Vec<Value>) {
     );
 }
 
+/// Whether a builtin can park, and so can be run more than once.
+///
+/// Every one of these is written to be restartable: waking up re-runs the
+/// instruction rather than resuming inside it, so a spurious wake-up costs
+/// nothing and the scheduler needs no resume points.
 fn blocking(kind: world::Builtin) -> bool {
     use world::Builtin as B;
     matches!(
