@@ -323,13 +323,22 @@ fn prefix_under(
 
 #[test]
 fn a_prefix_query_ends_at_allocation_failure_and_leaves_its_session_published() {
+    prefix_ends_at_allocation_failure(TYPED_HOLE_SITE, "else { ");
+    let clean = "fn port(secure: Bool) -> Int {\n    if secure { 443 } else { 80 }\n}\n";
+    prefix_ends_at_allocation_failure(clean, "else { ");
+}
+
+/// A prefix query at the end of `needle`, ended by allocation failure at a
+/// quarter, half and three quarters of its type reservations and by
+/// cancellation halfway.
+fn prefix_ends_at_allocation_failure(source: &str, needle: &str) {
     let published = || {
         let modules =
-            vec![project::analyze_source("main", "main.wzi", TYPED_HOLE_SITE.to_string()).unwrap()];
+            vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
         wizc::api::Session::from_modules(modules, 0).unwrap()
     };
     let session = published();
-    let offset = (TYPED_HOLE_SITE.find("else { ").unwrap() + "else { ".len()) as u32;
+    let offset = (source.find(needle).unwrap() + needle.len()) as u32;
     let diagnostics = serde_json::to_value(session.diagnostics().unwrap()).unwrap();
     let (control, plan) = prefix_under(&session, offset, None);
     assert_eq!(control, Ok(Some(wizc::api::PrefixVerdict::Possible)));

@@ -544,7 +544,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         Ok(best.map(|(id, _)| id))
     }
 
-    fn show(&self, ty: &Ty) -> Result<String, CompilerError> {
+    pub(super) fn show(&self, ty: &Ty) -> Result<String, CompilerError> {
         display_owned_type(ty, &self.session.checked.world, self.meter())
     }
 

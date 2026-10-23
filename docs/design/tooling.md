@@ -227,21 +227,34 @@ header parses, in a module whose imports resolve and all precede the position. O
 it the answer is `unknown` with that reason. A prefix that contains `???` is `unknown`,
 because no witness may contain a hole.
 
-The witness search is structural and checks at most two candidates. It closes every
-construct the prefix leaves open (strings, interpolations, parentheses, brackets,
-blocks and match arms), writes `???` where an operand dangles, at each block's tail and
-as a catch-all arm, and checks that skeleton. It then fills each hole from its expected
-type: nothing where a block's tail needs no value, a literal for `Int`, `Float`, `Bool`,
-`String`, `()`, `List` and `Option`, or the first exact fit, which is ranked only for a
-hole no literal fills. It drops a tail where the prefix's last expression already
-supplies the value, drops an arm the match does not need, and appends `let _ = name`
-for each prefix binding the checker reports unused. The completed candidate becomes the
-witness only if the batch check accepts it cleanly; otherwise the answer is `unknown`.
-Both candidates are prepared against the published revision on the session database
-and reuse every unchanged definition's inference results; a skeleton that reports an
-error also re-runs effect analysis, which reuses results only on programs without
-errors. A witness establishes typability alone, never termination, useful behavior or
-intent.
+The witness search is structural. It closes every construct the prefix leaves open
+(strings, interpolations, parentheses, brackets, blocks and match arms) and fills three
+kinds of slot: the operand left dangling at the end, each block's tail, and a catch-all
+arm. A slot takes nothing where a block's tail needs no value, a literal for `Int`,
+`Float`, `Bool`, `String`, `()`, `List` and `Option`, or the first exact fit. A tail is
+dropped where the prefix's last expression already supplies the value, and an arm where
+the match does not need it. Each prefix binding left unused gets `let _ = name` at the
+innermost block tail it is visible at; a binding visible only at the dangling operand,
+such as one a match arm's pattern binds, fills that operand when its type is the
+operand's type. The completion becomes the witness only if the batch check accepts it
+cleanly; otherwise the answer is `unknown`.
+
+Two plans supply the slot types. When the published program has no diagnostics and no
+holes, the search predicts them from it: the published type of the expression that
+starts where the operand dangles, of the block opened where each open block was opened,
+and of the `match` whose arms are open; a prefix binding counts as unused when no name
+before the position resolves to it. That completion is checked first. When nothing is
+predicted (the published program is not clean, a slot has no published counterpart, or
+its type has no literal) or the batch check rejects the prediction, the search checks a
+skeleton with `???` in every slot and plans from it: each hole's expected type, with
+fits ranked only for a hole no literal fills, and the `unused-binding`, `unused-result`
+and unneeded-arm diagnostics the skeleton reports. A skeleton plan that renders the
+rejected completion is not checked a second time, so a search checks one candidate when
+the prediction holds and at most three otherwise. Every candidate is prepared against
+the published revision on the session database and reuses every unchanged definition's
+inference results; a skeleton that reports an error also re-runs effect analysis, which
+reuses results only on programs without errors. A witness establishes typability alone,
+never termination, useful behavior or intent.
 
 The negative argument is lexical. A diagnostic outside every string, whose span ends
 before the prefix's last newline, and whose rule rejects the text wherever it stands

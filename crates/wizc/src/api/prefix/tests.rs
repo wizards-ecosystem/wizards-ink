@@ -111,11 +111,18 @@ fn a_stale_revision_is_refused() {
 
 #[test]
 fn budget_and_cancellation_refusals_publish_no_verdict() {
-    let source = "fn answer() -> Int {
+    let skeleton = "fn answer() -> Int {
     1 +
 }
 ";
-    let offset = after(source, "1 +") as u32;
+    refusals_publish_no_verdict(skeleton, after(skeleton, "1 +") as u32);
+    let predicted = "fn answer() -> Int {\n    1 + 2\n}\n";
+    refusals_publish_no_verdict(predicted, after(predicted, "1 + ") as u32);
+    let rejected = "fn count() -> Int {\n    let xs = [1, 2]\n    xs.len()\n}\n";
+    refusals_publish_no_verdict(rejected, after(rejected, "let xs = ") as u32);
+}
+
+fn refusals_publish_no_verdict(source: &str, offset: u32) {
     let measured = CompilerRequest::new(CompilerProfile::default());
     let answer = session(source)
         .prefix_typability_with_request(&measured, "main.wzi", offset, 0)
@@ -179,4 +186,88 @@ fn a_buffer_cut_off_inside_a_body_is_inside_the_fragment() {
         answer.reason
     );
     assert_eq!(answer.witness.as_deref(), Some(" 0\n\n}"));
+}
+
+/// The answer, and how many definition bodies its candidates inferred.
+fn ask_counting(session: &Session, offset: usize) -> (PrefixTypability, u64) {
+    let before = session.semantic_query_counts().inference_executions;
+    let answer = ask(session, offset);
+    let after = session.semantic_query_counts().inference_executions;
+    (answer, after - before)
+}
+
+fn assert_witness_checks(source: &str, offset: usize, answer: &PrefixTypability) {
+    let witness = answer.witness.as_deref().expect("a witness");
+    let completed = format!("{}{witness}", &source[..offset]);
+    let checked = session(&completed);
+    assert!(checked.diagnostics().unwrap().is_empty(), "{completed}");
+    assert!(checked.holes().unwrap().is_empty(), "{completed}");
+}
+
+/// A later function with a warning, so the published module is not clean and
+/// predicts nothing.
+const FLAGGED: &str = "\nfn spare() {\n    let idle = 1\n}\n";
+
+#[test]
+fn a_clean_program_predicts_its_witness_and_checks_one_candidate() {
+    let clean = "fn answer() -> Int {\n    let base = 2\n    base + 3\n}\n";
+    let offset = after(clean, "base + ");
+    for (source, checks) in [(clean.to_string(), 1), (format!("{clean}{FLAGGED}"), 2)] {
+        let (answer, checked) = ask_counting(&session(&source), offset);
+        assert_eq!(
+            answer.verdict,
+            PrefixVerdict::Possible,
+            "{:?}",
+            answer.reason
+        );
+        assert_eq!(answer.witness.as_deref(), Some(" 0\n\n}"));
+        assert_eq!(checked, checks, "{source}");
+        assert_witness_checks(&source, offset, &answer);
+    }
+}
+
+#[test]
+fn a_binding_an_arm_scopes_is_used_by_the_dangling_operand() {
+    let clean = "fn names(value: Option<String>) -> List<String> {\n    var lines = [\"start\"]\n    match value {\n        Some(found) => lines.push(\"{found}\")\n        None => lines.push(\"none\")\n    }\n    lines\n}\n";
+    let offset = after(clean, "Some(found) => lines.push(");
+    for (source, checks) in [(clean.to_string(), 1), (format!("{clean}{FLAGGED}"), 2)] {
+        let (answer, checked) = ask_counting(&session(&source), offset);
+        assert_eq!(
+            answer.verdict,
+            PrefixVerdict::Possible,
+            "{:?}",
+            answer.reason
+        );
+        assert_eq!(
+            answer.witness.as_deref(),
+            Some(" found)\n_ => ()\n}\n[]\n}")
+        );
+        assert_eq!(checked, checks, "{source}");
+        assert_witness_checks(&source, offset, &answer);
+    }
+}
+
+#[test]
+fn a_rejected_prediction_falls_back_to_the_skeleton() {
+    let source = "fn count() -> Int {\n    let xs = [1, 2]\n    xs.len()\n}\n";
+    let offset = after(source, "let xs = ");
+    let (answer, checked) = ask_counting(&session(source), offset);
+    assert_eq!(
+        answer.verdict,
+        PrefixVerdict::Possible,
+        "{:?}",
+        answer.reason
+    );
+    assert_eq!(answer.witness.as_deref(), Some(" 0\nlet _ = xs\n0\n}"));
+    assert_eq!(checked, 3);
+    assert_witness_checks(source, offset, &answer);
+}
+
+#[test]
+fn a_skeleton_plan_equal_to_the_rejected_prediction_is_not_checked_again() {
+    let source = "fn main() uses io {\n    let port = 80\n    print(\"port {port}\")\n}\n";
+    let (answer, checked) = ask_counting(&session(source), after(source, "let port = "));
+    assert_eq!(answer.verdict, PrefixVerdict::Unknown);
+    assert_eq!(answer.reason, Some(WITNESS_FAILED));
+    assert_eq!(checked, 2);
 }
