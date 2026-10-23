@@ -125,8 +125,8 @@ The report grades seven dimensions A to F. A grade without evidence rows is not 
 ## Retained checkpoints
 
 The current evidence is the 2026-10-22 refresh. The
-[full-catalogue run](results/catalogue-2026-10-22.json) checks all 131 present programs at
-a 120-second process budget: 130 pass on both backends with 615 test blocks each, and LC271
+[full-catalogue run](results/catalogue-62141411.json) at clean commit `62141411` checks all
+131 present programs at a 120-second process budget: 130 pass on both backends with 615 test blocks each, and LC271
 times out ([WZA-011](findings/WZA-011-unbounded-generic-list-argument-cost.md)). The
 [qualification record](qualification.json) qualifies 130 of the 150 tasks, up from 76:
 every comparison family ran its full original-domain population on the VM, the tree

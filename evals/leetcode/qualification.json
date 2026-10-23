@@ -9,6 +9,10 @@
     "G056": "Curated majority of150 with idiomatic complexity-appropriate solutions and concrete Go/Rust/Python size/readability/allocation/diagnostic evidence; nine named API obligations remain distinct.",
     "M1S6": "All150 disposition refresh and at least76 faithful independent comparisons, compiler/backend real programs and six-reader16-snippet study; algorithm selection alone does not complete this stage."
   },
+  "catalogueCompiler": {
+    "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
+    "differs_from_this_tree": []
+  },
   "inputs": {
     "previousQualification": {
       "path": "evals/leetcode/results/qualification-76-2026-10-11.json",
@@ -27,12 +31,12 @@
       "sha256": "718c385f92cce3c022632b9f999b4133e6259988a990d517c193a0b918862732"
     },
     "catalogueRun": {
-      "path": "evals/leetcode/results/catalogue-2026-10-22.json",
-      "sha256": "33942eb15851cdf8113824b40c63381477221b3147a5b7688c9b8247a0906fe0"
+      "path": "evals/leetcode/results/catalogue-62141411.json",
+      "sha256": "9be51194ee390fe0def70d63e6e0c5a372237bab1300daabece64663dd58ebe0"
     },
     "manifest": {
       "path": "evals/leetcode/problems/manifest.json",
-      "sha256": "5d82b71ffc17568ce451dca38ae51ea4ac639bee856aa9ccbe28b17b1e7298e7"
+      "sha256": "0c0e1159002a8ab76b645f96734be4af4c7539e2ee1b99641fe28a1606b2a3e9"
     },
     "comparisonRuns": [
       {
@@ -46,6 +50,13 @@
         "wzi_receipt": {
           "path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink\\build\\m1-20261015\\reports\\leet\\wzi-build.json",
           "sha256": "3aabe88fb5c25f6636b4a34656065f35a3f2d870196865dd0dec63b7ba432660"
+        },
+        "wzi_binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
+        "compiler": {
+          "compiler_inputs_sha256": "4c69f0887e9488afc103186852bfb3e765dea64a03253f22ba3e1bdf0b2f37c5",
+          "differs_from_this_tree": [
+            "crates/wizc/tests/leetcode.rs"
+          ]
         }
       },
       {
@@ -59,6 +70,13 @@
         "wzi_receipt": {
           "path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink\\build\\m1-20261015\\reports\\leet\\wzi-build.json",
           "sha256": "3aabe88fb5c25f6636b4a34656065f35a3f2d870196865dd0dec63b7ba432660"
+        },
+        "wzi_binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
+        "compiler": {
+          "compiler_inputs_sha256": "4c69f0887e9488afc103186852bfb3e765dea64a03253f22ba3e1bdf0b2f37c5",
+          "differs_from_this_tree": [
+            "crates/wizc/tests/leetcode.rs"
+          ]
         }
       },
       {
@@ -72,6 +90,13 @@
         "wzi_receipt": {
           "path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink\\build\\m1-20261015\\reports\\leet\\wzi-build.json",
           "sha256": "3aabe88fb5c25f6636b4a34656065f35a3f2d870196865dd0dec63b7ba432660"
+        },
+        "wzi_binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
+        "compiler": {
+          "compiler_inputs_sha256": "4c69f0887e9488afc103186852bfb3e765dea64a03253f22ba3e1bdf0b2f37c5",
+          "differs_from_this_tree": [
+            "crates/wizc/tests/leetcode.rs"
+          ]
         }
       },
       {
@@ -85,6 +110,13 @@
         "wzi_receipt": {
           "path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink\\build\\m1-20261015\\reports\\leet\\wzi-build.json",
           "sha256": "3aabe88fb5c25f6636b4a34656065f35a3f2d870196865dd0dec63b7ba432660"
+        },
+        "wzi_binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
+        "compiler": {
+          "compiler_inputs_sha256": "4c69f0887e9488afc103186852bfb3e765dea64a03253f22ba3e1bdf0b2f37c5",
+          "differs_from_this_tree": [
+            "crates/wizc/tests/leetcode.rs"
+          ]
         }
       },
       {
@@ -98,6 +130,13 @@
         "wzi_receipt": {
           "path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink\\build\\m1-20261015\\reports\\leet\\wzi-build.json",
           "sha256": "3aabe88fb5c25f6636b4a34656065f35a3f2d870196865dd0dec63b7ba432660"
+        },
+        "wzi_binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
+        "compiler": {
+          "compiler_inputs_sha256": "4c69f0887e9488afc103186852bfb3e765dea64a03253f22ba3e1bdf0b2f37c5",
+          "differs_from_this_tree": [
+            "crates/wizc/tests/leetcode.rs"
+          ]
         }
       },
       {
@@ -111,6 +150,13 @@
         "wzi_receipt": {
           "path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink\\build\\m1-20261015\\reports\\leet\\wzi-build.json",
           "sha256": "3aabe88fb5c25f6636b4a34656065f35a3f2d870196865dd0dec63b7ba432660"
+        },
+        "wzi_binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
+        "compiler": {
+          "compiler_inputs_sha256": "4c69f0887e9488afc103186852bfb3e765dea64a03253f22ba3e1bdf0b2f37c5",
+          "differs_from_this_tree": [
+            "crates/wizc/tests/leetcode.rs"
+          ]
         }
       },
       {
@@ -124,6 +170,13 @@
         "wzi_receipt": {
           "path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink\\build\\m1-20261015\\reports\\leet\\wzi-build.json",
           "sha256": "3aabe88fb5c25f6636b4a34656065f35a3f2d870196865dd0dec63b7ba432660"
+        },
+        "wzi_binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
+        "compiler": {
+          "compiler_inputs_sha256": "4c69f0887e9488afc103186852bfb3e765dea64a03253f22ba3e1bdf0b2f37c5",
+          "differs_from_this_tree": [
+            "crates/wizc/tests/leetcode.rs"
+          ]
         }
       },
       {
@@ -137,6 +190,13 @@
         "wzi_receipt": {
           "path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink\\build\\m1-20261015\\reports\\leet\\wzi-build.json",
           "sha256": "3aabe88fb5c25f6636b4a34656065f35a3f2d870196865dd0dec63b7ba432660"
+        },
+        "wzi_binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
+        "compiler": {
+          "compiler_inputs_sha256": "4c69f0887e9488afc103186852bfb3e765dea64a03253f22ba3e1bdf0b2f37c5",
+          "differs_from_this_tree": [
+            "crates/wizc/tests/leetcode.rs"
+          ]
         }
       },
       {
@@ -150,6 +210,13 @@
         "wzi_receipt": {
           "path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink\\build\\m1-20261015\\reports\\leet\\wzi-build.json",
           "sha256": "3aabe88fb5c25f6636b4a34656065f35a3f2d870196865dd0dec63b7ba432660"
+        },
+        "wzi_binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
+        "compiler": {
+          "compiler_inputs_sha256": "4c69f0887e9488afc103186852bfb3e765dea64a03253f22ba3e1bdf0b2f37c5",
+          "differs_from_this_tree": [
+            "crates/wizc/tests/leetcode.rs"
+          ]
         }
       },
       {
@@ -163,6 +230,13 @@
         "wzi_receipt": {
           "path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink\\build\\m1-20261015\\reports\\leet\\wzi-build.json",
           "sha256": "3aabe88fb5c25f6636b4a34656065f35a3f2d870196865dd0dec63b7ba432660"
+        },
+        "wzi_binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
+        "compiler": {
+          "compiler_inputs_sha256": "4c69f0887e9488afc103186852bfb3e765dea64a03253f22ba3e1bdf0b2f37c5",
+          "differs_from_this_tree": [
+            "crates/wizc/tests/leetcode.rs"
+          ]
         }
       }
     ]
@@ -29548,6 +29622,7 @@
     "Source complexity and ownership are argued; allocation rows are tested at the bound binaries and populations.",
     "Readability scores are independent source judgments, not a human reader study.",
     "Process seconds are contended development observations, not a ranking.",
-    "currentVerification is the full-catalogue run: formatting, warning-free checking and every test block on both backends at a 120-second process budget."
+    "currentVerification is the full-catalogue run: formatting, warning-free checking and every test block on both backends at a 120-second process budget.",
+    "Each run names the compiler inputs it was built from and any file in which they differ from the tree this record was built in; an integration-test file is not part of the wzi binary."
   ]
 }

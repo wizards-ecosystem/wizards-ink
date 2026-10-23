@@ -59,10 +59,15 @@ languages. Readability scores come from reviewers who did not write the code
 a reader study. Diagnostics are the exit status and stderr of every correctness route plus
 the authoring friction in [author-batch14](results/author-batch14-2026-10-22.json).
 
-**Full catalogue.** The [catalogue run](results/catalogue-2026-10-22.json) checks every
-present program at a 120-second process budget: 130 of 131 pass on both backends with 615
-agreeing test blocks each. LC271 times out
-([WZA-011](findings/WZA-011-unbounded-generic-list-argument-cost.md)).
+**Full catalogue.** The [catalogue run](results/catalogue-62141411.json) at clean commit
+`62141411` checks every present program at a 120-second process budget: 130 of 131 pass
+on both backends with 615 agreeing test blocks each. LC271 times out
+([WZA-011](findings/WZA-011-unbounded-generic-list-argument-cost.md)). The comparison runs
+were built from compiler inputs that differ from that commit only in the pin test
+`crates/wizc/tests/leetcode.rs`, which is not part of the `wzi` binary; both runs used the
+binary with SHA-256 `39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724`.
+The [earlier run](results/catalogue-2026-10-22.json) at those inputs gave the same
+outcomes.
 
 **Not qualified.** LC271 and the other premium-only statements (LC252, 253, 261, 269, 286,
 323) have no verifiable original contract. LC133, 138 and 141 are outside the catalogue's

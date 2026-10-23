@@ -15,7 +15,7 @@ import sys
 
 import compare_arrays
 import source_size
-from evidence import REPO, SUITE, sha256, write_json
+from evidence import REPO, SUITE, compiler_identity, sha256, write_json
 
 SEEDS = {
     4: {"go": ["median"], "rs": ["median"]},
@@ -70,6 +70,12 @@ def binding(path):
     path = Path(path)
     shown = path.resolve().relative_to(REPO.resolve()).as_posix() if path.resolve().is_relative_to(REPO.resolve()) else str(path)
     return {"path": shown, "sha256": sha256(path)}
+
+
+def compiler_difference(identity, current):
+    then = {item["file"]: item["sha256"] for item in identity["files"]}
+    return {"compiler_inputs_sha256": identity["sha256"],
+            "differs_from_this_tree": sorted(name for name in set(then) | set(current) if then.get(name) != current.get(name))}
 
 
 def maximum(rows, key):
@@ -149,11 +155,15 @@ def build(runs, previous_path, reviews_path, authoring_path, catalogue_path):
     catalog = {row["id"]: row for row in load(SUITE / "problems" / "catalog.json")["problems"]}
     manifest = load(SUITE / "problems" / "manifest.json")
     entries, rescored, run_bindings = [], [], []
+    current = {item["file"]: item["sha256"] for item in compiler_identity()["files"]}
     for family, path in runs:
         receipt = load(path)
         if receipt.get("family") != family or receipt.get("complete") is not True:
             raise ValueError(f"{family}: run receipt incomplete")
-        run_bindings.append(dict(binding(path), family=family, build_receipt=receipt["build_receipt"], wzi_receipt=receipt["wzi_receipt"]))
+        wzi = load(receipt["wzi_receipt"]["path"])
+        run_bindings.append(dict(binding(path), family=family, build_receipt=receipt["build_receipt"],
+                                 wzi_receipt=receipt["wzi_receipt"], wzi_binary_sha256=wzi["binary"]["sha256"],
+                                 compiler=compiler_difference(wzi["compiler_inputs"], current)))
         contract = compare_arrays.load_contract(family=family)
         records = {row["problem"]: row for row in receipt["records"]}
         for row in contract["problems"]:
@@ -263,6 +273,7 @@ def build(runs, previous_path, reviews_path, authoring_path, catalogue_path):
                    "No roadmap row is declared held by this record."),
         "date": "2026-10-22",
         "governingClauses": previous["governingClauses"],
+        "catalogueCompiler": compiler_difference(catalogue["provenance"]["compiler_inputs"], current),
         "inputs": {"previousQualification": binding(previous_path), "independentReview": binding(reviews_path),
                    "authorInspection": binding(SUITE / "results" / "review-batch13-2026-10-22.json"),
                    "authoring": binding(authoring_path), "catalogueRun": binding(catalogue_path),
@@ -281,6 +292,7 @@ def build(runs, previous_path, reviews_path, authoring_path, catalogue_path):
             "Readability scores are independent source judgments, not a human reader study.",
             "Process seconds are contended development observations, not a ranking.",
             "currentVerification is the full-catalogue run: formatting, warning-free checking and every test block on both backends at a 120-second process budget.",
+            "Each run names the compiler inputs it was built from and any file in which they differ from the tree this record was built in; an integration-test file is not part of the wzi binary.",
         ],
     }
 
