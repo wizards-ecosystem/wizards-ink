@@ -45,6 +45,9 @@ nobody waits on the expensive ones.
 that passed is stamped against the exact tree state and is not run again until the tree
 changes. On Linux, `python scripts/nightly.py` runs the nightly tier at a clean `HEAD` and
 writes a manifest with the digest of every retained report, which a declaration cites.
+The Miri and sanitizer jobs use the nightly toolchain `nightly-2026-09-01`, named in
+`ci.yml` and `scripts/nightly.py`; moving it is a change of its own, and the next nightly
+run is its evidence.
 
 | Tier | When | What | Takes |
 | --- | --- | --- | --- |

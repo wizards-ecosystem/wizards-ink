@@ -205,6 +205,11 @@ class NightlyTests(unittest.TestCase):
     def test_the_jobs_are_the_scheduled_ci_jobs(self):
         self.assert_jobs_are_ci(nightly.JOBS)
 
+    def test_ci_installs_the_pinned_nightly(self):
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        installed = re.findall(r"toolchain: (nightly\S*)", workflow)
+        self.assertEqual(installed, [nightly.NIGHTLY.removeprefix("+")] * 2)
+
     def test_every_scheduled_ci_job_is_a_nightly_job(self):
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertEqual(

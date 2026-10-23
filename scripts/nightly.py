@@ -38,6 +38,10 @@ DEFAULT_TIMEOUT_HOURS = 4.0
 # with `env` and those assignments.
 Command = tuple["str | Command", ...]
 
+# The Miri and sanitizer jobs need nightly features; the channel is pinned by date so a
+# manifest names the compiler that produced it, and moving it is a change of its own.
+NIGHTLY = "+nightly-2026-09-01"
+
 MIRI_FILTERS = (PY, "scripts/miri_scope.py", "--filters")
 
 JOBS: dict[str, tuple[Command, ...]] = {
@@ -46,30 +50,30 @@ JOBS: dict[str, tuple[Command, ...]] = {
     "miri": (
         MIRI_FILTERS,
         (
-            "cargo", "+nightly", "llvm-cov", "--lcov", "--output-path", "target/miri-scope.lcov",
+            "cargo", NIGHTLY, "llvm-cov", "--lcov", "--output-path", "target/miri-scope.lcov",
             "-p", "wizc", "--lib", "--locked", "--", MIRI_FILTERS,
         ),
         (PY, "scripts/miri_scope.py", "--check", "target/miri-scope.lcov"),
-        ("cargo", "+nightly", "miri", "setup"),
+        ("cargo", NIGHTLY, "miri", "setup"),
         (
-            "cargo", "+nightly", "miri", "test", "-p", "wizrt", "--locked", "--",
+            "cargo", NIGHTLY, "miri", "test", "-p", "wizrt", "--locked", "--",
             "--skip", "every_single_byte_mutation_is_refused_or_canonical",
         ),
         (
-            "cargo", "+nightly", "miri", "test", "-p", "wizc", "--lib", "--locked", "--",
+            "cargo", NIGHTLY, "miri", "test", "-p", "wizc", "--lib", "--locked", "--",
             MIRI_FILTERS, "--test-threads=1",
         ),
     ),
     "asan": (
         (
             "env", "RUSTFLAGS=-Zsanitizer=address", "ASAN_OPTIONS=detect_leaks=1",
-            "cargo", "+nightly", "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
+            "cargo", NIGHTLY, "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
             "-p", "wizc", "--lib", "--locked", "--", "interp::",
         ),
         (
             "env", "RUSTFLAGS=-Zsanitizer=address",
             "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0",
-            "cargo", "+nightly", "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
+            "cargo", NIGHTLY, "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
             "-p", "wizc", "--lib", "--locked", "--", "native::",
         ),
     ),
@@ -246,6 +250,8 @@ def run_nightly(
         "jobs": [],
         "status": "running",
     }
+    if any(NIGHTLY in command for commands in jobs.values() for command in commands):
+        manifest["toolchain"]["nightly"] = version(("rustc", NIGHTLY, "-V"))
     status = "pass"
     try:
         for job, commands in jobs.items():
