@@ -286,6 +286,9 @@ fn a_failure_planned_past_the_last_reservation_is_never_injected() {
 }
 
 const TYPED_HOLE_SITE: &str = include_str!("../../../examples/site/diagnostics/typed_hole.wzi");
+const CLEAN_PREFIX_SITE: &str = include_str!(
+    "fixtures/embedded/programs/compiler_allocation_faults/a_prefix_query_ends_at_allocation_failure_and_leaves_its_session_published-01.wzi"
+);
 
 /// One prefix-typability query on an already published session under `event`.
 fn prefix_under(
@@ -324,8 +327,7 @@ fn prefix_under(
 #[test]
 fn a_prefix_query_ends_at_allocation_failure_and_leaves_its_session_published() {
     prefix_ends_at_allocation_failure(TYPED_HOLE_SITE, "else { ");
-    let clean = "fn port(secure: Bool) -> Int {\n    if secure { 443 } else { 80 }\n}\n";
-    prefix_ends_at_allocation_failure(clean, "else { ");
+    prefix_ends_at_allocation_failure(CLEAN_PREFIX_SITE, "else { ");
 }
 
 /// A prefix query at the end of `needle`, ended by allocation failure at a

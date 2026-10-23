@@ -1,0 +1,3 @@
+fn port(secure: Bool) -> Int {
+    if secure { 443 } else { 80 }
+}
