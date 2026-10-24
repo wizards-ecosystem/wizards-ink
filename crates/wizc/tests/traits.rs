@@ -528,6 +528,14 @@ fn group(main: &str, modules: &[(&str, &str)]) -> Vec<project::ModuleData> {
 /// Runs `main` on the tree walker, the VM, and the VM with its native tier,
 /// requires one answer from all three, and returns it.
 fn run_everywhere(main: &str, modules: &[(&str, &str)]) -> String {
+    run_attributed(main, modules).0
+}
+
+/// `run_everywhere`, with the transitions the native tier's run counted.
+fn run_attributed(
+    main: &str,
+    modules: &[(&str, &str)],
+) -> (String, wizc::native::NativeTransitions) {
     let main = main.to_string();
     let modules: Vec<(String, String)> = modules
         .iter()
@@ -568,6 +576,7 @@ fn run_everywhere(main: &str, modules: &[(&str, &str)]) -> String {
         let launch = wizc::authority::Launch::unflagged(&checked);
         let mut driver = wizc::runtime::SimulationDriver::new(wizc::interp::eval::TEST_SEED);
         driver.strategy = wizc::runtime::ScheduleStrategy::Fifo;
+        wizc::native::reset_transitions();
         let outcome = wizc::vm::run_main_on(
             &checked,
             &units,
@@ -579,10 +588,11 @@ fn run_everywhere(main: &str, modules: &[(&str, &str)]) -> String {
                 native: &native,
             }),
         );
+        let transitions = wizc::native::transitions();
         assert_eq!((outcome.code, outcome.failure), (0, None));
         let walked = String::from_utf8(walked).expect("utf-8");
         assert_eq!(driver.stdout, walked, "the native tier agrees");
-        walked
+        (walked, transitions)
     })
     .join()
     .expect("no panic")
@@ -1212,10 +1222,16 @@ fn a_mock_conforms_beside_the_real_implementation() {
     );
     tests_pass_everywhere(source);
     assert_eq!(
-        codes(include_str!(
-            "fixtures/embedded/programs/interfaces/a_mock_conforms_beside_the_real_implementation-02.wzi"
-        )),
-        ["unknown-requirement", "missing-requirement"]
+        refusals(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_mock_conforms_beside_the_real_implementation-02.wzi"
+            ),
+            &[]
+        ),
+        [
+            ("unknown-requirement", "`Mailer` has no requirement `record`: a `conform` block holds only the functions its interface requires, and a helper goes at the top level of the module".to_string()),
+            ("missing-requirement", "this conformance supplies no `send`, which `Mailer` requires: write it in the block with the requirement's signature, `Self` read as the conforming type".to_string())
+        ]
     );
 }
 
@@ -1240,6 +1256,111 @@ fn a_conditional_generic_conformance_needs_its_bound() {
         "missing-bound",
         "`Label` must conform to `Describe` here",
     );
+}
+
+/// Which backend ran each interface crucible's clean program: the native
+/// regions the tier entered and the chunks it handed back to the VM. A count
+/// of zero regions means the program ran on the VM alone.
+#[test]
+fn interface_crucibles_attribute_their_backends() {
+    let crucibles: [(&str, &str, &[(&str, &str)], (u64, u64)); 11] = [
+        (
+            "serializer",
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-01.wzi"
+            ),
+            &[],
+            (30, 30),
+        ),
+        (
+            "derived serializer",
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-03.wzi"
+            ),
+            &[],
+            (1161, 1153),
+        ),
+        (
+            "logger sink",
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_logger_sink_keeps_its_authority_ceiling-01.wzi"
+            ),
+            &[("sink", SINK)],
+            (10, 10),
+        ),
+        (
+            "database driver",
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_database_driver_is_swapped_by_conformance-01.wzi"
+            ),
+            &[("driver", DRIVER)],
+            (25, 25),
+        ),
+        (
+            "prelude iterator",
+            include_str!(
+                "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-01.wzi"
+            ),
+            &[],
+            (42, 41),
+        ),
+        (
+            "own iterator",
+            include_str!(
+                "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-03.wzi"
+            ),
+            &[],
+            (42, 41),
+        ),
+        (
+            "error conversion",
+            include_str!(
+                "fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-01.wzi"
+            ),
+            &[],
+            (37, 37),
+        ),
+        (
+            "generic error conversion",
+            include_str!(
+                "fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-03.wzi"
+            ),
+            &[],
+            (3, 3),
+        ),
+        (
+            "http middleware",
+            include_str!(
+                "fixtures/embedded/programs/interfaces/http_middleware_composes_through_an_interface-01.wzi"
+            ),
+            &[],
+            (36, 36),
+        ),
+        (
+            "mock",
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_mock_conforms_beside_the_real_implementation-01.wzi"
+            ),
+            &[],
+            (12, 12),
+        ),
+        (
+            "conditional conformance",
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi"
+            ),
+            &[],
+            (32, 32),
+        ),
+    ];
+    let mut found = Vec::new();
+    let mut expected = Vec::new();
+    for (name, source, modules, counts) in crucibles {
+        let (_, transitions) = run_attributed(source, modules);
+        found.push((name, (transitions.region_starts, transitions.vm_fallbacks)));
+        expected.push((name, counts));
+    }
+    assert_eq!(found, expected);
 }
 
 /// Calls through a bound by dot, by name and with a label; a generic passing
