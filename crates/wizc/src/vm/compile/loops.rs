@@ -150,7 +150,7 @@ impl<'a> Compiler<'a> {
                 let limit = self.temp();
                 let item = self.temp();
                 let collection = self.tables(module).iter_slots[&iterable];
-                let linear = self.tables(module).linear_exprs.contains_key(&iterable);
+                let linear = self.ownership().linear_expr(iterable);
                 let prepared = move |this: &mut Self, limit_kind: LoopLimit| {
                     let top = this.here();
                     let test = this.temp();

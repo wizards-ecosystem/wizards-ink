@@ -1,0 +1,11 @@
+fn descend<T>(xs: List<T>, remaining: Int) -> Int {
+    if remaining > 0 {
+        return descend(xs, remaining - 1)
+    }
+    xs.len()
+}
+
+fn main() uses io {
+    print("names {descend(["a"], 10)}")
+    print("ledgers {descend([Ledger(name: "deep")], 5000)}")
+}

@@ -69,6 +69,8 @@ struct Frame {
     dictionaries: Option<u32>,
     /// Explicit frame unwind owners before body entry or call transfer.
     entry_drops: Option<Vec<machine::OwnedDrop>>,
+    /// The function whose Copy plan this frame runs.
+    copy_variant: Option<FnId>,
 }
 
 enum Slot {
@@ -145,6 +147,11 @@ impl<'a> Interp<'a> {
 
     fn tables(&self, module: ModuleId) -> &'a ModuleTables {
         self.checked.tables(module)
+    }
+
+    /// The ownership plan a frame runs.
+    fn ownership(&self, frame: &Frame) -> crate::check::Ownership<'a> {
+        self.checked.ownership(frame.module, frame.copy_variant)
     }
 
     /// Runs one shared builtin implementation.
@@ -241,8 +248,7 @@ impl<'a> Interp<'a> {
                     let value = self.read_slot(frame, index as u32);
                     let span = self.ast(frame.module).pat(pattern).span;
                     let leaves = self.pattern_leaves(frame, pattern, &value);
-                    discards |=
-                        !leaves.is_empty() || self.tables(frame.module).drops.contains_key(&span);
+                    discards |= !leaves.is_empty() || self.ownership(frame).drops(span).is_some();
                     bound.push((leaves, span));
                     self.bind_irrefutable(frame, pattern, value);
                 }
@@ -310,6 +316,7 @@ impl<'a> Interp<'a> {
             captures: Vec::new(),
             dictionaries: None,
             entry_drops: None,
+            copy_variant: None,
         }
     }
 
@@ -330,6 +337,7 @@ impl<'a> Interp<'a> {
             captures: Vec::new(),
             dictionaries: None,
             entry_drops: None,
+            copy_variant: None,
         }
     }
 
@@ -801,7 +809,7 @@ impl<'a> Interp<'a> {
         let mut leaves = VecDeque::new();
         let mut pending = vec![(pat, value.clone())];
         while let Some((pat, value)) = pending.pop() {
-            if !self.tables(module).linear_pats.contains_key(&pat) {
+            if !self.ownership(frame).linear_pat(pat) {
                 continue;
             }
             match self.ast(module).pat(pat).kind.clone() {
@@ -898,9 +906,8 @@ impl<'a> Interp<'a> {
             return false;
         }
         !self
-            .tables(frame.module)
-            .pre_call_drops
-            .get(&expr)
+            .ownership(frame)
+            .pre_call_drops(expr)
             .expect("checked call has pre-transfer ownership facts")
             .iter()
             .any(|drop| drop.slot == slot)

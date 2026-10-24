@@ -118,6 +118,62 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     {
         site.get(&program.bodies, body.0, "a body map names an existing body")?;
     }
+    site.require(
+        program.copy_fns.len() <= program.fns.len(),
+        "a function has at most one Copy body",
+    )?;
+    for (function, copy) in program.copy_fns.iter().enumerate() {
+        let Some(copy) = copy else {
+            continue;
+        };
+        let copy = site.get(
+            &program.bodies,
+            copy.0,
+            "a Copy body names an existing body",
+        )?;
+        let general = &program.bodies[program.fns[function].0 as usize];
+        let shape = |body: &Body| {
+            (
+                body.params
+                    .iter()
+                    .map(|param| param.mode)
+                    .collect::<Vec<_>>(),
+                body.scalar_types
+                    .get(..body.params.len())
+                    .map(<[_]>::to_vec),
+                body.result_scalar,
+                body.cells
+                    .iter()
+                    .filter(|cell| (**cell as usize) < body.params.len())
+                    .copied()
+                    .collect::<Vec<_>>(),
+            )
+        };
+        site.require(
+            shape(copy) == shape(general),
+            "a Copy body is entered exactly as its general body is",
+        )?;
+    }
+    for (index, body) in program.bodies.iter().enumerate() {
+        let site = Site {
+            body: Some(index as u32),
+            pc: None,
+        };
+        site.require(
+            body.copy_calls.windows(2).all(|pair| pair[0] < pair[1]),
+            "Copy call sites are recorded once, in order",
+        )?;
+        for &pc in &body.copy_calls {
+            site.require(
+                matches!(
+                    body.code.get(pc as usize),
+                    Some(Op::Call(_, Callee::Fn(function), ..))
+                        if program.copy_fns.get(function.0 as usize).copied().flatten().is_some()
+                ),
+                "a Copy call site names a function with a Copy body",
+            )?;
+        }
+    }
     for body in program.tests.iter().chain(&program.consts) {
         Site {
             body: Some(body.0),

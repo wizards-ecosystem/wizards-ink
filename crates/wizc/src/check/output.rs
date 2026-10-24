@@ -17,7 +17,7 @@ use super::{AstIdentity, Checked, ExecutionModule, MainAbi, MainEntry, ModuleTab
 
 const MODULE_TABLE_RETIREMENT_WORK: u64 = 28;
 const EXECUTION_MODULE_RETIREMENT_WORK: u64 = 8;
-const CHECKED_ADDED_RETIREMENT_WORK: u64 = 4;
+const CHECKED_ADDED_RETIREMENT_WORK: u64 = 5;
 const NO_MAIN_RETIREMENT_WORK: u64 = 1;
 const MAIN_RETIREMENT_WORK: u64 = 4;
 const FILENAME_DIAGNOSTIC_ADDED_RETIREMENT_WORK: u64 = 6;
@@ -50,6 +50,7 @@ struct PartialChecked {
     const_graph: ConstGraph,
     execution_modules: Option<Vec<ExecutionModule>>,
     replacement_plan: Option<super::replacement::Plan>,
+    copy_plan: Option<super::copy_variants::Plan>,
     execution_identity: Arc<()>,
 }
 
@@ -93,6 +94,7 @@ struct ReadyPayload {
     const_graph: ConstGraph,
     execution_modules: Option<Vec<ExecutionModule>>,
     replacement_plan: Option<super::replacement::Plan>,
+    copy_plan: Option<super::copy_variants::Plan>,
     execution_identity: Arc<()>,
 }
 
@@ -344,6 +346,7 @@ impl CheckedProducer<'_> {
                 const_graph,
                 execution_modules: None,
                 replacement_plan: None,
+                copy_plan: None,
                 execution_identity: Arc::new(()),
             }),
         };
@@ -368,6 +371,7 @@ impl PartialChecked {
             &self.const_graph,
             &self.execution_modules,
             &self.replacement_plan,
+            &self.copy_plan,
             &self.execution_identity,
         )
     }
@@ -389,6 +393,7 @@ fn prepare_checked_drop(
     const_graph: &ConstGraph,
     execution_modules: &Option<Vec<ExecutionModule>>,
     replacement_plan: &Option<super::replacement::Plan>,
+    copy_plan: &Option<super::copy_variants::Plan>,
     execution_identity: &Arc<()>,
 ) -> Result<(), CompilerError> {
     world.prepare_drop(&Controlled(budget))?;
@@ -406,6 +411,7 @@ fn prepare_checked_drop(
     work = add(budget, work, const_graph.retirement_work_in(budget)?)?;
     work = add(budget, work, execution_modules.retirement_work_in(budget)?)?;
     work = add(budget, work, replacement_plan.retirement_work_in(budget)?)?;
+    work = add(budget, work, copy_plan.retirement_work_in(budget)?)?;
     work = add(budget, work, execution_identity.retirement_work_in(budget)?)?;
     budget.work(work)?;
     budget.poll()
@@ -438,6 +444,7 @@ impl Checked {
             &self.const_graph,
             &self.execution_modules,
             &self.replacement_plan,
+            &self.copy_plan,
             &self.execution_identity,
         )
     }
@@ -505,14 +512,32 @@ impl PreparedChecked {
                 return Err(self.reject_error(budget, error));
             }
         };
+        let copy_plan = match super::copy_variants::build(
+            budget,
+            &self.value.as_ref().world,
+            modules,
+            fallback,
+            &self.value.as_ref().module_tables,
+        ) {
+            Ok(copy_plan) => copy_plan,
+            Err(error) => {
+                let error = plan.reject_in(budget, error);
+                let error = replacement.reject_in(budget, error);
+                return Err(self.reject_error(budget, error));
+            }
+        };
         let mut checked = self;
         let partial = checked.value.as_mut();
         let result = replace_execution_modules(
             budget,
-            &mut partial.execution_modules,
-            &mut partial.replacement_plan,
+            ExecutionTargets {
+                modules: &mut partial.execution_modules,
+                replacement: &mut partial.replacement_plan,
+                copy: &mut partial.copy_plan,
+            },
             replacement,
             plan,
+            copy_plan,
         );
         match result {
             Ok(()) => Ok(checked),
@@ -585,6 +610,7 @@ impl PreparedChecked {
             const_graph,
             execution_modules,
             replacement_plan,
+            copy_plan,
             execution_identity,
         } = self.value.into_inner();
         drop(table_storage);
@@ -598,6 +624,7 @@ impl PreparedChecked {
             const_graph,
             execution_modules,
             replacement_plan,
+            copy_plan,
             execution_identity,
         }))
     }
@@ -635,6 +662,7 @@ impl ReadyChecked {
             const_graph: checked.const_graph,
             execution_modules: checked.execution_modules,
             replacement_plan: checked.replacement_plan,
+            copy_plan: checked.copy_plan,
             execution_identity: checked.execution_identity,
         }
     }
@@ -838,29 +866,40 @@ fn execution_module(
     })
 }
 
+pub(super) struct ExecutionTargets<'a> {
+    pub(super) modules: &'a mut Option<Vec<ExecutionModule>>,
+    pub(super) replacement: &'a mut Option<super::replacement::Plan>,
+    pub(super) copy: &'a mut Option<super::copy_variants::Plan>,
+}
+
 pub(super) fn replace_execution_modules(
     budget: &dyn Budget,
-    target: &mut Option<Vec<ExecutionModule>>,
-    target_plan: &mut Option<super::replacement::Plan>,
+    targets: ExecutionTargets<'_>,
     replacement: Transferred<Vec<ExecutionModule>>,
     plan: Transferred<super::replacement::Plan>,
+    copy_plan: Transferred<super::copy_variants::Plan>,
 ) -> Result<(), CompilerError> {
     let prepared = (|| {
         budget.work(1)?;
-        if let Some(previous) = target.as_ref() {
+        if let Some(previous) = targets.modules.as_ref() {
             budget.work(previous.retirement_work_in(budget)?)?;
         }
-        if let Some(previous) = target_plan.as_ref() {
+        if let Some(previous) = targets.replacement.as_ref() {
+            budget.work(previous.retirement_work_in(budget)?)?;
+        }
+        if let Some(previous) = targets.copy.as_ref() {
             budget.work(previous.retirement_work_in(budget)?)?;
         }
         budget.poll()
     })();
     if let Err(error) = prepared {
+        let error = copy_plan.reject_in(budget, error);
         let error = replacement.reject_in(budget, error);
         return Err(plan.reject_in(budget, error));
     }
-    *target = Some(replacement.into_inner());
-    *target_plan = Some(plan.into_inner());
+    *targets.modules = Some(replacement.into_inner());
+    *targets.replacement = Some(plan.into_inner());
+    *targets.copy = Some(copy_plan.into_inner());
     Ok(())
 }
 
@@ -1041,7 +1080,7 @@ mod tests {
     fn checked_shell_admission_is_exact_and_one_under() {
         let exact = CompilerControl::new(
             CompilerLimits {
-                work: 5,
+                work: 6,
                 storage: 2 * LOGICAL_NODE_BYTES,
                 ..CompilerLimits::V1
             }
@@ -1052,13 +1091,13 @@ mod tests {
         assert_eq!(
             exact.usage(),
             CompilerUsage {
-                work: 5,
+                work: 6,
                 storage: 2 * LOGICAL_NODE_BYTES,
                 ..CompilerUsage::default()
             }
         );
 
-        for (work, storage) in [(4, 2 * LOGICAL_NODE_BYTES), (5, 2 * LOGICAL_NODE_BYTES - 1)] {
+        for (work, storage) in [(5, 2 * LOGICAL_NODE_BYTES), (6, 2 * LOGICAL_NODE_BYTES - 1)] {
             let one_under = CompilerControl::new(
                 CompilerLimits {
                     work,
@@ -1077,11 +1116,17 @@ mod tests {
         let formula = CompilerControl::new(CompilerProfile::default());
         let execution_modules = None::<Vec<ExecutionModule>>;
         let replacement_plan = None::<super::super::replacement::Plan>;
+        let copy_plan = None::<super::super::copy_variants::Plan>;
         let execution_identity = Arc::new(());
         assert_eq!(
             record(
                 &formula,
-                [&execution_modules, &replacement_plan, &execution_identity]
+                [
+                    &execution_modules,
+                    &replacement_plan,
+                    &copy_plan,
+                    &execution_identity
+                ]
             ),
             Ok(CHECKED_ADDED_RETIREMENT_WORK)
         );
@@ -1428,6 +1473,7 @@ mod tests {
     const CONST_GRAPH_FORMULA: (u64, u64, u64) = (3, 3, 0);
     const EXECUTION_MODULES_FORMULA: (u64, u64, u64) = (10, 10, 0);
     const REPLACEMENT_PLAN_FORMULA: (u64, u64, u64) = (3, 3, 0);
+    const COPY_PLAN_FORMULA: (u64, u64, u64) = (4, 4, 0);
     const EXECUTION_IDENTITY_FORMULA: (u64, u64, u64) = (1, 1, 0);
     const OUTER_RECORD_WORK: u64 = 1;
     const FIELD_RETIREMENT_WORK: u64 = MODULE_TABLES_FORMULA.0
@@ -1438,6 +1484,7 @@ mod tests {
         + CONST_GRAPH_FORMULA.0
         + EXECUTION_MODULES_FORMULA.0
         + REPLACEMENT_PLAN_FORMULA.0
+        + COPY_PLAN_FORMULA.0
         + EXECUTION_IDENTITY_FORMULA.0;
     const FIELD_FORMULA_WORK: u64 = MODULE_TABLES_FORMULA.1
         + CONST_TYS_FORMULA.1
@@ -1447,6 +1494,7 @@ mod tests {
         + CONST_GRAPH_FORMULA.1
         + EXECUTION_MODULES_FORMULA.1
         + REPLACEMENT_PLAN_FORMULA.1
+        + COPY_PLAN_FORMULA.1
         + EXECUTION_IDENTITY_FORMULA.1;
     const FIELD_FORMULA_STORAGE: u64 = MODULE_TABLES_FORMULA.2
         + CONST_TYS_FORMULA.2
@@ -1456,6 +1504,7 @@ mod tests {
         + CONST_GRAPH_FORMULA.2
         + EXECUTION_MODULES_FORMULA.2
         + REPLACEMENT_PLAN_FORMULA.2
+        + COPY_PLAN_FORMULA.2
         + EXECUTION_IDENTITY_FORMULA.2;
     const CHECKED_RETIREMENT_FIXTURE_WORK: u64 = 2
         + WORLD_PREPARATION_WORK
@@ -1503,10 +1552,11 @@ mod tests {
         assert_retirement_formula(&checked.const_graph, CONST_GRAPH_FORMULA);
         assert_retirement_formula(&checked.execution_modules, EXECUTION_MODULES_FORMULA);
         assert_retirement_formula(&checked.replacement_plan, REPLACEMENT_PLAN_FORMULA);
+        assert_retirement_formula(&checked.copy_plan, COPY_PLAN_FORMULA);
         assert_retirement_formula(&checked.execution_identity, EXECUTION_IDENTITY_FORMULA);
-        assert_eq!(FIELD_RETIREMENT_WORK, 53);
-        assert_eq!(FIELD_FORMULA_WORK, 53);
-        assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 5_287 + 2 + 106 + 2);
+        assert_eq!(FIELD_RETIREMENT_WORK, 57);
+        assert_eq!(FIELD_FORMULA_WORK, 57);
+        assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 5_287 + 2 + 114 + 2);
         assert_eq!(CHECKED_RETIREMENT_FIXTURE_STORAGE, 1_072);
 
         let cleanup = CompilerControl::new(CompilerProfile::default());
@@ -1760,9 +1810,21 @@ mod tests {
         let first = execution_modules(&budget, std::slice::from_ref(&module), None).unwrap();
         let mut target = None;
         let mut target_plan = None;
+        let mut target_copy = None;
         let first_plan = empty_replacement_plan(&budget);
-        replace_execution_modules(&budget, &mut target, &mut target_plan, first, first_plan)
-            .unwrap();
+        let first_copy = empty_copy_plan(&budget);
+        replace_execution_modules(
+            &budget,
+            ExecutionTargets {
+                modules: &mut target,
+                replacement: &mut target_plan,
+                copy: &mut target_copy,
+            },
+            first,
+            first_plan,
+            first_copy,
+        )
+        .unwrap();
         let original = target.as_ref().unwrap().as_ptr();
         let original_plan = std::ptr::from_ref(target_plan.as_ref().unwrap());
 
@@ -1770,14 +1832,19 @@ mod tests {
         let replacement =
             execution_modules(&cancelled, std::slice::from_ref(&module), None).unwrap();
         let replacement_plan = empty_replacement_plan(&cancelled);
+        let replacement_copy = empty_copy_plan(&cancelled);
         assert!(cancelled.cancel_handle().cancel());
         assert_eq!(
             replace_execution_modules(
                 &cancelled,
-                &mut target,
-                &mut target_plan,
+                ExecutionTargets {
+                    modules: &mut target,
+                    replacement: &mut target_plan,
+                    copy: &mut target_copy,
+                },
                 replacement,
-                replacement_plan
+                replacement_plan,
+                replacement_copy,
             ),
             Err(CompilerError::Cancelled)
         );
@@ -1793,27 +1860,70 @@ mod tests {
             .unwrap()
     }
 
+    fn empty_copy_plan(budget: &dyn Budget) -> Transferred<super::super::copy_variants::Plan> {
+        super::super::copy_variants::build(
+            budget,
+            &super::super::world::World::new(),
+            &[],
+            None,
+            &[],
+        )
+        .unwrap()
+    }
+
     #[test]
     fn paired_replacement_keeps_option_shells_and_retires_old_payloads() {
+        let measured = CompilerControl::new(CompilerProfile::default());
+        let (copy_build, copy_retirement) = {
+            let plan = empty_copy_plan(&measured);
+            let built = measured.usage().work;
+            let counted = CompilerControl::new(CompilerProfile::default());
+            let billed = plan.as_ref().retirement_work_in(&counted).unwrap();
+            plan.retire_in(&measured).unwrap();
+            (built, counted.usage().work + billed)
+        };
         let budget = CompilerControl::new(CompilerProfile::default());
         let mut target = None;
         let mut target_plan = None;
+        let mut target_copy = None;
 
         let first = TransferredVec::<ExecutionModule>::new(&budget)
             .unwrap()
             .finish();
         let first_plan = empty_replacement_plan(&budget);
-        replace_execution_modules(&budget, &mut target, &mut target_plan, first, first_plan)
-            .unwrap();
-        assert_eq!(budget.usage().work, 5);
+        let first_copy = empty_copy_plan(&budget);
+        replace_execution_modules(
+            &budget,
+            ExecutionTargets {
+                modules: &mut target,
+                replacement: &mut target_plan,
+                copy: &mut target_copy,
+            },
+            first,
+            first_plan,
+            first_copy,
+        )
+        .unwrap();
+        assert_eq!(budget.usage().work, 5 + copy_build);
 
         let second = TransferredVec::<ExecutionModule>::new(&budget)
             .unwrap()
             .finish();
         let second_plan = empty_replacement_plan(&budget);
-        replace_execution_modules(&budget, &mut target, &mut target_plan, second, second_plan)
-            .unwrap();
-        assert_eq!(budget.usage().work, 16);
+        let second_copy = empty_copy_plan(&budget);
+        replace_execution_modules(
+            &budget,
+            ExecutionTargets {
+                modules: &mut target,
+                replacement: &mut target_plan,
+                copy: &mut target_copy,
+            },
+            second,
+            second_plan,
+            second_copy,
+        )
+        .unwrap();
+        assert_eq!(budget.usage().work, 16 + 2 * copy_build + copy_retirement);
     }
 
     #[test]

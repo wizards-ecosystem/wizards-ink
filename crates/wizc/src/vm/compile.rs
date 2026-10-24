@@ -167,6 +167,7 @@ fn lower(
         compiler.pending.push(Pending::Fn {
             id,
             fn_id: FnId(index as u32),
+            copy: false,
         });
     }
     for index in 0..checked.world.tests.len() {
@@ -196,7 +197,24 @@ fn lower(
         });
         let _ = ConstId(index as u32);
     }
-
+    while let Some(job) = compiler.pending.pop() {
+        compiler.compile_pending(job);
+    }
+    // Copy bodies come last, so every other body keeps the id it has without them.
+    for index in 0..checked.world.fns.len() {
+        let fn_id = FnId(index as u32);
+        let copy = checked.copy_bounds(fn_id).map(|_| {
+            let info = &checked.world.fns[index];
+            let id = compiler.reserve(info.name.clone(), info.module, info.span);
+            compiler.pending.push(Pending::Fn {
+                id,
+                fn_id,
+                copy: true,
+            });
+            id
+        });
+        compiler.program.copy_fns.push(copy);
+    }
     while let Some(job) = compiler.pending.pop() {
         compiler.compile_pending(job);
     }
@@ -216,6 +234,8 @@ struct BodyPlan {
     params: Vec<ParamDecl>,
     dictionaries: Option<u32>,
     lexical_fn: Option<FnId>,
+    /// The function whose Copy plan this body runs.
+    copy_variant: Option<FnId>,
     result_scalar: Option<ScalarType>,
     span: Span,
     closure: Option<ExprId>,
@@ -226,6 +246,7 @@ enum Pending {
     Fn {
         id: BodyId,
         fn_id: FnId,
+        copy: bool,
     },
     /// A test, a constant, a default argument: a body with no parameters.
     Body {
@@ -284,6 +305,8 @@ struct FrameBuilder {
     /// captures.
     dictionaries: Option<u32>,
     lexical_fn: Option<FnId>,
+    copy_variant: Option<FnId>,
+    copy_calls: Vec<u32>,
     code: Vec<Op>,
     spans: Vec<Span>,
     /// Registers `0..slots` are the checker's local slots.
@@ -350,6 +373,7 @@ impl<'a> Compiler<'a> {
 
             unwind: Vec::new(),
             reuse_capacity: 0,
+            copy_calls: Vec::new(),
             cells: Vec::new(),
             code: Vec::new(),
             spans: Vec::new(),
@@ -363,6 +387,12 @@ impl<'a> Compiler<'a> {
 
     fn tables(&self, module: ModuleId) -> &'a ModuleTables {
         self.checked.tables(module)
+    }
+
+    /// The ownership plan of the body being compiled.
+    fn ownership(&self) -> crate::check::Ownership<'a> {
+        let frame = self.frames.last().expect("a body is being compiled");
+        self.checked.ownership(frame.module, frame.copy_variant)
     }
 
     fn frame(&mut self) -> &mut FrameBuilder {
@@ -902,11 +932,19 @@ impl<'a> Compiler<'a> {
 
     fn compile_pending(&mut self, job: Pending) {
         match job {
-            Pending::Fn { id, fn_id } => {
+            Pending::Fn { id, fn_id, copy } => {
                 let info = self.checked.world.fn_info(fn_id);
                 let (module, body, span) = (info.module, info.body, info.span);
                 let params = info.params.len() as u32;
                 let result_scalar = scalar_type(&info.ret);
+                let copy_variant = copy.then_some(fn_id);
+                let bounds = match copy_variant {
+                    Some(function) => self
+                        .checked
+                        .copy_bounds(function)
+                        .expect("a Copy body has its bounds"),
+                    None => &info.bounds,
+                };
                 self.compile_body(
                     id,
                     BodyPlan {
@@ -925,7 +963,7 @@ impl<'a> Compiler<'a> {
                                 } else {
                                     ParamMode::ByValue
                                 },
-                                ownership: self.ownership_class(module, &param.ty, &info.bounds),
+                                ownership: self.ownership_class(module, &param.ty, bounds),
                             })
                             .chain(info.witnesses.iter().map(|_| ParamDecl {
                                 mode: ParamMode::ByValue,
@@ -934,6 +972,7 @@ impl<'a> Compiler<'a> {
                             .collect(),
                         dictionaries: Some(params),
                         lexical_fn: Some(fn_id),
+                        copy_variant,
                         result_scalar,
                         span,
                         closure: None,
@@ -983,6 +1022,7 @@ impl<'a> Compiler<'a> {
                             .collect(),
                         dictionaries: None,
                         lexical_fn,
+                        copy_variant: None,
                         result_scalar,
                         span,
                         closure: None,
@@ -1026,6 +1066,7 @@ impl<'a> Compiler<'a> {
                             .collect(),
                         dictionaries: None,
                         lexical_fn,
+                        copy_variant: None,
                         result_scalar,
                         span,
                         closure: Some(expr),
@@ -1050,13 +1091,18 @@ impl<'a> Compiler<'a> {
             params,
             dictionaries,
             lexical_fn,
+            copy_variant,
             result_scalar,
             span,
             closure,
             patterns,
         } = plan;
         let info = self.tables(module).bodies.get(&info_key);
-        let param_bounds = self.tables(module).bodies[&bounds_key].param_bounds.clone();
+        let param_bounds =
+            match copy_variant.and_then(|function| self.checked.copy_bounds(function)) {
+                Some(bounds) => bounds.to_vec(),
+                None => self.tables(module).bodies[&bounds_key].param_bounds.clone(),
+            };
         let slots = info.map(|b| b.slots).unwrap_or(0);
         let mut cells: Vec<u32> = info
             .map(|b| b.cells.iter().copied().collect())
@@ -1122,6 +1168,8 @@ impl<'a> Compiler<'a> {
             param_bounds,
             dictionaries,
             lexical_fn,
+            copy_variant,
+            copy_calls: Vec::new(),
         });
 
         for (index, pattern) in patterns.into_iter().enumerate() {
@@ -1197,6 +1245,7 @@ impl<'a> Compiler<'a> {
         target.cells = cells;
         target.code = frame.code;
         target.spans = frame.spans;
+        target.copy_calls = frame.copy_calls;
         if let Some(site) = closure_site {
             target.site = Some((module, site));
             self.program.closure_bodies.insert((module.0, site), id);
@@ -1275,7 +1324,7 @@ impl<'a> Compiler<'a> {
     }
 
     fn source_mode(&self, expr: ExprId) -> OperandMode {
-        if self.tables(self.module()).linear_exprs.contains_key(&expr) {
+        if self.ownership().linear_expr(expr) {
             OperandMode::Move
         } else {
             OperandMode::Copy
@@ -1423,15 +1472,14 @@ impl<'a> Compiler<'a> {
     /// Closes the resources a path leaves behind, newest first. The checker
     /// worked out exactly which ones are live here ([crate::check::linear]).
     fn abandon(&mut self, at: Span) {
-        let module = self.module();
-        let Some(drops) = self.tables(module).drops.get(&at).cloned() else {
+        let Some(drops) = self.ownership().drops(at) else {
             return;
         };
         let entries = drops
-            .into_iter()
+            .iter()
             .map(|drop| CleanupDrop {
                 slot: drop.slot,
-                moved: drop.moved,
+                moved: drop.moved.clone(),
             })
             .collect();
         let cleanup = self.intern_plan(CleanupPlan {
@@ -1457,12 +1505,11 @@ impl<'a> Compiler<'a> {
         discard: bool,
         mut entries: Vec<CleanupDrop>,
     ) {
-        let module = self.module();
-        let result = self.tables(module).linear_temps.get(&expr).copied();
+        let ownership = self.ownership();
+        let result = ownership.linear_temp(expr);
         entries.extend(
-            self.tables(module)
-                .drops
-                .get(&at)
+            ownership
+                .drops(at)
                 .into_iter()
                 .flatten()
                 .filter(|drop| (Some(drop.slot) == result) == discard)
@@ -1481,7 +1528,7 @@ impl<'a> Compiler<'a> {
         });
         let mark = self.mark();
         let arg = self.temp();
-        if !discard && self.tables(module).linear_exprs.contains_key(&expr) {
+        if !discard && ownership.linear_expr(expr) {
             let continuation = self.scope_plan(at);
             let mut remaining = self.program.cleanups[continuation as usize].entries.clone();
             if !remaining.iter().any(|drop| drop.slot == value) {

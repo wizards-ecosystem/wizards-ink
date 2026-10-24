@@ -11,11 +11,22 @@
 - Law: spec/03: "A slice is a value that shares the underlying buffer, so taking a slice
   is O(1) (a reference-count bump)". "Pure reads also have the UFCS spelling
   `xs.slice(range)`."
-- Status of law: defect for `slice`; the generic cost itself is a documented conservative
-  choice (WZA-008 repair: "Fixed resource leaves and unconstrained parameters remain
-  conservative").
-- Planned: carry actual cleanup requirements through generic calls. The defect remains
-  open; reference-count sharing is not a valid witness that a value is `Copy`.
+- Status of law: repaired on both backends with no API change: `slice` keeps its
+  unbounded `T`. The repair is `implemented` and `tested`; the probe and LC271 timings
+  below are single runs on a shared host, not a qualification.
+- Repair: when the program checks without errors, the checker plans each generic
+  function's body a second time as if every type parameter had `Copy`, which is what
+  monomorphizing a `Copy` instantiation would plan. A direct call whose type arguments
+  are all `Copy` under the caller's bounds runs that plan, so the list argument is shared
+  and the slice is a window. A call from inside such a plan qualifies the same way, so
+  `slice` called from a generic relay stays O(1). Everything else keeps the general plan,
+  which holds for every instantiation: a closure body, an interface requirement call, a
+  parameter default, a `try` conversion, a resource's `close`, the native tier's direct
+  calls, and any function whose body holds a closure, a `spawn` or a `scope`. An
+  unbounded generic function cannot be used as a function value at all
+  (`effect-polymorphic-value`). Resource instantiations keep their structural cleanup on
+  every exit. `wzi test --coverage` counts what runs in the `Copy` plan for the general
+  body's sites and declares no sites for it.
 
 ## Repro
 
@@ -30,7 +41,7 @@ fn bounded<T: Copy>(xs: List<T>) -> Int {
 ```
 
 Calling each 5,000 times on one 5,000-element `List<String>` (probe file, release build,
-shared host):
+shared host, before the repair):
 
 | Call | VM | Tree walker |
 | --- | ---: | ---: |
@@ -41,6 +52,10 @@ shared host):
 
 LC271's decoder takes one `cs.slice(...)` per record over a 250,000-character list; 1,000
 records decode in 6.1 s and 2,000 in 29.2 s.
+
+After the repair the four probe tests take 0.04 to 0.08 s each as whole `wzi test`
+processes on either backend, and LC271's five tests pass in 0.24 s on the VM and 0.35 s on
+the tree walker.
 
 ## Expected
 

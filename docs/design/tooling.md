@@ -402,6 +402,11 @@ and the cleanup record keeps the failure message. JSON names every declared site
 its span and counts. Human output prints the seed and, for each kind, the source lines
 of declared sites whose failure path never ran; sites in the prelude or without a source
 span are counted rather than listed. Incomplete cleanup is printed as a coverage failure.
+A generic function's body planned for `Copy` type arguments
+([cost model](memory.md#cost-model)) declares no sites of its own: what runs there counts
+for the general body's site with the same span and kind, so a general-body site with no
+`Copy` counterpart, such as a drop only a resource instantiation runs, stays unexercised
+when only `Copy` callers reach it.
 
 `wzi test --fault-matrix` first runs each selected test through `ProductionDriver`, so the
 ordinary run can perform its authorized host effects. It then runs a separate simulated

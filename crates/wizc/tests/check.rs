@@ -2365,9 +2365,16 @@ fn numeric_domains_never_mix_or_convert_implicitly() {
     ] {
         assert_code(source, "type-mismatch");
     }
-    assert_clean(include_str!(
-        "fixtures/embedded/programs/check/numeric_domains_never_mix_or_convert_implicitly-08.wzi"
-    ));
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/check/numeric_domains_never_mix_or_convert_implicitly-08.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/check/numeric_domains_never_mix_or_convert_implicitly-09.wzi"
+        ),
+    ] {
+        assert_clean(source);
+    }
 }
 
 #[test]

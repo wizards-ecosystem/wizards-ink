@@ -72,6 +72,7 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
 
             unwind: vec![0; length],
             reuse_capacity: length as u32,
+            copy_calls: Vec::new(),
             cells: Vec::new(),
             spans: (0..length)
                 .map(|pc| Span::new(pc as u32, pc as u32 + 1))

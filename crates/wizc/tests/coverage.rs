@@ -3,6 +3,20 @@ use wizc::project;
 use wizc::runtime::{RuntimeDriver, SimulationDriver};
 use wizc::vm::{self, Vm};
 
+/// The bodies coverage declares sites for: every body but a generic function's Copy
+/// body, whose executions count for its general body.
+fn declared(program: &vm::Program) -> impl Iterator<Item = &vm::code::Body> {
+    program
+        .bodies()
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| {
+            let body = vm::code::BodyId(*index as u32);
+            program.general_body(body) == body
+        })
+        .map(|(_, body)| body)
+}
+
 #[test]
 fn coverage_preserves_execution_and_counts_actual_branch_edges() {
     let source = include_str!("fixtures/embedded/programs/coverage/branch_sites.wzi");
@@ -42,9 +56,7 @@ fn coverage_preserves_execution_and_counts_actual_branch_edges() {
     );
     assert_eq!(
         report.total_instructions,
-        program
-            .bodies()
-            .iter()
+        declared(&program)
             .map(|body| body.code.len())
             .sum::<usize>()
     );
@@ -107,9 +119,7 @@ fn every_site_joins_its_canonical_source_including_other_modules_and_prelude() {
     }
     assert_eq!(
         report.failures.len(),
-        program
-            .bodies()
-            .iter()
+        declared(&program)
             .map(|body| body.failure_metadata.as_ref().unwrap().sites.len())
             .sum::<usize>()
     );

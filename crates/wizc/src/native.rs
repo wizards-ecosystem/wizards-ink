@@ -13066,6 +13066,7 @@ mod tests {
 
                 unwind: vec![0; code.len()],
                 reuse_capacity: 0,
+                copy_calls: Vec::new(),
                 cells: Vec::new(),
                 spans: vec![Span::new(0, 0); code.len()],
                 code,
@@ -13173,6 +13174,7 @@ mod tests {
 
                 unwind: vec![0; code.len()],
                 reuse_capacity: 0,
+                copy_calls: Vec::new(),
                 cells: Vec::new(),
                 spans: vec![Span::new(0, 0); code.len()],
                 code,
@@ -13403,6 +13405,7 @@ mod tests {
 
                 unwind: vec![0; code.len()],
                 reuse_capacity: 0,
+                copy_calls: Vec::new(),
                 cells: Vec::new(),
                 spans: vec![Span::new(0, 0); code.len()],
                 code,

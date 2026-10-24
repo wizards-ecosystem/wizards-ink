@@ -95,6 +95,8 @@ struct Invocation {
     start: Reg,
     count: u32,
     writebacks: u32,
+    /// Whether a named callee runs its Copy body.
+    copy: bool,
 }
 
 /// Where a frame's result goes when it returns.
@@ -876,7 +878,10 @@ impl<'a> Vm<'a> {
         Ok(self.coverage.take().map(|collector| {
             let mut report = collector.report(self.program, units);
             report.cleanup_complete &= unfinished_bodies.is_empty();
-            report.unfinished_bodies = unfinished_bodies;
+            report.unfinished_bodies = unfinished_bodies
+                .into_iter()
+                .map(|body| self.program.general_body(BodyId(body)).0)
+                .collect();
             report
         }))
     }
@@ -2004,6 +2009,7 @@ impl<'a> Vm<'a> {
                         start: arg,
                         count: 1,
                         writebacks: 0,
+                        copy: false,
                     },
                     site,
                     observation,
@@ -2307,6 +2313,7 @@ impl<'a> Vm<'a> {
                     start: arg,
                     count: 1,
                     writebacks: 0,
+                    copy: false,
                 },
                 site,
                 observation,
@@ -3431,6 +3438,7 @@ impl<'a> Vm<'a> {
                         start,
                         count: argc,
                         writebacks,
+                        copy: info.enters_copy(pc),
                     },
                     Site { module, span },
                     CallAdmission::Guest,
@@ -5283,10 +5291,11 @@ impl<'a> Vm<'a> {
             start,
             count,
             writebacks,
+            copy,
         } = call;
         match self.program.resolve_callee(callee) {
             Callee::Fn(id) => {
-                let body = self.program.fns[id.0 as usize];
+                let body = self.program.call_target(id, copy);
                 let name = self.checked.world.fn_info(id).name.clone();
                 let args = self.collect_slots(base, start, count);
                 Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });

@@ -1,5 +1,6 @@
 mod assembly;
 mod const_graph;
+mod copy_variants;
 mod definitions;
 mod determinism;
 pub mod effect_check;
@@ -15,6 +16,7 @@ mod module_names;
 mod naming;
 mod output;
 mod replacement;
+pub(crate) use copy_variants::Ownership;
 pub(crate) use output::{
     FilenameDiagnostics, ModuleReferences, PreparedChecked, PreparedTemporaryChecked, ReadyChecked,
 };
@@ -65,6 +67,7 @@ pub struct Checked {
     const_graph: ConstGraph,
     execution_modules: Option<Vec<ExecutionModule>>,
     replacement_plan: Option<replacement::Plan>,
+    copy_plan: Option<copy_variants::Plan>,
     execution_identity: Arc<()>,
 }
 
@@ -143,6 +146,35 @@ impl Checked {
         self.replacement_plan
             .as_ref()
             .is_some_and(|plan| plan.contains(module, body, read, slot))
+    }
+
+    /// The ownership plan a frame of `module` runs: the general one, or the
+    /// Copy plan of the function named.
+    pub(crate) fn ownership(&self, module: ModuleId, copy: Option<FnId>) -> Ownership<'_> {
+        let tables = self.tables(module);
+        match copy {
+            Some(function) => self
+                .copy_plan
+                .as_ref()
+                .expect("a Copy frame runs a published plan")
+                .ownership(module, tables, function),
+            None => Ownership::general(tables),
+        }
+    }
+
+    /// A function's bounds with `Copy` on every parameter, when it has a Copy plan.
+    pub(crate) fn copy_bounds(&self, function: FnId) -> Option<&[traits::TraitSet]> {
+        self.copy_plan
+            .as_ref()
+            .and_then(|plan| plan.bounds(function))
+    }
+
+    /// Whether this direct call enters its callee's Copy plan, from a frame
+    /// running the general plan or its own function's Copy plan.
+    pub(crate) fn copy_call(&self, module: ModuleId, call: ast::ExprId, from_copy: bool) -> bool {
+        self.copy_plan
+            .as_ref()
+            .is_some_and(|plan| plan.copy_call(module, call, from_copy))
     }
 
     pub(crate) fn const_plan(
