@@ -2136,7 +2136,10 @@ fn a_two_phase_call_answers_queries_at_the_argument_that_reads_the_place() {
         );
     }
     let indexed = nth(source, "counts[index] + 1", 0);
-    let hover = checked.hover("main.wzi", indexed).unwrap().expect("a hover");
+    let hover = checked
+        .hover("main.wzi", indexed)
+        .unwrap()
+        .expect("a hover");
     assert_eq!(hover.ty.as_deref(), Some("List<Int>"));
     assert_eq!(run_both(&checked), "[3, 2, 3, 1] [0, 1, 2]\n");
 

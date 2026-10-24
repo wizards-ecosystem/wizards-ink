@@ -939,7 +939,10 @@ fn a_partially_moved_base_cannot_be_updated() {
     let source = include_str!(
         "fixtures/embedded/programs/check/a_partially_moved_base_cannot_be_updated-01.wzi"
     );
-    assert_eq!(check_codes(source), ["use-after-move", "resource-overwritten"]);
+    assert_eq!(
+        check_codes(source),
+        ["use-after-move", "resource-overwritten"]
+    );
     assert_eq!(check_messages(source), [moved, replaced]);
     let source = include_str!(
         "fixtures/embedded/programs/check/a_partially_moved_base_cannot_be_updated-02.wzi"
