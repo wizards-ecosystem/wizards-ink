@@ -224,10 +224,11 @@ struct Engine {
     machines: u32,
     live: u64,
     counters: RuntimeCounters,
-    watchers: u32,
-    /// Elements each copy-on-write separation copied since a watcher last took them.
+    /// Elements each copy-on-write separation copied since a watch last took them.
     separations: Vec<u64>,
     separations_refused: bool,
+    span: u64,
+    next_span: u64,
 }
 
 impl Engine {
@@ -362,21 +363,15 @@ pub(crate) fn tracking() -> bool {
     instruments() & COUNTING != 0
 }
 
-/// Records each copy-on-write separation for an observer for as long as it lives.
+/// Where an observed machine takes the separations its spans recorded.
 pub(crate) struct SeparationWatch {
-    armed: bool,
     taken: Vec<u64>,
     _confined: PhantomData<Rc<()>>,
 }
 
 impl SeparationWatch {
     pub(crate) fn new() -> Self {
-        let armed = engine(|engine| engine.watchers += 1).is_some();
-        if armed {
-            set_instrument(WATCHING, true);
-        }
         Self {
-            armed,
             taken: Vec::new(),
             _confined: PhantomData,
         }
@@ -395,19 +390,88 @@ impl SeparationWatch {
     }
 }
 
-impl Drop for SeparationWatch {
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
+/// Records separations while an observed machine executes, keeping any an
+/// enclosing span recorded apart until it ends.
+pub(crate) struct SeparationSpan {
+    armed: bool,
+    span: u64,
+    outer: Option<(Vec<u64>, bool)>,
+    _confined: PhantomData<Rc<()>>,
+}
+
+impl SeparationSpan {
+    pub(crate) fn begin() -> Self {
+        let armed = instruments() & WATCHING != 0;
+        let (span, outer) = engine(|engine| {
+            engine.next_span += 1;
+            let span = std::mem::replace(&mut engine.span, engine.next_span);
+            let outer = (!engine.separations.is_empty() || engine.separations_refused).then(|| {
+                (
+                    std::mem::take(&mut engine.separations),
+                    std::mem::take(&mut engine.separations_refused),
+                )
+            });
+            (span, outer)
+        })
+        .unwrap_or((0, None));
+        set_instrument(WATCHING, true);
+        Self {
+            armed,
+            span,
+            outer,
+            _confined: PhantomData,
         }
+    }
+}
+
+impl Drop for SeparationSpan {
+    fn drop(&mut self) {
+        let outer = self.outer.take();
         let _ = engine(|engine| {
-            engine.watchers -= 1;
-            if engine.watchers == 0 {
-                set_instrument(WATCHING, false);
-                engine.separations = Vec::new();
-                engine.separations_refused = false;
+            engine.span = self.span;
+            if let Some((mut separations, refused)) = outer {
+                if separations.try_reserve(engine.separations.len()).is_ok() {
+                    separations.append(&mut engine.separations);
+                } else {
+                    engine.separations_refused = true;
+                }
+                engine.separations = separations;
+                engine.separations_refused |= refused;
             }
         });
+        set_instrument(WATCHING, self.armed);
+    }
+}
+
+/// Stops recording for as long as a machine that is not observed lives
+/// inside an observed span, and resumes it if that span is still open.
+pub(crate) struct SeparationPause {
+    paused: Option<u64>,
+    _confined: PhantomData<Rc<()>>,
+}
+
+impl SeparationPause {
+    pub(crate) fn new() -> Self {
+        let paused = (instruments() & WATCHING != 0)
+            .then(|| engine(|engine| engine.span))
+            .flatten();
+        if paused.is_some() {
+            set_instrument(WATCHING, false);
+        }
+        Self {
+            paused,
+            _confined: PhantomData,
+        }
+    }
+}
+
+impl Drop for SeparationPause {
+    fn drop(&mut self) {
+        if let Some(span) = self.paused
+            && engine(|engine| engine.span) == Some(span)
+        {
+            set_instrument(WATCHING, true);
+        }
     }
 }
 
@@ -885,8 +949,8 @@ pub(crate) fn record_crossing(crossing: crate::runtime::observations::Crossing) 
     });
 }
 
-/// One copy-on-write separation that gave the writer `elements` elements of
-/// storage of its own: values, map entries, set members, or bytes.
+/// One copy of shared storage that gave its new owner `elements` elements of
+/// its own: values, map entries, set members, or bytes.
 pub(crate) fn record_cow_clone(elements: usize) {
     let instruments = instruments();
     if instruments == 0 {

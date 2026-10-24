@@ -139,9 +139,14 @@ impl NativeIntList {
     }
 
     pub(crate) fn into_list(mut self) -> WzList {
-        let values: Vec<_> = self.values.iter().copied().map(Value::Int).collect();
-        let len = values.len();
-        *self.storage.make_mut() = values;
+        let len = self.values.len();
+        let values = self.values.iter().copied().map(Value::Int);
+        if self.storage.is_unique() {
+            *self.storage.make_mut() = values.collect();
+        } else {
+            self.storage = Heap::from_values(values);
+            super::heap::record_cow_clone(len);
+        }
         WzList {
             storage: self.storage,
             start: 0,

@@ -314,7 +314,7 @@ use the end event's site.
 | Abandoned wait or queue entry | The interval ended without its ordinary wake or resume |
 | Cancellation or scope-failure checkpoint | Delivery was clear, deferred by cleanup, or delivered |
 | Crossing | A committed send, a spawned task's capture, or a task result moved or was copied to another task ([memory.md](memory.md#cost-model)) |
-| Copy-on-write separation | A write found its storage shared and copied it: `elements` counts what the new storage received (values, map entries, set members, or bytes for `Bytes`), and the site is the instruction that wrote ([memory.md](memory.md#cost-model)) |
+| Copy-on-write separation | Shared storage was copied: by a write that found it shared, or by the VM reading a native-tier list or map that another value still shares, which converts it to the VM's representation. `elements` counts what the new storage received (values, map entries, set members, or bytes for `Bytes`); the site is the instruction that copied ([memory.md](memory.md#cost-model)) |
 | Host callback begin and end | A guest-facing I/O, filesystem, clock, process or entropy operation returned, returned an I/O error, or unwound with a panic |
 | Native continuation transition | Compiled Wizzy code yielded, spawned, fell back, returned or failed |
 
@@ -326,8 +326,10 @@ The VM and native execution paths expose these current-runtime categories. The C
 selects the VM or `--tree-walk`; native continuation observations use the library's
 existing native execution entry. Native code does not track its program point per write,
 so a separation inside a native chunk is marked `native` and carries the site of the
-native continuation event that ends that chunk, not the writing instruction. A separation
-outside any instruction is a `<runtime transition>` row. The tree walker reports host
+native continuation event that ends that chunk, not the writing instruction. Separations
+are recorded only while the observed machine executes an instruction or a native chunk;
+another machine on the same thread, even one running inside an observed host callback,
+contributes none. The tree walker reports host
 callbacks and lists scheduling, waits, cancellation, copy-on-write separations and
 native continuations as unsupported. Its ordinary refusal of concurrent programs remains.
 Foreign calls and Wasm component calls are unsupported categories on every current
@@ -342,7 +344,10 @@ continuation event does not establish a foreign call or host blocking.
 The collector admits at most 1,048,576 source bytes, 1,024 sources, 65,536 events,
 1,024 task records and 4,096 aggregate rows. Each serialized output is limited
 to 16,777,216 bytes. Source accounting includes names, paths and text. These are
-fixed CLI limits; the library collector accepts explicit limits.
+fixed CLI limits; the library collector accepts explicit limits. Every category shares
+the event limit, and a copy-on-write separation is one event each, so a loop that
+separates on every iteration can reach the limit by itself and stop collection for every
+category.
 
 Capacity or allocation refusal stops collection while guest execution continues.
 Reports retain the refusal, observed and omitted counts, and intervals unclosed in

@@ -288,13 +288,15 @@ It also names every list or `Bytes` slice as a window that keeps its source's st
 alive. `wzi run --observations` reports a `crossed` event for every committed send, spawned
 capture and task result, with its site and whether it moved or was copied, beside the
 scheduling and host events of [tooling.md](tooling.md#runtime-observations). It reports
-a `copyOnWrite` event for every write that separated shared storage, with the writing
-instruction's site and the elements the new storage received, and the summary counts
-them per source line, so a copy repeated in a loop shows as a count at that line. Inside
-native code the site is the native chunk's exit instead; the tree walker does not report
-them. The runtime counters behind `wizc::memory::runtime_counters` count allocations, frees, count
-operations, copy-on-write clones, reuse, deferred drops, `Bytes` slices with the bytes
-they retain and the bytes separating writes copy, and crossings by move, by copy and by
+a `copyOnWrite` event for every copy of shared storage, with the copying instruction's
+site and the elements the new storage received, and the summary counts them per source
+line, so a copy repeated in a loop shows as a count at that line. A copy is a write that
+found its storage shared, or a read: the VM reading a native-tier list or map that another
+value still shares converts it to the VM's representation, which copies every element.
+Inside native code the site is the native chunk's exit instead; the tree walker does not
+report them. The runtime counters behind `wizc::memory::runtime_counters` count
+allocations, frees, count operations, copy-on-write clones, reuse, deferred drops,
+`Bytes` slices with the bytes they retain and the bytes separating writes copy, and crossings by move, by copy and by
 promotion; promotion stays zero because only `Shared<T>` and actor state promote
 and neither has shipped. The `large-send` warning names a send of a bound collection or
 `Bytes` the sender reads again, which may copy. These are `implemented` and `tested`; costs measured

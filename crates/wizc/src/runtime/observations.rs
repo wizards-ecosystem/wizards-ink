@@ -134,8 +134,9 @@ pub enum Kind {
         site: CrossingSite,
         mode: Crossing,
     },
-    /// A write separated shared storage, copying `elements` of it. `native`
-    /// separations ran inside a native chunk and carry its transition's site.
+    /// Shared storage was copied into `elements` of its own, by a write or by
+    /// converting a shared native container on a read. `native` separations
+    /// ran inside a native chunk and carry its transition's site.
     CopyOnWrite {
         elements: u64,
         native: bool,

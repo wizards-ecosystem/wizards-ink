@@ -573,6 +573,7 @@ pub struct Vm<'a> {
     coverage: Option<super::coverage::Collector>,
     observed_dispatch: Option<super::coverage::CodeAnchor>,
     separations: Option<heap::SeparationWatch>,
+    _separation_pause: heap::SeparationPause,
     /// The instruction a separation recorded now is attributed to.
     separation_origin: Option<(TaskKey, crate::runtime::observations::SourceSite)>,
     /// Coverage or separations need the instrumented dispatch.
@@ -688,6 +689,7 @@ impl<'a> Vm<'a> {
             coverage: None,
             observed_dispatch: None,
             separations: observing.then(heap::SeparationWatch::new),
+            _separation_pause: heap::SeparationPause::new(),
             separation_origin: None,
             instrumented: observing,
             matrix_control: None,
@@ -2475,7 +2477,7 @@ impl<'a> Vm<'a> {
         if self.separations.is_none() {
             return self.step_covered();
         }
-        self.observe_separations(None);
+        let span = heap::SeparationSpan::begin();
         let frame = self.frames.last().expect("a frame");
         let (body, pc) = (frame.body, frame.pc);
         let info = self.program.body(body);
@@ -2494,13 +2496,14 @@ impl<'a> Vm<'a> {
             self.step_instruction_inner()
         };
         self.observe_separations(None);
+        drop(span);
         self.separation_origin = None;
         result
     }
 
-    /// Reports each copy-on-write separation recorded since the last report:
-    /// at `native`, the site of the native transition that ends the chunk they
-    /// ran in, or else at the instruction executing, or as a runtime transition.
+    /// Reports each copy-on-write separation the current span recorded: at
+    /// `native`, the site of the native transition that ends the chunk they
+    /// ran in, or else at the instruction executing.
     fn observe_separations(&mut self, native: Option<crate::runtime::observations::SourceSite>) {
         if self.separations.is_none() {
             return;
@@ -5876,20 +5879,21 @@ impl<'a> Vm<'a> {
             // as it would in the frame `enter_task` pushes.
             let key = self.current_key();
             let fuel = self.fuel.saturating_sub(1);
-            self.observe_separations(None);
+            let span = self.separations.is_some().then(heap::SeparationSpan::begin);
             let chunk = native
                 .run_chunk(&mut state, &mut self.task_mut(id).depth, key, fuel)
                 .expect("native closure eligibility and execution agree");
             let returned = matches!(chunk, (crate::native::NativeChunk::Returned(_), _))
                 && state.owns_nothing()
                 && !state.started_tasks();
-            if self.separations.is_some() {
+            if span.is_some() {
                 self.observe_separations(Some(if returned {
                     self.observed_site(pending.site)
                 } else {
                     self.native_site(&state)
                 }));
             }
+            drop(span);
             if let (crate::native::NativeChunk::Returned(value), left) = chunk
                 && returned
             {
