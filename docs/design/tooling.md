@@ -328,9 +328,8 @@ existing native execution entry. Native code does not track its program point pe
 so a separation inside a native chunk is marked `native` and carries the site of the
 native continuation event that ends that chunk, not the writing instruction. Separations
 are recorded only while the observed machine executes an instruction or a native chunk;
-another machine on the same thread, even one running inside an observed host callback,
-contributes none. The tree walker reports host
-callbacks and lists scheduling, waits, cancellation, copy-on-write separations and
+another VM or tree walker on the same thread, even one running inside an observed host
+callback, contributes none. The tree walker reports host callbacks and lists scheduling, waits, cancellation, copy-on-write separations and
 native continuations as unsupported. Its ordinary refusal of concurrent programs remains.
 Foreign calls and Wasm component calls are unsupported categories on every current
 backend; they require the later foreign-boundary implementations.

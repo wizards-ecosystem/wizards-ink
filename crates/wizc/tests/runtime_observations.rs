@@ -9,7 +9,8 @@ struct Witness {
     sites: usize,
     panic_read: bool,
     latch: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
-    nest: bool,
+    /// Runs `SEPARATIONS` unobserved inside each stdout callback, on the tree walker when true.
+    nest: Option<bool>,
 }
 
 fn modules(source: &str) -> Vec<wizc::project::ModuleData> {
@@ -690,13 +691,17 @@ impl RuntimeDriver for Witness {
         self.sites += 1;
     }
     fn stdout(&mut self, v: &str) -> std::io::Result<()> {
-        if self.nest {
+        if let Some(tree) = self.nest {
             let modules = modules(SEPARATIONS);
             let checked = wizc::project::check_modules(&modules, 0).unwrap();
             let units: Vec<_> = modules.iter().map(|m| m.unit()).collect();
             let launch = wizc::authority::Launch::unflagged(&checked);
             let mut nested = SimulationDriver::new(47);
-            let outcome = wizc::vm::run_main_with_driver(&checked, &units, &launch, &mut nested);
+            let outcome = if tree {
+                wizc::interp::run_main_with_driver(&checked, &units, &launch, &mut nested)
+            } else {
+                wizc::vm::run_main_with_driver(&checked, &units, &launch, &mut nested)
+            };
             assert_eq!(outcome.code, 0);
         }
         self.inner.stdout(v)
@@ -779,7 +784,7 @@ fn shared_builtin_source_context_reaches_the_observed_driver_on_both_backends() 
             sites: 0,
             panic_read: false,
             latch: None,
-            nest: false,
+            nest: None,
         };
         let outcome = if tree {
             wizc::interp::run_main_with_driver(&checked, &units, &launch, &mut driver)
@@ -854,7 +859,7 @@ fn synchronous_callbacks_match_success_error_panic_and_externally_released_delay
             sites: 0,
             panic_read: false,
             latch: Some((entered_tx, release_rx)),
-            nest: false,
+            nest: None,
         };
         let c = Collector::new(
             &[],
@@ -893,7 +898,7 @@ fn synchronous_callbacks_match_success_error_panic_and_externally_released_delay
         sites: 0,
         panic_read: true,
         latch: None,
-        nest: false,
+        nest: None,
     };
     let c = Collector::new(
         &[],
@@ -938,7 +943,7 @@ fn callback_panic_from_a_real_builtin_is_preserved_even_after_observation_refusa
                 sites: 0,
                 panic_read: true,
                 latch: None,
-                nest: false,
+                nest: None,
             };
             let c = Collector::new(
                 &units,
@@ -1247,28 +1252,30 @@ fn shared_native_containers_read_by_the_vm_report_their_full_copy() {
     assert_eq!(counters.cow_clones, 3);
 }
 
-/// An unobserved machine that runs inside an observed instruction, here from
-/// a host callback, adds nothing to the observed report.
+/// An unobserved VM or tree walker that runs inside an observed instruction,
+/// here from a host callback, adds nothing to the observed report.
 #[test]
 fn separations_belong_to_the_machine_that_executes_them() {
-    let mut driver = Witness {
-        inner: SimulationDriver::new(47),
-        sites: 0,
-        panic_read: false,
-        latch: None,
-        nest: true,
-    };
-    let (outcome, c, counters) = run(
-        SEPARATIONS,
-        &mut driver,
-        false,
-        Limits::default(),
-        Timing::Logical,
-    );
-    assert_eq!(outcome.code, 0);
-    assert!(c.complete());
-    assert_eq!(counters.cow_clones, 6);
-    assert_eq!(separations(&c), [(6, 4, false); 3]);
+    for tree in [false, true] {
+        let mut driver = Witness {
+            inner: SimulationDriver::new(47),
+            sites: 0,
+            panic_read: false,
+            latch: None,
+            nest: Some(tree),
+        };
+        let (outcome, c, counters) = run(
+            SEPARATIONS,
+            &mut driver,
+            false,
+            Limits::default(),
+            Timing::Logical,
+        );
+        assert_eq!(outcome.code, 0);
+        assert!(c.complete());
+        assert_eq!(counters.cow_clones, 6, "tree={tree}");
+        assert_eq!(separations(&c), [(6, 4, false); 3], "tree={tree}");
+    }
 }
 
 /// A task cancelled while it keeps separating still reports each separation
@@ -1366,7 +1373,7 @@ fn main() uses io, fs.read {
         sites: 0,
         panic_read: true,
         latch: None,
-        nest: false,
+        nest: None,
     };
     let mut observed = ObservedDriver::new(
         &mut inner,
