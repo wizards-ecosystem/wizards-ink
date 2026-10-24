@@ -962,9 +962,9 @@ fn strengthen_inout_seating(program: &mut Program) {
                 else {
                     continue;
                 };
-                if program.paths[path as usize]
+                if !program.paths[path as usize]
                     .iter()
-                    .all(|proj| matches!(proj, Proj::Field(_)))
+                    .any(|proj| matches!(proj, Proj::Slice(_)))
                     && classes[root as usize] != OwnershipClass::Linear
                     && !body.cells.contains(&root)
                     && !borrowed.contains(&root)
@@ -2455,12 +2455,14 @@ mod tests {
     }
 
     #[test]
-    fn copy_inout_strengthening_uses_constant_unobserved_non_linear_roots() {
+    fn copy_inout_strengthening_uses_unobserved_non_linear_roots() {
         use crate::vm::code::{ParamDecl, ParamMode};
         for (path, class, cell, expected) in [
             (0, OwnershipClass::Counted, false, OperandMode::Move),
             (1, OwnershipClass::Counted, false, OperandMode::Move),
-            (2, OwnershipClass::Counted, false, OperandMode::Copy),
+            (2, OwnershipClass::Counted, false, OperandMode::Move),
+            (3, OwnershipClass::Counted, false, OperandMode::Move),
+            (4, OwnershipClass::Counted, false, OperandMode::Copy),
             (1, OwnershipClass::Linear, false, OperandMode::Copy),
             (1, OwnershipClass::Counted, true, OperandMode::Copy),
         ] {
@@ -2477,7 +2479,13 @@ mod tests {
             }
             let mut program = Program {
                 bodies: vec![b],
-                paths: vec![vec![], vec![Proj::Field(0)], vec![Proj::Index(1)]],
+                paths: vec![
+                    vec![],
+                    vec![Proj::Field(0)],
+                    vec![Proj::Index(1)],
+                    vec![Proj::Key(1)],
+                    vec![Proj::Slice(1)],
+                ],
                 ..Program::default()
             };
             program.writebacks[0] = vec![Writeback {

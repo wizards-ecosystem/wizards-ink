@@ -14,7 +14,8 @@
 - Status of law: defect for `slice`; the generic cost itself is a documented conservative
   choice (WZA-008 repair: "Fixed resource leaves and unconstrained parameters remain
   conservative").
-- Planned: none known.
+- Planned: carry actual cleanup requirements through generic calls. The defect remains
+  open; reference-count sharing is not a valid witness that a value is `Copy`.
 
 ## Repro
 
@@ -61,6 +62,23 @@ already O(n), so only their constant changes.
 
 ## Suggested action
 
-Either make an argument's cleanup proportional to the references it actually releases
-(a retained, still-shared list needs no element scan), or give `slice` an implementation
-whose cost does not depend on `T`'s bounds. The first also fixes user generics.
+Carry a finalized, verified cleanup requirement with each generic instantiation through
+calls, function values, closures, defaults, dictionaries and task entry. A requirement
+that proves the actual element type is `Copy` can skip resource traversal and select an
+O(1) slice window for either unique or shared backing. Resource-bearing instantiations
+retain the typed owner and structural cleanup plan on every exit. Unresolved type
+variables, recovery errors and physical sharing cannot supply that proof.
+
+## Rejected sharing shortcut
+
+Skipping cleanup when aggregate storage has more than one reference is unsound. The tree
+walker can retain temporary aliases beside a typed cleanup owner: an early `return` in
+`([[resource_value]], { return })` left the first operand in a pending continuation and
+skipped its close under that shortcut. Pattern projections and destructured parameters
+also have physical aliases, and a read parameter may borrow a resource-bearing aggregate.
+Resource ownership therefore cannot be inferred from reference count alone.
+
+The next repair must use actual type or cleanup facts, preserve structural resource
+cleanup on every exit, and make a unique `Copy` slice construct a window as well as a
+shared one. Window construction and destruction of abandoned backing storage have separate
+costs; the latter still follows the bounded deferred-retirement mechanism.

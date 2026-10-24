@@ -29,17 +29,20 @@ elides the large majority of count operations via borrow/last-use inference and 
 2021 Perceus reuse is explicitly superseded; it could inflate peak memory unboundedly):
 when a value is provably uniquely referenced, "functional" updates compile to in-place
 mutation. The same refcount answers copy-on-write's "am I unique?" question, so one
-mechanism serves reclamation, COW, in-place optimization, and deterministic destruction.
-Programmers never write a lifetime, ownership, or memory annotation.
+mechanism serves reclamation, COW, in-place optimization, and deterministic release of
+backing storage. Programmers do not manage reference counts or annotate lifetimes.
+Parameter modes declare whether a call takes its argument by value, reads it, or updates it.
 
 ## Why reference counting
 
 - **One mechanism, four jobs.** Freeing memory, COW uniqueness checks, reuse/in-place
-  mutation, and deterministic cleanup all read the same counter. A tracing GC would need
-  refcounts rebuilt anyway just for COW.
+  mutation, and deterministic storage reclamation all read the same counter. A tracing GC
+  would need refcounts rebuilt anyway just for COW. Resource `close` follows the typed
+  owner and drop plans described in [resources.md](resources.md), including when the
+  runtime retains temporary aliases beside the owner.
 - **Deterministic last-use frees**: a value is released at its last use, which gives the
   predictability of manual management without the management.
-- **Zero annotations**: the 2025 State of Rust survey has 41.6% of *current users*
+- **No lifetime annotations**: the 2025 State of Rust survey has 41.6% of *current users*
   worried about complexity, and Lobster demonstrates the alternative posture: Rust-grade
   lifetime analysis used as an invisible optimizer (~95% of RC ops elided), never as a
   gatekeeper.
@@ -262,7 +265,7 @@ and makes no cost claim.
 | Operation | Semantic complexity | Current optimization |
 | --- | --- | --- |
 | Assignment `let b = a` | O(1): a value is copied, and later writes to either are invisible to the other | The count is shared; the last use of `a` transfers it with no count operation |
-| Passing an argument | O(1) by value; `inout` threads the place in and out | Read-only arguments are borrowed; `inout` moves out and back, and a path uniquifies one hop per write |
+| Passing an argument | O(1) by value; `inout` threads the place in and out | Read-only arguments are borrowed; eligible local field, index and key paths move out and back, uniquifying each shared hop. Cells, borrowed roots, slices and cleanup-observed places retain conservative seating |
 | A channel send | O(1) for the handoff; the receiver gets its own value | A unique last use moves; otherwise both sides share the storage until one writes, which copies the written path |
 | A crossing of a resource (`Transfer`) | O(1) move; the sender's binding is gone | The same move; no count changes |
 | Slicing `xs[a..b]` | O(1): a slice is a new list value | A window over the shared storage; a write detaches the visible window |

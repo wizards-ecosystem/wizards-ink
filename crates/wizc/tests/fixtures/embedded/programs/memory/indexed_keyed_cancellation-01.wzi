@@ -1,0 +1,41 @@
+resource Marker {
+    name: String
+}
+
+fn close(value: Marker) uses io {
+    match value {
+        Marker(name) => print("closed {name}")
+    }
+}
+
+fn hold(values: inout List<Int>, ready: Channel<Int>, blocked: Channel<Int>) -> Int
+    uses io
+{
+    let marker = Marker(name: "callee")
+    values.push(7)
+    ready.send(1)
+    blocked.receive().unwrap()
+}
+
+fn worker(ready: Channel<Int>, blocked: Channel<Int>) -> Int uses io {
+    let marker = Marker(name: "worker")
+    let keyed = false
+    var lists = [[1]]
+    var groups = [0: [1]]
+    if keyed { hold(&groups[0], ready, blocked) } else { hold(&lists[0], ready, blocked) }
+}
+
+fn boom() -> Int {
+    panic("child failed")
+}
+
+fn main() uses io {
+    let ready: Channel<Int> = channel(0)
+    let blocked: Channel<Int> = channel(0)
+    scope {
+        let task = spawn worker(ready, blocked)
+        let _ = ready.receive()
+        let _ = spawn boom()
+        print("{task.join()}")
+    }
+}
