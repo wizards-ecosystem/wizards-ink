@@ -73,8 +73,11 @@ the code paths that compile only without the native backend. `python scripts/che
 [documentation checks](docs/README.md#changing-a-fact).
 [CI](.github/workflows/ci.yml) also defines Linux, macOS, and Windows tests, crate
 packaging, WebAssembly compilation, dependency advisory and license checks, and CLI
-acceptance examples. [STATUS.md](STATUS.md#implemented-and-tested) records which platforms
-have actually run.
+acceptance examples. Its ordinary Linux jobs and the [site build](.github/workflows/site.yml)
+select `[self-hosted, Linux, X64, wizzy-ci]`, currently `The-Wizards-Wand` on Debian 12.
+The test matrix names this member `linux-x64`; Windows and macOS use GitHub-hosted
+runners. Coverage and scheduled nightly jobs select GitHub-hosted Linux runners.
+[STATUS.md](STATUS.md#implemented-and-tested) records which platforms have actually run.
 
 A merge-tier failure blocks the merge. A nightly failure blocks the next declaration and is
 fixed by the lane whose change caused it. No task runs, waits on, or polls a nightly job.
