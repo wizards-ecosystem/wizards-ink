@@ -1,8 +1,10 @@
 # Backend artifact store
 
-This program builds text artifacts from two dependencies, checks the stored contents,
+This program builds artifacts from two text dependencies, checks the stored contents,
 and publishes a release only after both dependency tasks succeed. It exercises current
-Wizzy resources, scoped tasks, channels, errors and file operations. The ordinary CLI
+Wizzy resources, scoped tasks, channels, errors and file operations. Dependencies and
+releases are read and written as text; each artifact is encoded to `Bytes` and written,
+read back and compared with `fs.write_bytes` and `fs.read_bytes`. The ordinary CLI
 and finite VM fault scenarios are tested in the
 [implementation record](../../docs/research/backend-artifact-store-2026-10-11.md).
 

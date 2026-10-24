@@ -63,20 +63,20 @@ fn prepare(
     pending.outcome = fs.read_text(pending.path)
 }
 
-fn publish(request: BuildRequest, body: String) -> Result<(), String> uses fs {
+fn publish(request: BuildRequest, body: Bytes) -> Result<(), String> uses fs {
     let path = "artifacts/{request.key}"
-    match fs.read_text(path) {
+    match fs.read_bytes(path) {
         Ok(existing) => {
             if existing != body {
                 return Err("collision")
             }
         }
         Err(fs.Error.NotFound(_)) => {
-            match fs.write_text(path, body) {
+            match fs.write_bytes(path, body) {
                 Ok(_) => {}
                 Err(_) => return Err("artifact write")
             }
-            match fs.read_text(path) {
+            match fs.read_bytes(path) {
                 Ok(stored) => {
                     if stored != body {
                         return Err("verification mismatch")
@@ -109,7 +109,7 @@ fn build(request: BuildRequest) -> Result<(), String> uses fs, io {
     let prepared = (left_done.receive().unwrap(), right_done.receive().unwrap())
     match prepared {
         (Ok(left), Ok(right)) =>
-            publish(request, "artifact {request.key}\n{left}\n{right}\n")
+            publish(request, "artifact {request.key}\n{left}\n{right}\n".encode_utf8())
         _ => Err("required dependency")
     }
 }
