@@ -24,20 +24,20 @@ allocation for analysis and no unmetered outcome formatting.
 
 ## Tracked seed corpora
 
-The checked corpus contains 41 seeds and 10,887 bytes. The selection considered the
+The checked corpus contains 46 seeds and 13,843 bytes. The selection considered the
 1,284 `.wzi` files under `examples/`, `crates/wizc/tests/fixtures/`, and `fuzz/fixtures/`,
 then kept one compact seed for each materially different accepted, recovery, rollback,
 budget, backend, or bytecode shape.
 
 | Target | Input encoding | Seeds | Bytes |
 | --- | --- | ---: | ---: |
-| `lexer` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 6 | 1,662 |
-| `parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 6 | 2,252 |
-| `formatter_idempotence` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 6 | 599 |
-| `checker_rollback` | Little-endian `u16` work limit in bytes 0 and 1; lossy UTF-8 source follows, limited to 16 KiB; bit 0 requests cancellation | 6 | 1,471 |
+| `lexer` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 7 | 2,251 |
+| `parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 7 | 2,841 |
+| `formatter_idempotence` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 7 | 1,188 |
+| `checker_rollback` | Little-endian `u16` work limit in bytes 0 and 1; lossy UTF-8 source follows, limited to 16 KiB; bit 0 requests cancellation | 7 | 2,062 |
 | `bytecode_validator` | One canonical portable bytecode v1 image, limited to 1 MiB | 4 | 3,164 |
 | `backend_differential` | A nonempty cyclic byte-choice stream, limited to 4,096 bytes | 7 | 7 |
-| `compiler_budgets` | Nine bytes select the profile fields modulo six; lossy UTF-8 source follows, limited to 8 KiB | 6 | 1,732 |
+| `compiler_budgets` | Nine bytes select the profile fields modulo six; lossy UTF-8 source follows, limited to 8 KiB | 7 | 2,330 |
 
 [`corpus/inventory.json`](corpus/inventory.json) binds every seed to its exact encoding,
 source fixture or generator, semantic coverage shape, and SHA-256 digest. For each target,
