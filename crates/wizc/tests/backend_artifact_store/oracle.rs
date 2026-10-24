@@ -18,6 +18,8 @@ pub enum Scenario {
     BoundedDepth,
     BoundedCleanup,
     PanicAfterPublication,
+    UploadCancellation,
+    UploadInFlight,
     Wrong,
 }
 
@@ -35,6 +37,8 @@ impl Scenario {
             Self::BoundedDepth => "backend bounded depth",
             Self::BoundedCleanup => "backend bounded cleanup",
             Self::PanicAfterPublication => "backend panic after publication",
+            Self::UploadCancellation => "backend upload cancellation",
+            Self::UploadInFlight => "backend upload in flight",
             Self::Wrong => "backend wrong publication",
         }
     }
@@ -47,14 +51,16 @@ impl Scenario {
             body: "artifact alpha-v1\nbase=2\nutil=3\n",
             manifest: "release alpha\nalpha-v1\n",
             slots: &["left", "right"],
+            uploads: true,
         };
         let beta = Request {
             id: "beta",
             key: "beta-v1",
             dependencies: vec![("deps/shared", "shared=5"), ("deps/other", "other=7")],
-            body: "artifact beta-v1\nshared=5\nother=7\n",
+            body: "artifact beta-v1 framed\n8:shared=5\n7:other=7\n",
             manifest: "release beta\nbeta-v1\n",
             slots: &["left", "right"],
+            uploads: true,
         };
         match self {
             Self::Cold | Self::Warm => vec![alpha, beta],
@@ -75,7 +81,7 @@ impl Scenario {
                 Request {
                     id: "gamma",
                     key: "gamma-v1",
-                    body: "artifact gamma-v1\nbase=2\nutil=3\n",
+                    body: "artifact gamma-v1 framed\n6:base=2\n6:util=3\n",
                     manifest: "release gamma\ngamma-v1\n",
                     ..alpha
                 },
@@ -100,8 +106,23 @@ impl Scenario {
                 slots: &["left"],
                 ..alpha
             }],
+            Self::UploadCancellation => vec![Request {
+                id: "held",
+                key: "held-v1",
+                dependencies: vec![],
+                slots: &[],
+                ..alpha
+            }],
+            Self::UploadInFlight => vec![Request {
+                id: "queued",
+                key: "queued-v1",
+                dependencies: vec![],
+                slots: &[],
+                ..alpha
+            }],
             Self::Wrong => vec![Request {
                 slots: &[],
+                uploads: false,
                 ..alpha
             }],
             _ => vec![alpha],
@@ -186,6 +207,8 @@ impl Scenario {
             Self::PanicAfterPublication => {
                 |facts| review(Self::PanicAfterPublication, facts).violations
             }
+            Self::UploadCancellation => |facts| review(Self::UploadCancellation, facts).violations,
+            Self::UploadInFlight => |facts| review(Self::UploadInFlight, facts).violations,
             Self::Wrong => |facts| review(Self::Wrong, facts).violations,
         }
     }
@@ -218,6 +241,12 @@ pub fn observe(model: &mut Model, occurrence: &HostOccurrence) {
                 model.retire(owner, occurrence.error.is_none());
             } else if let Some(owner) = marker.strip_prefix("lease close ") {
                 model.close(owner, occurrence.error.is_none());
+            } else if let Some(id) = marker.strip_prefix("upload open ") {
+                if occurrence.error.is_none() {
+                    model.open_upload(id);
+                }
+            } else if let Some(id) = marker.strip_prefix("upload close ") {
+                model.close_upload(id, occurrence.error.is_none());
             } else if let Some(result) = marker.strip_prefix("result ") {
                 if let Some(id) = result
                     .strip_suffix(" published")

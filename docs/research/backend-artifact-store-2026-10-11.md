@@ -154,3 +154,125 @@ with exactly the contents the README lists; a second run reported both requests
 filesystem. The byte path carries UTF-8 text, so it does not press on binary formats,
 endian access or invalid UTF-8; those stay with
 [the `Bytes` tests](../../crates/wizc/tests/bytes.rs).
+
+## 2026-10-24 a codec interface and an upload moved to a writer task
+
+The application now presses an interface and a resource transfer, the two baseline
+contracts the [crucible identity map](crucible-identity-map-2026-10-24.md) found without a
+permanent crucible program.
+
+An interface is a named set of function requirements that a type meets only where a
+`conform` declaration says so ([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md)).
+Each request names a `Format`. The `Codec` interface requires
+`encode(codec: Self, key, left, right) -> Bytes`, and two conformances supply it:
+`LineCodec` keeps the earlier body, and `FrameCodec` writes
+`artifact <key> framed\n<byte count>:<left>\n<byte count>:<right>\n`, which determines both
+dependency texts for a given key. `build` matches the request's format and calls
+`open_upload<C: Codec>`, which encodes the body through the bound. The normal entry and
+the Cold and Warm scenarios use the line format for `alpha` and the framed format for
+`beta`; Mixed publishes `gamma` framed. Expected file maps changed only in those bodies.
+
+A `Transfer` value crosses a task boundary by move, so exactly one task owns it at a time
+([ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md)). After
+both dependency completions, `build` opens an `Upload` resource holding the request and
+the encoded body and sends it over a rendezvous channel to a writer task that
+`run_requests` starts once per run. The writer performs every artifact and release write
+from the upload. The upload closes when `publish` returns, before the writer sends the
+outcome back on a second rendezvous channel, so each result marker follows its upload's
+close. `build` now declares `uses fs.read, io`; only the writer holds write authority.
+`wzi explain-memory` reports the send in `build` as "sent to another task, moves: its type
+forbids a copy". The upload's close prints `upload close <id>` and does no other work; the
+obligation it carries is the one request's write permission. The dependency leases and
+their completion obligation are unchanged: a lease holds a channel handle, so it is
+task-bound and stays in its dependency task.
+
+The model tracks each upload as open or closed. An `upload open` marker is valid only for
+the active request after its dependencies are ready and its leases are retired. An
+artifact or release write is authorized only while that request's upload is open; a
+result marker while it is open, a second close, or an upload still open at the end of any
+run, ordinary or abnormal, is a violation. A failed close marker records a close whose
+observation failed. The incorrect guest declares no uploads, so its assessment is
+unchanged. One model control covers these transitions.
+
+Two new entries exercise the handoff outside the request loop.
+`backend upload cancellation` moves a framed upload into a task as a spawn argument; the
+task parks on a channel and a failing sibling cancels it, and the upload closes once in
+the cancelled task during unwinding. `backend upload in flight` leaves an upload buffered
+in a capacity-one channel when its owner panics, and dropping the channel closes it once.
+Both runs print `request begin <id>`, `upload open <id>` and `upload close <id>`, leave the
+world unchanged, report one completed cleanup and complete cleanup, and fail with only
+their own panic message. The coverage report classifies the cancelled task's close as an
+unwind cleanup and the dropped channel's close as a normal cleanup; the test asserts the
+first and not the second.
+
+`cargo test --locked -p wizc --test backend_artifact_store`, run from the repository root
+on Windows with the debug profile, passed all 19 tests: 11 model controls and 8
+application tests. Each scenario still injects `PermissionDenied` at every baseline host
+occurrence, with deterministic replay and independent assessment of every case:
+
+| Scenario | Injected cases | Before this change | Upload markers among them | Opened and closed uploads |
+| --- | ---: | ---: | ---: | ---: |
+| Cold | 32 | 28 | 4 | 2 |
+| Fresh warm invocation | 28 | 24 | 4 | 2 |
+| Changed dependency and new key | 16 | 14 | 2 | 1 |
+| Same-key collision | 13 | 11 | 2 | 1 |
+| Missing required dependency | 10 | 10 | 0 | 0 |
+| Mixed dependent and independent requests | 36 | 34 | 2 | 1 |
+
+Each opened upload adds its open and close markers to the baseline. A fault on an upload
+marker panics the run like any output failure: on
+`upload open` before the upload exists, on `upload close` in the writer after the close has
+run. A panic in the requesting task cancels the writer parked on its receive. In every
+case the oracle found every opened upload closed exactly once and no write outside an
+open upload. The collision baseline opens and closes its upload and then rejects. The
+incorrect guest still has six replay cases and its one forbidden publication.
+
+These paths are `tested` on the VM simulator only. The test runs the program on the VM,
+and the tree walker refuses concurrent programs, so neither the writer task nor the
+dependency tasks run on it; no native-tier run of this program exists.
+
+Writing the handoff found a VM defect. Binding a linear value from a `match` or `??`
+whose other arm diverges (`return`, `break` or `panic`) and then moving it compiles
+cleanly and runs on the tree walker, but the VM's bytecode verifier refuses the program
+with `internal bytecode invariant failed ... ownership declarations agree with transferred
+payloads`. `let upload = uploads.receive() ?? break` in the writer and
+`let upload = match prepared { ... _ => return Err(...) }` in `build` both hit it. The
+program uses `while let` and a match whose arms produce the result instead; the defect is
+open and is not fixed by this change.
+
+The README procedure was run once with a debug `wzi` built from this change, from a fresh
+directory holding the four dependency files and empty `artifacts/` and `releases/`:
+`wzi run <absolute-path-to-main.wzi> --allow fs --allow io` exited 0 with empty stderr and
+printed:
+
+```text
+request begin alpha
+lease enter alpha/left
+lease retire alpha/left
+lease close alpha/left
+lease enter alpha/right
+lease retire alpha/right
+lease close alpha/right
+upload open alpha
+upload close alpha
+result alpha published
+request begin beta
+lease enter beta/left
+lease retire beta/left
+lease close beta/left
+lease enter beta/right
+lease retire beta/right
+lease close beta/right
+upload open beta
+upload close beta
+result beta published
+```
+
+The directory then held eight files. `artifacts/alpha-v1` contained
+`artifact alpha-v1\nbase=2\nutil=3\n`, `artifacts/beta-v1` contained
+`artifact beta-v1 framed\n8:shared=5\n7:other=7\n`, and the releases contained
+`release alpha\nalpha-v1\n` and `release beta\nbeta-v1\n`. A second run in the same
+directory exited 0 with empty stderr and reported both requests `published` from the
+stored artifacts. Before this run the program's `import std.fs as fs` drew a
+`redundant-import-alias` warning on stderr; the import is now `import std.fs`. This is one
+observed run on the Windows filesystem, not a failure guarantee on a real filesystem.

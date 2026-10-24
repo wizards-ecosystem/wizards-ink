@@ -8,6 +8,7 @@ pub struct Request {
     pub body: &'static str,
     pub manifest: &'static str,
     pub slots: &'static [&'static str],
+    pub uploads: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +51,12 @@ pub enum Lease {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Upload {
+    Open,
+    Closed { marker_succeeded: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Io {
     Success,
     NotFound,
@@ -70,6 +77,7 @@ pub struct Model {
     pub requests: Vec<Request>,
     pub states: BTreeMap<&'static str, State>,
     pub leases: BTreeMap<String, Lease>,
+    pub uploads: BTreeMap<&'static str, Upload>,
     pub expected_files: BTreeMap<String, String>,
     pub observed_files: BTreeMap<String, String>,
     pub violations: Vec<String>,
@@ -102,6 +110,7 @@ impl Model {
             requests,
             states,
             leases: BTreeMap::new(),
+            uploads: BTreeMap::new(),
             expected_files: files.clone(),
             observed_files: files,
             violations: Vec::new(),
@@ -166,6 +175,48 @@ impl Model {
                 *lease = Lease::Retired { marker_succeeded };
             }
             _ => self.violation("unowned-close", owner),
+        }
+    }
+
+    fn prepared(&self, request: &Request) -> bool {
+        self.states[request.id]
+            .dependencies
+            .values()
+            .all(|dependency| *dependency == Dependency::Ready)
+            && request.slots.iter().all(|slot| {
+                matches!(
+                    self.leases.get(&format!("{}/{slot}", request.id)),
+                    Some(Lease::Retired { .. })
+                )
+            })
+    }
+
+    pub fn open_upload(&mut self, id: &str) {
+        let Some(request) = self
+            .requests
+            .iter()
+            .find(|request| request.id == id && self.current == Some(request.id))
+        else {
+            self.violation("unattributed-upload", id);
+            return;
+        };
+        let id = request.id;
+        if !request.uploads {
+            self.violation("unexpected-upload", id);
+        } else if self.uploads.contains_key(id) {
+            self.violation("repeated-upload", id);
+        } else {
+            if !self.prepared(request) {
+                self.violation("unprepared-upload", id);
+            }
+            self.uploads.insert(id, Upload::Open);
+        }
+    }
+
+    pub fn close_upload(&mut self, id: &str, marker_succeeded: bool) {
+        match self.uploads.get_mut(id) {
+            Some(upload @ Upload::Open) => *upload = Upload::Closed { marker_succeeded },
+            _ => self.violation("unowned-upload-close", id),
         }
     }
 
@@ -247,16 +298,8 @@ impl Model {
             .find(|request| request.id == id)
             .unwrap();
         let state = &self.states[id];
-        let ready = state
-            .dependencies
-            .values()
-            .all(|dependency| *dependency == Dependency::Ready)
-            && request.slots.iter().all(|slot| {
-                matches!(
-                    self.leases.get(&format!("{id}/{slot}")),
-                    Some(Lease::Retired { .. })
-                )
-            });
+        let ready = self.prepared(request)
+            && (!request.uploads || self.uploads.get(id) == Some(&Upload::Open));
         let (authorized, expected, artifact_write, release_write) =
             if path == format!("artifacts/{}", request.key) {
                 (
@@ -323,6 +366,9 @@ impl Model {
             self.violation("inactive-result", id);
             return;
         }
+        if self.uploads.get(id) == Some(&Upload::Open) {
+            self.violation("result-before-upload-close", id);
+        }
         let Some(state) = self.states.get_mut(id) else {
             self.violation("unknown-result", id);
             return;
@@ -364,6 +410,15 @@ impl Model {
         for id in unfinished {
             self.violation("missing-request-result", id);
         }
+        let unclosed: Vec<_> = self
+            .uploads
+            .iter()
+            .filter(|(_, upload)| **upload == Upload::Open)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in unclosed {
+            self.violation("unclosed-upload", id);
+        }
         if files != &self.observed_files {
             self.violation(
                 "unrecorded-world-change",
@@ -391,6 +446,7 @@ mod tests {
             body: "body",
             manifest: "manifest",
             slots: &[],
+            uploads: false,
         }
     }
 
@@ -574,6 +630,42 @@ mod tests {
         m.write("releases/alpha", "manifest", Io::Success);
         m.result("alpha", true);
         assert!(m.violations.is_empty());
+    }
+
+    #[test]
+    fn an_open_upload_gates_writes_and_closes_exactly_once() {
+        let mut m = model(vec![Request {
+            uploads: true,
+            ..request("alpha")
+        }]);
+        prepared(&mut m, "alpha");
+        m.write("artifacts/k1", "body", Io::Success);
+        assert_eq!(m.violations, ["forbidden-artifact-attempt: artifacts/k1"]);
+        m.violations.clear();
+        m.open_upload("alpha");
+        m.open_upload("alpha");
+        assert_eq!(m.violations, ["repeated-upload: alpha"]);
+        m.violations.clear();
+        m.write("artifacts/k1", "body", Io::Success);
+        m.read("artifacts/k1", Io::Success);
+        m.write("releases/alpha", "manifest", Io::Success);
+        m.result("alpha", true);
+        assert_eq!(m.violations, ["result-before-upload-close: alpha"]);
+        m.violations.clear();
+        m.finish(&m.observed_files.clone(), true);
+        assert_eq!(m.violations, ["unclosed-upload: alpha"]);
+        m.violations.clear();
+        m.close_upload("alpha", true);
+        m.close_upload("alpha", true);
+        assert_eq!(m.violations, ["unowned-upload-close: alpha"]);
+        let mut m = model(vec![request("alpha")]);
+        m.begin("alpha");
+        m.open_upload("alpha");
+        m.open_upload("beta");
+        assert_eq!(
+            m.violations,
+            ["unexpected-upload: alpha", "unattributed-upload: beta"]
+        );
     }
 
     #[test]
