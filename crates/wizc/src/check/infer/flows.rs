@@ -99,6 +99,65 @@ impl Checker<'_> {
         }
     }
 
+    /// The type `arm` and its earlier branches' `joined` produce. Function
+    /// types with different known rows meet at their union; each arm is still
+    /// held to the row of the position the branches' value flows into.
+    pub(super) fn meet_branch(
+        &mut self,
+        arm: &Ty,
+        joined: &Ty,
+        span: Span,
+        what: &str,
+    ) -> CheckResult<Ty> {
+        let Some(row) = self.union_row(arm, joined)? else {
+            self.unify_at(arm, joined, span, what)?;
+            return self.join(joined, arm);
+        };
+        let arm = self.with_own_row(arm, row.clone())?;
+        let joined = self.with_own_row(joined, row)?;
+        let result = self.unify_at(&arm, &joined, span, what);
+        retire::finish(self.budget, arm, result)?;
+        Ok(joined)
+    }
+
+    fn union_row(&mut self, arm: &Ty, joined: &Ty) -> CheckResult<Option<Row>> {
+        let arm = self.shallow(arm)?;
+        let joined = self.shallow(joined)?;
+        let rows = match (&arm, &joined) {
+            (Ty::Fn(_, _, left), Ty::Fn(_, _, right)) => Some((
+                self.u.row_in(left, self.budget)?,
+                self.u.row_in(right, self.budget)?,
+            )),
+            _ => None,
+        };
+        retire::finish(self.budget, arm, Ok(()))?;
+        retire::finish(self.budget, joined, Ok(()))?;
+        let Some((Row::Uses(left), Row::Uses(right))) = rows else {
+            return Ok(None);
+        };
+        if left == right {
+            return Ok(None);
+        }
+        let mut effects = crate::check::effects::EffectSet::new_in(self.budget)?;
+        for &effect in left.effects().iter().chain(right.effects()) {
+            self.budget.work(1)?;
+            effects.insert_in(self.budget, effect)?;
+        }
+        let row = self.world.declared_row_in(self.budget, &effects)?;
+        effects.retire_in(self.budget)?;
+        Ok(Some(Row::Uses(row)))
+    }
+
+    fn with_own_row(&mut self, ty: &Ty, row: Row) -> CheckResult<Ty> {
+        let mut shallow = self.shallow(ty)?;
+        let Ty::Fn(params, ret, _) = &mut shallow else {
+            unreachable!("a branch's function type")
+        };
+        let (params, ret) = (std::mem::take(params), ret.take());
+        retire::finish(self.budget, shallow, Ok(()))?;
+        self.function_type(params, ret, row)
+    }
+
     /// A copy of a function type with fresh rows, the flow of `expr` recorded;
     /// `None` for any other type.
     fn flowing(&mut self, expr: ExprId, found: &Ty, span: Span) -> CheckResult<Option<Ty>> {
@@ -287,10 +346,18 @@ fn widen(f: fn(Int) -> Int uses io) -> fn(Int) -> Int uses io {
     f
 }
 
+fn same(n: Int) -> Int {
+    n
+}
+
 fn run(f: fn(Int) -> Int uses io) -> Int uses io {
     let g = f
     let saved = Saved(run: g, later: fn() { fn(n) { n } })
-    widen(saved.run)(1)
+    let chosen = match saved.run(0) {
+        0 => same
+        _ => saved.run
+    }
+    widen(chosen)(1)
 }
 ";
 
@@ -321,10 +388,11 @@ fn run(f: fn(Int) -> Int uses io) -> Int uses io {
         );
     }
 
-    /// Checking a body whose function values flow, nested rows settled among
-    /// it, has an exact bill and refuses a unit under on work or storage; and
-    /// an error, a cancellation or a panic at any admission or poll stops it
-    /// with that error or that panic, charging nothing after the stop.
+    /// Checking a body whose function values flow and join, nested rows
+    /// settled among it, has an exact bill and refuses a unit under on work
+    /// or storage; and an error, a cancellation or a panic at any admission or
+    /// poll stops it with that error or that panic, charging nothing after the
+    /// stop.
     #[test]
     fn a_flowing_body_check_stops_cleanly_at_every_admission_and_poll() {
         let modules = project::with_prelude(vec![

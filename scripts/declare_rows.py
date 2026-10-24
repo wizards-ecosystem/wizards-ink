@@ -1,4 +1,4 @@
-"""Draft and apply one owner declaration that holds several roadmap rows (ADR-0148).
+"""Draft and apply one declaration that holds several roadmap rows (ADR-0148).
 
 `draft` checks that every named row is open and that every edge it depends on, hold
 edges included (ADR-0149), is held or in the batch, that the revision is on this branch, and that each evidence manifest passed at that revision
@@ -7,8 +7,8 @@ with every digest intact. It copies the evidence reports (not the logs) into
 
 `apply` refuses while any FILL remains, then sets each row `held` in ROADMAP.md with a
 link to the record, and lists the record in the research index as a declaration. It
-changes nothing unless every check passes. Only the owner declares; this writes what
-the owner decided.
+changes nothing unless every check passes. Only the owner, or the release delegate ADR-0167
+names for M1, declares; this writes what the declarer decided.
 """
 
 from __future__ import annotations
@@ -127,9 +127,24 @@ def listed(rows: list[str]) -> str:
     return rows[0] if len(rows) == 1 else f"{', '.join(rows[:-1])} and {rows[-1]}"
 
 
+DECLARERS = {
+    "owner": "The owner",
+    "release-delegate": (
+        "The release delegate named under "
+        "[ADR-0167](../decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)"
+    ),
+}
+
+
 def draft(
-    root: Path, batch: list[str], reference: str, evidence: list[Path], day: str
+    root: Path,
+    batch: list[str],
+    reference: str,
+    evidence: list[Path],
+    day: str,
+    declarer: str = "owner",
 ) -> Path:
+    who = DECLARERS[declarer]
     batch = sorted(set(batch))
     roadmap = read(root / "ROADMAP.md")
     defects = readiness_defects(batch, roadmap)
@@ -173,7 +188,7 @@ def draft(
     )
     text = f"""# Milestone and gate declarations, {day}
 
-The owner declared {listed(batch)} held on {day}. This record is the evidence behind that
+{who} declared {listed(batch)} held on {day}. This record is the evidence behind that
 declaration under the release rule in [GOVERNANCE.md](../../GOVERNANCE.md): it binds one
 source revision to the jobs the rows require, the retained evidence, the known limitations,
 the compatibility promise, the artifacts, and the public wording. It is evidence, not law.
@@ -194,7 +209,7 @@ It is one batched declaration under [ADR-0148]({ADR}).
 | Row | Acceptance | Evidence at `{short}` |
 | --- | --- | --- |
 {held}
-| {', '.join(batch)} | The owner declares it held | This record |
+| {', '.join(batch)} | {who} declares it held | This record |
 
 ## Limitations
 
@@ -253,7 +268,7 @@ def apply(root: Path, record: Path) -> list[str]:
         raise DeclareError(f"{INDEX} has no declaration row to insert beside")
     index.insert(
         at,
-        f"| [{name}]({name}) | declaration | The owner's declaration of {listed(batch)} | "
+        f"| [{name}]({name}) | declaration | The declaration of {listed(batch)} | "
         f"{listed(batch)} {'is' if len(batch) == 1 else 'are'} held at `{revision[:7]}`; "
         "the record states the evidence and limitations |",
     )
@@ -265,17 +280,20 @@ def apply(root: Path, record: Path) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    drafting = commands.add_parser("draft", help="write the record for the owner to complete")
+    drafting = commands.add_parser("draft", help="write the record for the declarer to complete")
     drafting.add_argument("--rows", nargs="+", required=True, help="roadmap row ids, e.g. G-024")
     drafting.add_argument("--revision", default="HEAD", help="the revision the evidence binds")
     drafting.add_argument("--evidence", type=Path, action="append", default=[], help="a manifest directory")
     drafting.add_argument("--date", default=Date.today().isoformat())
+    drafting.add_argument("--declarer", choices=sorted(DECLARERS), default="owner")
     applying = commands.add_parser("apply", help="hold the rows the completed record declares")
     applying.add_argument("record", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "draft":
-            record = draft(ROOT, args.rows, args.revision, args.evidence, args.date)
+            record = draft(
+                ROOT, args.rows, args.revision, args.evidence, args.date, args.declarer
+            )
             print(f"drafted {record.relative_to(ROOT).as_posix()}; replace every {FILL}, then apply it")
         else:
             batch = apply(ROOT, args.record.resolve())

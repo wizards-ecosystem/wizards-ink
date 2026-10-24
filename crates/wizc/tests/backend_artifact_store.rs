@@ -6,14 +6,14 @@ mod oracle;
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 
-use model::{Artifact, Cache, Lease, Model, Terminal};
+use model::{Artifact, Cache, Lease, Model, Terminal, Upload};
 use oracle::Scenario;
 use wizc::check::Checked;
 use wizc::execution::{ExecutionOptions, ExecutionProfile, FailureCause};
 use wizc::interp::{ModuleUnit, Panic};
 use wizc::project;
 use wizc::runtime::{HostOccurrence, HostRequest, RuntimeDriver, ScriptedFault, SimulationDriver};
-use wizc::vm::coverage::{HostResult, Report};
+use wizc::vm::coverage::{CleanupMode, HostResult, Report};
 use wizc::vm::fault_matrix::{
     self, CaseFacts, MatrixOptions, MatrixOutcome, MatrixRequest, SimulationWorld,
 };
@@ -143,6 +143,15 @@ fn assert_host_facts(scenario: Scenario, facts: &CaseFacts) {
             };
             assert_eq!(prefix.observed_files.get(path), Some(value));
         }
+        if let HostResult::Bytes { value } = &observed.result {
+            let HostRequest::ReadBytes { path } = &occurrence.request else {
+                panic!("byte response for non-read")
+            };
+            assert_eq!(
+                prefix.observed_files.get(path).map(String::as_bytes),
+                Some(value.as_slice())
+            );
+        }
         if occurrence.injected {
             assert_eq!(facts.fault_files.as_ref(), Some(&prefix.observed_files));
         }
@@ -172,7 +181,20 @@ fn assert_baseline(scenario: Scenario, facts: &CaseFacts) {
         == Lease::Retired {
             marker_succeeded: true
         }));
-    assert_eq!(facts.coverage.cleanups.len(), review.leases.len());
+    let opened = match scenario {
+        Scenario::Missing => 0,
+        Scenario::Mixed => 1,
+        _ => scenario.requests().len(),
+    };
+    assert_eq!(review.uploads.len(), opened);
+    assert!(review.uploads.values().all(|upload| *upload
+        == Upload::Closed {
+            marker_succeeded: true
+        }));
+    assert_eq!(
+        facts.coverage.cleanups.len(),
+        review.leases.len() + review.uploads.len()
+    );
     assert!(
         facts
             .coverage
@@ -286,7 +308,10 @@ fn finite_workloads_qualify_every_baseline_occurrence_and_fresh_persistence() {
                         assert_eq!(failure.cause, FailureCause::Panic);
                         assert!(failure.message.starts_with("stdout failed:"));
                     }
-                    HostRequest::ReadText { .. } | HostRequest::WriteText { .. } => {
+                    HostRequest::ReadText { .. }
+                    | HostRequest::WriteText { .. }
+                    | HostRequest::ReadBytes { .. }
+                    | HostRequest::WriteBytes { .. } => {
                         assert!(case.facts.failure.is_none())
                     }
                     _ => panic!("unexpected application host boundary"),
@@ -294,10 +319,11 @@ fn finite_workloads_qualify_every_baseline_occurrence_and_fresh_persistence() {
                 assert_host_facts(scenario, &case.facts);
             }
             if scenario == Scenario::Cold {
+                assert!(report.baseline.facts.host_occurrences.iter().any(|occurrence| matches!(&occurrence.request, HostRequest::WriteBytes { path, .. } if path.starts_with("artifacts/"))));
                 cold_files = Some(report.baseline.facts.files.clone());
             }
             if scenario == Scenario::Warm {
-                assert!(!report.baseline.facts.host_occurrences.iter().any(|occurrence| matches!(&occurrence.request, HostRequest::WriteText { path, .. } if path.starts_with("artifacts/"))));
+                assert!(!report.baseline.facts.host_occurrences.iter().any(|occurrence| matches!(&occurrence.request, HostRequest::WriteText { path, .. } | HostRequest::WriteBytes { path, .. } if path.starts_with("artifacts/"))));
                 let review = oracle::review(scenario, &report.baseline.facts);
                 assert!(
                     review
@@ -452,11 +478,21 @@ fn panic_and_live_lease_cancellation_preserve_attempts_and_committed_release() {
                 == Lease::Retired {
                     marker_succeeded: true
                 }));
-            assert_eq!(run.coverage.cleanups.len(), review.leases.len());
+            assert_eq!(
+                run.coverage.cleanups.len(),
+                review.leases.len() + review.uploads.len()
+            );
             if scenario == Scenario::PanicAfterPublication {
                 assert_eq!(texts(&run.driver.files), expected_files(scenario));
                 assert_eq!(review.states["alpha"].terminal, Terminal::Published);
+                assert_eq!(
+                    review.uploads["alpha"],
+                    Upload::Closed {
+                        marker_succeeded: true
+                    }
+                );
             } else {
+                assert!(review.uploads.is_empty());
                 assert_eq!(texts(&run.driver.files), scenario.world().files);
                 assert_eq!(review.leases.len(), 1);
                 assert_eq!(
@@ -469,6 +505,64 @@ fn panic_and_live_lease_cancellation_preserve_attempts_and_committed_release() {
                     run.driver.stdout,
                     "request begin cancelled\nlease enter cancelled/left\nlease retire cancelled/left\nlease close cancelled/left\n"
                 );
+                assert!(
+                    run.coverage
+                        .observations
+                        .iter()
+                        .any(|observation| observation.failure_kind == Some("cancellation"))
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn an_upload_moved_to_a_cancelled_writer_or_left_in_flight_closes_once() {
+    with_program(APPLICATION, |program, checked, units| {
+        for (scenario, id, expected) in [
+            (
+                Scenario::UploadCancellation,
+                "held",
+                "cancel pending dependency",
+            ),
+            (Scenario::UploadInFlight, "queued", "upload queued"),
+        ] {
+            let run = direct(
+                program,
+                checked,
+                units,
+                scenario,
+                Default::default(),
+                None,
+                vec![],
+            );
+            retain_direct(scenario.name(), &run);
+            let failure = run.failure.as_ref().unwrap();
+            assert_eq!(failure.message, expected);
+            assert_eq!(failure.cause, FailureCause::Panic);
+            assert!(failure.suppressed.is_empty());
+            assert!(run.coverage.cleanup_complete);
+            assert_eq!(
+                run.driver.stdout,
+                format!("request begin {id}\nupload open {id}\nupload close {id}\n")
+            );
+            assert_eq!(texts(&run.driver.files), scenario.world().files);
+            let review = review_direct(scenario, &run);
+            assert!(review.violations.is_empty(), "{:?}", review.violations);
+            assert!(review.leases.is_empty());
+            assert_eq!(
+                review.uploads[id],
+                Upload::Closed {
+                    marker_succeeded: true
+                }
+            );
+            assert_eq!(review.states[id].terminal, Terminal::Abandoned);
+            let [cleanup] = run.coverage.cleanups.as_slice() else {
+                panic!("expected one upload close: {:?}", run.coverage.cleanups)
+            };
+            assert!(cleanup.entered && cleanup.completed && cleanup.failed.is_none());
+            if scenario == Scenario::UploadCancellation {
+                assert_eq!(cleanup.mode, CleanupMode::Unwind);
                 assert!(
                     run.coverage
                         .observations

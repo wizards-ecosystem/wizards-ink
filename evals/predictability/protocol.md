@@ -1,6 +1,6 @@
 # Predictability study protocol
 
-This protocol runs the semantic-predictability study of roadmap row G-030: six
+This protocol runs the semantic-predictability study of roadmap row G-136: six
 independent experienced programmers predict what sixteen unfamiliar Wizzy snippets do,
 first from source alone and then with normal tools, and the predictions are graded
 against fixed executable answer keys. It fixes who may take part, how sessions run, what
@@ -139,7 +139,7 @@ omits the fact that would correct it.
 
 ## The repair rule
 
-Before G-030 is signed off, each of these requires a documented repair and a follow-up:
+Before G-136 is signed off, each of these requires a documented repair and a follow-up:
 
 - every material misconception that is independently repeated;
 - every reproducible unsafe conclusion, even from one reader.

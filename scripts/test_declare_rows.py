@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -101,6 +102,19 @@ class DeclareTests(unittest.TestCase):
         self.assertTrue((artifacts / "fuzz" / "execution.json").is_file())
         self.assertTrue((artifacts / "manifest.json").is_file())
         self.assertFalse((artifacts / "logs").exists())
+
+    def test_the_record_names_its_declarer(self):
+        text = self.draft("G-002").read_text(encoding="utf-8")
+        self.assertIn("The owner declared G-002 held", text)
+        (self.root / "docs" / "research" / f"milestone-declarations-{DAY}.md").unlink()
+        shutil.rmtree(self.root / "docs" / "research" / "artifacts")
+        record = declare_rows.draft(
+            self.root, ["G-002"], "HEAD", [self.evidence], DAY, "release-delegate"
+        )
+        text = record.read_text(encoding="utf-8")
+        self.assertIn("The release delegate named under", text)
+        self.assertIn("0167-the-integrator-declares-m1-rows-as-release-delegate.md", text)
+        self.assertNotIn("The owner declared", text)
 
     def test_a_row_may_depend_on_another_in_the_batch(self):
         self.assertTrue(self.draft("G-002", "G-003").is_file())

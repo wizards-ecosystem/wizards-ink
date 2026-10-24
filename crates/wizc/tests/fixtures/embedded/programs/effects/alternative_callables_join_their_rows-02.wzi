@@ -1,0 +1,32 @@
+struct Quiet {
+    run: fn(String) -> String
+}
+
+fn quiet(text: String) -> String {
+    text
+}
+
+fn shout(text: String) -> String uses io {
+    print("shout {text}")
+    text
+}
+
+// A bare stored function type is authority-free, so the arm that prints
+// gives the join authority it may not hold.
+fn hook(loud: Bool) -> Quiet {
+    Quiet(run: if loud { shout } else { quiet })
+}
+
+fn pick(level: Int) -> fn(String) -> String uses fs.read {
+    match level {
+        0 => quiet
+        _ => shout
+    }
+}
+
+fn either(loud: Bool, text: String) -> String {
+    let chosen = if loud { shout } else { quiet }
+    chosen(text)
+}
+
+fn main() {}

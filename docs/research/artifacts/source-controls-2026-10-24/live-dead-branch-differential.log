@@ -1,0 +1,20 @@
+   Compiling wizc v0.0.1 (<copy>\crates\wizc)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.34s
+     Running tests\differential.rs (target\debug\deps\differential-b5bf1974adba6ac7.exe)
+
+running 11 tests
+test a_long_soak_finds_nothing_either ... ignored, a soak, not a gate: run it on purpose
+test native_regions_agree_on_a_larger_generated_corpus ... ignored, long native differential soak
+test a_failure_shrinks_to_the_statement_that_caused_it ... ok
+test native_regions_preserve_a_captured_inout_value_across_calls ... ok
+test seeds_answer_in_order_and_the_first_failing_seed_is_reported ... ok
+test native_regions_agree_on_generated_programs ... ok
+test shrinking_will_not_break_the_program_it_is_shrinking ... ok
+test shrinking_keeps_the_function_a_failure_calls ... ok
+test declared_limits_refuse_exactly_and_deterministically_on_generated_programs ... ok
+test the_two_backends_agree_on_programs_nobody_wrote ... ok
+test formatting_does_not_change_what_a_program_does ... ok
+
+test result: ok. 9 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 56.07s
+
+exit 0

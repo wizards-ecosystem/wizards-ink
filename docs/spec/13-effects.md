@@ -161,7 +161,11 @@ authority fits a row flows where that row is expected: an authority-free functio
 value flows, into a field, a list, an argument, a result or a generic type argument,
 and is covariant in a function type's result and contravariant in its parameters.
 Types inside other constructors are invariant: a `List<fn()>` is not a
-`List<fn() uses io>`.
+`List<fn() uses io>`. The arms of an `if` or a `match` that produce function values
+join at the union of their rows: each arm is held to the row of the position the
+branch's value flows into, and a binding written without a row takes every arm, so a
+call through it exercises their union. Only a function type's own row joins; rows nested
+in its parameters or result must agree between arms.
 
 ```wzi
 struct Route {
@@ -231,6 +235,15 @@ An interface requirement's clause is a ceiling of the same kind: every implement
 inferred authority fits under it, checked where its conformance is declared
 (`ceiling-exceeded`), and a call through a bound carries the ceiling as its authority, with
 every behavior facet ([chapter 10](10-traits.md#calling-through-a-bound)).
+
+The same inclusion order decides whether changing a row in a public signature keeps every
+existing use valid. A function type's row is covariant in a result, so a returned
+function's row may narrow and widening it breaks callers; it is contravariant in a
+parameter, so a callback parameter's row may widen and narrowing it refuses arguments
+callers already pass. A row in a `pub` struct field or an interface requirement is read by
+one side and supplied by the other, so any change to it breaks one of them. The compiler
+does not yet classify such a change between two versions: its authority-transition query
+reports a changed signature as unassessed.
 
 ## What is not an authority effect
 

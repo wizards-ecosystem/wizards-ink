@@ -799,11 +799,17 @@ fn concurrency_is_reproducible_without_a_seed_at_all() {
     }
 }
 
-/// The predictability study's answer keys hold under every schedule, so a
-/// reader's prediction is graded against the language, not the scheduler.
-#[test]
-#[ignore = "a soak: a seeded schedule can run s15_spinner's busy task for minutes"]
-fn predictability_keys_hold_under_every_seeded_schedule() {
+/// One predictability snippet and its retained answer key.
+struct Key {
+    name: String,
+    source: String,
+    code: u8,
+    stdout: String,
+    stderr: String,
+    effects: String,
+}
+
+fn predictability_keys() -> Vec<Key> {
     let study = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/predictability");
     let mut paths: Vec<_> = std::fs::read_dir(study.join("snippets"))
         .expect("snippets directory")
@@ -812,23 +818,160 @@ fn predictability_keys_hold_under_every_seeded_schedule() {
         .collect();
     paths.sort();
     assert_eq!(paths.len(), 16);
-    for path in paths {
-        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-        let key = std::fs::read_to_string(study.join("expected").join(format!("{name}.txt")))
-            .expect("answer key");
-        let (status, rest) = key.split_once("\n--- stdout\n").expect("key layout");
-        let (stdout, rest) = rest.split_once("--- stderr\n").expect("key layout");
-        let (stderr, _) = rest.split_once("--- effects\n").expect("key layout");
-        let code: u8 = status.strip_prefix("exit ").unwrap().parse().unwrap();
-        let source = std::fs::read_to_string(&path).expect("snippet");
-        let file = format!("{name}.wzi");
-        let (stdout, stderr) = (stdout.to_string(), stderr.to_string());
-        std::thread::spawn(move || {
-            let modules =
-                project::with_prelude(vec![project::analyze_source(&name, &file, source).unwrap()])
+    paths
+        .into_iter()
+        .map(|path| {
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let key = std::fs::read_to_string(study.join("expected").join(format!("{name}.txt")))
+                .expect("answer key");
+            let (status, rest) = key.split_once("\n--- stdout\n").expect("key layout");
+            let (stdout, rest) = rest.split_once("--- stderr\n").expect("key layout");
+            let (stderr, effects) = rest.split_once("--- effects\n").expect("key layout");
+            Key {
+                code: status.strip_prefix("exit ").unwrap().parse().unwrap(),
+                stdout: stdout.to_string(),
+                stderr: stderr.to_string(),
+                effects: effects.to_string(),
+                source: std::fs::read_to_string(&path).expect("snippet"),
+                name,
+            }
+        })
+        .collect()
+}
+
+fn snippet_modules(key: &Key) -> Vec<ModuleData> {
+    let file = format!("{}.wzi", key.name);
+    project::with_prelude(vec![
+        project::analyze_source(&key.name, &file, key.source.clone()).unwrap(),
+    ])
+    .unwrap()
+}
+
+/// ADR-0166's acceptance: every key is what the VM and the native tier
+/// observe, and what the tree walker observes unless it refuses a snippet
+/// that spawns tasks by name. The effect rows are `wzi effects --json`'s.
+#[test]
+#[cfg(not(target_family = "wasm"))]
+fn predictability_keys_hold_on_every_backend() {
+    use wizc::interp::RunOutcome;
+    use wizc::vm::{NativeTier, code::BodyId};
+    const SPAWNING: [&str; 7] = [
+        "s07_snapshot",
+        "s08_crates",
+        "s09_backlog",
+        "s10_failover",
+        "s11_mirrors",
+        "s14_renders",
+        "s15_spinner",
+    ];
+    let mut refused = Vec::new();
+    for key in predictability_keys() {
+        let refusal = std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(move || {
+                let modules = snippet_modules(&key);
+                let rows = wizc::api::Session::from_modules(modules.clone(), 0)
+                    .unwrap()
+                    .effects()
                     .unwrap();
+                let effects: String = rows
+                    .iter()
+                    .map(|row| {
+                        format!(
+                            "{}: uses [{}] behavior [{}] forwards [{}]\n",
+                            row.function,
+                            row.inferred.join(", "),
+                            row.behavior.join(", "),
+                            row.forwards.join(", "),
+                        )
+                    })
+                    .collect();
+                assert_eq!(effects, key.effects, "{} effects", key.name);
+                let checked = project::check_modules(&modules, 0).unwrap();
+                assert!(!checked.has_errors(), "{}", key.name);
+                let units = units(&modules);
+                let program = wizc::vm::compile(&checked, &units).expect("the snippet compiles");
+                let native =
+                    wizc::native::NativeProgram::compile(&program).expect("the snippet lowers");
+                assert!(
+                    (0..program.bodies().len()).any(|body| {
+                        let body = BodyId(body as u32);
+                        (0..program.body(body).code.len())
+                            .any(|pc| native.supports_region(body, pc))
+                    }),
+                    "{} has no native region",
+                    key.name
+                );
+                let launch = Launch::unflagged(&checked);
+                let observe = |run: &dyn Fn(&mut SimulationDriver) -> RunOutcome| {
+                    let mut driver = SimulationDriver::new(interp::eval::TEST_SEED);
+                    driver.strategy = ScheduleStrategy::Fifo;
+                    let outcome = run(&mut driver);
+                    let stderr = [
+                        driver.stderr.as_str(),
+                        outcome.entry_error.as_deref().unwrap_or_default(),
+                        outcome.failure.as_deref().unwrap_or_default(),
+                    ]
+                    .concat();
+                    (outcome.code, driver.stdout.clone(), stderr)
+                };
+                let vm = observe(&|driver| {
+                    wizc::vm::run_main_with_driver(&checked, &units, &launch, driver)
+                });
+                wizc::native::reset_transitions();
+                let natively = observe(&|driver| {
+                    wizc::vm::run_main_on(
+                        &checked,
+                        &units,
+                        &launch,
+                        driver,
+                        ExecutionProfile::default(),
+                        Some(NativeTier {
+                            program: &program,
+                            native: &native,
+                        }),
+                    )
+                });
+                let entered = wizc::native::transitions().region_starts;
+                let walked = observe(&|driver| {
+                    interp::run_main_with_driver(&checked, &units, &launch, driver)
+                });
+                let answer = (key.code, key.stdout.clone(), key.stderr.clone());
+                assert_eq!(vm, answer, "{} on the VM", key.name);
+                assert_eq!(natively, answer, "{} on the native tier", key.name);
+                assert!(entered > 0, "{} never entered native code", key.name);
+                if !SPAWNING.contains(&key.name.as_str()) {
+                    assert_eq!(walked, answer, "{} on the tree walker", key.name);
+                    return None;
+                }
+                let (code, stdout, stderr) = walked;
+                assert_eq!(code, 1, "{}", key.name);
+                assert!(
+                    stderr.starts_with(&format!("panic: {}\n", interp::VM_ONLY)),
+                    "{} was not refused: {stderr}",
+                    key.name
+                );
+                assert!(key.stdout.starts_with(&stdout), "{}: {stdout}", key.name);
+                Some(key.name)
+            })
+            .unwrap()
+            .join()
+            .expect("the snippet runs");
+        refused.extend(refusal);
+    }
+    assert_eq!(refused, SPAWNING);
+}
+
+/// The predictability study's answer keys hold under every schedule, so a
+/// reader's prediction is graded against the language, not the scheduler.
+#[test]
+#[ignore = "a soak: a seeded schedule can run s15_spinner's busy task for minutes"]
+fn predictability_keys_hold_under_every_seeded_schedule() {
+    for key in predictability_keys() {
+        std::thread::spawn(move || {
+            let modules = snippet_modules(&key);
             let checked = project::check_modules(&modules, 0).unwrap();
-            assert!(!checked.has_errors(), "{name}");
+            assert!(!checked.has_errors(), "{}", key.name);
             let units = units(&modules);
             for seed in 0..8 {
                 let mut driver = SimulationDriver::new(seed);
@@ -838,12 +981,13 @@ fn predictability_keys_hold_under_every_seeded_schedule() {
                     &Launch::unflagged(&checked),
                     &mut driver,
                 );
-                assert_eq!(outcome.code, code, "{name} seed {seed}");
-                assert_eq!(driver.stdout, stdout, "{name} seed {seed}");
+                let name = &key.name;
+                assert_eq!(outcome.code, key.code, "{name} seed {seed}");
+                assert_eq!(driver.stdout, key.stdout, "{name} seed {seed}");
                 let failure = outcome.failure.unwrap_or_default();
                 assert_eq!(
                     failure.lines().next(),
-                    stderr.lines().next(),
+                    key.stderr.lines().next(),
                     "{name} seed {seed}"
                 );
             }

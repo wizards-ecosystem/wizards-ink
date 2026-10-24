@@ -241,6 +241,10 @@ moves alone. Flipping visibility is therefore one change, not a setting:
   tag workflow, and its archive digest and human review are retained.
 - [ ] The press kit and claims matrix are complete and link to evidence, not screenshots
   alone.
+- [ ] G-136: six independent experienced programmers complete the
+  [predictability study](../../evals/predictability/protocol.md), and its required repairs
+  and follow-up are recorded
+  ([ADR-0166](../decisions/0166-the-reader-study-gates-the-public-preview.md)).
 
 ### Contributor and community readiness
 

@@ -168,13 +168,21 @@ Its build, source reviews and reconciliation remain separate from the finite ind
 compiler-law expectations. The current catalog still has 68 absent implementations;
 original-contract fidelity and comparative grading remain open.
 
-## Work still required
+## Work this record began with
 
-G-023 still requires wider Core coverage, broader independent
-ownership and primitive laws, the remaining metamorphic relations, per-pass semantic
-properties and native translation validation. A successful structural check establishes
-consistent representation, not semantic equivalence. A matching backend result alone
-does not promote a law's evidence class.
+On 2026-09-05 G-023 still required wider Core coverage, broader independent ownership and
+primitive laws, the metamorphic relations, per-pass semantic properties and native
+translation validation. The later sections deliver them: the five
+[metamorphic relations](#metamorphic-relations-2026-10-02) on the tree walker, the VM and
+the native-enabled VM, the
+[wider Core references and complete native domain](#2026-10-09-wider-core-references-and-complete-native-domain),
+the [isolated controls](#2026-10-09-suspension-observations-and-isolated-controls) at every
+ladder level, and the per-pass contracts in the
+[pass-contract table](../design/compiler-architecture.md#pass-contracts). The
+[2026-10-24 section](#2026-10-24-current-coverage-and-a-rerun-source-level-control) states
+current coverage and reruns the source-level control. A successful structural check
+establishes consistent representation, not semantic equivalence. A matching backend result
+alone does not promote a law's evidence class.
 
 Hosted CI and site runs at `493b199` and pushed `7ae3565` failed before any job step ran.
 The inspected Windows and site annotations cite the account billing/spending gate. The
@@ -607,8 +615,13 @@ rewrite must print the same output and panic with the same message on the tree w
 on the VM, each backend compared with itself. The panic is compared by its message, not
 its location, because every rewrite moves code, as the formatting relation already does; a
 generated program never calls `exit`, so the same panic, or none, is the same exit status.
-Natively, the first 8 rewritten programs of each seed, 96 per relation, run on the VM with
-native regions and must agree in output, error output and panic message, before and after.
+The VM with native code runs every program and its rewrite as well, all 720 per relation,
+and must agree in output, error output and panic message, before and after. Until
+2026-10-22 (`dc7997d7`) that native comparison covered only the first 8 rewritten programs
+of each seed, 96 per relation. Each native-enabled run is classified as wholly compiled
+code, native regions with the VM running the rest, or the VM alone, and each test fails
+when its wholly compiled runs fall below a floor of half the count measured when the floor
+was set (45 to 51 per relation).
 
 A disagreement fails the test with the smallest list of pieces on which the rewrite still
 applies and still changes an observation, found by the existing shrinker; the rewrite's
@@ -619,10 +632,14 @@ are its success path.
 
 ### Results
 
-All five relations hold on the tree walker and the VM over 720 rewritten programs each,
-and natively over 96 each, the first 8 rewritten programs of each of the 12 seeds
-(`tested`, Windows GNU debug build). Rename, reorder, inline and dead branch held natively
-from the change; extraction holds natively since 2026-10-04, after the repair below.
+All five relations hold on the tree walker, the VM and the native-enabled VM over 720
+rewritten programs each, 60 for each of the 12 seeds (`tested`). Of each relation's 1,440
+native-enabled runs, the programs and their rewrites, 91 to 102 run wholly as compiled
+code and the rest run native regions with the VM running the rest, so the native
+comparison is complete-native evidence only for those runs. Between 2026-10-02 and
+2026-10-22 the native comparison covered 96 programs per relation. Rename, reorder, inline
+and dead branch held natively from the change; extraction holds natively since 2026-10-04,
+after the repair below.
 
 The extract relation did not hold natively at first. At seed 55, case 4, the rewritten
 program printed a different tree natively than on the VM. Reduced by hand to the
@@ -636,9 +653,10 @@ register-wide scalar type the bytecode compiler records for a copy as a proof of
 copy holds. The runtime-tcb lane's `0a45727` repairs it, and it is on `main` from
 `6ced523`; the
 [native correctness record](native-correctness-2026-09-26.md#a-match-passed-as-a-call-argument-2026-10-03)
-states the cause, the repair and its fixtures. With the repair,
-`extracting_a_run_of_statements_into_a_function_changes_nothing_natively` holds over the
-same 96 programs as the other four native tests, seed 55's among them (`tested`).
+states the cause, the repair and its fixtures. With the repair, the extract relation's
+native comparison held over the same 96 programs as the other four, seed 55's among them,
+and since `dc7997d7` `extracting_a_run_of_statements_into_a_function_changes_nothing` holds
+it over all 720 (`tested`).
 
 While the relations were written, the inline relation caught one unsound fact of the
 generator's own: `Float` arithmetic was recorded as unable to panic, so a `let` whose
@@ -678,7 +696,7 @@ never composed. A rewrite's meaning preservation rests on the recorded facts, wh
 soundness is `argued` from the generator and tested only as far as the relations
 themselves would expose it. Panic locations, the frames a panic prints, allocation and
 reference-count observations and scheduler behavior are not compared. Native execution is
-compared on 96 programs per relation. The generated programs hold no resources, no loops
+compared on all 720 programs per relation, most of them as regional runs. The generated programs hold no resources, no loops
 with `break` or `continue` and no suspension, so the relations say nothing about cleanup
 order, abnormal unwind or scheduling.
 
@@ -1706,3 +1724,43 @@ native validation remains the named 2,521-case finite domain with explicit
 incomplete-body and Float remainder refusal. No nightly, scale, sanitizer,
 Miri, soak, general quiescence or owner-declaration result follows. Independent
 cumulative review and combined integration qualification remain required.
+
+## 2026-10-24 Current coverage and a rerun source-level control
+
+The five metamorphic relations of
+[`tests/metamorphic.rs`](../../crates/wizc/tests/metamorphic.rs) rename a bound name,
+reorder independent pieces, inline a pure `let` read once, extract a run of statements into
+a function and add a dead branch. Each rewrites 60 generated programs for each of the 12
+seeds of the backend differential (1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144 and 233), 720
+per relation, and requires every program and its rewrite to print the same, panic with the
+same message and exit the same on the tree walker, on the VM and on the VM with native
+code. Each test also counts its 1,440 native-enabled runs as wholly compiled, regional or
+VM-only and fails when the wholly compiled ones fall below its floor of 45 to 51. A sixth
+test, `a_rewrite_that_changes_meaning_is_reported_on_a_smaller_program`, holds the failure
+path. All six passed in the merge tier at `3b2fea43`, with every other oracle test
+(`tested`, Windows 11).
+
+The source-level control of the
+[2026-10-09 isolated controls](#2026-10-09-suspension-observations-and-isolated-controls)
+kept only its receipt; its patch, log and result were not retained. It was rerun on
+2026-10-24 in an isolated copy of `c9ea74f2`, whose production source equals `main` at
+`fd9b24fa`, beside a second source-level control. The unchanged copy passed both catching
+tests first.
+
+- **Wrong token publication.** The lexer published its `Eof` token one byte past the end
+  of the source. The unchanged
+  `eof_and_scalar_token_have_exact_work_and_record_costs` failed with exit 101 on the
+  debug-mode lossless lexer invariant (`tested`).
+- **Live dead branch.** Lowering from syntax to the AST turned the condition of an
+  `if false` with no `else` into `true`. The unchanged `adding_a_dead_branch_changes_nothing`
+  failed with exit 101 on all 12 seeds at their first case. The backend differential on
+  the same mutated copy passed: the tree walker, the VM and the native tier share the
+  defect, and the failing reports show the three agreeing on the wrong output. Only the
+  relation, which compares each backend with itself, exposed it (`tested`).
+
+No production pass or test was weakened. The patches, the unchanged and mutated logs and
+their sha256 sums are retained in the
+[source-control artifacts](artifacts/source-controls-2026-10-24/README.md). These controls
+show that the named tests fail on these two wrong transformations; they do not measure what
+share of source-level mistakes the oracles would catch, and the other ladder levels'
+controls still bind their October baselines. G-023 is not declared held by this record.

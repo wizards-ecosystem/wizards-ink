@@ -999,6 +999,11 @@ fn the_handoff_model_keeps_one_owner_and_one_discharge_over_every_interleaving()
     use handoff_model::{HANDOFFS, State, explore};
     for handoff in HANDOFFS {
         let reached = explore(handoff, 6);
+        assert_eq!(
+            reached,
+            explore(handoff, 7),
+            "{handoff:?} reaches new machines past depth 6"
+        );
         for state in [
             State::SenderOwned,
             State::InFlight,
@@ -1028,7 +1033,7 @@ fn handoffs_follow_the_ownership_model() {
     use Event::*;
     use Handoff::*;
     use handoff_model::{Event, Handoff, Machine, Party, State};
-    const FIXTURES: [(&str, Handoff, &[Event], &str); 17] = [
+    const FIXTURES: [(&str, Handoff, &[Event], &str); 24] = [
         (
             include_str!(
                 "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-01.wzi"
@@ -1165,6 +1170,62 @@ fn handoffs_follow_the_ownership_model() {
             &[Commit, Cancel(Party::Receiver), ScopeExit],
             "panic: boom",
         ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-18.wzi"
+            ),
+            Rendezvous,
+            &[Commit, Panic(Party::Sender), Cancel(Party::Receiver)],
+            "panic: boom",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-19.wzi"
+            ),
+            Buffered,
+            &[Cancel(Party::Sender)],
+            "panic: boom",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-20.wzi"
+            ),
+            Buffered,
+            &[Panic(Party::Sender)],
+            "panic: boom",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-21.wzi"
+            ),
+            Buffered,
+            &[Commit, Cancel(Party::Receiver), Abandon],
+            "panic: boom",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-22.wzi"
+            ),
+            SpawnArgument,
+            &[Cancel(Party::Sender)],
+            "panic: boom",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-23.wzi"
+            ),
+            Rendezvous,
+            &[Commit, Take, Cancel(Party::Receiver)],
+            "panic: boom",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-24.wzi"
+            ),
+            SpawnArgument,
+            &[Commit, Take, Cancel(Party::Receiver)],
+            "panic: boom",
+        ),
     ];
     for (index, (source, handoff, events, panic)) in FIXTURES.into_iter().enumerate() {
         let (out, failure) = run(source);
@@ -1251,6 +1312,27 @@ fn handoffs_agree_natively() {
         ),
         include_str!(
             "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-17.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-18.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-19.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-20.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-21.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-22.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-23.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-24.wzi"
         ),
         include_str!(
             "fixtures/embedded/programs/concurrency/a_value_left_in_a_channel_closes_in_the_task_that_drops_it_last-01.wzi"

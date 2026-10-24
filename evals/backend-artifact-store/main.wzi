@@ -1,10 +1,64 @@
-import std.fs as fs
+import std.fs
+
+enum Format {
+    Lines
+    Framed
+}
 
 struct BuildRequest {
     id: String
     key: String
     left: String
     right: String
+    format: Format
+}
+
+interface Codec {
+    fn encode(codec: Self, key: String, left: String, right: String) -> Bytes
+}
+
+struct LineCodec {}
+
+struct FrameCodec {}
+
+conform LineCodec to Codec {
+    fn encode(codec: LineCodec, key: String, left: String, right: String) -> Bytes {
+        "artifact {key}\n{left}\n{right}\n".encode_utf8()
+    }
+}
+
+// Length prefixes make the body name its dependency contents unambiguously.
+conform FrameCodec to Codec {
+    fn encode(codec: FrameCodec, key: String, left: String, right: String) -> Bytes {
+        "artifact {key} framed\n{frame(left)}{frame(right)}".encode_utf8()
+    }
+}
+
+fn frame(text: String) -> String {
+    "{text.byte_count()}:{text}\n"
+}
+
+resource Upload {
+    request: BuildRequest
+    body: Bytes
+}
+
+fn close(upload: Upload) uses io {
+    match upload {
+        Upload(request, body: _) => print("upload close {request.id}")
+    }
+}
+
+fn open_upload<C: Codec>(
+    codec: C,
+    request: BuildRequest,
+    left: String,
+    right: String,
+) -> Upload
+    uses io
+{
+    print("upload open {request.id}")
+    Upload(request: request, body: codec.encode(request.key, left, right))
 }
 
 resource PendingRead {
@@ -63,20 +117,22 @@ fn prepare(
     pending.outcome = fs.read_text(pending.path)
 }
 
-fn publish(request: BuildRequest, body: String) -> Result<(), String> uses fs {
+fn publish(upload: Upload) -> Result<(), String> uses fs, io {
+    let request = upload.request
+    let body = upload.body
     let path = "artifacts/{request.key}"
-    match fs.read_text(path) {
+    match fs.read_bytes(path) {
         Ok(existing) => {
             if existing != body {
                 return Err("collision")
             }
         }
         Err(fs.Error.NotFound(_)) => {
-            match fs.write_text(path, body) {
+            match fs.write_bytes(path, body) {
                 Ok(_) => {}
                 Err(_) => return Err("artifact write")
             }
-            match fs.read_text(path) {
+            match fs.read_bytes(path) {
                 Ok(stored) => {
                     if stored != body {
                         return Err("verification mismatch")
@@ -96,7 +152,21 @@ fn publish(request: BuildRequest, body: String) -> Result<(), String> uses fs {
     }
 }
 
-fn build(request: BuildRequest) -> Result<(), String> uses fs, io {
+fn write_uploads(uploads: Channel<Upload>, outcomes: Channel<Result<(), String>>)
+    uses fs, io
+{
+    while let Some(upload) = uploads.receive() {
+        outcomes.send(publish(upload))
+    }
+}
+
+fn build(
+    request: BuildRequest,
+    uploads: Channel<Upload>,
+    outcomes: Channel<Result<(), String>>,
+) -> Result<(), String>
+    uses fs.read, io
+{
     print("request begin {request.id}")
     let left_done: Channel<Result<String, fs.Error>> = channel(1)
     let right_done: Channel<Result<String, fs.Error>> = channel(1)
@@ -108,23 +178,41 @@ fn build(request: BuildRequest) -> Result<(), String> uses fs, io {
     }
     let prepared = (left_done.receive().unwrap(), right_done.receive().unwrap())
     match prepared {
-        (Ok(left), Ok(right)) =>
-            publish(request, "artifact {request.key}\n{left}\n{right}\n")
+        (Ok(left), Ok(right)) => {
+            let upload = match request.format {
+                Format.Lines => open_upload(LineCodec(), request, left, right)
+                Format.Framed => open_upload(FrameCodec(), request, left, right)
+            }
+            uploads.send(upload)
+            outcomes.receive().unwrap()
+        }
         _ => Err("required dependency")
     }
 }
 
 fn run_requests(requests: List<BuildRequest>) uses fs, io {
-    for request in requests {
-        match build(request) {
-            Ok(_) => print("result {request.id} published")
-            Err(_) => print("result {request.id} rejected")
+    let uploads: Channel<Upload> = channel(0)
+    let outcomes: Channel<Result<(), String>> = channel(0)
+    scope {
+        let _ = spawn write_uploads(uploads, outcomes)
+        for request in requests {
+            match build(request, uploads, outcomes) {
+                Ok(_) => print("result {request.id} published")
+                Err(_) => print("result {request.id} rejected")
+            }
         }
+        uploads.close()
     }
 }
 
 fn alpha(key: String) -> BuildRequest {
-    BuildRequest(id: "alpha", key: key, left: "deps/base", right: "deps/util")
+    BuildRequest(
+        id: "alpha",
+        key: key,
+        left: "deps/base",
+        right: "deps/util",
+        format: Format.Lines,
+    )
 }
 
 fn cold() uses fs, io {
@@ -136,6 +224,7 @@ fn cold() uses fs, io {
                 key: "beta-v1",
                 left: "deps/shared",
                 right: "deps/other",
+                format: Format.Framed,
             ),
         ],
     )
@@ -152,6 +241,13 @@ fn wait_pending(ready: Channel<Int>, blocked: Channel<Int>) -> Int uses io {
     let completion: Channel<Result<String, fs.Error>> = channel(1)
     let pending = pending_read("cancelled", "left", "deps/base", completion, 0)
     print("lease enter cancelled/left")
+    ready.send(1)
+    blocked.receive().unwrap()
+}
+
+fn hold_upload(upload: Upload, ready: Channel<Int>, blocked: Channel<Int>) -> Int
+    uses io
+{
     ready.send(1)
     blocked.receive().unwrap()
 }
@@ -196,18 +292,21 @@ test "backend mixed" {
                 key: "alpha-v1",
                 left: "deps/shared",
                 right: "deps/util",
+                format: Format.Lines,
             ),
             BuildRequest(
                 id: "beta",
                 key: "beta-v1",
                 left: "deps/shared",
                 right: "deps/other",
+                format: Format.Framed,
             ),
             BuildRequest(
                 id: "gamma",
                 key: "gamma-v1",
                 left: "deps/base",
                 right: "deps/util",
+                format: Format.Framed,
             ),
         ],
     )
@@ -248,4 +347,38 @@ test "backend bounded cleanup" {
     let completion: Channel<Result<String, fs.Error>> = channel(1)
     let pending = pending_read("cleanup", "left", "deps/base", completion, 100000)
     print("lease enter cleanup/left")
+}
+
+test "backend upload cancellation" {
+    print("request begin held")
+    let ready: Channel<Int> = channel(0)
+    let blocked: Channel<Int> = channel(0)
+    let request = BuildRequest(
+        id: "held",
+        key: "held-v1",
+        left: "deps/base",
+        right: "deps/util",
+        format: Format.Framed,
+    )
+    let upload = open_upload(FrameCodec(), request, "base=2", "util=3")
+    scope {
+        let writer = spawn hold_upload(upload, ready, blocked)
+        let _ = ready.receive()
+        let _ = spawn fail_sibling()
+        let _ = writer.join()
+    }
+}
+
+test "backend upload in flight" {
+    print("request begin queued")
+    let uploads: Channel<Upload> = channel(1)
+    let request = BuildRequest(
+        id: "queued",
+        key: "queued-v1",
+        left: "deps/base",
+        right: "deps/util",
+        format: Format.Lines,
+    )
+    uploads.send(open_upload(LineCodec(), request, "base=2", "util=3"))
+    panic("upload queued")
 }

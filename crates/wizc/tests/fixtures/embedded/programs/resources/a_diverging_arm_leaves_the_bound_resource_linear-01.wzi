@@ -1,0 +1,11 @@
+fn consume(ledger: Ledger) uses io {
+    print("consume {ledger.name}")
+}
+
+fn main() uses io {
+    var ledgers = [Ledger(name: "a"), Ledger(name: "b")]
+    loop {
+        let ledger = ledgers.pop() ?? break
+        consume(ledger)
+    }
+}
