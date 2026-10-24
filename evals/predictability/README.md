@@ -1,9 +1,11 @@
 # Predictability study materials
 
-This directory holds the materials for the semantic-predictability study of roadmap row
-G-030: sixteen short Wizzy programs, the questions readers answer about them, the fixed
-answer keys, and the protocol that runs the sessions. The sessions have not run; no
-result is recorded here. Nothing here is language law: `docs/decisions/` and `docs/spec/`
+This directory holds the materials for the semantic-predictability study: sixteen short
+Wizzy programs, the questions readers answer about them, the fixed answer keys, and the
+protocol that runs the sessions. Roadmap row G-030 holds on the keys agreeing with every
+admitting backend; the six-reader sessions are row G-136, a public-preview gate
+([ADR-0166](../../docs/decisions/0166-the-reader-study-gates-the-public-preview.md)). The
+sessions have not run; no result is recorded here. Nothing here is language law: `docs/decisions/` and `docs/spec/`
 remain authoritative, and a snippet that disagrees with them is evidence for the owner.
 
 | Path | What it holds |

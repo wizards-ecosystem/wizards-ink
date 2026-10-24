@@ -176,6 +176,8 @@ decision instead.
 | [0163](0163-a-scope-owns-its-childrens-leftover-results.md) | A scope owns its children's leftover task results and closes them in its own task at exit; a task handle cannot outlive its scope, so a deterministic scope admits effectful task results |
 | [0164](0164-a-query-reads-its-receiver.md) | A direct call lends a `read` parameter while its caller retains ownership; by-value stays the default, and caller-owned temporaries and defaults close after the call |
 | [0165](0165-list-any-stops-at-the-first-match.md) | `List.any` visits Copy elements from left to right and stops at the first matching predicate result |
+| [0166](0166-the-reader-study-gates-the-public-preview.md) | The six-reader predictability study moves to G-136 at the public preview; M1's G-030 holds on its executable keys |
+| [0167](0167-the-integrator-declares-m1-rows-as-release-delegate.md) | The integrator is the named release delegate for M1 row, stage and milestone declarations, on the owner's evidence bar |
 
 ## Researched and not taken
 

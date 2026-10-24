@@ -21,6 +21,11 @@ The **integrator**, the only contributor who updates `main`
 owner, or the contributor the owner names here for a round. Naming a contributor here
 delegates that role.
 
+For the M1 completion round the integrator is the contributor working that round under the
+owner's account, and is the release delegate
+[ADR-0167](decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) names for
+M1 declarations. The delegation ends with M1.
+
 Run `python scripts/lanes.py` for the report: which rows are ready, which lane owns each,
 and what is blocked behind what. Run `python scripts/lanes.py --check` for the gate, which
 CI also runs. Run `python scripts/lanes.py --lane <name>` for the tracked files already
@@ -115,7 +120,7 @@ left unaccounted for.
 | --- | --- |
 | G-081, G-082, G-098 | Host, OS-seam and benchmark rows whose first evidence run is an owner-operated qualification rather than a contributor task |
 | G-120 | Extending Core before a construct ships is a standing duty of the row that ships it, not a lane of its own |
-| G-135 | The lane mechanism itself is owner work outside every lane; it holds when the owner declares it |
+| G-135 | The lane mechanism itself is owner work outside every lane; it holds when it is declared |
 | G-123, G-130, G-131 | Launch copy waits on the content it describes; the launch lane above activates when it does |
 
 

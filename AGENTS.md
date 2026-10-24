@@ -58,7 +58,8 @@ contributor, human or AI. Design docs are law:
 - A check's result binds a revision. Never rerun a check where it already passed.
 - Size a task to a roadmap row or a delivery stage, not to a patch: one contract, many
   commits.
-- Rows are declared held at the owner's weekly sitting, many per record, from retained runs.
+- Rows are declared held at the owner's weekly sitting, or for M1 by the release delegate
+  ADR-0167 names, many per record, from retained runs.
   Do not prepare a declaration per row.
 
 ## Task boundaries

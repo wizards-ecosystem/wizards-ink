@@ -70,11 +70,12 @@ and LC211 adopted `List.any`: all ten comparison families and the full catalogue
 again at `6dfa832f`, before the WZA-005, WZA-006 and WZA-014 compiler changes, and 130 of
 150 tasks remain qualified. WZA-011's generic cleanup cost is still open: its structural
 cleanup witness is designed but not implemented, so LC271 still times out.
-The quiet-host measurements, exact-candidate unattended qualification, six-reader study
-and owner declarations remain outstanding. G-135 is part of the declaration packet;
-the four standing rows retain their later delivery stages.
-The reader study cannot start while independent participants are unavailable. Its
-executable answer keys can be checked now; those checks do not replace reader evidence.
+The quiet-host measurements, exact-candidate unattended qualification and declarations
+remain outstanding. Under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) the integrator declares M1 rows as release
+delegate. G-135 is part of the declaration packet; the four standing rows retain their
+later delivery stages. G-030 holds on the study's executable answer keys; the six-reader
+study is G-136, a Gate 2 item ([ADR-0166](docs/decisions/0166-the-reader-study-gates-the-public-preview.md)), and no predictability result is claimed
+until it holds.
 
 - **Native tier.** Cranelift lowering executes hot regions and is covered by
   VM/native differential tests, but there is no user-facing native-output command.
@@ -112,7 +113,7 @@ executable answer keys can be checked now; those checks do not replace reader ev
   mismatches and bounded matrix refusal as failures; the matrix labels publication
   `unassessed` because the CLI receives no program-specific publication contract. The
   tree-walker combination is explicitly refused. The implementation and CLI boundary are
-  `tested`; G-058 still awaits the owner's declaration.
+  `tested`; G-058 still awaits its declaration.
 
 - **Inference transactions and checker ownership.** One transaction owns every
   speculative checker mutation, and probing, patterns, exclusivity, marks, hole fits

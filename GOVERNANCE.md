@@ -77,13 +77,15 @@ Only the owner, or a named release delegate, declares a milestone held, creates 
 level, publishes an artifact, changes repository visibility, or makes a release claim.
 The declaration binds one source revision to the required tests, retained evidence,
 limitations, compatibility promise, artifacts, and public wording. Planned behavior is
-never published as shipped behavior. The owner declares roadmap rows at a weekly sitting:
-one record may declare every row whose acceptance holds at the declared revision, each row
+never published as shipped behavior. The owner declares roadmap rows at a weekly sitting,
+and for M1 the integrator also declares them as the release delegate
+[ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)
+names: one record may declare every row whose acceptance holds at the declared revision, each row
 with its own evidence, and that evidence may be the merge and nightly runs already retained
 at the revision rather than runs made for the declaration
 ([ADR-0148](docs/decisions/0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)).
 `scripts/declare_rows.py draft` verifies readiness and evidence and writes the record for
-the owner to complete; `apply` then sets the rows `held` and indexes the record.
+the declarer to complete; `apply` then sets the rows `held` and indexes the record.
 
 Security reports follow [SECURITY.md](SECURITY.md) and do not wait for roadmap priority.
 A public preview cannot ship until its release record names a private reporting route,
