@@ -181,6 +181,7 @@ fn lower(
             bounds_key: info.body,
             params: 0,
             lexical_fn: None,
+            copy_variant: None,
         });
     }
     for index in 0..checked.world.consts.len() {
@@ -194,6 +195,7 @@ fn lower(
             bounds_key: info.value,
             params: 0,
             lexical_fn: None,
+            copy_variant: None,
         });
         let _ = ConstId(index as u32);
     }
@@ -206,6 +208,10 @@ fn lower(
         let copy = checked.copy_bounds(fn_id).map(|_| {
             let info = &checked.world.fns[index];
             let id = compiler.reserve(info.name.clone(), info.module, info.span);
+            compiler
+                .program
+                .copy_of
+                .insert(id, compiler.program.fns[index]);
             compiler.pending.push(Pending::Fn {
                 id,
                 fn_id,
@@ -256,6 +262,7 @@ enum Pending {
         bounds_key: ExprId,
         params: u32,
         lexical_fn: Option<FnId>,
+        copy_variant: Option<FnId>,
     },
     Closure {
         id: BodyId,
@@ -264,6 +271,7 @@ enum Pending {
         body: ExprId,
         params: u32,
         lexical_fn: Option<FnId>,
+        copy_variant: Option<FnId>,
     },
 }
 
@@ -347,8 +355,8 @@ struct Compiler<'a> {
     frames: Vec<FrameBuilder>,
     work: Vec<walk::Step<'a>>,
     pending: Vec<Pending>,
-    closures: HashMap<(u32, u32), BodyId>,
-    defaults: HashMap<(u32, u32), BodyId>,
+    closures: HashMap<(u32, u32, bool), BodyId>,
+    defaults: HashMap<(u32, u32, bool), BodyId>,
     lexical_fns: HashMap<(ModuleId, ExprId), FnId>,
 }
 
@@ -987,6 +995,7 @@ impl<'a> Compiler<'a> {
                 bounds_key,
                 params,
                 lexical_fn,
+                copy_variant,
             } => {
                 let span = self.ast(module).expr(body).span;
                 let result_scalar = self
@@ -1015,14 +1024,15 @@ impl<'a> Compiler<'a> {
                                         ownership: self.ownership_class(
                                             module,
                                             ty,
-                                            &info.param_bounds,
+                                            self.copy_bounds(copy_variant)
+                                                .unwrap_or(&info.param_bounds),
                                         ),
                                     })
                             })
                             .collect(),
                         dictionaries: None,
                         lexical_fn,
-                        copy_variant: None,
+                        copy_variant,
                         result_scalar,
                         span,
                         closure: None,
@@ -1037,6 +1047,7 @@ impl<'a> Compiler<'a> {
                 body,
                 params,
                 lexical_fn,
+                copy_variant,
             } => {
                 let span = self.ast(module).expr(expr).span;
                 let result_scalar = self
@@ -1060,13 +1071,14 @@ impl<'a> Compiler<'a> {
                                 ownership: self.ownership_class(
                                     module,
                                     ty,
-                                    &self.tables(module).bodies[&expr].param_bounds,
+                                    self.copy_bounds(copy_variant)
+                                        .unwrap_or(&self.tables(module).bodies[&expr].param_bounds),
                                 ),
                             })
                             .collect(),
                         dictionaries: None,
                         lexical_fn,
-                        copy_variant: None,
+                        copy_variant,
                         result_scalar,
                         span,
                         closure: Some(expr),
@@ -1248,7 +1260,13 @@ impl<'a> Compiler<'a> {
         target.copy_calls = frame.copy_calls;
         if let Some(site) = closure_site {
             target.site = Some((module, site));
-            self.program.closure_bodies.insert((module.0, site), id);
+            if copy_variant.is_some() {
+                self.program
+                    .copy_closure_bodies
+                    .insert((module.0, site), id);
+            } else {
+                self.program.closure_bodies.insert((module.0, site), id);
+            }
         }
         super::memory::annotate_disposition(
             &mut self.program,
@@ -1258,12 +1276,19 @@ impl<'a> Compiler<'a> {
         );
     }
 
-    /// The body for a closure expression, compiled once and shared.
-    fn closure_body(&mut self, module: ModuleId, expr: ExprId) -> BodyId {
-        let key = (module.0, expr.0);
+    /// The body for a closure expression, compiled once and shared: under the
+    /// Copy plan of the function named, when one is.
+    fn closure_body(
+        &mut self,
+        module: ModuleId,
+        expr: ExprId,
+        copy_variant: Option<FnId>,
+    ) -> BodyId {
+        let key = (module.0, expr.0, copy_variant.is_some());
         if let Some(id) = self.closures.get(&key) {
             return *id;
         }
+        let general = copy_variant.map(|_| self.closure_body(module, expr, None));
         let ExprKind::Closure { params, body, .. } = &self.ast(module).expr(expr).kind else {
             unreachable!("closure body of a non-closure")
         };
@@ -1271,6 +1296,9 @@ impl<'a> Compiler<'a> {
         let span = self.ast(module).expr(expr).span;
         let id = self.reserve("fn(..)".to_string(), module, span);
         self.closures.insert(key, id);
+        if let Some(general) = general {
+            self.program.copy_of.insert(id, general);
+        }
         let lexical_fn = self.frame().lexical_fn;
         self.pending.push(Pending::Closure {
             id,
@@ -1279,19 +1307,31 @@ impl<'a> Compiler<'a> {
             body,
             params,
             lexical_fn,
+            copy_variant,
         });
         id
     }
 
-    /// A default argument runs in its callee's module, in its own frame.
-    fn default_body(&mut self, module: ModuleId, expr: ExprId, bounds_key: ExprId) -> BodyId {
-        let key = (module.0, expr.0);
+    /// A default argument runs in its callee's module, in its own frame, under
+    /// the callee's Copy plan when the call enters it.
+    fn default_body(
+        &mut self,
+        module: ModuleId,
+        expr: ExprId,
+        bounds_key: ExprId,
+        copy_variant: Option<FnId>,
+    ) -> BodyId {
+        let key = (module.0, expr.0, copy_variant.is_some());
         if let Some(id) = self.defaults.get(&key) {
             return *id;
         }
+        let general = copy_variant.map(|_| self.default_body(module, expr, bounds_key, None));
         let span = self.ast(module).expr(expr).span;
         let id = self.reserve("default".to_string(), module, span);
         self.defaults.insert(key, id);
+        if let Some(general) = general {
+            self.program.copy_of.insert(id, general);
+        }
         self.pending.push(Pending::Body {
             id,
             module,
@@ -1299,8 +1339,13 @@ impl<'a> Compiler<'a> {
             bounds_key,
             params: 0,
             lexical_fn: self.lexical_fns.get(&(module, bounds_key)).copied(),
+            copy_variant,
         });
         id
+    }
+
+    fn copy_bounds(&self, copy_variant: Option<FnId>) -> Option<&'a [TraitSet]> {
+        copy_variant.and_then(|function| self.checked.copy_bounds(function))
     }
 
     // ---- expressions ----

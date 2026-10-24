@@ -1,0 +1,20 @@
+fn mapped<T>(xs: List<T>) -> Int {
+    let count = fn(ys: List<T>) -> Int { ys.slice(0..1).len() }
+    count(xs)
+}
+
+fn padded<T>(xs: List<T>, extra: T? = None) -> Int {
+    let more = match extra {
+        Some(_) => 1
+        None => 0
+    }
+    xs.len() + more
+}
+
+fn main() uses io {
+    let names = ["a", "b"]
+    print("names {mapped(names)} {padded(names)} {padded(names, Some("c"))}")
+    print("ledgers {mapped([Ledger(name: "first"), Ledger(name: "second")])}")
+    print("padded {padded([Ledger(name: "kept")], Some(Ledger(name: "extra")))}")
+    print("defaulted {padded([Ledger(name: "alone")])}")
+}

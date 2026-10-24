@@ -290,8 +290,8 @@ pub(in crate::check) fn analyze_definition(
     Ok(output)
 }
 
-/// Plans a function's own body as if every type parameter had `Copy`, over
-/// the published tables and temporaries; parameter defaults are not walked.
+/// Plans a function's body and parameter defaults as if every type parameter had
+/// `Copy`, over the published tables, temporaries and task entry slots.
 pub(in crate::check) fn analyze_assuming_copy(
     budget: &dyn Budget,
     world: &World,
@@ -360,7 +360,7 @@ fn analyze_observing(
             info.body,
             observe,
         )?;
-        for param in info.params.iter().filter(|_| assumed.is_none()) {
+        for param in &info.params {
             budget.work(1)?;
             if let Some(default) = param.default {
                 analyze_body(
@@ -827,9 +827,39 @@ impl<'a> Walk<'a> {
     /// The slot a spawned body moved one of its linear captures into.
     fn entry_slot(&self, capture: u32) -> Result<Option<(u32, &'a Ty)>> {
         match self.spawned {
-            Some((body, base)) => self.temps.entry_capture(self.budget, body, base, capture),
+            Some((body, base)) => self.entry_capture(body, base, capture),
             None => Ok(None),
         }
+    }
+
+    /// A spawned body's entry slot for a capture. A Copy plan reads the general
+    /// plan's published slots and keeps those whose capture stays linear.
+    fn entry_capture(
+        &self,
+        body: ExprId,
+        base: u32,
+        capture: u32,
+    ) -> Result<Option<(u32, &'a Ty)>> {
+        if self.assumed.is_none() {
+            return self.temps.entry_capture(self.budget, body, base, capture);
+        }
+        self.budget.lookup(4)?;
+        let info = self
+            .tables
+            .bodies
+            .get(&body)
+            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+        for (index, slot) in &info.entry_captures {
+            self.budget.work(1)?;
+            if *index == capture {
+                let ty = info
+                    .slot_tys
+                    .get(*slot as usize)
+                    .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+                return Ok(self.still_linear(Some(ty))?.map(|ty| (*slot, ty)));
+            }
+        }
+        Ok(None)
     }
 
     fn report_task_bound(&mut self, closure: ExprId, span: Span, ty: &Ty) -> Result<()> {

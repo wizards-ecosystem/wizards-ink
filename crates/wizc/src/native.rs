@@ -1370,6 +1370,7 @@ struct ScalarClosurePlan {
     body: BodyId,
     module: ModuleId,
     site: ClosureId,
+    copy: bool,
     captures: Vec<(Reg, bool, ScalarKind)>,
     result_scalar: Option<ScalarType>,
 }
@@ -1387,6 +1388,7 @@ impl NativeScalarClosure {
             Heap::new(ClosureValue {
                 module: self.plan.module,
                 site: self.plan.site,
+                copy: self.plan.copy,
                 captures: self
                     .captures
                     .iter()
@@ -4950,14 +4952,12 @@ impl NativeProgram {
             if index >= reachable.len() || std::mem::replace(&mut reachable[index], true) {
                 continue;
             }
-            for op in program.body(body_id).code.iter().copied() {
+            let caller = program.body(body_id);
+            for (pc, op) in caller.code.iter().copied().enumerate() {
                 match op {
                     Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
-                        let id = program
-                            .function(callee)
-                            .expect("a verified function target");
-                        if let Some(body) = program.fns.get(id.0 as usize) {
-                            work.push(*body);
+                        if let Some(body) = program.call_body(caller, pc, callee) {
+                            work.push(body);
                         }
                     }
                     Op::Closure(_, body, _) => work.push(body),
@@ -5438,6 +5438,7 @@ fn scalar_closure_plan(
         body,
         module,
         site,
+        copy: program.copy_of.contains_key(&body),
         captures,
         result_scalar: program.body(body).result_scalar,
     })
@@ -5609,11 +5610,10 @@ fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
             if !direct[index] {
                 continue;
             }
-            let calls_supported = body.code.iter().all(|op| match *op {
+            let calls_supported = body.code.iter().enumerate().all(|(pc, op)| match *op {
                 Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) => program
-                    .function(callee)
-                    .and_then(|id| program.fns.get(id.0 as usize))
-                    .is_some_and(|body| direct[body.0 as usize]),
+                    .call_body(body, pc, callee)
+                    .is_some_and(|target| direct[target.0 as usize]),
                 _ => true,
             });
             if !calls_supported {
@@ -5635,16 +5635,15 @@ fn direct_tree_read_only(program: &Program, direct_bodies: &[bool]) -> Vec<bool>
             if !read_only[index] {
                 continue;
             }
-            let writes = body.code.iter().copied().any(|op| {
+            let writes = body.code.iter().copied().enumerate().any(|(pc, op)| {
                 if aggregate_construction(op, program).is_some() {
                     return true;
                 }
                 match op {
                     Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
                         program
-                            .function(callee)
-                            .and_then(|id| program.fns.get(id.0 as usize))
-                            .is_none_or(|body| !read_only[body.0 as usize])
+                            .call_body(body, pc, callee)
+                            .is_none_or(|target| !read_only[target.0 as usize])
                     }
                     Op::Call(..) => true,
                     Op::CallDefault(_, body) => !read_only[body.0 as usize],
@@ -5856,13 +5855,9 @@ fn direct_parameter_analysis(
                     outgoing[dst as usize] = true;
                 }
                 Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) => {
-                    let id = program
-                        .function(callee)
-                        .expect("a verified function target");
                     outgoing[dst as usize] = program
-                        .fns
-                        .get(id.0 as usize)
-                        .is_some_and(|body| results[body.0 as usize]);
+                        .call_body(body, pc, callee)
+                        .is_some_and(|target| results[target.0 as usize]);
                 }
                 Op::Release(reg) => outgoing[reg as usize] = false,
                 op => {
@@ -5916,13 +5911,9 @@ fn direct_parameter_analysis(
                     return true;
                 }
                 Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) => {
-                    let id = program
-                        .function(callee)
-                        .expect("a verified function target");
                     return program
-                        .fns
-                        .get(id.0 as usize)
-                        .is_some_and(|body| results[body.0 as usize]);
+                        .call_body(body, pc, callee)
+                        .is_some_and(|target| results[target.0 as usize]);
                 }
                 Op::Load(
                     _,
@@ -6053,10 +6044,7 @@ fn direct_parameter_analysis(
                         else {
                             continue;
                         };
-                        let id = program
-                            .function(callee)
-                            .expect("a verified function target");
-                        if program.fns.get(id.0 as usize) != Some(&BodyId(target as u32))
+                        if program.call_body(caller_body, pc, callee) != Some(BodyId(target as u32))
                             || param >= count as usize
                         {
                             continue;
@@ -6294,17 +6282,13 @@ fn op_is_native(
                     .is_some_and(|end| (start..end).all(local))
         }
         Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
-            let id = program
-                .function(callee)
-                .expect("a verified function target");
             local(dst)
                 && start
                     .checked_add(count)
                     .is_some_and(|end| (start..end).all(local))
                 && program
-                    .fns
-                    .get(id.0 as usize)
-                    .is_some_and(|body| direct_bodies[body.0 as usize])
+                    .call_body(body, pc, callee)
+                    .is_some_and(|target| direct_bodies[target.0 as usize])
         }
         Op::Call(dst, Callee::Builtin(id), start, 2, writebacks) => {
             local(dst)
@@ -6715,7 +6699,7 @@ fn native_computation_entries(
         }
         work.extend(&successors[pc]);
     }
-    let staging = |op| match op {
+    let staging = |pc: usize, op| match op {
         Op::Int(..)
         | Op::Float(..)
         | Op::Bool(..)
@@ -6725,7 +6709,13 @@ fn native_computation_entries(
         | Op::Return(..) => true,
         Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
             use crate::vm::code::{OwnershipClass, ParamMode};
-            let Some(params) = program.call_params(callee) else {
+            let params = match callee {
+                Callee::Fn(_) => program
+                    .call_body(body, pc, callee)
+                    .map(|target| program.body(target).params.as_slice()),
+                _ => program.call_params(callee),
+            };
+            let Some(params) = params else {
                 return true;
             };
             if params.len() != count as usize {
@@ -6797,7 +6787,7 @@ fn native_computation_entries(
         .code
         .iter()
         .enumerate()
-        .map(|(pc, op)| reachable[pc] && native[pc] && pc >= capture_prefix && !staging(*op))
+        .map(|(pc, op)| reachable[pc] && native[pc] && pc >= capture_prefix && !staging(pc, *op))
         .collect();
     work.extend((0..body.code.len()).filter(|pc| computation[*pc]));
     while let Some(pc) = work.pop() {
@@ -6861,14 +6851,15 @@ fn function_recurses(program: &Program, start: BodyId) -> bool {
 }
 
 fn function_callees(program: &Program, body: BodyId) -> Vec<BodyId> {
-    program
-        .body(body)
+    let caller = program.body(body);
+    caller
         .code
         .iter()
-        .filter_map(|op| match *op {
-            Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => program
-                .function(callee)
-                .and_then(|id| program.fns.get(id.0 as usize).copied()),
+        .enumerate()
+        .filter_map(|(pc, op)| match *op {
+            Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
+                program.call_body(caller, pc, callee)
+            }
             _ => None,
         })
         .collect()
@@ -9599,12 +9590,8 @@ fn emit_op(
             next(builder)?;
         }
         Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
-            let id = program
-                .function(callee)
-                .expect("a verified function target");
-            let body = program
-                .fns
-                .get(id.0 as usize)
+            let body = &program
+                .call_body(context.body, pc, callee)
                 .ok_or_else(|| format!("instruction {pc} has an invalid function"))?;
             context.direct_functions[body.0 as usize]
                 .ok_or_else(|| format!("instruction {pc} lost its native target"))?;
@@ -10211,11 +10198,10 @@ fn direct_scalar_kind_at(
         }
         match op {
             Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
-                let id = context.program.function(callee)?;
-                let body = context.program.fns.get(id.0 as usize)?;
+                let body = context.program.call_body(context.body, pc, callee)?;
                 return context
                     .program
-                    .body(*body)
+                    .body(body)
                     .result_scalar
                     .map(ScalarKind::from);
             }
@@ -15742,6 +15728,7 @@ mod tests {
                             body: BodyId(1),
                             module: ModuleId(0),
                             site: ClosureId::new(ItemId::Main, 0),
+                            copy: false,
                             captures: vec![(2, false, ScalarKind::Int)],
                             result_scalar,
                         }),
@@ -15820,6 +15807,7 @@ mod tests {
                     body: BodyId(1),
                     module: ModuleId(0),
                     site: ClosureId::new(ItemId::Main, 0),
+                    copy: false,
                     captures: vec![(2, false, ScalarKind::Int)],
                     result_scalar: None,
                 }),

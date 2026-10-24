@@ -169,6 +169,20 @@ impl Checked {
             .and_then(|plan| plan.bounds(function))
     }
 
+    /// The function whose Copy plan covers `body`: its own, a parameter default's or a closure's.
+    pub(crate) fn copy_owner(&self, module: ModuleId, body: ast::ExprId) -> Option<FnId> {
+        self.copy_plan
+            .as_ref()
+            .and_then(|plan| plan.owner(module, body))
+    }
+
+    /// Forgets the Copy plans, so every frame runs the general plan: the control
+    /// for a cost the Copy plans remove.
+    #[cfg(test)]
+    pub(crate) fn drop_copy_plan(&mut self) {
+        self.copy_plan = None;
+    }
+
     /// Whether this direct call enters its callee's Copy plan, from a frame
     /// running the general plan or its own function's Copy plan.
     pub(crate) fn copy_call(&self, module: ModuleId, call: ast::ExprId, from_copy: bool) -> bool {

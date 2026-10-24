@@ -1473,7 +1473,7 @@ mod tests {
     const CONST_GRAPH_FORMULA: (u64, u64, u64) = (3, 3, 0);
     const EXECUTION_MODULES_FORMULA: (u64, u64, u64) = (10, 10, 0);
     const REPLACEMENT_PLAN_FORMULA: (u64, u64, u64) = (3, 3, 0);
-    const COPY_PLAN_FORMULA: (u64, u64, u64) = (4, 4, 0);
+    const COPY_PLAN_FORMULA: (u64, u64, u64) = (6, 6, 0);
     const EXECUTION_IDENTITY_FORMULA: (u64, u64, u64) = (1, 1, 0);
     const OUTER_RECORD_WORK: u64 = 1;
     const FIELD_RETIREMENT_WORK: u64 = MODULE_TABLES_FORMULA.0
@@ -1554,9 +1554,9 @@ mod tests {
         assert_retirement_formula(&checked.replacement_plan, REPLACEMENT_PLAN_FORMULA);
         assert_retirement_formula(&checked.copy_plan, COPY_PLAN_FORMULA);
         assert_retirement_formula(&checked.execution_identity, EXECUTION_IDENTITY_FORMULA);
-        assert_eq!(FIELD_RETIREMENT_WORK, 57);
-        assert_eq!(FIELD_FORMULA_WORK, 57);
-        assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 5_287 + 2 + 114 + 2);
+        assert_eq!(FIELD_RETIREMENT_WORK, 59);
+        assert_eq!(FIELD_FORMULA_WORK, 59);
+        assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 5_287 + 2 + 118 + 2);
         assert_eq!(CHECKED_RETIREMENT_FIXTURE_STORAGE, 1_072);
 
         let cleanup = CompilerControl::new(CompilerProfile::default());

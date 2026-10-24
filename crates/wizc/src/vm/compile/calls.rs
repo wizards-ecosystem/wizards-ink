@@ -393,11 +393,20 @@ impl<'a> Compiler<'a> {
                     Some(steps) => self.pass_dictionaries(window + 1, &steps, span, &[]),
                     None => 0,
                 };
-                self.emit_pending(
+                let pc = self.emit_pending(
                     Op::Call(converted, Callee::Fn(id), window, 1 + passed, table),
                     span,
                     &[],
                 );
+                let from_copy = self
+                    .frames
+                    .last()
+                    .expect("a try body")
+                    .copy_variant
+                    .is_some();
+                if self.checked.copy_call(module, expr, from_copy) {
+                    self.frame().copy_calls.push(pc as u32);
+                }
             }
             CallTarget::Requirement {
                 interface,
@@ -867,6 +876,22 @@ impl<'a> Compiler<'a> {
         } = state;
         let mut pending = self.call_plan(expr);
         let mut read_defaults = Vec::new();
+        let copy = match res.target {
+            CallTarget::Fn(id)
+                if self.checked.copy_call(
+                    self.module(),
+                    expr,
+                    self.frames
+                        .last()
+                        .expect("a call body")
+                        .copy_variant
+                        .is_some(),
+                ) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        };
         if let CallTarget::StructUpdate(_) = res.target {
             self.struct_update(expr, &res.args, &given, dst, &mut pending, span);
             self.release(mark);
@@ -911,8 +936,10 @@ impl<'a> Compiler<'a> {
                         }
                         _ => unreachable!("only named functions have default arguments"),
                     };
-                    let body = self.default_body(callee_module, *default, bounds_key);
-                    let bounds = &self.tables(callee_module).bodies[&bounds_key].param_bounds;
+                    let body = self.default_body(callee_module, *default, bounds_key, copy);
+                    let bounds = self
+                        .copy_bounds(copy)
+                        .unwrap_or(&self.tables(callee_module).bodies[&bounds_key].param_bounds);
                     let ownership = self
                         .tables(callee_module)
                         .expr_tys
@@ -1008,12 +1035,7 @@ impl<'a> Compiler<'a> {
                 span,
                 &pending,
             );
-            let frame = self.frames.last().expect("a call body");
-            if matches!(callee, Callee::Fn(_))
-                && self
-                    .checked
-                    .copy_call(module, expr, frame.copy_variant.is_some())
-            {
+            if copy.is_some() {
                 self.frame().copy_calls.push(pc as u32);
             }
         }

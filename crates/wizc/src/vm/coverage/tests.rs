@@ -291,24 +291,60 @@ fn a_copy_body_counts_for_its_general_body_and_declares_nothing() {
             .iter()
             .all(|site| site.body == program.general_body(BodyId(site.body)).0)
     );
-    let branches: Vec<_> = copied
-        .sites
-        .iter()
-        .filter(|site| site.body == general.0 && site.branch)
-        .collect();
-    assert_eq!(branches.len(), 2);
-    for site in branches {
-        assert!(
-            site.counts.taken > 0 && site.counts.not_taken > 0,
-            "{site:?}"
-        );
-    }
+    let module = program.body(general).module;
+    let picked = |body: u32| {
+        let info = program.body(BodyId(body));
+        info.module == module
+            && program.general_body(BodyId(body)).0 == body
+            && !info.name.starts_with("test ")
+    };
+    let covered = |report: &Report| {
+        report
+            .sites
+            .iter()
+            .filter(|site| picked(site.body) && site.branch)
+            .map(|site| {
+                (
+                    site.body,
+                    site.pc,
+                    site.counts.taken > 0,
+                    site.counts.not_taken > 0,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let branches = covered(&copied);
+    assert_eq!(branches, covered(&control));
+    let closure = program
+        .closure_bodies
+        .values()
+        .find(|body| program.body(**body).module == module)
+        .unwrap();
+    assert!(
+        branches
+            .iter()
+            .any(|(body, _, taken, not_taken)| *body == closure.0 && *taken && *not_taken),
+        "{branches:?}"
+    );
+    assert!(
+        branches
+            .iter()
+            .any(|(body, _, taken, not_taken)| *body == general.0 && *taken && *not_taken),
+        "{branches:?}"
+    );
+    assert!(
+        program
+            .copy_of
+            .values()
+            .any(|body| program.body(*body).name == "default")
+    );
+    assert!(program.copy_of.values().any(|body| body == closure));
     let source = include_str!("../../../tests/fixtures/embedded/programs/coverage/copy_calls.wzi");
     let lines = |report: &Report| {
         report
             .sites
             .iter()
-            .filter(|site| site.body == general.0 && site.counts.executions > 0)
+            .filter(|site| picked(site.body) && site.counts.executions > 0)
             .map(|site| source[..site.span.start as usize].matches('\n').count() + 1)
             .collect::<std::collections::BTreeSet<_>>()
     };

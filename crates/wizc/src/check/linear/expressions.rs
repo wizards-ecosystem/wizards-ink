@@ -265,9 +265,7 @@ impl<'a> Walk<'a> {
                         continue;
                     }
                     let capture = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
-                    let Some((_, ty)) =
-                        self.temps.entry_capture(self.budget, expr, base, capture)?
-                    else {
+                    let Some((_, ty)) = self.entry_capture(expr, base, capture)? else {
                         return Err(self.budget.stop_error(CompilerError::Invalidated));
                     };
                     if crate::check::traits::holds_from_in(

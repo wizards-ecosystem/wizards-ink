@@ -1,0 +1,27 @@
+fn letters(n: Int) -> List<String> {
+    var cs = List<String>()
+    for _ in 0..n {
+        cs.push("x")
+    }
+    cs
+}
+
+fn tally<T>(xs: List<T>, i: Int) -> Int {
+    xs.slice(i..(i + 1)).len()
+}
+
+fn spawned<T: Transfer>(xs: List<T>, i: Int) -> Int {
+    scope {
+        let task = spawn tally(xs, i)
+        task.join()
+    }
+}
+
+fn main() uses io {
+    let cs = letters(COUNT)
+    var total = 0
+    for i in 0..COUNT {
+        total += spawned(cs, i)
+    }
+    print("{total}")
+}

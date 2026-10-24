@@ -710,12 +710,8 @@ struct Home {
 /// failure site: the one with the same source span and kind, in order of occurrence.
 fn homes(program: &Program) -> Vec<Option<Home>> {
     let mut homes: Vec<Option<Home>> = program.bodies().iter().map(|_| None).collect();
-    for (function, copy) in program.copy_fns.iter().enumerate() {
-        let Some(copy) = copy else {
-            continue;
-        };
-        let general = program.fns[function];
-        let (from, to) = (program.body(*copy), program.body(general));
+    for (copy, general) in &program.copy_of {
+        let (from, to) = (program.body(*copy), program.body(*general));
         let key = |body: &super::code::Body, pc: usize| {
             (body.spans[pc], std::mem::discriminant(&body.code[pc]))
         };

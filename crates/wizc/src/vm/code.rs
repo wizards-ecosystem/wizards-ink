@@ -562,6 +562,10 @@ pub struct Program {
     pub(crate) fns: Vec<BodyId>,
     /// Each function's body planned for `Copy` type arguments, when it has one.
     pub(crate) copy_fns: Vec<Option<BodyId>>,
+    /// Closure bodies planned for `Copy` type arguments, by site.
+    pub(crate) copy_closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
+    /// Each body planned for `Copy` type arguments, and the general body it was planned from.
+    pub(crate) copy_of: std::collections::HashMap<BodyId, BodyId>,
     pub(crate) tests: Vec<BodyId>,
     pub(crate) consts: Vec<BodyId>,
     pub(crate) strings: Vec<String>,
@@ -589,6 +593,8 @@ impl Default for Program {
             enum_variant_arities: Vec::new(),
             fns: Vec::new(),
             copy_fns: Vec::new(),
+            copy_closure_bodies: std::collections::HashMap::new(),
+            copy_of: std::collections::HashMap::new(),
             tests: Vec::new(),
             consts: Vec::new(),
             strings: Vec::new(),
@@ -728,10 +734,26 @@ impl Program {
 
     /// The general body a Copy body was planned from, or the body itself.
     pub fn general_body(&self, body: BodyId) -> BodyId {
-        self.copy_fns
-            .iter()
-            .position(|copy| *copy == Some(body))
-            .map_or(body, |function| self.fns[function])
+        self.copy_of.get(&body).copied().unwrap_or(body)
+    }
+
+    /// The body a closure value runs: its site's Copy body when the frame that
+    /// created it ran a Copy plan.
+    pub(crate) fn closure_target(&self, closure: &crate::interp::value::ClosureValue) -> BodyId {
+        let key = (closure.module.0, closure.site);
+        if closure.copy {
+            self.copy_closure_bodies[&key]
+        } else {
+            self.closure_bodies[&key]
+        }
+    }
+
+    /// The body the call at `pc` of `caller` enters, for a named or dictionary callee.
+    pub(crate) fn call_body(&self, caller: &Body, pc: usize, callee: Callee) -> Option<BodyId> {
+        let function = self.function(callee)?;
+        self.fns.get(function.0 as usize)?;
+        let copy = matches!(callee, Callee::Fn(_)) && caller.enters_copy(pc);
+        Some(self.call_target(function, copy))
     }
 
     /// The body a call enters: its callee's Copy body from a call site

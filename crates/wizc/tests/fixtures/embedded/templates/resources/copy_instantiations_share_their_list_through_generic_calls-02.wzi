@@ -1,0 +1,56 @@
+struct Bag<T> {
+    items: List<T>
+}
+
+struct Count {
+    n: Int
+}
+
+conform Bag<T> to ConvertsTo<Count> {
+    fn convert(bag: Bag<T>) -> Count {
+        Count(n: bag.items.slice(0..1).len())
+    }
+}
+
+fn letters(n: Int) -> List<String> {
+    var cs = List<String>()
+    for _ in 0..n {
+        cs.push("x")
+    }
+    cs
+}
+
+fn through_closure<T>(xs: List<T>, i: Int) -> Int {
+    let window = fn(ys: List<T>) -> Int { ys.slice(i..(i + 1)).len() }
+    window(xs)
+}
+
+fn with_default<T>(xs: List<T>, i: Int, extra: T? = None) -> Int {
+    let more = match extra {
+        Some(_) => 1
+        None => 0
+    }
+    xs.slice(i..(i + 1)).len() + more
+}
+
+fn fails<T>(xs: List<T>) -> Result<Int, Bag<T>> {
+    Err(Bag(items: xs))
+}
+
+fn converted(xs: List<String>) -> Result<Int, Count> {
+    Ok(try fails(xs))
+}
+
+fn main() uses io {
+    let cs = letters(COUNT)
+    var total = 0
+    for i in 0..COUNT {
+        total += through_closure(cs, i)
+        total += with_default(cs, i)
+        total += match converted(cs) {
+            Ok(n) => n
+            Err(count) => count.n
+        }
+    }
+    print("{total}")
+}

@@ -123,15 +123,35 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
         "a function has at most one Copy body",
     )?;
     for (function, copy) in program.copy_fns.iter().enumerate() {
-        let Some(copy) = copy else {
-            continue;
-        };
+        if let Some(copy) = copy {
+            site.require(
+                program.copy_of.get(copy) == Some(&program.fns[function]),
+                "a function's Copy body is planned from its general body",
+            )?;
+        }
+    }
+    for (&(module, closure), body) in &program.copy_closure_bodies {
+        site.require(
+            program.copy_of.contains_key(body)
+                && program.closure_bodies.contains_key(&(module, closure)),
+            "a Copy closure body is planned from its site's general body",
+        )?;
+    }
+    for (copy, general) in &program.copy_of {
+        site.require(
+            !program.copy_of.contains_key(general),
+            "a Copy body is planned from a general body",
+        )?;
         let copy = site.get(
             &program.bodies,
             copy.0,
             "a Copy body names an existing body",
         )?;
-        let general = &program.bodies[program.fns[function].0 as usize];
+        let general = site.get(
+            &program.bodies,
+            general.0,
+            "a Copy body's general body exists",
+        )?;
         let shape = |body: &Body| {
             (
                 body.params
@@ -331,10 +351,15 @@ impl BodyVerifier<'_> {
             self.reg(cell)?;
         }
         if let Some((module, closure)) = body.site {
+            let registered = match self.site.body.map(BodyId) {
+                Some(id) if self.program.copy_of.contains_key(&id) => {
+                    &self.program.copy_closure_bodies
+                }
+                _ => &self.program.closure_bodies,
+            };
             self.site.require(
                 module == body.module
-                    && self.program.closure_bodies.get(&(module.0, closure))
-                        == self.site.body.map(BodyId).as_ref(),
+                    && registered.get(&(module.0, closure)) == self.site.body.map(BodyId).as_ref(),
                 "a closure body is registered at its site",
             )?;
         }

@@ -1667,6 +1667,15 @@ fn generic_calls_close_resource_lists_once() {
         "names 3 3 b\nclosed second\nclosed first\nledgers 2\nrelayed 1\nclosed right\n\
          closed left\nwindow 1\nclosed wrapped\nclosure 1\nclosed middle\nclosed relayed\n"
     );
+    let closures_and_defaults = include_str!(
+        "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-06.wzi"
+    );
+    assert!(copy_calls(closures_and_defaults) > 0);
+    assert_eq!(
+        output(closures_and_defaults),
+        "names 1 2 3\nclosed second\nclosed first\nledgers 1\nclosed extra\nclosed kept\n\
+         padded 2\nclosed alone\ndefaulted 1\n"
+    );
     for (source, expected) in [
         (
             include_str!(
@@ -1679,6 +1688,18 @@ fn generic_calls_close_resource_lists_once() {
                 "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-03.wzi"
             ),
             "closed held\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-07.wzi"
+            ),
+            "names 1\nclosed held\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-08.wzi"
+            ),
+            "names 1\nclosed second\nclosed first\nclosed held\n",
         ),
     ] {
         assert!(copy_calls(source) > 0);
@@ -1704,6 +1725,18 @@ fn generic_calls_close_resource_lists_once() {
             ),
             "closed held\n",
         ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-09.wzi"
+            ),
+            "names 1\nclosed deep\nclosed held\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-10.wzi"
+            ),
+            "closed held\n",
+        ),
     ] {
         assert!(copy_calls(source) > 0);
         let (out, panic) = run_both_with_profile(source, Some(profile));
@@ -1717,13 +1750,19 @@ fn generic_calls_close_resource_lists_once() {
 
 #[test]
 fn cancellation_closes_resources_around_a_copy_frame() {
-    let source = include_str!(
-        "fixtures/embedded/programs/resources/cancellation_closes_resources_around_a_copy_frame-01.wzi"
-    );
-    assert!(copy_calls(source) > 0);
-    let (out, panic) = run_vm(source);
-    assert_eq!(out, "closed held second\nclosed held first\n");
-    assert!(panic.starts_with("panic: child failed\n"), "{panic}");
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/resources/cancellation_closes_resources_around_a_copy_frame-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/cancellation_closes_resources_around_a_copy_frame-02.wzi"
+        ),
+    ] {
+        assert!(copy_calls(source) > 0);
+        let (out, panic) = run_vm(source);
+        assert_eq!(out, "closed held second\nclosed held first\n");
+        assert!(panic.starts_with("panic: child failed\n"), "{panic}");
+    }
 }
 
 fn counted(source: &str, use_vm: bool) -> (String, wizc::memory::RuntimeCounters) {

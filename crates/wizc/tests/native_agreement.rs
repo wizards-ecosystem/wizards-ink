@@ -1167,13 +1167,20 @@ fn corpus_runs_natively_like_the_vm() {
     assert!(ran >= 458, "only {ran} programs ran");
 }
 
-/// The VM enters a generic function's Copy body on a direct call with `Copy` type
-/// arguments; the native tier calls the general body, and both give the same answer.
+/// A generic function's Copy body runs on a direct call with `Copy` type arguments,
+/// and so do the defaults, closures and tasks it reaches; the native tier honours
+/// the same choice and gives the VM's answer, on ordinary and failing exits.
 #[test]
-fn copy_calls_and_native_general_calls_agree() {
+fn copy_calls_agree_with_the_native_tier() {
     let ledger = include_str!("fixtures/embedded/programs/resources/module-01.wzi");
     let template = include_str!(
         "fixtures/embedded/templates/resources/copy_instantiations_share_their_list_through_generic_calls-01.wzi"
+    );
+    let paths = include_str!(
+        "fixtures/embedded/templates/resources/copy_instantiations_share_their_list_through_generic_calls-02.wzi"
+    );
+    let tasks = include_str!(
+        "fixtures/embedded/templates/resources/copy_instantiations_share_their_list_through_generic_calls-03.wzi"
     );
     for (source, expected, failure) in [
         (
@@ -1208,6 +1215,29 @@ fn copy_calls_and_native_general_calls_agree() {
             Some("too many"),
         ),
         (template.replace("COUNT", "64"), "4160\n", None),
+        (paths.replace("COUNT", "64"), "192\n", None),
+        (tasks.replace("COUNT", "64"), "64\n", None),
+        (
+            format!(
+                "{ledger}{}",
+                include_str!(
+                    "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-06.wzi"
+                )
+            ),
+            "names 1 2 3\nclosed second\nclosed first\nledgers 1\nclosed extra\nclosed kept\n\
+             padded 2\nclosed alone\ndefaulted 1\n",
+            None,
+        ),
+        (
+            format!(
+                "{ledger}{}",
+                include_str!(
+                    "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-08.wzi"
+                )
+            ),
+            "names 1\nclosed second\nclosed first\nclosed held\n",
+            Some("too many"),
+        ),
     ] {
         let compiled = compile_group(&source, &[]).expect("the fixture is a program");
         assert!(
