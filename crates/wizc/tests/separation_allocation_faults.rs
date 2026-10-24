@@ -69,18 +69,8 @@ unsafe impl GlobalAlloc for Injecting {
 #[global_allocator]
 static ALLOCATOR: Injecting = Injecting;
 
-const SOURCE: &str = "fn main() uses io {
-    let base = [1, 2, 3, 4]
-    print(\"start\")
-    var unique = [0, 0]
-    for i in 0..3 {
-        var copy = base
-        copy[0] = i
-        unique[1] = copy[0]
-    }
-    print(\"{base[0]} {unique[1]}\")
-}
-";
+const SOURCE: &str =
+    include_str!("fixtures/embedded/programs/separation_allocation_faults/first_growth.wzi");
 
 struct Arming {
     inner: SimulationDriver,

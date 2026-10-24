@@ -1039,17 +1039,8 @@ fn crossings_report_how_each_value_crossed() {
     );
 }
 
-const SEPARATIONS: &str = "fn main() uses io {
-    let base = [1, 2, 3, 4]
-    var unique = [0, 0]
-    for i in 0..3 {
-        var copy = base
-        copy[0] = i
-        unique[1] = copy[0]
-    }
-    print(\"{base[0]} {unique[1]}\")
-}
-";
+const SEPARATIONS: &str =
+    include_str!("fixtures/embedded/programs/runtime_observations/separations.wzi");
 
 /// Each separation's one-based line, elements copied and native flag.
 fn separations(c: &Collector) -> Vec<(usize, u64, bool)> {
@@ -1230,21 +1221,9 @@ fn separations_before_a_guest_panic_and_past_collector_capacity_are_accounted() 
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn shared_native_containers_read_by_the_vm_report_their_full_copy() {
-    let (c, counters) = run_native(
-        "fn main() uses io {
-    var table = Map<Int, Int>()
-    var values: List<Int> = []
-    for i in 0..4 {
-        table[i] = i * 10
-        values.push(i)
-        values.push(i)
-    }
-    let aliased_table = table
-    let aliased_values = values
-    print(\"{table[2]} {values} {aliased_table.len()} {aliased_values.len()}\")
-}
-",
-    );
+    let (c, counters) = run_native(include_str!(
+        "fixtures/embedded/programs/runtime_observations/shared_native_containers.wzi"
+    ));
     assert_eq!(
         separations(&c),
         [(11, 4, false), (11, 8, false), (11, 8, false)]
@@ -1282,31 +1261,8 @@ fn separations_belong_to_the_machine_that_executes_them() {
 /// it made before cancellation reached it.
 #[test]
 fn a_cancelled_task_reports_the_separations_it_made() {
-    let source = "fn boom() -> Int {
-    panic(\"stop\")
-}
-
-fn copies(ch: Channel<Int>) -> Int {
-    let base = [1, 2, 3, 4]
-    var total = 0
-    for i in 0..3 {
-        var copy = base
-        copy[0] = i
-        total += copy[1]
-    }
-    let _ = ch.receive()
-    total
-}
-
-fn main() {
-    let ch: Channel<Int> = channel(0)
-    scope {
-        let a = spawn copies(ch)
-        let _ = spawn boom()
-        let _ = a.join()
-    }
-}
-";
+    let source =
+        include_str!("fixtures/embedded/programs/runtime_observations/cancelled_separations.wzi");
     twin(source, false, Limits::default());
     let (outcome, c, counters) = run(
         source,
@@ -1350,19 +1306,8 @@ fn main() {
 /// callback's own panic outcome.
 #[test]
 fn separations_before_a_host_callback_panic_are_reported() {
-    let source = "import std.fs
-fn main() uses io, fs.read {
-    let base = [1, 2, 3, 4]
-    var unique = [0, 0]
-    for i in 0..3 {
-        var copy = base
-        copy[0] = i
-        unique[1] = copy[0]
-    }
-    let _ = fs.read_text(\"input\")
-    print(\"{base[0]} {unique[1]}\")
-}
-";
+    let source =
+        include_str!("fixtures/embedded/programs/runtime_observations/host_panic_separations.wzi");
     let modules = modules(source);
     let checked = wizc::project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
@@ -1395,7 +1340,7 @@ fn main() uses io, fs.read {
         Some("original host panic")
     );
     let c = observed.collector;
-    assert_eq!(separations(&c), [(7, 4, false); 3]);
+    assert_eq!(separations(&c), [(8, 4, false); 3]);
     assert!(c.events.iter().any(|event| event.observation.kind
         == Kind::HostEnd {
             operation: HostOperation::ReadText,
