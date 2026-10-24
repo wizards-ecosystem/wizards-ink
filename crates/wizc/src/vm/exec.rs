@@ -574,6 +574,12 @@ pub struct Vm<'a> {
     ownership: Vec<super::memory::OwnershipFlow>,
     coverage: Option<super::coverage::Collector>,
     observed_dispatch: Option<super::coverage::CodeAnchor>,
+    separations: Option<heap::SeparationWatch>,
+    _separation_pause: heap::SeparationPause,
+    /// The instruction a separation recorded now is attributed to.
+    separation_origin: Option<(TaskKey, crate::runtime::observations::SourceSite)>,
+    /// Coverage or separations need the instrumented dispatch.
+    instrumented: bool,
     matrix_control: Option<super::fault_matrix::Control>,
     checked: &'a Checked,
     driver: super::coverage::Driver<'a>,
@@ -630,6 +636,7 @@ impl Drop for Teardown {
 
 impl Drop for Vm<'_> {
     fn drop(&mut self) {
+        self.observe_separations(None);
         heap::deactivate_frame();
         // The scheduler is gone. The fields drop after this body: the guest
         // tasks' heaps hand their queues to the orphaned queue as they finish,
@@ -670,6 +677,7 @@ impl<'a> Vm<'a> {
         profile: ExecutionProfile,
     ) -> Self {
         let root_heap = TaskContext::new(true);
+        let observing = driver.observing();
         Vm {
             _running: heap::RunningMachine::new(),
             ownership: program
@@ -682,6 +690,10 @@ impl<'a> Vm<'a> {
             driver: super::coverage::Driver::new(driver),
             coverage: None,
             observed_dispatch: None,
+            separations: observing.then(heap::SeparationWatch::new),
+            _separation_pause: heap::SeparationPause::new(),
+            separation_origin: None,
+            instrumented: observing,
             matrix_control: None,
             consts: vec![None; checked.world.consts.len()],
             literals: vec![None; program.strings.len()],
@@ -843,6 +855,7 @@ impl<'a> Vm<'a> {
             return Err("coverage requires quiescent execution before a new session".to_string());
         }
         self.coverage = Some(super::coverage::Collector::new(self.program));
+        self.instrumented = true;
         Ok(())
     }
 
@@ -861,6 +874,7 @@ impl<'a> Vm<'a> {
         }
         self.driver.anchor = None;
         let unfinished_bodies = self.unfinished_bodies();
+        self.instrumented = self.separations.is_some();
         Ok(self.coverage.take().map(|collector| {
             let mut report = collector.report(self.program, units);
             report.cleanup_complete &= unfinished_bodies.is_empty();
@@ -2464,9 +2478,84 @@ impl<'a> Vm<'a> {
 
     /// Executes one instruction. `Some(value)` means a frame returned.
     fn step_instruction(&mut self) -> Trap<Option<Value>> {
-        if self.coverage.is_none() {
+        if !self.instrumented {
             return self.step_instruction_inner();
         }
+        if self.separations.is_none() {
+            return self.step_covered();
+        }
+        let span = heap::SeparationSpan::begin();
+        let frame = self.frames.last().expect("a frame");
+        let (body, pc) = (frame.body, frame.pc);
+        let info = self.program.body(body);
+        self.separation_origin = Some((
+            self.current_key(),
+            crate::runtime::observations::SourceSite {
+                module: info.module.0,
+                span: info.spans.get(pc).copied().unwrap_or(info.span),
+                body: Some(body.0),
+                pc: Some(pc as u32),
+            },
+        ));
+        let result = if self.coverage.is_some() {
+            self.step_covered()
+        } else {
+            self.step_instruction_inner()
+        };
+        self.observe_separations(None);
+        drop(span);
+        self.separation_origin = None;
+        result
+    }
+
+    /// Reports each copy-on-write separation the current span recorded: at
+    /// `native`, the site of the native transition that ends the chunk they
+    /// ran in, or else at the instruction executing.
+    fn observe_separations(&mut self, native: Option<crate::runtime::observations::SourceSite>) {
+        if self.separations.is_none() {
+            return;
+        }
+        let (task, site) = match (native, self.separation_origin) {
+            (Some(site), _) => (Some(self.current_key()), Some(site)),
+            (None, Some((task, site))) => (Some(task), Some(site)),
+            (None, None) => (
+                self.tasks
+                    .get(self.current)
+                    .and_then(Option::as_ref)
+                    .map(|task| task.key),
+                None,
+            ),
+        };
+        let task = task.map(|task| crate::runtime::observations::Task {
+            slot: task.slot,
+            generation: task.generation,
+        });
+        let watch = self.separations.as_mut().expect("a separation watch");
+        let (separated, refused) = watch.take();
+        for &elements in separated {
+            self.driver
+                .observe(crate::runtime::observations::Observation {
+                    task,
+                    site,
+                    kind: crate::runtime::observations::Kind::CopyOnWrite {
+                        elements,
+                        native: native.is_some(),
+                    },
+                });
+        }
+        if refused {
+            self.driver
+                .observe(crate::runtime::observations::Observation {
+                    task,
+                    site,
+                    kind: crate::runtime::observations::Kind::Refused {
+                        reason: crate::runtime::observations::Refusal::Allocation,
+                    },
+                });
+        }
+    }
+
+    fn step_covered(&mut self) -> Trap<Option<Value>> {
         self.observed_dispatch = None;
         let depth = self.frames.len();
         let result = self.step_instruction_inner();
@@ -3549,6 +3638,21 @@ impl<'a> Vm<'a> {
     }
 
     #[cfg(not(target_family = "wasm"))]
+    fn native_site(
+        &self,
+        state: &crate::native::NativeState,
+    ) -> crate::runtime::observations::SourceSite {
+        let (body, pc) = state.current();
+        let info = self.program.body(body);
+        crate::runtime::observations::SourceSite {
+            module: info.module.0,
+            span: info.spans.get(pc as usize).copied().unwrap_or(info.span),
+            body: Some(body.0),
+            pc: info.spans.get(pc as usize).map(|_| pc),
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     fn step_native(&mut self, index: usize) -> Trap<Option<Value>> {
         use crate::native::NativeChunk;
 
@@ -3585,8 +3689,8 @@ impl<'a> Vm<'a> {
                 crate::runtime::observations::NativeTransition::ResourceLimit
             }
         };
-        let (body, pc) = state.current();
-        let info = self.program.body(body);
+        let site = self.native_site(&state);
+        self.observe_separations(Some(site));
         let key = self.current_key();
         self.driver
             .observe(crate::runtime::observations::Observation {
@@ -3594,12 +3698,7 @@ impl<'a> Vm<'a> {
                     slot: key.slot,
                     generation: key.generation,
                 }),
-                site: Some(crate::runtime::observations::SourceSite {
-                    module: info.module.0,
-                    span: info.spans.get(pc as usize).copied().unwrap_or(info.span),
-                    body: Some(body.0),
-                    pc: info.spans.get(pc as usize).map(|_| pc),
-                }),
+                site: Some(site),
                 kind: crate::runtime::observations::Kind::Native { transition },
             });
         match chunk {
@@ -5789,12 +5888,23 @@ impl<'a> Vm<'a> {
             // as it would in the frame `enter_task` pushes.
             let key = self.current_key();
             let fuel = self.fuel.saturating_sub(1);
+            let span = self.separations.is_some().then(heap::SeparationSpan::begin);
             let chunk = native
                 .run_chunk(&mut state, &mut self.task_mut(id).depth, key, fuel)
                 .expect("native closure eligibility and execution agree");
-            if let (crate::native::NativeChunk::Returned(value), left) = chunk
+            let returned = matches!(chunk, (crate::native::NativeChunk::Returned(_), _))
                 && state.owns_nothing()
-                && !state.started_tasks()
+                && !state.started_tasks();
+            if span.is_some() {
+                self.observe_separations(Some(if returned {
+                    self.observed_site(pending.site)
+                } else {
+                    self.native_site(&state)
+                }));
+            }
+            drop(span);
+            if let (crate::native::NativeChunk::Returned(value), left) = chunk
+                && returned
             {
                 self.observe_transition(
                     self.current_key(),

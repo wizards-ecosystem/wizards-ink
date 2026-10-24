@@ -1,6 +1,6 @@
 use wizc::runtime::observations::{
-    Backend, Checkpoint, Collector, HostOperation, HostOutcome, Kind, Limits, Observation,
-    ObservedDriver, Refusal, Timing, Wait,
+    Backend, Category, Checkpoint, Collector, HostOperation, HostOutcome, Kind, Limits,
+    Observation, ObservedDriver, Refusal, Timing, Wait,
 };
 use wizc::runtime::{EffectEvent, RuntimeDriver, SimulationDriver};
 
@@ -9,6 +9,8 @@ struct Witness {
     sites: usize,
     panic_read: bool,
     latch: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+    /// Runs `SEPARATIONS` unobserved inside each stdout callback, on the tree walker when true.
+    nest: Option<bool>,
 }
 
 fn modules(source: &str) -> Vec<wizc::project::ModuleData> {
@@ -689,6 +691,19 @@ impl RuntimeDriver for Witness {
         self.sites += 1;
     }
     fn stdout(&mut self, v: &str) -> std::io::Result<()> {
+        if let Some(tree) = self.nest {
+            let modules = modules(SEPARATIONS);
+            let checked = wizc::project::check_modules(&modules, 0).unwrap();
+            let units: Vec<_> = modules.iter().map(|m| m.unit()).collect();
+            let launch = wizc::authority::Launch::unflagged(&checked);
+            let mut nested = SimulationDriver::new(47);
+            let outcome = if tree {
+                wizc::interp::run_main_with_driver(&checked, &units, &launch, &mut nested)
+            } else {
+                wizc::vm::run_main_with_driver(&checked, &units, &launch, &mut nested)
+            };
+            assert_eq!(outcome.code, 0);
+        }
         self.inner.stdout(v)
     }
     fn stderr(&mut self, v: &str) -> std::io::Result<()> {
@@ -769,6 +784,7 @@ fn shared_builtin_source_context_reaches_the_observed_driver_on_both_backends() 
             sites: 0,
             panic_read: false,
             latch: None,
+            nest: None,
         };
         let outcome = if tree {
             wizc::interp::run_main_with_driver(&checked, &units, &launch, &mut driver)
@@ -843,6 +859,7 @@ fn synchronous_callbacks_match_success_error_panic_and_externally_released_delay
             sites: 0,
             panic_read: false,
             latch: Some((entered_tx, release_rx)),
+            nest: None,
         };
         let c = Collector::new(
             &[],
@@ -881,6 +898,7 @@ fn synchronous_callbacks_match_success_error_panic_and_externally_released_delay
         sites: 0,
         panic_read: true,
         latch: None,
+        nest: None,
     };
     let c = Collector::new(
         &[],
@@ -925,6 +943,7 @@ fn callback_panic_from_a_real_builtin_is_preserved_even_after_observation_refusa
                 sites: 0,
                 panic_read: true,
                 latch: None,
+                nest: None,
             };
             let c = Collector::new(
                 &units,
@@ -1018,4 +1037,368 @@ fn crossings_report_how_each_value_crossed() {
         )),
         [(CrossingSite::Result, Crossing::Move)]
     );
+}
+
+const SEPARATIONS: &str = "fn main() uses io {
+    let base = [1, 2, 3, 4]
+    var unique = [0, 0]
+    for i in 0..3 {
+        var copy = base
+        copy[0] = i
+        unique[1] = copy[0]
+    }
+    print(\"{base[0]} {unique[1]}\")
+}
+";
+
+/// Each separation's one-based line, elements copied and native flag.
+fn separations(c: &Collector) -> Vec<(usize, u64, bool)> {
+    let source = c
+        .sources
+        .iter()
+        .find(|source| source.path == "main.wzi")
+        .unwrap();
+    c.events
+        .iter()
+        .filter_map(|event| match event.observation.kind {
+            Kind::CopyOnWrite { elements, native } => {
+                let site = event.observation.site.unwrap();
+                assert_eq!(site.module, source.module);
+                let line = source.source[..site.span.start as usize]
+                    .matches('\n')
+                    .count()
+                    + 1;
+                Some((line, elements, native))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Each write that separates shared storage is one event at its line, with
+/// the elements it copied; a write to unique storage is none.
+#[test]
+fn copy_on_write_separations_report_each_writing_instruction_and_its_copy() {
+    let c = twin(SEPARATIONS, false, Limits::default());
+    assert!(c.complete());
+    assert_eq!(separations(&c), [(6, 4, false); 3]);
+    let rows: Vec<_> = c
+        .aggregates
+        .iter()
+        .filter(|row| matches!(row.kind, Category::CopyOnWrite { .. }))
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].kind, Category::CopyOnWrite { native: false });
+    assert_eq!(rows[0].count, 3);
+    let summary = String::from_utf8(c.summary().unwrap()).unwrap();
+    assert!(
+        summary.contains(
+            "main.wzi:6 task Some(Task { slot: 0, generation: 0 }) CopyOnWrite { native: false }: count 3,"
+        ),
+        "{summary}"
+    );
+    let report: serde_json::Value = serde_json::from_slice(&c.json().unwrap()).unwrap();
+    let event = report["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["observation"]["kind"]["kind"] == "copyOnWrite")
+        .unwrap();
+    assert_eq!(event["observation"]["kind"]["elements"], 4);
+    assert_eq!(event["observation"]["kind"]["native"], false);
+    assert!(event["absentSource"].is_null());
+    assert!(
+        report["supported"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("copyOnWrite"))
+    );
+    let tree = twin(SEPARATIONS, true, Limits::default());
+    assert!(separations(&tree).is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&tree.json().unwrap()).unwrap();
+    assert!(
+        report["unsupported"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("copyOnWrite"))
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn run_native(source: &str) -> (Collector, wizc::memory::RuntimeCounters) {
+    let modules = modules(source);
+    let checked = wizc::project::check_modules(&modules, 0).unwrap();
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = wizc::vm::compile(&checked, &units).unwrap();
+    let native = wizc::native::NativeProgram::compile(&program).unwrap();
+    let launch = wizc::authority::Launch::unflagged(&checked);
+    let mut inner = SimulationDriver::new(47);
+    let mut observed = ObservedDriver::new(
+        &mut inner,
+        Collector::new(
+            &units,
+            Backend::Native,
+            47,
+            Default::default(),
+            Timing::Logical,
+            Limits::default(),
+        ),
+    );
+    wizc::memory::reset_runtime_counters();
+    let outcome = wizc::vm::run_main_on(
+        &checked,
+        &units,
+        &launch,
+        &mut observed,
+        Default::default(),
+        Some(wizc::vm::NativeTier {
+            program: &program,
+            native: &native,
+        }),
+    );
+    let counters = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
+    assert_eq!(outcome.code, 0, "{:?}", outcome.failure);
+    let mut c = observed.collector;
+    c.finish(&outcome);
+    assert!(c.complete());
+    (c, counters)
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_separations_carry_the_site_of_the_transition_ending_their_chunk() {
+    let (c, counters) = run_native(SEPARATIONS);
+    assert_eq!(counters.cow_clones, 3);
+    assert_eq!(separations(&c), [(9, 4, true); 3]);
+    let ended = c
+        .events
+        .iter()
+        .find(|event| matches!(event.observation.kind, Kind::Native { .. }))
+        .unwrap();
+    assert!(
+        c.events
+            .iter()
+            .filter(|event| matches!(event.observation.kind, Kind::CopyOnWrite { .. }))
+            .all(|event| event.sequence < ended.sequence
+                && event.observation.site == ended.observation.site)
+    );
+}
+
+#[test]
+fn separations_before_a_guest_panic_and_past_collector_capacity_are_accounted() {
+    let failing = SEPARATIONS
+        .replace(" uses io", "")
+        .replace("    print(", "    panic(");
+    let c = twin(&failing, false, Limits::default());
+    assert_eq!(c.guest.unwrap().failure_kind, Some("panic"));
+    assert_eq!(separations(&c), [(6, 4, false); 3]);
+    for (limits, reason, retained) in [
+        (
+            Limits {
+                events: 2,
+                ..Limits::default()
+            },
+            Refusal::EventCapacity,
+            2,
+        ),
+        (
+            Limits {
+                aggregates: 0,
+                ..Limits::default()
+            },
+            Refusal::AggregateCapacity,
+            0,
+        ),
+    ] {
+        let c = twin(SEPARATIONS, false, limits);
+        assert_eq!(c.guest.unwrap().code, 0);
+        assert_eq!(c.refusal, Some(reason));
+        assert_eq!(separations(&c), vec![(6, 4, false); retained]);
+        assert_eq!(c.events.len(), retained);
+        assert_eq!(c.observed, c.omitted + retained as u64);
+        assert!(c.observed > 3);
+        assert_eq!(
+            c.aggregates.iter().map(|row| row.count).sum::<u64>(),
+            retained as u64
+        );
+    }
+}
+
+/// A shared native container copied into the VM's representation on a read
+/// reports every element the copy received.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn shared_native_containers_read_by_the_vm_report_their_full_copy() {
+    let (c, counters) = run_native(
+        "fn main() uses io {
+    var table = Map<Int, Int>()
+    var values: List<Int> = []
+    for i in 0..4 {
+        table[i] = i * 10
+        values.push(i)
+        values.push(i)
+    }
+    let aliased_table = table
+    let aliased_values = values
+    print(\"{table[2]} {values} {aliased_table.len()} {aliased_values.len()}\")
+}
+",
+    );
+    assert_eq!(
+        separations(&c),
+        [(11, 4, false), (11, 8, false), (11, 8, false)]
+    );
+    assert_eq!(counters.cow_clones, 3);
+}
+
+/// An unobserved VM or tree walker that runs inside an observed instruction,
+/// here from a host callback, adds nothing to the observed report.
+#[test]
+fn separations_belong_to_the_machine_that_executes_them() {
+    for tree in [false, true] {
+        let mut driver = Witness {
+            inner: SimulationDriver::new(47),
+            sites: 0,
+            panic_read: false,
+            latch: None,
+            nest: Some(tree),
+        };
+        let (outcome, c, counters) = run(
+            SEPARATIONS,
+            &mut driver,
+            false,
+            Limits::default(),
+            Timing::Logical,
+        );
+        assert_eq!(outcome.code, 0);
+        assert!(c.complete());
+        assert_eq!(counters.cow_clones, 6, "tree={tree}");
+        assert_eq!(separations(&c), [(6, 4, false); 3], "tree={tree}");
+    }
+}
+
+/// A task cancelled while it keeps separating still reports each separation
+/// it made before cancellation reached it.
+#[test]
+fn a_cancelled_task_reports_the_separations_it_made() {
+    let source = "fn boom() -> Int {
+    panic(\"stop\")
+}
+
+fn copies(ch: Channel<Int>) -> Int {
+    let base = [1, 2, 3, 4]
+    var total = 0
+    for i in 0..3 {
+        var copy = base
+        copy[0] = i
+        total += copy[1]
+    }
+    let _ = ch.receive()
+    total
+}
+
+fn main() {
+    let ch: Channel<Int> = channel(0)
+    scope {
+        let a = spawn copies(ch)
+        let _ = spawn boom()
+        let _ = a.join()
+    }
+}
+";
+    twin(source, false, Limits::default());
+    let (outcome, c, counters) = run(
+        source,
+        &mut SimulationDriver::new(47),
+        false,
+        Limits::default(),
+        Timing::Logical,
+    );
+    assert_eq!(c.guest.unwrap().failure_kind, Some("panic"));
+    assert_eq!(outcome.code, 1);
+    assert!(c.complete());
+    assert_eq!(separations(&c), [(10, 4, false); 3]);
+    assert_eq!(counters.cow_clones, 3);
+    let copier = c
+        .events
+        .iter()
+        .find(|event| matches!(event.observation.kind, Kind::CopyOnWrite { .. }))
+        .unwrap()
+        .observation
+        .task;
+    assert_ne!(copier.unwrap().slot, 0);
+    let delivered = c
+        .events
+        .iter()
+        .position(|event| {
+            event.observation.task == copier
+                && event.observation.kind
+                    == (Kind::CancellationCheckpoint {
+                        outcome: Checkpoint::Delivered,
+                    })
+        })
+        .unwrap();
+    assert!(
+        !c.events[delivered..]
+            .iter()
+            .any(|event| matches!(event.observation.kind, Kind::CopyOnWrite { .. }))
+    );
+}
+
+/// Separations made before a host callback panics are reported, with the
+/// callback's own panic outcome.
+#[test]
+fn separations_before_a_host_callback_panic_are_reported() {
+    let source = "import std.fs
+fn main() uses io, fs.read {
+    let base = [1, 2, 3, 4]
+    var unique = [0, 0]
+    for i in 0..3 {
+        var copy = base
+        copy[0] = i
+        unique[1] = copy[0]
+    }
+    let _ = fs.read_text(\"input\")
+    print(\"{base[0]} {unique[1]}\")
+}
+";
+    let modules = modules(source);
+    let checked = wizc::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let launch = wizc::authority::Launch::unflagged(&checked);
+    let mut inner = Witness {
+        inner: SimulationDriver::new(47),
+        sites: 0,
+        panic_read: true,
+        latch: None,
+        nest: None,
+    };
+    let mut observed = ObservedDriver::new(
+        &mut inner,
+        Collector::new(
+            &units,
+            Backend::Vm,
+            47,
+            Default::default(),
+            Timing::Logical,
+            Limits::default(),
+        ),
+    );
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        wizc::vm::run_main_with_driver(&checked, &units, &launch, &mut observed)
+    }))
+    .unwrap_err();
+    assert_eq!(
+        panic.downcast_ref::<&str>().copied(),
+        Some("original host panic")
+    );
+    let c = observed.collector;
+    assert_eq!(separations(&c), [(7, 4, false); 3]);
+    assert!(c.events.iter().any(|event| event.observation.kind
+        == Kind::HostEnd {
+            operation: HostOperation::ReadText,
+            outcome: HostOutcome::Panic
+        }));
 }

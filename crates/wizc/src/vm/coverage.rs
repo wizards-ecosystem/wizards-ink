@@ -799,6 +799,9 @@ impl<'a> Driver<'a> {
 }
 
 impl crate::runtime::RuntimeDriver for Driver<'_> {
+    fn observing(&self) -> bool {
+        self.inner.observing()
+    }
     fn observe(&mut self, event: crate::runtime::observations::Observation) {
         self.inner.observe(event);
     }

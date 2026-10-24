@@ -529,7 +529,7 @@ impl NativeIntMap {
         debug_assert_eq!(self.storage.is_unique(), Rc::strong_count(&self.data) == 1);
         if !self.storage.is_unique() {
             self.storage = Heap::new(WzMap::default());
-            crate::interp::heap::record_cow_clone();
+            crate::interp::heap::record_cow_clone(self.data.entries.len());
         }
         let data = Rc::make_mut(&mut self.data);
         let growth_limit = data.entries.len().saturating_mul(2).max(1024);
@@ -567,8 +567,13 @@ impl NativeIntMap {
             let key = MapKey::of(&GuestValue::Int(*key)).expect("Int is hashable");
             map.insert(key, GuestValue::Int(*value));
         }
-        *self.storage.make_mut() = map;
-        self.storage
+        if self.storage.is_unique() {
+            *self.storage.make_mut() = map;
+            self.storage
+        } else {
+            crate::interp::heap::record_cow_clone(map.len());
+            Heap::new(map)
+        }
     }
 }
 
@@ -1563,6 +1568,10 @@ impl NativeTaskList {
     }
 
     fn push(&mut self, task: NativeScalarTask) -> bool {
+        if Rc::get_mut(&mut self.tasks).is_none() {
+            self.storage = WzList::new(Vec::new());
+            crate::interp::heap::record_cow_clone(self.tasks.len());
+        }
         Rc::make_mut(&mut self.tasks).push(task);
         true
     }
@@ -1576,6 +1585,12 @@ impl NativeTaskList {
     }
 
     fn into_list(mut self) -> WzList {
+        if !self.storage.is_unique() {
+            crate::interp::heap::record_cow_clone(self.tasks.len());
+            return WzList::from_values(
+                self.tasks.iter().cloned().map(NativeScalarTask::into_value),
+            );
+        }
         for task in self.tasks.iter().cloned() {
             self.storage.push(task.into_value());
         }
