@@ -11,22 +11,32 @@
 - Law: spec/03: "A slice is a value that shares the underlying buffer, so taking a slice
   is O(1) (a reference-count bump)". "Pure reads also have the UFCS spelling
   `xs.slice(range)`."
-- Status of law: repaired on both backends with no API change: `slice` keeps its
-  unbounded `T`. The repair is `implemented` and `tested`; the probe and LC271 timings
-  below are single runs on a shared host, not a qualification.
+- Status of law: repaired on the VM, the tree walker and the native tier with no API
+  change (`slice` keeps its unbounded `T`), except on the two paths named below, which
+  stay an open conflict with spec/03's O(1) slice law for the owner. The repair is
+  `implemented` and `tested`; the probe and LC271 timings below are single runs on a
+  shared host, not a qualification.
 - Repair: when the program checks without errors, the checker plans each generic
-  function's body a second time as if every type parameter had `Copy`, which is what
-  monomorphizing a `Copy` instantiation would plan. A direct call whose type arguments
-  are all `Copy` under the caller's bounds runs that plan, so the list argument is shared
-  and the slice is a window. A call from inside such a plan qualifies the same way, so
-  `slice` called from a generic relay stays O(1). Everything else keeps the general plan,
-  which holds for every instantiation: a closure body, an interface requirement call, a
-  parameter default, a `try` conversion, a resource's `close`, the native tier's direct
-  calls, and any function whose body holds a closure, a `spawn` or a `scope`. An
-  unbounded generic function cannot be used as a function value at all
-  (`effect-polymorphic-value`). Resource instantiations keep their structural cleanup on
-  every exit. `wzi test --coverage` counts what runs in the `Copy` plan for the general
-  body's sites and declares no sites for it.
+  function's body, its parameter defaults and every closure it creates (task bodies
+  included) a second time as if every type parameter had `Copy`, which is what
+  monomorphizing a `Copy` instantiation would plan. A direct call or `try` conversion
+  whose type arguments are all `Copy` under the caller's bounds runs that plan, so the
+  list argument is shared and the slice is a window; the defaults it fills run the
+  callee's plan, a closure value carries the plan of the frame that created it wherever
+  it is called or spawned, and a call from inside such a plan qualifies the same way, so
+  `slice` called from a generic relay stays O(1). The native tier resolves every call
+  target through the same choice. Resource instantiations keep their structural cleanup
+  on every exit. `wzi test --coverage` counts what runs in the `Copy` plan for the
+  general body's sites and declares no sites for it.
+- Still general (open conflict with spec/03): a call through an interface requirement
+  runs the implementation its dictionary names, which the call site does not know, so it
+  runs that implementation's general plan; the checker records each such call as
+  declined while it builds the plan. A resource's `close` that cleanup calls also runs
+  the general plan: the runtime holds only the value, not the type arguments of a
+  generic resource, so it cannot tell whether they are `Copy`. Carrying the choice in
+  dictionary values and in cleanup plans would close both. An unbounded generic function
+  cannot be a function value (`effect-polymorphic-value`), and a closure over a `List<T>`
+  of such a `T` cannot escape (`escaping-effectful-fn`), so neither path exists.
 
 ## Repro
 
@@ -54,7 +64,7 @@ LC271's decoder takes one `cs.slice(...)` per record over a 250,000-character li
 records decode in 6.1 s and 2,000 in 29.2 s.
 
 After the repair the four probe tests take 0.04 to 0.08 s each as whole `wzi test`
-processes on either backend, and LC271's five tests pass in 0.24 s on the VM and 0.35 s on
+processes on either backend, and LC271's five tests pass in 0.25 s on the VM and 0.35 s on
 the tree walker.
 
 ## Expected
