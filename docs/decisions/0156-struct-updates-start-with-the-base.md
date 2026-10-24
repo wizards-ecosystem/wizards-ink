@@ -16,7 +16,8 @@ the existing claims on `with` and the cost of a second compiler-defined call mec
 ## Program
 
 The [compiler rehearsal](../../generated/selfhost/src/ast.wzi) is the acceptance program.
-This proposed AST transformation is specified syntax, not a passing current example:
+This AST transformation is the form the rehearsal's
+[folding pass](../../generated/selfhost/src/fold.wzi) now runs:
 
 ```wzi no-parse
 let transformed = FnDecl(..decl, body: new_body)
@@ -61,8 +62,9 @@ forms. Patterns keep their existing terminal `..` omission marker.
 
 ## Migration status
 
-M1 within D17's single pre-baseline reconciliation. This spelling is not currently
-implemented. No compiled program is reinterpreted and no migration epoch is introduced.
+M1 within D17's single pre-baseline reconciliation. The spelling is implemented on the
+tree walker, VM and native tier. No compiled program is reinterpreted and no migration
+epoch is introduced.
 
 ## Acceptance
 
