@@ -350,6 +350,67 @@ fn byte_files_round_trip_and_fail_like_text_files() {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn byte_files_round_trip_through_the_host_file_system() {
+    let source = include_str!(
+        "fixtures/embedded/programs/bytes/byte_files_round_trip_and_fail_like_text_files-03.wzi"
+    );
+    let (modules, checked) = backends::checked(source);
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let launch = wizc::authority::Launch::unflagged(&checked);
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    for backend in ["tree", "VM"] {
+        let dir = std::env::temp_dir().join(format!(
+            "wizzy-bytes-{backend}-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("image.bin"), [0x89, b'P', b'N', b'G', 0xff]).unwrap();
+        let root = dir.to_string_lossy().replace('\\', "/");
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let mut driver = wizc::runtime::ProductionDriver::new(
+            vec![root.clone()],
+            interp::eval::TEST_SEED,
+            &mut stdout,
+            &mut stderr,
+        );
+        let failure = match backend {
+            "tree" => interp::run_main_with_driver(&checked, &units, &launch, &mut driver),
+            _ => vm::run_main_with_driver(&checked, &units, &launch, &mut driver),
+        }
+        .failure;
+        let trace: Vec<_> = driver
+            .effect_trace()
+            .iter()
+            .map(|event| event.operation.as_str().to_string())
+            .collect();
+        let copied = std::fs::read(dir.join("copy.bin"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(failure, None, "{backend}");
+        assert_eq!(
+            String::from_utf8(stdout).unwrap(),
+            format!(
+                "Bytes[89 50 4e 47 ff] Err(Utf8Error(at: 0))\n\
+                 true 6\n\
+                 Err(Other(\"{root}/image.bin: stream did not contain valid UTF-8\"))\n\
+                 Err(NotFound(\"{root}/missing.bin\"))\n"
+            ),
+            "{backend}"
+        );
+        assert_eq!(copied.unwrap(), [0x89, b'P', b'N', b'G', 0xff, 0], "{backend}");
+        assert!(
+            trace.contains(&format!(
+                "fs.write_bytes:\"{root}/copy.bin\":Bytes[89 50 4e 47 ff 00]=>Ok(())"
+            )),
+            "{backend}: {trace:?}"
+        );
+    }
+}
+
 /// Native code has no byte views yet (G-077): a body that touches `Bytes`
 /// runs through the ordinary VM fallback, and the hot-path check names it.
 #[cfg(not(target_family = "wasm"))]
