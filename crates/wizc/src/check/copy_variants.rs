@@ -523,6 +523,72 @@ fn collect_calls(
     if variants.is_empty() {
         return Ok(());
     }
+    let mut owners = TransferredVec::new(budget)?;
+    let result = (|| {
+        for (index, variant) in variants.iter().enumerate() {
+            budget.work(1)?;
+            let function = world
+                .fns
+                .get(variant.function.0 as usize)
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            push(
+                budget,
+                &mut owners,
+                Owner {
+                    module: variant.module,
+                    body: function.body,
+                    variant: u32::try_from(index).map_err(|_| budget.overflow_error())?,
+                },
+            )?;
+        }
+        budget.sort(
+            u64::try_from(owners.as_slice().len()).map_err(|_| budget.overflow_error())?,
+            8,
+        )?;
+        budget.poll()?;
+        owners
+            .as_mut_slice()
+            .sort_unstable_by_key(|owner| (owner.module.0, owner.body.0));
+        collect_module_calls(
+            budget,
+            world,
+            modules,
+            tables,
+            variants,
+            owners.as_slice(),
+            calls,
+        )
+    })();
+    owners.finish().finish_in(budget, result)
+}
+
+/// A Copy plan's body, by module and body expression.
+#[derive(Clone, Copy)]
+struct Owner {
+    module: ModuleId,
+    body: ExprId,
+    variant: u32,
+}
+
+impl FixedRetirement for Owner {
+    const RETIREMENT_WORK: u64 = 1;
+}
+
+impl Retirement for Owner {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        retire::record(budget, [])
+    }
+}
+
+fn collect_module_calls(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &[ModuleTables],
+    variants: &[Variant],
+    owners: &[Owner],
+    calls: &mut TransferredVec<Call>,
+) -> Result<()> {
     for (index, table) in tables.iter().enumerate() {
         budget.work(1)?;
         let module = ModuleId(
@@ -538,17 +604,11 @@ fn collect_calls(
             let Some(info) = table.bodies.get(&body) else {
                 continue;
             };
-            let mut own = None;
-            for variant in variants {
-                budget.work(1)?;
-                let function = world
-                    .fns
-                    .get(variant.function.0 as usize)
-                    .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                if variant.module == module && function.body == body {
-                    own = Some(variant.bounds.as_slice());
-                }
-            }
+            budget.lookup(8)?;
+            let own = owners
+                .binary_search_by_key(&(module.0, body.0), |owner| (owner.module.0, owner.body.0))
+                .ok()
+                .map(|found| variants[owners[found].variant as usize].bounds.as_slice());
             walk_body(budget, ast, body, |node| {
                 let Node::Expr(expr) = node else {
                     return Ok(true);
