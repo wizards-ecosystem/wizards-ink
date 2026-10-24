@@ -331,7 +331,7 @@ implementation; the [M2 delivery stages](#m2-delivery-stages) order the shared f
 | [Conclave acceptance](https://github.com/wizards-ecosystem/wizards-conclave/blob/main/docs/acceptance.md) | Once its WZ gate capabilities coexist in one pinned revision: process ownership and TCP, ordinary-Wizzy HTTP and JSON/NDJSON (G-070/G-081), byte hashing (G-134), and a standalone package that runs on clean Windows without Rust (G-073). | Bounded HTTP requests and responses, split UTF-8 and malformed NDJSON, CLI/HTTP parity, process cancellation and descendants, durable event recovery, and file containment. As G-090 lands, request failure injection also exercises supervision. Review policy, vendor workflows, and replay rules remain Conclave code. |
 | [Charter build plan](https://github.com/wizards-ecosystem/wizards-charter/blob/main/docs/plan.md) | After the full M2 authority, package, and interop exit gate plus outbound HTTP, as Charter's own gate requires. Its record codec comes before providers and the Assess, Form, and Conform workflows. | Deterministic versioned JSON and retained provenance; concurrent provider deadlines, bounded retries, rate limits, and malformed or application-error HTTP responses; narrowed provider authority and secrets that redact and cannot serialize. Locked dependencies and attributable authority diffs exercise G-073/G-074; evidence, verdicts, and repository standards remain Charter code. |
 
-The [Foundation acceptance mapping](docs/research/consumer-foundation-handoff-2026-09-05.md)
+The [Foundation acceptance mapping](docs/research/consumer-foundation-acceptance.md)
 indexes every Courier WC and Conclave WZ identifier under existing rows and preserves the
 trusted-core and ordinary-library split. Charter's linked plan owns its requirements;
 the dated mapping is not a Charter acceptance record. These projects add no fifth
@@ -856,8 +856,7 @@ insertion/elision, and reuse remain v0.2 VM-engine work.
   that still holds deferred work while others run, so its deferred counters are unchanged
   by the repair. The evidence is `a_retiring_task_hands_its_drops_to_the_scheduler` and
   `teardown_retires_wide_and_deep_structures_through_bounded_turns` in
-  `crates/wizc/tests/memory.rs`
-  ([readiness audit](docs/research/self-hosting-readiness-2026-09-01.md)). Targeted nightly
+  `crates/wizc/tests/memory.rs`. Targeted nightly
   Miri tests hold the raw allocator, reuse, and deferred paths. Representation-specialized
   slots, borrowed
   projections, typed loop/immediate operations, reusable payload storage, active-frame
