@@ -119,7 +119,7 @@ impl<'a> Walk<'a> {
                         None
                     } else {
                         self.budget.lookup(4)?;
-                        match self.tables.linear_exprs.get(iterable) {
+                        match self.linear_entry(*iterable)? {
                             Some(ty) => {
                                 self.budget.lookup(4)?;
                                 let slot =

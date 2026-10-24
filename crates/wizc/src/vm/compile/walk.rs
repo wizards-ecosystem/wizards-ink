@@ -57,10 +57,8 @@ impl<'a> Compiler<'a> {
 
     pub(super) fn after_temp(&mut self, expr: ExprId, next: impl FnOnce(&mut Self, Reg) + 'a) {
         let dst = self
-            .tables(self.module())
-            .linear_temps
-            .get(&expr)
-            .copied()
+            .ownership()
+            .linear_temp(expr)
             .unwrap_or_else(|| self.temp());
         self.after_expr(expr, dst, move |compiler| next(compiler, dst));
     }

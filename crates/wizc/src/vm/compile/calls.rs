@@ -355,7 +355,7 @@ impl<'a> Compiler<'a> {
             _ => unreachable!("a conversion calls a function"),
         };
         let window = self.temps(1 + self.dictionary_registers(res.target));
-        let moved = self.tables(module).linear_exprs.contains_key(&operand);
+        let moved = self.ownership().linear_expr(operand);
         let error_ownership = self.ownership_class(module, &error_ty, &bounds);
         self.note_ownership(window, error_ownership);
         self.set_scalar_hint(window, scalar_type(&error_ty));
@@ -749,7 +749,7 @@ impl<'a> Compiler<'a> {
     /// the argument and the caller keeps it.
     fn read_borrows(&self, target: &CallTarget, param: u32, arg: ExprId) -> bool {
         self.checked.world.param_is_read(target, param as usize)
-            && self.tables(self.module()).linear_exprs.contains_key(&arg)
+            && self.ownership().linear_expr(arg)
     }
 
     /// Evaluates a borrowed argument: a place is borrowed where it stands, and
@@ -1003,11 +1003,19 @@ impl<'a> Compiler<'a> {
                 Some(steps) => self.pass_dictionaries(window + count, steps, span, &pending),
                 None => 0,
             };
-            self.emit_pending(
+            let pc = self.emit_pending(
                 Op::Call(dst, callee, window, count + passed, table),
                 span,
                 &pending,
             );
+            let frame = self.frames.last().expect("a call body");
+            if matches!(callee, Callee::Fn(_))
+                && self
+                    .checked
+                    .copy_call(module, expr, frame.copy_variant.is_some())
+            {
+                self.frame().copy_calls.push(pc as u32);
+            }
         }
 
         for reg in lent {

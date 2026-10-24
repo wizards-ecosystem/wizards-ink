@@ -1286,7 +1286,7 @@ fn interface_crucibles_attribute_their_backends() {
                 ),
                 &[],
             ),
-            (1161, 1153),
+            (1155, 1147),
         ),
         (
             "logger sink",
@@ -1316,7 +1316,7 @@ fn interface_crucibles_attribute_their_backends() {
                 ),
                 &[],
             ),
-            (42, 41),
+            (41, 40),
         ),
         (
             "own iterator",
@@ -1326,7 +1326,7 @@ fn interface_crucibles_attribute_their_backends() {
                 ),
                 &[],
             ),
-            (42, 41),
+            (41, 40),
         ),
         (
             "error conversion",
@@ -1336,7 +1336,7 @@ fn interface_crucibles_attribute_their_backends() {
                 ),
                 &[],
             ),
-            (37, 37),
+            (35, 35),
         ),
         (
             "generic error conversion",

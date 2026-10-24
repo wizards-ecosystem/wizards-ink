@@ -42,7 +42,7 @@ struct Transfer {
 }
 
 #[derive(Clone, Copy)]
-enum Node<'a> {
+pub(super) enum Node<'a> {
     Expr(ExprId),
     Pat(ast::PatId),
     Stmt(&'a ast::Stmt),
@@ -117,28 +117,8 @@ pub(super) fn build(
     budget.nodes(1)?;
     let mut transfers = TransferredVec::new(budget)?;
     let result = (|| {
-        for module in modules.iter().chain(fallback) {
-            let mut rejected = false;
-            module.visit_frontend_diagnostics_with_budget(budget, |diagnostic| {
-                budget.work(1)?;
-                rejected |= diagnostic.severity == crate::diagnostics::Severity::Error;
-                Ok(())
-            })?;
-            if rejected {
-                return Ok(());
-            }
-        }
-        for table in tables {
-            budget.work(1)?;
-            if !table.marked_names.is_empty() {
-                return Ok(());
-            }
-            for diagnostic in &table.diagnostics {
-                budget.work(1)?;
-                if diagnostic.severity == crate::diagnostics::Severity::Error {
-                    return Ok(());
-                }
-            }
+        if !admits_plans(budget, modules, fallback, tables)? {
+            return Ok(());
         }
         for (index, module) in modules.iter().chain(fallback).enumerate() {
             budget.work(1)?;
@@ -179,6 +159,40 @@ pub(super) fn build(
     retire::remap(budget, transfers.finish(), 1, |transfers| Plan {
         transfers,
     })
+}
+
+/// Whether the program checked without errors or marked names, so its tables
+/// are complete enough to plan execution from.
+pub(super) fn admits_plans(
+    budget: &dyn Budget,
+    modules: &[crate::project::ModuleData],
+    fallback: Option<&crate::project::ModuleData>,
+    tables: &[ModuleTables],
+) -> Result<bool> {
+    for module in modules.iter().chain(fallback) {
+        let mut rejected = false;
+        module.visit_frontend_diagnostics_with_budget(budget, |diagnostic| {
+            budget.work(1)?;
+            rejected |= diagnostic.severity == crate::diagnostics::Severity::Error;
+            Ok(())
+        })?;
+        if rejected {
+            return Ok(false);
+        }
+    }
+    for table in tables {
+        budget.work(1)?;
+        if !table.marked_names.is_empty() {
+            return Ok(false);
+        }
+        for diagnostic in &table.diagnostics {
+            budget.work(1)?;
+            if diagnostic.severity == crate::diagnostics::Severity::Error {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 fn collect_module(
@@ -625,19 +639,30 @@ fn strict_read(
     pending.finish().finish_in(budget, result)
 }
 
-fn walk_body<'a>(
+pub(super) fn walk_body<'a>(
     budget: &dyn Budget,
     ast: &'a ast::Module,
     body: ExprId,
+    visit: impl FnMut(Node<'a>) -> Result<bool>,
+) -> Result<()> {
+    let root = match ast.exprs.get(body.0 as usize).map(|expr| &expr.kind) {
+        Some(ExprKind::Closure { body, .. }) => *body,
+        _ => body,
+    };
+    walk(budget, ast, Node::Expr(root), visit)
+}
+
+/// Visits a node and, while `visit` says so, what it contains, stopping at
+/// nested closures.
+pub(super) fn walk<'a>(
+    budget: &dyn Budget,
+    ast: &'a ast::Module,
+    root: Node<'a>,
     mut visit: impl FnMut(Node<'a>) -> Result<bool>,
 ) -> Result<()> {
     let mut pending = TransferredVec::new(budget)?;
     let result = (|| {
-        let root = match ast.exprs.get(body.0 as usize).map(|expr| &expr.kind) {
-            Some(ExprKind::Closure { body, .. }) => *body,
-            _ => body,
-        };
-        push(budget, &mut pending, Node::Expr(root))?;
+        push(budget, &mut pending, root)?;
         while let Some(node) = pop(budget, &mut pending)? {
             budget.work(1)?;
             if !visit(node)? {

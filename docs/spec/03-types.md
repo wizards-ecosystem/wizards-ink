@@ -465,7 +465,10 @@ operator works on `Result`; failure handling belongs to `try`
   ordinary inline cases. Pure reads also have the UFCS spelling `xs.slice(range)`. A
   slice is a **value** that shares the
   underlying buffer, so taking a slice is O(1) (a reference-count bump), and mutating a
-  shared slice copies-on-write like any value. Write-back is `xs[a..b] = seg` or an
+  shared slice copies-on-write like any value. A `List<T>` whose `T` is an unconstrained
+  type parameter may hold resources, so where the engine cannot tell that `T` is `Copy`
+  (for example inside a closure of a generic function) its slice costs O(n); the
+  [cost model](../design/memory.md#cost-model) says which calls it can tell. Write-back is `xs[a..b] = seg` or an
   inout path (`sort(&xs[2..8])`). A slice that outlives its source simply keeps the
   buffer alive; there are no dangling views and no lifetime annotations. String slicing
   is named and uses explicit character or byte units ([chapter 8](08-strings.md)).

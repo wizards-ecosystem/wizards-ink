@@ -15,7 +15,7 @@ impl<'a> Walk<'a> {
             }
             StmtKind::Assign { target, value, .. } => {
                 self.budget.lookup(4)?;
-                let gives_linear = self.tables.linear_exprs.contains_key(value);
+                let gives_linear = self.linear_entry(*value)?.is_some();
                 work.push(|| Frame::Assignment {
                     target: *target,
                     value: *value,
@@ -118,7 +118,7 @@ impl<'a> Walk<'a> {
                 for (index, target) in targets.iter().enumerate().rev() {
                     self.budget.work(1)?;
                     self.budget.lookup(4)?;
-                    let gives_linear = self.tables.linear_exprs.contains_key(target);
+                    let gives_linear = self.linear_entry(*target)?.is_some();
                     let child_source = match &source {
                         Some((value, path)) => {
                             let mut child = Path::new(self.budget)?;

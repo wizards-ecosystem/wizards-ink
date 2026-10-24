@@ -1,0 +1,21 @@
+fn letters(n: Int) -> List<String> {
+    var cs = List<String>()
+    for _ in 0..n {
+        cs.push("x")
+    }
+    cs
+}
+
+fn unbounded<T>(xs: List<T>) -> Int {
+    xs.len()
+}
+
+fn main() uses io {
+    let cs = letters(COUNT)
+    var total = 0
+    for i in 0..COUNT {
+        total += unbounded(cs)
+        total += cs.slice(i..(i + 1)).len()
+    }
+    print("{total}")
+}
