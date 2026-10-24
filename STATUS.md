@@ -60,15 +60,16 @@ restrictions; hosted platform qualification remains open.
 
 M1's feature implementations are ahead of its qualification and owner declarations.
 The [completion order](ROADMAP.md#m1-completion-order) retains every remaining gate.
-The current completion work includes the `read` parameter mode and its cleanup/default
-argument checks, the WZA-010/WZA-011 collection-copy repairs, recovery for malformed
-interpolation and rejected nested function declarations, G-055's remaining refusal
-diagnostics, the approved `List.any` helper, and the Miri fixture-embedding repair.
-`List.any` passes its focused behavior and compiler controls, and the
+Integrated on `main` and passing the merge tier: the `read` parameter mode and its
+cleanup/default argument checks, the WZA-010 indexed and keyed place repair, the WZA-014
+tree-walker replacement transfer, recovery for malformed interpolation and rejected nested
+function declarations (WZA-005, WZA-006), G-055's refusal diagnostics, the approved
+`List.any` helper, and the Miri fixture-embedding repair. The
 [audit qualification](evals/leetcode/qualification.json) was rebuilt after LC73, LC210
-and LC211 adopted it: all ten comparison families and the full catalogue ran again at the
-current compiler, and 130 of 150 tasks remain qualified. These changes require review and
-passing checks before integration.
+and LC211 adopted `List.any`: all ten comparison families and the full catalogue ran
+again at `6dfa832f`, before the WZA-005, WZA-006 and WZA-014 compiler changes, and 130 of
+150 tasks remain qualified. WZA-011's generic cleanup cost is still open: its structural
+cleanup witness is designed but not implemented, so LC271 still times out.
 The quiet-host measurements, exact-candidate unattended qualification, six-reader study
 and owner declarations remain outstanding. G-135 is part of the declaration packet;
 the four standing rows retain their later delivery stages.
