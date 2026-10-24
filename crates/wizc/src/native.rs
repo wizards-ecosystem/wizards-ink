@@ -13548,6 +13548,7 @@ mod tests {
         program.builtins.push(crate::vm::code::BuiltinDecl {
             kind: Builtin::ListPush,
             first_inout: true,
+            first_read: false,
         });
         program.paths.push(Vec::new());
         program.writebacks = vec![
@@ -13771,6 +13772,7 @@ mod tests {
         program.builtins.push(crate::vm::code::BuiltinDecl {
             kind: Builtin::ListPush,
             first_inout: true,
+            first_read: false,
         });
         program.writebacks.push(vec![crate::vm::code::Writeback {
             param: 0,

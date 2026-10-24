@@ -14,8 +14,8 @@ fn distance(a: Point, b: Point) -> Float {
   signatures are contracts, for humans and tools alike).
 - A parameter binder is an irrefutable name, `_`, tuple, or struct pattern, recursively
   ([ADR-0046](../decisions/0046-binders-are-patterns.md)). Literals, ranges, or-patterns,
-  and variants are `refutable-binder`. `inout` remains a plain name because writeback
-  needs one place.
+  and variants are `refutable-binder`. `inout` and `read` remain plain names because
+  a borrowed parameter keeps one place for its caller.
 - `-> Type` is omitted for unit-returning functions.
 - Parameters are immutable inside the body unless declared `inout`
   ([chapter 2](02-bindings-and-mutation.md)).
@@ -219,6 +219,65 @@ A function whose first parameter is `inout` is dot-callable on a mutable place, 
 receiver is the `inout` argument, so `xs.push_twice(7)` is `push_twice(&xs, 7)`. On a `let`
 it is `immutable`, at the receiver.
 
+## `read` parameters
+
+```wzi
+resource Handle {
+    name: String
+}
+
+fn close(handle: Handle) uses io {
+    match handle {
+        Handle(name: name) => print("closed {name}")
+    }
+}
+
+fn count(handles: read List<Handle>) -> Int {
+    handles.len()
+}
+
+fn main() uses io {
+    let lights = [Handle(name: "key"), Handle(name: "fill")]
+    print("{count(lights)} lights")   // 2 lights; both handles are still open
+}                                     // closed fill, closed key
+```
+
+A parameter declared `read` lends its argument to the call: the caller keeps the value,
+and the callee may only read it. For a value that can be copied, `read` and by value mean
+the same thing. The mode matters for a linear value
+([chapter 12](12-resources.md)), which a by-value parameter takes and a `read` parameter
+leaves with its owner. By value stays the default.
+
+- **No marker at the call.** `count(lights)` and `lights.len()` lend `lights`: nothing in
+  the caller changes, so nothing is written. `&` on a `read` parameter is `ref-not-inout`.
+- **Any expression.** A linear place, which is a binding or a field path through one, is
+  borrowed where it stands and stays borrowed until the call returns. A later argument of
+  the same call that moves it, or the same call passing it `inout`, is
+  `resource-borrow-conflict`. Any other linear argument is evaluated into a temporary that
+  the call owns and cleans when it returns or fails. An omitted `read` argument
+  evaluates its default into the same kind of caller-owned temporary; the call site
+  needs the authority its cleanup exercises.
+- **Read only.** A `read` parameter is immutable like any other, so passing it `inout`
+  is `immutable`. For a linear value, moving it, returning it, binding it to another name,
+  matching on it, iterating it with `for`, and passing it by value are `read-param-moved`.
+  Reading its copyable fields and passing it to another `read` parameter are fine.
+  It is one plain name, so a pattern there is `read-pattern`.
+- **The callee never cleans it.** On every exit, normal or abnormal, the argument is still
+  the caller's to clean, so a function that takes a resource `read` needs no authority for
+  that resource's `close`.
+- **Only called, never passed.** A function with a `read` parameter is not a value:
+  `let f = count` is `read-fn-value`, because a `fn(List<Handle>) -> Int` type passes its
+  argument by value. Wrap the call in a closure when a function value is needed; the
+  closure's parameter is by value and consumes a linear argument. Existing overloaded
+  or cleanup-polymorphic prelude query names also require a direct call or a wrapper.
+- **Interfaces.** A requirement may declare a `read` parameter, and an implementation must
+  declare the same mode (`requirement-mismatch`).
+
+The prelude's read-only queries whose receiver may hold a resource take it `read`: `len`
+on `List`, `Deque` and `Map`, `contains_key` and `keys` on `Map`, `is_some` and `is_none`
+on `Option`, and `is_ok` and `is_err` on `Result`. `read` is a parameter mode only where a
+type follows it, so a binding or a function may still be named `read`.
+
 ## First-class functions
 
 Functions are values with types written `fn(ParamTypes) -> Ret`:
@@ -365,7 +424,7 @@ that may print, and reading files is `logger`'s own authority.
 
 ## Entry point
 
-`main` accepts either no parameters or one `caps: Caps` parameter. It returns unit or
+`main` accepts either no parameters or one by-value `caps: Caps` parameter. It returns unit or
 `Result<(), E>` where `E: Show`, and carries a `uses` clause like any function.
 [Chapter 9](09-modules.md#standard-surface-inventory) owns the four signatures, root
 grant, and entry ABI; [ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md)

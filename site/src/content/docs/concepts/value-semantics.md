@@ -52,4 +52,8 @@ means: `wzi explain-memory` shows which decisions the engine made, and the
 
 A type declared `resource` gives up copying on purpose. Passing it by value moves it, and
 using it after the move is a compile error, because a file handle or a transaction has one
-owner in the world. [Resources](../resources/) explains that contract.
+owner in the world. A parameter declared `read`, as in
+`fn count(handles: read List<Handle>) -> Int`, borrows the value for the call instead and
+leaves it with the caller; the prelude's queries such as `len`, `contains_key`, and
+`is_some` take their receiver that way, so `handles.len()` closes nothing.
+[Resources](../resources/) explains that contract.

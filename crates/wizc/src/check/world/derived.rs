@@ -352,6 +352,7 @@ impl World {
                         label,
                         pattern: param.pattern,
                         inout: wanted.inout,
+                        read: wanted.read,
                         ty: owned,
                         default: None,
                         span: conformance.span,

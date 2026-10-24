@@ -16,6 +16,12 @@ struct CallState {
     receiver_reg: Option<Reg>,
     none_jump: Option<(usize, Option<Reg>)>,
     given: Vec<Reg>,
+    /// Per parameter: a linear argument the call borrows rather than takes.
+    borrowed: Vec<bool>,
+    /// Whether a borrowed argument is a temporary the call cleans after it.
+    read_temps: bool,
+    /// Registers that hold only a borrow, released as plain temporaries.
+    lent: Vec<Reg>,
 }
 
 impl CallState {
@@ -175,6 +181,8 @@ impl<'a> Compiler<'a> {
             .map(|param| ParamDecl {
                 mode: if param.inout {
                     ParamMode::Inout
+                } else if param.read {
+                    ParamMode::Read
                 } else {
                     ParamMode::ByValue
                 },
@@ -558,6 +566,7 @@ impl<'a> Compiler<'a> {
         };
         let window = self.temps(res.args.len() as u32 + self.dictionary_registers(res.target));
         let filled = vec![false; res.args.len()];
+        let borrowed = vec![false; res.args.len()];
         let given = Vec::with_capacity(args.len());
         let mut state = CallState {
             expr,
@@ -574,6 +583,9 @@ impl<'a> Compiler<'a> {
             receiver_reg: None,
             none_jump: None,
             given,
+            borrowed,
+            read_temps: false,
+            lent: Vec::new(),
         };
         if let Some(base) = receiver.filter(|_| takes_receiver) {
             let seat = state.seat(&|source| matches!(source, ArgSource::Receiver));
@@ -608,6 +620,26 @@ impl<'a> Compiler<'a> {
                         this.call_arguments(state);
                     }),
                 );
+            } else if let Some((_, param)) = seat
+                && self.read_borrows(&state.res.target, param, base)
+            {
+                state.borrowed[param as usize] = true;
+                self.after_borrow(base, state, move |this, mut state, reg| {
+                    if optional {
+                        let option = this.checked.world.option;
+                        let is_some = this.temp();
+                        this.emit(Op::IsVariant(is_some, reg, option, 0), span);
+                        state.none_jump =
+                            Some((this.emit(Op::JumpIfFalse(is_some, 0), span), None));
+                        let payload = this.temp();
+                        this.copy_ownership(payload, reg);
+                        this.emit_field(payload, reg, OperandMode::Borrow, 0, span);
+                        state.receiver_reg = Some(payload);
+                    } else {
+                        state.receiver_reg = Some(reg);
+                    }
+                    this.call_arguments(state);
+                });
             } else {
                 self.after_temp(base, move |this, reg| {
                     if optional {
@@ -691,6 +723,18 @@ impl<'a> Compiler<'a> {
                 );
                 return;
             }
+            let seat =
+                state.seat(&|source| matches!(source, ArgSource::Given(i) if *i as usize == index));
+            if let Some((_, param)) = seat
+                && self.read_borrows(&state.res.target, param, arg.value)
+            {
+                state.borrowed[param as usize] = true;
+                self.after_borrow(arg.value, state, move |this, mut state, value| {
+                    state.given.push(value);
+                    this.call_arguments(state);
+                });
+                return;
+            }
             self.after_temp(arg.value, move |this, value| {
                 state.given.push(value);
                 this.call_arguments(state);
@@ -698,6 +742,55 @@ impl<'a> Compiler<'a> {
             return;
         }
         self.finish_call(state);
+    }
+
+    /// Whether `param` is `read` and its argument linear, so the call borrows
+    /// the argument and the caller keeps it.
+    fn read_borrows(&self, target: &CallTarget, param: u32, arg: ExprId) -> bool {
+        self.checked.world.param_is_read(target, param as usize)
+            && self.tables(self.module()).linear_exprs.contains_key(&arg)
+    }
+
+    /// Evaluates a borrowed argument: a place is borrowed where it stands, and
+    /// anything else into the temporary the call cleans after it returns.
+    fn after_borrow(
+        &mut self,
+        expr: ExprId,
+        mut state: CallState,
+        next: impl FnOnce(&mut Self, CallState, Reg) + 'a,
+    ) {
+        if self.read_place(expr) {
+            let span = self.ast(self.module()).expr(expr).span;
+            let dst = self.temp();
+            let module = self.module();
+            let ty = &self.tables(module).expr_tys[&expr];
+            let class = self.ownership_class(
+                module,
+                ty,
+                &self.frames.last().expect("an argument body").param_bounds,
+            );
+            self.note_ownership(dst, class);
+            self.place_of(
+                expr,
+                Box::new(move |this, (root, path)| {
+                    this.emit(
+                        Op::Load(
+                            dst,
+                            Operand {
+                                place: Place { root, path },
+                                mode: OperandMode::Borrow,
+                            },
+                        ),
+                        span,
+                    );
+                    state.lent.push(dst);
+                    next(this, state, dst);
+                }),
+            );
+        } else {
+            state.read_temps = true;
+            self.after_temp(expr, move |this, reg| next(this, state, reg));
+        }
     }
 
     /// The base value becomes the result, and each replacement is written into
@@ -766,9 +859,13 @@ impl<'a> Compiler<'a> {
             receiver_reg,
             none_jump,
             given,
+            borrowed,
+            read_temps,
+            mut lent,
             ..
         } = state;
         let mut pending = self.call_plan(expr);
+        let mut read_defaults = Vec::new();
         if let CallTarget::StructUpdate(_) = res.target {
             self.struct_update(expr, &res.args, &given, dst, &mut pending, span);
             self.release(mark);
@@ -780,6 +877,19 @@ impl<'a> Compiler<'a> {
                 continue;
             }
             match source {
+                ArgSource::Receiver | ArgSource::Given(_) if borrowed[param] => {
+                    let src = match source {
+                        ArgSource::Given(index) => given[*index as usize],
+                        _ => receiver_reg.expect("receiver"),
+                    };
+                    self.copy_ownership(slot, src);
+                    self.emit_pending(
+                        Op::Load(slot, Operand::local(src, OperandMode::Borrow)),
+                        span,
+                        &pending,
+                    );
+                    lent.push(slot);
+                }
                 ArgSource::Receiver => {
                     self.seat_call_arg(
                         &mut pending,
@@ -813,17 +923,30 @@ impl<'a> Compiler<'a> {
                         .expr_tys
                         .get(default)
                         .and_then(scalar_type);
-                    self.note_ownership(slot, ownership);
-                    self.set_scalar_hint(slot, scalar);
-                    self.emit_pending(Op::CallDefault(slot, body), span, &pending);
+                    let read = ownership == OwnershipClass::Linear
+                        && self.checked.world.param_is_read(&res.target, param);
+                    let owner = if read { self.temp() } else { slot };
+                    self.note_ownership(owner, ownership);
+                    self.set_scalar_hint(owner, scalar);
+                    self.emit_pending(Op::CallDefault(owner, body), span, &pending);
                     if ownership == OwnershipClass::Linear {
                         pending.insert(
                             0,
                             CleanupDrop {
-                                slot,
+                                slot: owner,
                                 moved: Vec::new(),
                             },
                         );
+                    }
+                    if read {
+                        self.copy_ownership(slot, owner);
+                        self.emit_pending(
+                            Op::Load(slot, Operand::local(owner, OperandMode::Borrow)),
+                            span,
+                            &pending,
+                        );
+                        lent.push(slot);
+                        read_defaults.push(owner);
                     }
                 }
             }
@@ -886,6 +1009,20 @@ impl<'a> Compiler<'a> {
             );
         }
 
+        for reg in lent {
+            self.note_ownership(reg, OwnershipClass::None);
+        }
+        if read_temps || !read_defaults.is_empty() {
+            let owners = read_defaults
+                .into_iter()
+                .rev()
+                .map(|slot| CleanupDrop {
+                    slot,
+                    moved: Vec::new(),
+                })
+                .collect();
+            self.complete_expr_with_owners(expr, dst, span, false, owners);
+        }
         if optional {
             self.rewrap_optional(expr, dst, span);
             let jump_end = self.emit(Op::Jump(0), span);
@@ -896,6 +1033,9 @@ impl<'a> Compiler<'a> {
                     self.dispose_residue(owner, Vec::new(), span);
                 }
                 self.emit(Op::None(dst), span);
+                if read_temps {
+                    self.complete_expr(expr, dst, span, false);
+                }
             }
             let end = self.here();
             self.patch(jump_end, end);

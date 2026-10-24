@@ -3402,6 +3402,7 @@ fn same_params(
     for (before, after) in before.iter().zip(after) {
         meter.work(1)?;
         if !same_scalar(meter, before.inout, after.inout)?
+            || !same_scalar(meter, before.read, after.read)?
             || !same_ty(meter, &before.ty, &after.ty)?
             || !same_scalar(meter, before.default, after.default)?
             || !same_scalar(meter, before.nonescaping, after.nonescaping)?

@@ -44,6 +44,12 @@ binding it to another name, returning it, or matching on it. What does *not* mov
   is rejected because the resource is one closeable leaf
 - passing it `inout`, as in `record(&l, 10)`, or the receiver of a dot-call whose first
   parameter is `inout`
+- passing it to a `read` parameter, as in `describe(l)` for
+  `fn describe(l: read Ledger) -> String`, or the receiver of a dot-call whose first
+  parameter is `read`, as in `ledgers.len()`
+  ([chapter 5](05-functions.md#read-parameters)); the place stays borrowed until the call
+  returns, so a later argument of that call that moves it or passes it `inout` is
+  `resource-borrow-conflict`
 
 ## Every live leaf is consumed or cleaned up
 
@@ -145,7 +151,8 @@ The clause is not about the ordinary path. It is the honest statement that this 
 be the last one holding the ledger.
 
 A primitive is an owner too. Calling one transfers its by-value arguments into the call;
-the result and a successful `inout` writeback move their values back out. Any linear part
+the result and a successful `inout` writeback move their values back out. A `read`
+argument is never transferred, so the primitive never cleans it. Any linear part
 left behind is structurally cleaned in reverse parameter order before the result or failure
 is delivered. Until that delivery, a linear result is itself owned by the call and is
 cleaned if an earlier argument cleanup fails. A primitive trap performs no `inout`

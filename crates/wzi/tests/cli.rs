@@ -463,6 +463,65 @@ fn an_entry_error_is_host_stderr_not_a_guest_exit() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
+/// The predictability study's answer keys are what `wzi run` prints: exit
+/// status, stdout and stderr, byte for byte.
+#[test]
+fn every_predictability_snippet_runs_as_its_answer_key_says() {
+    let study = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/predictability");
+    let snippets = study.join("snippets");
+    let stems = |dir: &Path, extension: &str| {
+        let mut stems: Vec<String> = std::fs::read_dir(dir)
+            .expect("study directory")
+            .map(|entry| entry.expect("entry").path())
+            .filter(|path| path.extension().is_some_and(|e| e == extension))
+            .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
+            .collect();
+        stems.sort();
+        stems
+    };
+    let names = stems(&snippets, "wzi");
+    assert_eq!(names.len(), 16, "{names:?}");
+    assert_eq!(
+        names,
+        stems(&study.join("expected"), "txt"),
+        "one key per snippet"
+    );
+    for name in names {
+        let file = format!("{name}.wzi");
+        let output = wzi(&snippets, &["run", &file]);
+        let mut observed = format!(
+            "exit {}\n--- stdout\n{}--- stderr\n{}--- effects\n",
+            output.status.code().expect("exit status"),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        let effects = wzi(&snippets, &["effects", "--json", &file]);
+        assert!(effects.status.success(), "{}", out(&effects));
+        let effects: serde_json::Value = serde_json::from_slice(&effects.stdout).unwrap();
+        let words = |value: &serde_json::Value| {
+            let words: Vec<&str> = value
+                .as_array()
+                .expect("a list")
+                .iter()
+                .map(|word| word.as_str().expect("a word"))
+                .collect();
+            words.join(", ")
+        };
+        for function in effects["effects"].as_array().expect("effects") {
+            observed.push_str(&format!(
+                "{}: uses [{}] behavior [{}] forwards [{}]\n",
+                function["function"].as_str().expect("name"),
+                words(&function["inferred"]),
+                words(&function["behavior"]),
+                words(&function["forwards"]),
+            ));
+        }
+        let key = std::fs::read_to_string(study.join("expected").join(format!("{name}.txt")))
+            .expect("answer key");
+        assert_eq!(observed, key, "{name}");
+    }
+}
+
 #[test]
 fn a_file_with_no_main_is_a_usage_error_and_not_a_panic() {
     let root = project("nomain");

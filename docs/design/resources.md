@@ -64,6 +64,12 @@ Guarantees:
   under the first cause without skipping remaining cleanup.
 - `inout` borrowing of a resource is allowed (`fn read_line(f: inout FileHandle)`); use
   without consuming, exclusivity enforced like any `inout`.
+- `read` borrowing leaves a resource with its owner (`fn size(f: read FileHandle) -> Int`):
+  the callee may read it but never move or clean it, and the place stays borrowed until the
+  call returns. Prelude queries such as `len` take their receiver `read`, so a query never
+  closes anything ([spec/05](../spec/05-functions.md#read-parameters)). It lowers to the
+  WIR-M `borrow` operand, which the validator checks against the callee's `read`
+  declaration.
 - **Crossing tasks by move**: a resource whose fields are `Data` or themselves
   transferable has `Transfer` and may be sent on a channel, captured by `spawn`, or
   returned from a task; the move leaves exactly one owner at every instant, and a value

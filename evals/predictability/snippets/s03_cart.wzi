@@ -1,0 +1,41 @@
+struct Line {
+    sku: String
+    cents: Int
+}
+
+struct Cart {
+    lines: List<Line>
+    total: Int
+}
+
+fn total(cart: Cart) -> Int {
+    var sum = 0
+    for line in cart.lines {
+        sum += line.cents
+    }
+    sum
+}
+
+fn len(cart: Cart) -> Int {
+    cart.lines.len() * 100
+}
+
+fn get(lines: List<Line>, sku: String) -> Line? {
+    for line in lines {
+        if line.sku == sku {
+            return Some(line)
+        }
+    }
+    None
+}
+
+fn main() uses io {
+    let cart = Cart(
+        lines: [Line(sku: "pen", cents: 250), Line(sku: "ink", cents: 900)],
+        total: 1,
+    )
+    print("{cart.total} {cart.total()} {total(cart)}")
+    print("{cart.len()} {cart.lines.len()}")
+    print("{cart.lines.get("ink")} {cart.lines.get(0)}")
+    print("{cart.lines.get(5)}")
+}

@@ -242,7 +242,7 @@ impl PhysicalState {
                 .iter()
                 .enumerate()
                 .rev()
-                .filter(|(_, param)| param.ownership == OwnershipClass::Linear)
+                .filter(|(_, param)| param.owns_linear())
                 .map(|(reg, _)| PhysicalOwner {
                     drop: super::code::CleanupDrop {
                         slot: reg as Reg,
@@ -538,7 +538,7 @@ pub(crate) fn annotate_disposition(
         .params
         .iter()
         .enumerate()
-        .filter(|(_, param)| param.ownership == OwnershipClass::Linear)
+        .filter(|(_, param)| param.owns_linear())
         .map(|(reg, _)| (reg as Reg, reg))
         .collect();
     for event in events {

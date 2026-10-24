@@ -230,7 +230,11 @@ impl<'a> Walker<'a> {
             NameRes::Builtin(id) => {
                 self.budget.work(1)?;
                 let builtin = self.world.builtin(id);
-                let found = self.primitive_summary(builtin.kind)?;
+                let mut found = self.primitive_summary(builtin.kind)?;
+                for &param in world::builtin_value_cleanup_params(builtin.kind) {
+                    self.budget.work(1)?;
+                    found.cleanup_params.insert_in(self.budget, param)?;
+                }
                 if self.report {
                     self.budget.work(1)?;
                     if !found.cleanup_params.is_empty() {

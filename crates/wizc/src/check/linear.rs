@@ -724,6 +724,8 @@ struct Walk<'a> {
     break_state_capacity: u64,
     comparison_loans: Vec<ExprId>,
     comparison_loan_capacity: u64,
+    read_loans: Vec<ExprId>,
+    read_loan_capacity: u64,
     in_guard: bool,
     in_spawn: bool,
     observe: Option<(u32, Span)>,
@@ -776,6 +778,8 @@ impl<'a> Walk<'a> {
             break_state_capacity: 0,
             comparison_loans: owned_vec(budget)?,
             comparison_loan_capacity: 0,
+            read_loans: owned_vec(budget)?,
+            read_loan_capacity: 0,
             in_guard: false,
             in_spawn: false,
             observe: None,
@@ -840,6 +844,8 @@ impl<'a> Walk<'a> {
         assert!(self.break_states.is_empty(), "settled linear break states");
         assert!(self.comparison_loans.is_empty(), "settled comparison loans");
         retire::finish(self.budget, self.comparison_loans, Ok(()))?;
+        assert!(self.read_loans.is_empty(), "settled read loans");
+        retire::finish(self.budget, self.read_loans, Ok(()))?;
         self.state.finish(self.budget)?;
         retire::finish(self.budget, self.block_starts, Ok(()))?;
         retire::finish(self.budget, self.block_slots, Ok(()))?;
@@ -885,7 +891,7 @@ impl<'a> Walk<'a> {
                 Ownership::Live { .. } => ObservedOwnership::PartiallyMoved,
                 Ownership::Moved { .. } => ObservedOwnership::Moved,
                 Ownership::Maybe { .. } => ObservedOwnership::MaybeMoved,
-                Ownership::Borrowed => ObservedOwnership::Borrowed,
+                Ownership::Borrowed | Ownership::Read => ObservedOwnership::Borrowed,
             };
             let name = status.name;
             let ty = status.ty.copy_in(self.budget)?;
@@ -1041,6 +1047,7 @@ impl<'a> Walk<'a> {
             self.budget.work(1)?;
             if let Ty::Struct(owner, _) = &param.ty
                 && !param.inout
+                && !param.read
                 && self.world.struct_info(*owner).is_resource
             {
                 self.budget.work(1)?;
@@ -1052,18 +1059,18 @@ impl<'a> Walk<'a> {
         }
         for (slot, param) in info.params.iter().enumerate() {
             self.budget.work(1)?;
-            if param.inout
+            if (param.inout || param.read)
                 && self
                     .world
                     .is_linear_in(self.budget, info.module, &param.ty, &info.bounds)?
             {
                 let slot = u32::try_from(slot).map_err(|_| self.budget.overflow_error())?;
-                let status = Status::new(
-                    self.budget,
-                    param.span,
-                    &param.ty,
-                    Ownership::borrowed(self.budget)?,
-                )?;
+                let ownership = if param.read {
+                    Ownership::read(self.budget)?
+                } else {
+                    Ownership::borrowed(self.budget)?
+                };
+                let status = Status::new(self.budget, param.span, &param.ty, ownership)?;
                 self.state.insert(self.budget, slot, status)?;
                 push_scalar(
                     self.budget,
@@ -1089,6 +1096,9 @@ impl<'a> Walk<'a> {
         std::mem::swap(&mut self.comparison_loans, &mut outer.comparison_loans);
         retire::finish(self.budget, outer.comparison_loans, Ok(()))?;
         self.comparison_loan_capacity = outer.comparison_loan_capacity;
+        std::mem::swap(&mut self.read_loans, &mut outer.read_loans);
+        retire::finish(self.budget, outer.read_loans, Ok(()))?;
+        self.read_loan_capacity = outer.read_loan_capacity;
         std::mem::swap(&mut self.state, &mut outer.state);
         std::mem::swap(&mut self.block_starts, &mut outer.block_starts);
         std::mem::swap(&mut self.block_slots, &mut outer.block_slots);
@@ -1421,6 +1431,7 @@ impl<'a> Walk<'a> {
         let resource_field =
             resource_ancestor || (!path.is_empty() && self.world.is_resource(status.ty));
         let borrowed = matches!(status.ownership, Ownership::Borrowed);
+        let read = matches!(status.ownership, Ownership::Read);
         if resource_field {
             self.report_fixit(
                 "resource-field",
@@ -1436,6 +1447,15 @@ impl<'a> Walk<'a> {
                 span,
                 "an `inout` linear value belongs to the caller and cannot be given away",
                 "take it by value if this function is meant to consume it",
+            )?;
+            return path.finish(self.budget);
+        }
+        if read {
+            self.report_fixit(
+                "read-param-moved",
+                span,
+                "a `read` parameter belongs to the caller and cannot be given away",
+                "pass it on to another `read` parameter, or take it by value if this function is meant to consume it",
             )?;
             return path.finish(self.budget);
         }
@@ -1460,7 +1480,7 @@ impl<'a> Walk<'a> {
             Some(Ownership::Live { moved }) => moved
                 .first_conflict(self.budget, path.as_slice())?
                 .map(|at| ("this part of the value was already moved", at)),
-            Some(Ownership::Borrowed) | None => None,
+            Some(Ownership::Borrowed | Ownership::Read) | None => None,
         };
         if let Some((message, at)) = conflict {
             self.move_error(span, at, message)?;
@@ -1497,20 +1517,52 @@ impl<'a> Walk<'a> {
             if self.linear_ty(loan)?.is_none() {
                 continue;
             }
-            if let Some((root, borrowed)) = self.place(loan)? {
-                let overlaps = matches!(root, PlaceRoot::Local(owner) if owner == slot)
-                    && storage::paths_overlap(self.budget, path, borrowed.as_slice())?;
-                borrowed.finish(self.budget)?;
-                if overlaps {
-                    return self.report(
-                        "resource-borrow-conflict",
-                        span,
-                        "this place is borrowed by the left operand until its comparison finishes",
-                    );
-                }
+            if self.loan_overlaps(loan, slot, path)? {
+                return self.report(
+                    "resource-borrow-conflict",
+                    span,
+                    "this place is borrowed by the left operand until its comparison finishes",
+                );
+            }
+        }
+        self.check_read_loans(0, slot, path, span)
+    }
+
+    /// A `read` argument stays borrowed until its call returns.
+    fn check_read_loans(&mut self, from: usize, slot: u32, path: &[u32], span: Span) -> Result<()> {
+        for index in from..self.read_loans.len() {
+            self.budget.work(1)?;
+            if self.loan_overlaps(self.read_loans[index], slot, path)? {
+                return self.report(
+                    "resource-borrow-conflict",
+                    span,
+                    "this place is read by an argument until its call returns",
+                );
             }
         }
         Ok(())
+    }
+
+    fn loan_overlaps(&self, loan: ExprId, slot: u32, path: &[u32]) -> Result<bool> {
+        let Some((root, borrowed)) = self.place(loan)? else {
+            return Ok(false);
+        };
+        let overlaps = matches!(root, PlaceRoot::Local(owner) if owner == slot)
+            && storage::paths_overlap(self.budget, path, borrowed.as_slice())?;
+        borrowed.finish(self.budget)?;
+        Ok(overlaps)
+    }
+
+    /// Whether a `read` argument is a linear place, which the call borrows
+    /// where it stands.
+    fn read_loan(&mut self, expr: ExprId) -> Result<bool> {
+        Ok(match self.linear_place(expr)? {
+            Some((_, path)) => {
+                path.finish(self.budget)?;
+                true
+            }
+            None => false,
+        })
     }
 
     fn check_comparison_mutation(&mut self, mut expr: ExprId) -> Result<()> {
@@ -1688,6 +1740,7 @@ impl<'a> Walk<'a> {
         let Some(resolution) = self.tables.call_res.get(&call) else {
             return Ok(());
         };
+        let own_loans = self.read_loans.len() - self.call_read_loans(call)?;
         for source in &resolution.args {
             self.budget.work(1)?;
             let Some(mut place) = self.writeback_argument(call, *source)? else {
@@ -1697,7 +1750,11 @@ impl<'a> Walk<'a> {
             loop {
                 if let Some((root, path)) = self.place(place)? {
                     let result = match root {
-                        PlaceRoot::Local(slot) => self.read_path(slot, path.as_slice(), span),
+                        PlaceRoot::Local(slot) => {
+                            self.read_path(slot, path.as_slice(), span).and_then(|()| {
+                                self.check_read_loans(own_loans, slot, path.as_slice(), span)
+                            })
+                        }
                         PlaceRoot::Capture => Ok(()),
                     };
                     path.finish(self.budget)?;
@@ -1750,10 +1807,9 @@ impl<'a> Walk<'a> {
             return Ok(None);
         };
         if let PlaceRoot::Local(slot) = root
-            && self
-                .state
-                .get(self.budget, slot)?
-                .is_some_and(|status| !matches!(status.ownership, Ownership::Borrowed))
+            && self.state.get(self.budget, slot)?.is_some_and(|status| {
+                !matches!(status.ownership, Ownership::Borrowed | Ownership::Read)
+            })
         {
             return Ok(Some((slot, path)));
         }
@@ -1880,6 +1936,59 @@ impl<'a> Walk<'a> {
         Ok(false)
     }
 
+    /// How many read loans this call holds: its own linear `read` places.
+    fn call_read_loans(&mut self, call: ExprId) -> Result<usize> {
+        let (receiver, args) = match self.expr_kind(call)? {
+            ExprKind::Call { args, .. } => (None, args),
+            ExprKind::MethodCall { base, args, .. } => (Some(*base), args),
+            _ => return Ok(0),
+        };
+        let mut count = 0;
+        if let Some(base) = receiver
+            && self.receiver_reads(call)?
+            && self.read_loan(base)?
+        {
+            count += 1;
+        }
+        for (index, arg) in args.iter().enumerate() {
+            self.budget.work(1)?;
+            if self.argument_reads(call, index)? && self.read_loan(arg.value)? {
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    fn receiver_reads(&self, expr: ExprId) -> Result<bool> {
+        self.budget.lookup(4)?;
+        let Some(resolution) = self.tables.call_res.get(&expr) else {
+            return Ok(false);
+        };
+        for (param, source) in resolution.args.iter().enumerate() {
+            self.budget.work(1)?;
+            if matches!(source, crate::check::ArgSource::Receiver) {
+                return Ok(self.world.param_is_read(&resolution.target, param));
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether the call's written argument `index` is passed to a `read`
+    /// parameter.
+    fn argument_reads(&self, expr: ExprId, index: usize) -> Result<bool> {
+        self.budget.lookup(4)?;
+        let Some(resolution) = self.tables.call_res.get(&expr) else {
+            return Ok(false);
+        };
+        for (param, source) in resolution.args.iter().enumerate() {
+            self.budget.work(1)?;
+            if matches!(source, crate::check::ArgSource::Given(given) if *given as usize == index) {
+                return Ok(self.world.param_is_read(&resolution.target, param));
+            }
+        }
+        Ok(false)
+    }
+
     fn receiver_borrows(&self, expr: ExprId) -> Result<bool> {
         self.budget.lookup(4)?;
         let Some(resolution) = self.tables.call_res.get(&expr) else {
@@ -1979,7 +2088,7 @@ impl<'a> Walk<'a> {
                 *at,
                 "the containing value is not available to assign through",
             ),
-            Ownership::Borrowed => self.report(
+            Ownership::Borrowed | Ownership::Read => self.report(
                 "resource-overwritten",
                 span,
                 "this would overwrite a linear value owned by the caller",
@@ -2056,6 +2165,8 @@ fn merge_replacement(
         }
         (Ownership::Borrowed, _) => Ok(None),
         (_, Ownership::Borrowed) => Ok(Some(Ownership::borrowed(budget)?)),
+        (Ownership::Read, _) => Ok(None),
+        (_, Ownership::Read) => Ok(Some(Ownership::read(budget)?)),
         (Ownership::Maybe { .. }, _) => Ok(None),
         (Ownership::Live { .. }, Ownership::Maybe { at }) => {
             Ok(Some(Ownership::maybe(budget, *at)?))

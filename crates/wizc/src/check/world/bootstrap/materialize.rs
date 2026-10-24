@@ -144,6 +144,7 @@ pub(in crate::check::world) fn signature<M: Producer>(
             ret,
             kind,
             first_inout: crate::check::world::builtin_first_inout(kind),
+            first_read: crate::check::world::builtin_first_read(kind),
         })
     })
 }

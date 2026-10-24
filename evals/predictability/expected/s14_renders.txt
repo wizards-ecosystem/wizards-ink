@@ -1,0 +1,20 @@
+exit 0
+--- stdout
+publish noon
+picked noon
+discard dawn
+first scope closed
+started one
+discard one
+after one
+started two
+discard two
+after two
+--- stderr
+--- effects
+close: uses [io] behavior [state] forwards []
+keep_noon: uses [io] behavior [state, suspend] forwards []
+main: uses [io] behavior [state, suspend] forwards []
+preview: uses [io] behavior [state, suspend] forwards []
+publish: uses [io] behavior [state] forwards []
+render: uses [] behavior [] forwards []

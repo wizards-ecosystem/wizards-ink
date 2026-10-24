@@ -848,6 +848,33 @@ mod tests {
         assert!(item.is_pub);
     }
 
+    /// `read` before a parameter's type is its mode; anywhere else it is a name,
+    /// including a parameter, a function, and a type spelled `read`.
+    #[test]
+    fn read_is_a_parameter_mode_only_before_a_type() {
+        let module = lower_ok(
+            "fn read(read: read List<Int>, other: read, path: read.Path, last: Int) -> Int {\n    read.len()\n}\n",
+        );
+        let [Item::Fn(function)] = module.items.as_slice() else {
+            panic!("unexpected items: {:?}", module.items)
+        };
+        assert_eq!(function.name.text, "read");
+        let modes: Vec<_> = function
+            .params
+            .iter()
+            .map(|param| (param.read, param.inout))
+            .collect();
+        assert_eq!(
+            modes,
+            [
+                (true, false),
+                (false, false),
+                (false, false),
+                (false, false)
+            ]
+        );
+    }
+
     /// A conformance's functions follow it as ordinary function items that
     /// name it, each with its own site, and every bound is a type.
     #[test]

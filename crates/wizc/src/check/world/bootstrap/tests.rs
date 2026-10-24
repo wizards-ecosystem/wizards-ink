@@ -300,6 +300,7 @@ fn builtin_selection_bills_row_and_comparison_separately() {
             params: Vec::new(),
             ret: Ty::Int,
             first_inout: false,
+            first_read: false,
             kind: Builtin::Sqrt,
         },
         BuiltinSig {
@@ -308,6 +309,7 @@ fn builtin_selection_bills_row_and_comparison_separately() {
             params: Vec::new(),
             ret: Ty::Int,
             first_inout: false,
+            first_read: false,
             kind: Builtin::EnvArgs,
         },
     ];

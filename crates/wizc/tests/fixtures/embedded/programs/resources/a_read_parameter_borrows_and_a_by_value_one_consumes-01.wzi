@@ -1,0 +1,62 @@
+interface Tally {
+    fn tally(items: read Self) -> Int
+}
+
+struct Shelf {
+    ledgers: List<Ledger>
+}
+
+conform Shelf to Tally {
+    fn tally(shelf: read Shelf) -> Int {
+        shelf.ledgers.len()
+    }
+}
+
+fn names(ledgers: read List<Ledger>) -> String {
+    var joined = ""
+    var index = 0
+    while index < ledgers.len() {
+        joined = "{joined}{index} "
+        index += 1
+    }
+    joined
+}
+
+fn first_name(ledger: read Ledger) -> String {
+    ledger.name
+}
+
+fn count<T>(items: read List<T>) -> Int {
+    items.len()
+}
+
+fn through<T: Tally>(items: read T) -> Int {
+    items.tally() + count_twice(items)
+}
+
+fn count_twice<T>(items: read T) -> Int {
+    2
+}
+
+fn fresh() -> List<Ledger> uses io {
+    [Ledger(name: "fresh a"), Ledger(name: "fresh b")]
+}
+
+fn consume(ledgers: List<Ledger>) -> Int uses io {
+    ledgers.len()
+}
+
+fn main() uses io {
+    let ledgers = [Ledger(name: "first"), Ledger(name: "second")]
+    print("names {names(ledgers)}")
+    print("count {count(ledgers)} {count([1, 2, 3])}")
+    let shelf = Shelf(ledgers: [Ledger(name: "shelved")])
+    print("tally {shelf.tally()} through {through(shelf)}")
+    let single = Ledger(name: "single")
+    print("first {first_name(single)}")
+    print("fresh {count(fresh())}")
+    print("consumed {consume(ledgers)}")
+    let size: fn(List<Ledger>) -> Int uses io = fn(values) { values.len() }
+    print("wrapped {size([Ledger(name: "wrapped")])}")
+    print("done")
+}

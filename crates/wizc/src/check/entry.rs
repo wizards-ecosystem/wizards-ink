@@ -102,7 +102,7 @@ fn abi(
         [] => Some(MainAbi::Ambient),
         [root] => {
             budget.work(1)?;
-            if !root.inout && root.default.is_none() && {
+            if !root.inout && !root.read && root.default.is_none() && {
                 budget.work(1)?;
                 matches!(&root.ty, Ty::Struct(id, args) if *id == world.caps && args.is_empty())
             } {

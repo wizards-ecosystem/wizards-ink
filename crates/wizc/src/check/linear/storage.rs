@@ -322,10 +322,19 @@ pub(super) struct Status<'a> {
 }
 
 pub(super) enum Ownership {
-    Live { moved: MovedPaths },
-    Moved { at: Span },
-    Maybe { at: Span },
+    Live {
+        moved: MovedPaths,
+    },
+    Moved {
+        at: Span,
+    },
+    Maybe {
+        at: Span,
+    },
     Borrowed,
+    /// A `read` parameter: the caller owns it, so this frame never moves or
+    /// cleans it.
+    Read,
 }
 
 impl Ownership {
@@ -346,6 +355,10 @@ impl Ownership {
         admit(budget, 1, || Self::Borrowed)
     }
 
+    pub(super) fn read(budget: &dyn Budget) -> Result<Self> {
+        admit(budget, 1, || Self::Read)
+    }
+
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self> {
         match self {
             Self::Live { moved } => {
@@ -355,6 +368,7 @@ impl Ownership {
             Self::Moved { at } => Self::moved(budget, *at),
             Self::Maybe { at } => Self::maybe(budget, *at),
             Self::Borrowed => Self::borrowed(budget),
+            Self::Read => Self::read(budget),
         }
     }
 }
@@ -365,7 +379,7 @@ impl Retirement for Ownership {
         match self {
             Self::Live { moved } => add(budget, 1, moved.retirement_work_in(budget)?),
             Self::Moved { .. } | Self::Maybe { .. } => Ok(1),
-            Self::Borrowed => Ok(1),
+            Self::Borrowed | Self::Read => Ok(1),
         }
     }
 }

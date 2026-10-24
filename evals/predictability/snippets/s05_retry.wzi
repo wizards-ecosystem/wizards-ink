@@ -1,0 +1,32 @@
+fn attempt(times: Int, step: fn(Int) -> Bool) -> Int {
+    for n in 1..=times {
+        if step(n) {
+            return n
+        }
+    }
+    0
+}
+
+fn quiet_parity(n: Int) -> Bool {
+    n % 3 == 0
+}
+
+fn noisy(label: String) -> fn(Int) -> Bool uses io {
+    fn(n) {
+        print("{label} try {n}")
+        n == 2
+    }
+}
+
+fn report(times: Int) -> Int uses io {
+    attempt(times, noisy("report"))
+}
+
+fn main() uses io {
+    let silent = attempt(5, quiet_parity)
+    print("silent {silent}")
+    let check = noisy("main")
+    print("built a checker")
+    let loud = attempt(4, check)
+    print("loud {loud} report {report(1)}")
+}

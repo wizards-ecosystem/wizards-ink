@@ -17,6 +17,8 @@ pub(super) struct ClosureState<'a> {
     pub(super) state: State<'a>,
     pub(super) comparison_loans: Vec<ExprId>,
     pub(super) comparison_loan_capacity: u64,
+    pub(super) read_loans: Vec<ExprId>,
+    pub(super) read_loan_capacity: u64,
     pub(super) block_starts: Vec<usize>,
     pub(super) block_start_capacity: u64,
     pub(super) block_slots: Vec<u32>,
@@ -52,6 +54,8 @@ pub(super) enum Frame<'a> {
     Consume(ExprId),
     ComparisonLoan(ExprId),
     EndComparisonLoan,
+    ReadLoan(ExprId),
+    EndReadLoan,
     Discard(ExprId, Span),
     Unwind(Span),
     Drops(Span),
@@ -223,6 +227,16 @@ impl<'a> Walk<'a> {
                     pop_scalar(self.budget, &mut self.comparison_loans)?
                         .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
                 }
+                Frame::ReadLoan(expr) => push_scalar(
+                    self.budget,
+                    &mut self.read_loans,
+                    &mut self.read_loan_capacity,
+                    || expr,
+                )?,
+                Frame::EndReadLoan => {
+                    pop_scalar(self.budget, &mut self.read_loans)?
+                        .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+                }
                 Frame::Discard(expr, span) => self.discard_result(expr, span)?,
                 Frame::Unwind(span) => self.record_unwind(span)?,
                 Frame::Drops(span) => self.record_drops(span, 0)?,
@@ -240,21 +254,40 @@ impl<'a> Walk<'a> {
                 }
                 Frame::Writebacks(expr) => self.record_writebacks(expr)?,
                 Frame::Arguments(expr, args) => {
-                    for arg in args.iter().rev() {
+                    let span = self.expr_span(expr)?;
+                    for (index, arg) in args.iter().enumerate() {
                         self.budget.work(1)?;
-                        if !arg.is_ref {
+                        if self.argument_reads(expr, index)? {
+                            if self.read_loan(arg.value)? {
+                                work.push(|| Frame::EndReadLoan)?;
+                            } else {
+                                work.push(|| Frame::Discard(arg.value, span))?;
+                            }
+                        }
+                    }
+                    for (index, arg) in args.iter().enumerate().rev() {
+                        self.budget.work(1)?;
+                        if !arg.is_ref && !self.argument_reads(expr, index)? {
                             work.push(|| Frame::Consume(arg.value))?;
                         }
                     }
                     work.push(|| Frame::PreCall(expr))?;
-                    for arg in args.iter().rev() {
+                    for (index, arg) in args.iter().enumerate().rev() {
                         self.budget.work(1)?;
                         if arg.is_ref {
                             self.check_comparison_mutation(arg.value)?;
                         }
-                        work.push(|| {
-                            Frame::Expr(arg.value, if arg.is_ref { Use::Place } else { Use::Value })
-                        })?;
+                        let usage = if arg.is_ref {
+                            Use::Place
+                        } else if self.argument_reads(expr, index)? {
+                            if self.read_loan(arg.value)? {
+                                work.push(|| Frame::ReadLoan(arg.value))?;
+                            }
+                            Use::Borrow
+                        } else {
+                            Use::Value
+                        };
+                        work.push(|| Frame::Expr(arg.value, usage))?;
                     }
                 }
                 Frame::Method {
@@ -265,7 +298,9 @@ impl<'a> Walk<'a> {
                 } => {
                     work.push(|| Frame::Flow(Flow::Normal))?;
                     work.push(|| Frame::Writebacks(expr))?;
-                    if self.receiver_borrows(expr)? {
+                    if self.receiver_reads(expr)? && self.read_loan(base)? {
+                        work.push(|| Frame::EndReadLoan)?;
+                    } else if self.receiver_borrows(expr)? || self.receiver_reads(expr)? {
                         let span = self.expr_span(expr)?;
                         work.push(|| Frame::Discard(base, span))?;
                     } else {

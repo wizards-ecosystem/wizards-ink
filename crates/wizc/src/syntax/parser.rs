@@ -960,7 +960,9 @@ impl<'s> Parser<'s, '_, '_> {
             let p = self.open()?;
             self.pattern()?;
             self.expect(T::Colon)?;
-            self.eat(T::Inout)?;
+            if !self.eat(T::Inout)? && self.at_read_mode()? {
+                self.advance()?;
+            }
             self.type_ref()?;
             if self.eat(T::Eq)? {
                 self.skip_newlines()?;
@@ -976,6 +978,13 @@ impl<'s> Parser<'s, '_, '_> {
         self.restore_nl(saved)?;
         self.close(m, ParamList)?;
         Ok(())
+    }
+
+    /// `read` is a parameter mode only where a type follows it.
+    fn at_read_mode(&self) -> Result<bool, CompilerError> {
+        Ok(self.at(T::Ident)?
+            && self.text_is(self.cur_text()?, "read")?
+            && matches!(self.nth(1)?, T::Ident | T::Fn | T::LParen))
     }
 
     fn uses_clause(&mut self) -> Result<(), CompilerError> {

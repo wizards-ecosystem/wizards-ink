@@ -1,0 +1,35 @@
+resource Failing {
+    name: String
+}
+
+fn close(value: Failing) uses io {
+    match value {
+        Failing(name: name) => {
+            print("closing {name}")
+            panic("default cleanup failed")
+        }
+    }
+}
+
+fn inspect_read(
+    supplied: read List<Ledger>,
+    earlier: read List<Ledger> = [Ledger(name: "earlier default")],
+    values: read List<Failing> = [
+        Failing(name: "default first"),
+        Failing(name: "default second"),
+    ],
+) -> Ledger
+    uses io
+{
+    print(
+        "inspecting {values.len()} with {earlier.len()} default and {supplied.len()} supplied",
+    )
+    Ledger(name: "returned")
+}
+
+fn main() uses io {
+    let held = Ledger(name: "held")
+    let returned = inspect_read([Ledger(name: "supplied temporary")])
+    close(returned)
+    close(held)
+}

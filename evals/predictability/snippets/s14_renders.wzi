@@ -1,0 +1,44 @@
+resource Frame {
+    scene: String
+}
+
+fn close(frame: Frame) uses io {
+    match frame {
+        Frame(scene) => print("discard {scene}")
+    }
+}
+
+fn render(scene: String) -> Frame {
+    Frame(scene)
+}
+
+fn publish(frame: Frame) uses io {
+    match frame {
+        Frame(scene) => print("publish {scene}")
+    }
+}
+
+fn keep_noon() uses io {
+    scope {
+        let dawn = spawn render("dawn")
+        let noon = spawn render("noon")
+        publish(noon.join())
+        print("picked noon")
+    }
+    print("first scope closed")
+}
+
+fn preview(scenes: List<String>) uses io {
+    for scene in scenes {
+        scope {
+            let draft = spawn render(scene)
+            print("started {scene}")
+        }
+        print("after {scene}")
+    }
+}
+
+fn main() uses io {
+    keep_noon()
+    preview(["one", "two"])
+}

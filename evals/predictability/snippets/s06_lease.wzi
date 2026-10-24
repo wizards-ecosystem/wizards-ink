@@ -1,0 +1,37 @@
+resource Lease {
+    holder: String
+    minutes: Int
+}
+
+fn close(lease: Lease) uses io {
+    match lease {
+        Lease(holder, minutes) => print("released {holder} after {minutes}m")
+    }
+}
+
+fn extend(lease: inout Lease, minutes: Int) uses io {
+    lease.minutes += minutes
+}
+
+fn price(minutes: Int) -> Int {
+    minutes * 3
+}
+
+fn quote(holder: String, minutes: Int) -> Int uses io {
+    let lease = Lease(holder, minutes)
+    price(lease.minutes)
+}
+
+fn renew(holder: String) -> Int uses io {
+    var lease = Lease(holder, minutes: 10)
+    extend(&lease, 5)
+    let cost = price(lease.minutes)
+    let _ = lease
+    print("renewed {holder}")
+    cost
+}
+
+fn main() uses io {
+    print("quote {quote("ana", 20)}")
+    print("renew {renew("bo")}")
+}

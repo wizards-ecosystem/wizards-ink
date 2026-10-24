@@ -486,8 +486,9 @@ what is left behind is nothing at all.
     archive(f)              // ownership moves into archive
     close(f)                // error: `f` was already moved
 
-Reading a field (`f.name`) and passing it `inout` (`record(&f, x)`) both borrow
-without consuming, so use it before the move, or have the callee hand it back.
+Reading a field (`f.name`), passing it to a `read` parameter (`size(f)`), and
+passing it `inout` (`record(&f, x)`) leave it with you, so use it before the
+move, or have the callee hand it back.
 
 See docs/spec/12-resources.md.",
     ),
@@ -1477,6 +1478,54 @@ See docs/spec/02-bindings-and-mutation.md.",
 `&` is not a general reference operator: Wizzy has no references. It marks the
 one place a call can write back into your variable, so it may only appear where
 the callee asked for it.
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "read-param-moved",
+        "\
+A `read` parameter was moved, returned, or taken apart.
+
+The caller keeps what it passes to a `read` parameter, so the function may read
+it, read its fields, and pass it to another `read` parameter, but never give it
+away:
+
+    fn count(handles: read List<Handle>) -> Int {
+        handles.len()       // fine: `len` reads its receiver
+    }
+
+    fn keep(handles: read List<Handle>) -> List<Handle> {
+        handles             // error: the list belongs to the caller
+    }
+
+Take the parameter by value if the function is meant to consume it.
+
+See docs/spec/05-functions.md and docs/spec/12-resources.md.",
+    ),
+    (
+        "read-pattern",
+        "\
+A `read` parameter is one plain name.
+
+Binding parts of the argument to their own names would move them out of a value
+the caller still owns. Read the parts through the name instead:
+
+    fn label(handle: read Handle) -> String {
+        handle.name
+    }
+
+See docs/spec/05-functions.md.",
+    ),
+    (
+        "read-fn-value",
+        "\
+A function with a `read` parameter is called, never passed as a value.
+
+A function type such as `fn(List<Handle>) -> Int` takes its arguments by value,
+so it has no way to say that the caller keeps one. Pass a closure that makes the
+call instead:
+
+    groups.map(fn(group) { count(group) })
 
 See docs/spec/05-functions.md.",
     ),

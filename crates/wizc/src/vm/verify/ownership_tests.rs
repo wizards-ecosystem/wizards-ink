@@ -2412,6 +2412,7 @@ fn a_direct_exit_has_no_normal_result_but_returning_calls_stay_strict() {
     program.builtins.push(crate::vm::code::BuiltinDecl {
         kind: crate::check::world::Builtin::Exit,
         first_inout: false,
+        first_read: false,
     });
     let pending = pending_plan(&mut program, 0, 0);
     program.bodies[0].unwind[1] = pending;
@@ -2470,6 +2471,7 @@ fn panic_and_exit_stop_normal_flow_without_losing_active_linear_owners() {
         program.builtins.push(crate::vm::code::BuiltinDecl {
             kind,
             first_inout: false,
+            first_read: false,
         });
         let owner = owner_plan(&mut program, &[(0, Vec::new())]);
         let pending = pending_plan(&mut program, owner, owner);

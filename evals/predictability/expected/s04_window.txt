@@ -1,0 +1,10 @@
+exit 0
+--- stdout
+built 2..8 via ["high", "low"]
+true false via ["a", "b", "c", "d", "e"]
+1..11 1..9
+--- stderr
+--- effects
+main: uses [io] behavior [state] forwards []
+note: uses [] behavior [] forwards []
+widen: uses [] behavior [] forwards []

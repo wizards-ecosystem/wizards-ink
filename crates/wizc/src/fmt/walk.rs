@@ -347,7 +347,7 @@ impl<'a> Builder<'a> {
                             *colon |= kind == T::Colon;
                             (
                                 kind == T::Eq,
-                                matches!(kind, T::Colon | T::Inout | T::Eq),
+                                matches!(kind, T::Colon | T::Inout | T::Ident | T::Eq),
                                 false,
                             )
                         }

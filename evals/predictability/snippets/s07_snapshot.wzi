@@ -1,0 +1,28 @@
+struct Config {
+    region: String
+    retries: Int
+}
+
+fn describe(config: Config, tag: String) -> String {
+    "{tag} {config.region} x{config.retries}"
+}
+
+fn main() uses io {
+    var config = Config(region: "eu", retries: 1)
+    var tags = ["first"]
+    var seen: List<String> = []
+    scope {
+        let early = spawn describe(config, tags[0])
+        config.region = "us"
+        config.retries = 4
+        tags[0] = "changed"
+        let late = spawn describe(config, tags[0])
+        seen.push(late.join())
+        seen.push(early.join())
+        seen.push(early.join())
+    }
+    for line in seen {
+        print(line)
+    }
+    print("{config.region} {tags}")
+}

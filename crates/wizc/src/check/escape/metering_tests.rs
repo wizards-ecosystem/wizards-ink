@@ -205,6 +205,7 @@ fn empty_and_nonplain_parameters_do_not_visit_an_unused_body() {
     def.params.push(ast::Param {
         pattern: PatId(0),
         inout: false,
+        read: false,
         ty: ast::TypeId(0),
         default: None,
     });
@@ -295,6 +296,7 @@ fn nonescaping_result_elements_are_admitted_before_their_analysis() {
         params: vec![ast::Param {
             pattern: PatId(0),
             inout: false,
+            read: false,
             ty: ast::TypeId(0),
             default: None,
         }],

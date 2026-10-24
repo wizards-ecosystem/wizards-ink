@@ -1,0 +1,39 @@
+resource Lock {
+    name: String
+    log: Channel<String>
+}
+
+fn close(lock: Lock) uses io {
+    match lock {
+        Lock(name, log) => {
+            log.send("released {name}")
+            print("unlocked {name}")
+        }
+    }
+}
+
+fn spin(ready: Channel<String>, log: Channel<String>) uses io {
+    let lock = Lock(name: "spinner", log)
+    ready.send("spinning with {lock.name}")
+    var turns = 0
+    loop {
+        turns = (turns + 1) % 1000
+    }
+}
+
+fn fail(reason: String) -> Int {
+    panic(reason)
+}
+
+fn main() uses io {
+    let ready: Channel<String> = channel(1)
+    let log: Channel<String> = channel(4)
+    scope {
+        let spinner = spawn spin(ready, log)
+        print("{ready.receive()}")
+        print("failing {fail("disk full")}")
+        spinner.join()
+        print("spinner stopped")
+    }
+    print("log {log.receive()}")
+}

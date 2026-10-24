@@ -382,7 +382,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `contains` | `fn contains(String, String) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `contains` | `fn contains<T: Eq>(List<T>, T) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `contains` | `fn contains<T: Hash + Copy>(Set<T>, T) -> Bool` | primitive | none | none | allowed |
-| `prelude` | `contains_key` | `fn contains_key<T: Hash + Copy, U>(Map<T, U>, T) -> Bool` | primitive | none | forwards cleanup U | checked with the concrete cleanup |
+| `prelude` | `contains_key` | `fn contains_key<T: Hash + Copy, U>(read Map<T, U>, T) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `count` | `fn count<T: Copy>(List<T>, fn(T) -> Bool) -> Int` | Wizzy | none | forwards callback | checked with the concrete callback |
 | `prelude` | `count_ones` | `fn count_ones(Int) -> Int` | primitive | none | none | allowed |
 | `prelude` | `count_ones` | `fn count_ones(Int128) -> Int` | primitive | none | none | allowed |
@@ -409,28 +409,28 @@ change until this file is regenerated and reviewed.
 | `prelude` | `get` | `fn get<T: Copy>(List<T>, Int) -> Option<T>` | primitive | none | none | allowed |
 | `prelude` | `index_of` | `fn index_of<T: Eq>(List<T>, T) -> Option<Int>` | primitive | none | none | allowed |
 | `prelude` | `inner` | `fn inner<T>(Desc<T>) -> T` | Wizzy | none | none | allowed |
-| `prelude` | `insert_if_absent` | `fn insert_if_absent<K: Hash + Copy, V: Copy>(inout Map<K, V>, K, V) -> ()` | Wizzy | none | forwards cleanup V | checked with the concrete cleanup |
+| `prelude` | `insert_if_absent` | `fn insert_if_absent<K: Hash + Copy, V: Copy>(inout Map<K, V>, K, V) -> ()` | Wizzy | none | none | allowed |
 | `prelude` | `insertion_point` | `fn insertion_point<T: Ord>(List<T>, T) -> Int` | primitive | none | none | allowed |
 | `prelude` | `intersect` | `fn intersect<T: Hash + Copy>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none | allowed |
 | `prelude` | `is_ascii_alpha` | `fn is_ascii_alpha(String) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `is_ascii_alphanumeric` | `fn is_ascii_alphanumeric(String) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `is_ascii_digit` | `fn is_ascii_digit(String) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `is_ascii_space` | `fn is_ascii_space(String) -> Bool` | primitive | none | none | allowed |
-| `prelude` | `is_err` | `fn is_err<T, U>(Result<T, U>) -> Bool` | primitive | none | forwards cleanup T + U | checked with the concrete cleanup |
-| `prelude` | `is_none` | `fn is_none<T>(Option<T>) -> Bool` | primitive | none | forwards cleanup T | checked with the concrete cleanup |
-| `prelude` | `is_ok` | `fn is_ok<T, U>(Result<T, U>) -> Bool` | primitive | none | forwards cleanup T + U | checked with the concrete cleanup |
-| `prelude` | `is_some` | `fn is_some<T>(Option<T>) -> Bool` | primitive | none | forwards cleanup T | checked with the concrete cleanup |
+| `prelude` | `is_err` | `fn is_err<T, U>(read Result<T, U>) -> Bool` | primitive | none | none | allowed |
+| `prelude` | `is_none` | `fn is_none<T>(read Option<T>) -> Bool` | primitive | none | none | allowed |
+| `prelude` | `is_ok` | `fn is_ok<T, U>(read Result<T, U>) -> Bool` | primitive | none | none | allowed |
+| `prelude` | `is_some` | `fn is_some<T>(read Option<T>) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `join` | `fn join(List<String>, String) -> String` | primitive | none | none | allowed |
 | `prelude` | `join` | `fn join<T>(Task<T>) -> T` | primitive | none | suspend, forwards cleanup T | checked with the concrete cleanup |
-| `prelude` | `keys` | `fn keys<T: Hash + Copy, U>(Map<T, U>) -> List<T>` | primitive | none | forwards cleanup U | checked with the concrete cleanup |
-| `prelude` | `last` | `fn last<T: Copy>(List<T>) -> Option<T>` | Wizzy | none | forwards cleanup T | checked with the concrete cleanup |
+| `prelude` | `keys` | `fn keys<T: Hash + Copy, U>(read Map<T, U>) -> List<T>` | primitive | none | none | allowed |
+| `prelude` | `last` | `fn last<T: Copy>(List<T>) -> Option<T>` | Wizzy | none | none | allowed |
 | `prelude` | `len` | `fn len(Bytes) -> Int` | primitive | none | none | allowed |
 | `prelude` | `len` | `fn len(String) -> Int` | primitive | none | none | allowed |
-| `prelude` | `len` | `fn len<T: Hash + Copy, U>(Map<T, U>) -> Int` | primitive | none | forwards cleanup U | checked with the concrete cleanup |
+| `prelude` | `len` | `fn len<T: Hash + Copy, U>(read Map<T, U>) -> Int` | primitive | none | none | allowed |
 | `prelude` | `len` | `fn len<T: Hash + Copy>(Set<T>) -> Int` | primitive | none | none | allowed |
-| `prelude` | `len` | `fn len<T>(Deque<T>) -> Int` | primitive | none | forwards cleanup T | checked with the concrete cleanup |
 | `prelude` | `len` | `fn len<T>(Heap<T>) -> Int` | primitive | none | forwards cleanup T | checked with the concrete cleanup |
-| `prelude` | `len` | `fn len<T>(List<T>) -> Int` | primitive | none | forwards cleanup T | checked with the concrete cleanup |
+| `prelude` | `len` | `fn len<T>(read Deque<T>) -> Int` | primitive | none | none | allowed |
+| `prelude` | `len` | `fn len<T>(read List<T>) -> Int` | primitive | none | none | allowed |
 | `prelude` | `lines` | `fn lines(String) -> List<String>` | primitive | none | none | allowed |
 | `prelude` | `map` | `fn map<T, U>(List<T>, fn(T) -> U) -> List<U>` | Wizzy | none | forwards callback, forwards cleanup T + U | checked with the concrete callback and cleanup |
 | `prelude` | `map` | `fn map<T, U>(Option<T>, fn(T) -> U) -> Option<U>` | Wizzy | none | forwards callback, forwards cleanup T | checked with the concrete callback and cleanup |
@@ -521,7 +521,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `remove` | `fn remove<T: Hash + Copy>(inout Set<T>, T) -> Bool` | primitive | none | none | allowed |
 | `prelude` | `repeat` | `fn repeat(String, Int) -> String` | primitive | none | none | allowed |
 | `prelude` | `replace` | `fn replace(String, String, String) -> String` | primitive | none | none | allowed |
-| `prelude` | `reversed` | `fn reversed<T: Copy>(List<T>) -> List<T>` | Wizzy | none | forwards cleanup T | checked with the concrete cleanup |
+| `prelude` | `reversed` | `fn reversed<T: Copy>(List<T>) -> List<T>` | Wizzy | none | none | allowed |
 | `prelude` | `saturating_abs` | `fn saturating_abs(Int) -> Int` | primitive | none | none | allowed |
 | `prelude` | `saturating_abs` | `fn saturating_abs(Int128) -> Int128` | primitive | none | none | allowed |
 | `prelude` | `saturating_abs` | `fn saturating_abs(Int16) -> Int16` | primitive | none | none | allowed |

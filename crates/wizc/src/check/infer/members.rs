@@ -459,8 +459,9 @@ impl Checker<'_> {
     }
 
     /// A function is a value only when its type says all a call needs, and a
-    /// function type has no place for an `inout` parameter's write-back or for
-    /// the conformances an interface bound takes.
+    /// function type has no place for an `inout` parameter's write-back, for a
+    /// `read` parameter's caller-kept ownership, or for the conformances an
+    /// interface bound takes.
     fn refuse_fn_value(
         &mut self,
         id: FnId,
@@ -472,12 +473,11 @@ impl Checker<'_> {
         let module = module.unwrap_or("");
         let info = self.world.fn_info(id);
         let mut inout = false;
+        let mut read = false;
         for param in &info.params {
             self.budget.work(1)?;
-            if param.inout {
-                inout = true;
-                break;
-            }
+            inout |= param.inout;
+            read |= param.read;
         }
         if inout {
             self.error(
@@ -488,6 +488,18 @@ impl Checker<'_> {
                     format_args!(
                         "`{module}{dot}{name}` has an inout parameter, so it can only be called \
                          directly, not passed as a value"
+                    ),
+                )?,
+            )?;
+        } else if read {
+            self.error(
+                "read-fn-value",
+                span,
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "`{module}{dot}{name}` has a read parameter, so it can only be called \
+                         directly, not passed as a value: pass a closure that calls it"
                     ),
                 )?,
             )?;

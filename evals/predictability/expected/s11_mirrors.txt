@@ -1,0 +1,12 @@
+exit 0
+--- stdout
+south sent 21
+failed Refused("north")
+failed BadSize
+ok 42
+--- stderr
+--- effects
+convert: uses [] behavior [] forwards []
+fetch: uses [io] behavior [state] forwards []
+fetch_text: uses [io] behavior [state] forwards []
+main: uses [io] behavior [state, suspend] forwards []

@@ -322,6 +322,7 @@ pub(crate) enum Mismatch {
     TypeParameters,
     Arity,
     Inout(usize),
+    Read(usize),
     Name(usize),
     Default(usize),
     /// The parameter's type the requirement expects here.
@@ -365,6 +366,9 @@ impl World {
                 meter.work(1)?;
                 if wanted.inout != given.inout {
                     return Ok(Some(Mismatch::Inout(index)));
+                }
+                if wanted.read != given.read {
+                    return Ok(Some(Mismatch::Read(index)));
                 }
                 if index > 0 && wanted.label != given.label {
                     return Ok(Some(Mismatch::Name(index)));
@@ -1433,6 +1437,7 @@ impl World {
                     label,
                     pattern: param.pattern,
                     inout: param.inout,
+                    read: param.read,
                     ty,
                     default: None,
                     span: pattern.span,
@@ -1985,6 +1990,15 @@ impl World {
                 span,
                 format_args!(
                     "`{name}` does not match `{owner}.{name}`: its parameter `{}` is `inout` in only one of them",
+                    label(index)
+                ),
+            ),
+            Mismatch::Read(index) => meter.staged_diagnostic(
+                staged,
+                "requirement-mismatch",
+                span,
+                format_args!(
+                    "`{name}` does not match `{owner}.{name}`: its parameter `{}` is `read` in only one of them",
                     label(index)
                 ),
             ),

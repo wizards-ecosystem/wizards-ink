@@ -1,0 +1,20 @@
+exit 0
+--- stdout
+commit 0
+flush 1 (0 rows)
+commit 2
+too big, stopping
+flush 3 (500 rows)
+total 12
+took 12
+commit 12
+committed 3 rows
+end of main
+flush 11 (2 rows)
+flush 10 (1 rows)
+--- stderr
+--- effects
+close: uses [io] behavior [state] forwards []
+commit: uses [io] behavior [state] forwards []
+load: uses [io] behavior [state] forwards []
+main: uses [io] behavior [state] forwards []

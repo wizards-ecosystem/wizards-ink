@@ -1,0 +1,21 @@
+exit 0
+--- stdout
+close fill light
+close key light
+close camera
+cannot open boom!
+second try
+recording with 2 lights
+close fill light
+close key light
+tallied 2
+close lapel
+close camera
+wrapped
+--- stderr
+--- effects
+assemble: uses [io] behavior [state] forwards []
+close: uses [io] behavior [state] forwards []
+main: uses [io] behavior [state] forwards []
+open: uses [] behavior [] forwards []
+tally: uses [io] behavior [state] forwards []

@@ -417,10 +417,14 @@ enum Cont {
     PlaceStep(PlaceState, IndexKind),
     ReceiverValue(ResolvedCall),
     ReceiverPlace(ResolvedCall),
+    /// A linear receiver a `read` parameter borrows where it stands.
+    ReceiverRead(ResolvedCall),
     ArgValue(ResolvedCall),
     ArgPlace(ResolvedCall),
+    ArgRead(ResolvedCall),
     DefaultFrame(ResolvedCall),
     DefaultUnwind(ResolvedCall),
+    ReadDefaults(Vec<Value>, ModuleId, Span),
     Wrap {
         module: ModuleId,
         expr: ExprId,
@@ -843,6 +847,30 @@ impl Machine<'_, '_> {
                 state.given_places[index] = Some(place);
                 self.next_arg(state)
             }
+            Cont::ReceiverRead(mut state) => {
+                let value = match self.read_place(&place) {
+                    Ok(value) => value,
+                    Err(signal) => return Action::Signal(*signal),
+                };
+                state.receiver_value = Some(if state.optional {
+                    match self.interp.expect_option(value) {
+                        Some(value) => value,
+                        None => return Action::Value(self.interp.none_value()),
+                    }
+                } else {
+                    value
+                });
+                self.next_arg(state)
+            }
+            Cont::ArgRead(mut state) => {
+                let value = match self.read_place(&place) {
+                    Ok(value) => value,
+                    Err(signal) => return Action::Signal(*signal),
+                };
+                let index = state.next_arg - 1;
+                state.given_values[index] = Some(value);
+                self.next_arg(state)
+            }
             Cont::InoutIterStart { pat, body } => self.start_inout_iter(place, pat, body),
             _ => unreachable!("value continuation received a place"),
         }
@@ -967,6 +995,14 @@ impl Machine<'_, '_> {
                             drop(self.interp.take_slot(frame, slot));
                         }
                     }
+                }
+                Cont::ReadDefaults(values, module, span) => {
+                    return Ok(self.start_owned_values(
+                        values,
+                        module,
+                        span,
+                        AfterCleanup::Signal(signal),
+                    ));
                 }
                 Cont::DefaultFrame(state) => {
                     self.conts.push(Cont::DefaultUnwind(state));
@@ -1605,6 +1641,29 @@ impl Machine<'_, '_> {
                 state.params.push(value);
                 self.next_param(state)
             }
+            Cont::ReadDefaults(values, module, span) => {
+                let drops = self
+                    .interp
+                    .tables(module)
+                    .drops
+                    .get(&span)
+                    .into_iter()
+                    .flatten()
+                    .filter(|drop| self.frame().temps.contains(&drop.slot))
+                    .cloned()
+                    .map(OwnedDrop::from)
+                    .collect();
+                self.next_abandon(Abandon {
+                    drops,
+                    next: 0,
+                    leaves: cleanup_values(values, self.interp.world()),
+                    tail: VecDeque::new(),
+                    module,
+                    span,
+                    after: AfterCleanup::Value(value),
+                    retire: None,
+                })
+            }
             Cont::Wrap { module, expr } => {
                 Action::Value(self.interp.rewrap_optional(module, expr, value))
             }
@@ -1616,7 +1675,9 @@ impl Machine<'_, '_> {
             Cont::AssignPlace { .. }
             | Cont::TupleAssignPlace { .. }
             | Cont::ReceiverPlace(_)
+            | Cont::ReceiverRead(_)
             | Cont::ArgPlace(_)
+            | Cont::ArgRead(_)
             | Cont::InoutIterStart { .. } => {
                 unreachable!("place continuation received a value")
             }
@@ -2163,13 +2224,51 @@ impl Machine<'_, '_> {
         let mut retain = crate::interp::builtins::RetainMask::default();
         for (index, ty) in sig.params.iter().enumerate() {
             let kept = (index == 0 && sig.first_inout)
-                || self
-                    .interp
-                    .world()
-                    .holds_resource_with_bounds(&ty.instantiate(&actual), bounds);
+                || !(index == 0 && sig.first_read)
+                    && self
+                        .interp
+                        .world()
+                        .holds_resource_with_bounds(&ty.instantiate(&actual), bounds);
             retain.push(kept);
         }
         retain
+    }
+
+    /// Whether a call borrows the linear argument it gives `param`, so the
+    /// caller keeps it.
+    fn borrows_arg(&self, state: &ResolvedCall, param: usize, arg: ExprId) -> bool {
+        self.interp.world().param_is_read(&state.res.target, param)
+            && self
+                .interp
+                .tables(self.module())
+                .linear_exprs
+                .contains_key(&arg)
+    }
+
+    /// A binding or a field path through one: the linear places the ownership
+    /// checker tracks, which a `read` parameter borrows where they stand.
+    fn read_place_expr(&self, mut expr: ExprId) -> bool {
+        let module = self.module();
+        loop {
+            match &self.interp.ast(module).expr(expr).kind {
+                ast::ExprKind::Field {
+                    base,
+                    optional: false,
+                    ..
+                } if !self.interp.tables(module).name_res.contains_key(&expr) => expr = *base,
+                ast::ExprKind::Name(_) | ast::ExprKind::Field { .. } => {
+                    return matches!(
+                        self.interp.tables(module).name_res.get(&expr),
+                        Some(crate::check::NameRes::Local(_) | crate::check::NameRes::Capture(_))
+                    );
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    fn param_of(&self, state: &ResolvedCall, wanted: ArgSource) -> Option<usize> {
+        state.res.args.iter().position(|source| *source == wanted)
     }
 
     fn start_resolved(&mut self, state: ResolvedCall) -> Action {
@@ -2200,8 +2299,14 @@ impl Machine<'_, '_> {
                 .is_some_and(|param| param.inout),
             _ => false,
         };
+        let borrowed = self
+            .param_of(&state, ArgSource::Receiver)
+            .is_some_and(|param| self.borrows_arg(&state, param, receiver));
         if first_inout {
             self.conts.push(Cont::ReceiverPlace(state));
+            Action::EvalPlace(receiver)
+        } else if borrowed && self.read_place_expr(receiver) {
+            self.conts.push(Cont::ReceiverRead(state));
             Action::EvalPlace(receiver)
         } else {
             self.conts.push(Cont::ReceiverValue(state));
@@ -2216,9 +2321,16 @@ impl Machine<'_, '_> {
         let next = state.next_arg;
         state.next_arg += 1;
         let arg = &state.args[next];
+        let borrowed = self
+            .param_of(&state, ArgSource::Given(next as u32))
+            .is_some_and(|param| self.borrows_arg(&state, param, arg.value));
         if arg.is_ref {
             let expr = arg.value;
             self.conts.push(Cont::ArgPlace(state));
+            Action::EvalPlace(expr)
+        } else if borrowed && self.read_place_expr(arg.value) {
+            let expr = arg.value;
+            self.conts.push(Cont::ArgRead(state));
             Action::EvalPlace(expr)
         } else {
             let expr = arg.value;
@@ -2348,13 +2460,34 @@ impl Machine<'_, '_> {
         let module = self.module();
         if state.receiver_value.is_some()
             && let Some(receiver) = state.receiver
+            && !self
+                .param_of(&state, ArgSource::Receiver)
+                .is_some_and(|param| self.borrows_arg(&state, param, receiver))
         {
             self.forget_expr(receiver);
         }
-        for arg in &state.args {
-            if !arg.is_ref {
+        for (index, arg) in state.args.iter().enumerate() {
+            let borrowed = self
+                .param_of(&state, ArgSource::Given(index as u32))
+                .is_some_and(|param| self.borrows_arg(&state, param, arg.value));
+            if !arg.is_ref && !borrowed {
                 self.forget_expr(arg.value);
             }
+        }
+        let read_defaults = state
+            .params
+            .iter()
+            .zip(&state.res.args)
+            .enumerate()
+            .filter(|(param, (_, source))| {
+                matches!(source, ArgSource::Default(_))
+                    && self.interp.world().param_is_read(&state.res.target, *param)
+            })
+            .map(|(_, (value, _))| value.clone())
+            .collect::<Vec<_>>();
+        if !read_defaults.is_empty() {
+            self.conts
+                .push(Cont::ReadDefaults(read_defaults, module, state.span));
         }
         match state.res.target {
             CallTarget::Fn(id) => {
@@ -2629,7 +2762,17 @@ impl Machine<'_, '_> {
             Err(refusal) => (CallOwnership::Refused, Some(refusal)),
         };
         if refusal.is_some() {
-            frame.entry_drops = Some(OwnedDrop::parameters(params as u32));
+            let read: Vec<bool> = self
+                .interp
+                .world()
+                .fn_info(id)
+                .params
+                .iter()
+                .map(|param| param.read)
+                .collect();
+            let mut drops = OwnedDrop::parameters(params as u32);
+            drops.retain(|drop| !read.get(drop.slot as usize).copied().unwrap_or(false));
+            frame.entry_drops = Some(drops);
         } else {
             for (index, pattern) in patterns.into_iter().enumerate() {
                 let value = self.interp.read_slot(&frame, index as u32);

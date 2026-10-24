@@ -1,0 +1,34 @@
+resource Ledger {
+    name: String
+    entries: List<Int>
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name, entries) => print("{name} closed with {entries}")
+    }
+}
+
+fn post(ledger: inout Ledger, amounts: List<Int>) uses io {
+    for amount in amounts {
+        assert amount > 0, "refusing {amount}"
+        ledger.entries.push(amount)
+    }
+}
+
+fn total(ledger: inout Ledger) -> Int uses io {
+    var sum = 0
+    for amount in ledger.entries {
+        sum += amount
+    }
+    sum
+}
+
+fn main() uses io {
+    var books = Ledger(name: "books", entries: [])
+    let backup = Ledger(name: "backup", entries: [])
+    post(&books, [5, 7])
+    print("posted {books.entries} total {total(&books)}")
+    post(&books, [1, -2, 3])
+    print("posted again {books.entries}")
+}

@@ -1,0 +1,15 @@
+exit 0
+--- stdout
+released ana after 20m
+quote 60
+released bo after 15m
+renewed bo
+renew 45
+--- stderr
+--- effects
+close: uses [io] behavior [state] forwards []
+extend: uses [io] behavior [state] forwards []
+main: uses [io] behavior [state] forwards []
+price: uses [] behavior [] forwards []
+quote: uses [io] behavior [state] forwards []
+renew: uses [io] behavior [state] forwards []

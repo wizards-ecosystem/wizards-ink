@@ -1,0 +1,42 @@
+resource Crate {
+    label: String
+}
+
+fn close(crate: Crate) uses io {
+    match crate {
+        Crate(label) => print("unpacked {label}")
+    }
+}
+
+fn ship(crate: Crate) uses io {
+    print("shipping {crate.label}")
+    close(crate)
+}
+
+fn pack(dock: Channel<Crate>) uses io {
+    for label in ["apples", "bolts", "cloth"] {
+        let crate = Crate(label)
+        dock.send(crate)
+    }
+    dock.close()
+}
+
+fn unload(dock: Channel<Crate>) uses io {
+    if let Some(first) = dock.receive() {
+        ship(first)
+    }
+    if let Some(second) = dock.receive() {
+        print("holding {second.label}")
+    }
+    print("leaving the dock")
+}
+
+fn main() uses io {
+    let dock: Channel<Crate> = channel(3)
+    scope {
+        let packer = spawn pack(dock)
+        packer.join()
+    }
+    unload(dock)
+    print("done")
+}

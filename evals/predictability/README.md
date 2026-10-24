@@ -1,0 +1,49 @@
+# Predictability study materials
+
+This directory holds the materials for the semantic-predictability study of roadmap row
+G-030: sixteen short Wizzy programs, the questions readers answer about them, the fixed
+answer keys, and the protocol that runs the sessions. The sessions have not run; no
+result is recorded here. Nothing here is language law: `docs/decisions/` and `docs/spec/`
+remain authoritative, and a snippet that disagrees with them is evidence for the owner.
+
+| Path | What it holds |
+| --- | --- |
+| `snippets/sNN_name.wzi` | The sixteen programs readers see, without comments |
+| `expected/sNN_name.txt` | Each program's retained run: exit status, stdout, stderr, and its `wzi effects --json` facts |
+| `reader-sheet.md` | What readers get: instructions, primer, confidence scale, tools, questions |
+| `answer-key.md` | Each question's answer with its evidence in `expected/`; never shown to readers |
+| `protocol.md` | Recruitment, independence, timing, scoring, the repair rule and the analysis |
+
+## Checking the keys
+
+From the repository root, after `cargo build -p wzi`:
+
+```sh
+cargo test -p wzi --test cli every_predictability_snippet_runs_as_its_answer_key_says
+cargo test -p wizc --test determinism predictability_keys_hold_under_every_seeded_schedule -- --ignored
+```
+
+The first runs every snippet through `wzi run` and `wzi effects --json` from `snippets/`
+and compares each `expected/` file byte for byte. The second is a soak that runs every
+snippet under eight seeded schedules and requires the same stdout, exit status and first
+failure line. A failing comparison means the compiler or a snippet changed: decide which
+is right before touching a key, and after the first counted session a key never changes
+(see [Materials are fixed](protocol.md#materials-are-fixed)).
+
+To run one snippet the way a reader does in phase 2, work in `snippets/`:
+
+```sh
+wzi run s09_backlog.wzi
+wzi effects --json s09_backlog.wzi
+```
+
+## A conflict the snippets avoid
+
+[ADR-0163](../../docs/decisions/0163-a-scope-owns-its-childrens-leftover-results.md) and
+[spec chapter 11](../../docs/spec/11-concurrency.md#taskt) say a scope closes the results
+no `join` took "in spawn order". At `8349ef68` the VM closes them newest first: a scope
+that spawns `render("a")`, `render("b")` and `render("c")`, joins none and prints in each
+result's `close`, prints `discard c`, `discard b`, `discard a`, whether the handles are
+bound to names or abandoned with `let _`. No test pins the order of more than one
+unjoined result. S14 therefore leaves at most one result unjoined per scope, and no
+question asks for that order until the owner settles it.

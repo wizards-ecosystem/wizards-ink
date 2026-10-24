@@ -170,6 +170,12 @@ pub(in crate::check) fn check_fn_body_recording_in(
             checker.error("inout-pattern", param.span,
                 "an `inout` parameter must be one plain name so its value has one place to write back to")?;
         }
+        if param.read
+            && !matches!(ast.pat(param.pattern).kind, ast::PatKind::Path { ref segments, args: None } if segments.len() == 1)
+        {
+            checker.error("read-pattern", param.span,
+                "a `read` parameter must be one plain name: taking it apart would move the caller's value")?;
+        }
         checker.bind_binder_pattern(param.pattern, &param.ty, false, true, Some(root))?;
     }
     for param in &info.params {

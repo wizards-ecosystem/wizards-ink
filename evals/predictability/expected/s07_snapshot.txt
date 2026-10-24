@@ -1,0 +1,10 @@
+exit 0
+--- stdout
+changed us x4
+first eu x1
+first eu x1
+us ["changed"]
+--- stderr
+--- effects
+describe: uses [] behavior [] forwards []
+main: uses [io] behavior [state, suspend] forwards []

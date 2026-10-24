@@ -58,6 +58,24 @@ impl<'a> Compiler<'a> {
         (cursor, steps)
     }
 
+    /// A linear place a `read` parameter borrows: a binding and its fields,
+    /// the places the ownership checker tracks.
+    pub(super) fn read_place(&self, expr: ExprId) -> bool {
+        let (root, steps) = self.projection_steps(expr);
+        matches!(
+            self.tables(self.module()).name_res.get(&root),
+            Some(NameRes::Local(_) | NameRes::Capture(_))
+        ) && steps.iter().all(|step| {
+            matches!(
+                self.ast(self.module()).expr(*step).kind,
+                ExprKind::Field {
+                    optional: false,
+                    ..
+                }
+            )
+        })
+    }
+
     pub(super) fn binding_place(&self, expr: ExprId) -> bool {
         let (root, steps) = self.projection_steps(expr);
         matches!(

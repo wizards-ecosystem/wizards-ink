@@ -426,6 +426,7 @@ impl Lowerer<'_, '_, '_> {
                 None => self.alloc_pat(PatKind::Missing, self.span(param)?)?,
             };
             let inout = self.has(param, T::Inout)?;
+            let read = self.has(param, T::Ident)?;
             let ty = self.lower_type_opt(self.type_child(param)?, self.span(param)?)?;
             let default = self
                 .expr_children(param)?
@@ -440,6 +441,7 @@ impl Lowerer<'_, '_, '_> {
                 Param {
                     pattern,
                     inout,
+                    read,
                     ty,
                     default,
                 },
