@@ -283,13 +283,13 @@ impl<'a> Walk<'a> {
                         if let Some(other) = else_branch {
                             walk.next(move |checker, walk| {
                                 let else_ty = walk.take()?;
-                                checker.unify_at(
+                                let joined = checker.meet_branch(
                                     &else_ty,
                                     &then_ty,
                                     checker.ast.expr(other).span,
                                     "the `else` branch",
                                 )?;
-                                walk.result(checker.join(&then_ty, &else_ty)?)?;
+                                walk.result(joined)?;
 
                                 Ok(())
                             })?;

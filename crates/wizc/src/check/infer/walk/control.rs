@@ -346,21 +346,16 @@ impl<'a> Walk<'a> {
                         materialize::unit_type(checker.budget)?
                     }
                     Some(_) => {
-                        match source {
-                            ast::MatchSource::IfLet { .. } => checker.unify_at(
-                                &body_ty,
-                                &result,
-                                checker.ast.expr(arm.body).span,
-                                "the `else` branch",
-                            )?,
-                            _ => checker.unify_at(
-                                &body_ty,
-                                &result,
-                                checker.ast.expr(arm.body).span,
-                                "this arm",
-                            )?,
-                        }
-                        checker.join(&result, &body_ty)?
+                        let what = match source {
+                            ast::MatchSource::IfLet { .. } => "the `else` branch",
+                            _ => "this arm",
+                        };
+                        checker.meet_branch(
+                            &body_ty,
+                            &result,
+                            checker.ast.expr(arm.body).span,
+                            what,
+                        )?
                     }
                 };
                 checker.pop_scope()?;
