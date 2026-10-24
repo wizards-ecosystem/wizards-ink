@@ -1,0 +1,31 @@
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name) => print("closed {name}")
+    }
+}
+
+struct Holder {
+    owner: String
+    ledger: Ledger
+}
+
+fn retire(holder: Holder) uses io {
+    match holder {
+        Holder(owner, ledger) => {
+            print("retired {owner}")
+            close(ledger)
+        }
+    }
+}
+
+fn main() uses io {
+    var holder = Holder(owner: "ann", ledger: Ledger(name: "old"))
+    close(holder.ledger)
+    holder.ledger = Ledger(name: "new")
+    let rebuilt = Holder(..holder, owner: "bob")
+    retire(rebuilt)
+}
