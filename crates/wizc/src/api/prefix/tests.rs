@@ -271,3 +271,27 @@ fn a_skeleton_plan_equal_to_the_rejected_prediction_is_not_checked_again() {
     assert_eq!(answer.reason, Some(WITNESS_FAILED));
     assert_eq!(checked, 2);
 }
+
+#[test]
+fn a_body_behind_a_broken_header_or_import_is_unknown_with_its_reason() {
+    for (source, reason) in [
+        (
+            "fn main(count: ) {\n    let other = 1\n}\n",
+            INCOMPLETE_HEADER,
+        ),
+        (
+            "import nowhere\n\nfn main() {\n    let other = 1\n}\n",
+            UNRESOLVED_IMPORTS,
+        ),
+        (
+            "fn main() {\n    let other = 1\n}\n\nimport std.json\n",
+            DROPPED_IMPORT,
+        ),
+    ] {
+        let session = session(source);
+        let answer = ask(&session, after(source, "let other = 1\n"));
+        assert_eq!(answer.verdict, PrefixVerdict::Unknown, "{source:?}");
+        assert_eq!(answer.reason, Some(reason), "{source:?}");
+        assert!(answer.witness.is_none() && answer.argument.is_none());
+    }
+}

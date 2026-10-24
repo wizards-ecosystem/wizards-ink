@@ -540,12 +540,16 @@ fn end_of(source: &str, needle: &str) -> usize {
 
 fn observable(session: &Session) -> serde_json::Value {
     let at = TYPED_HOLE_SITE.find("default_port(").unwrap() as u32;
+    observable_at(session, "main.wzi", at)
+}
+
+fn observable_at(session: &Session, file: &str, at: u32) -> serde_json::Value {
     serde_json::json!({
         "diagnostics": session.diagnostics().unwrap(),
         "effects": session.effects().unwrap(),
         "holes": session.holes().unwrap(),
-        "hover": session.hover("main.wzi", at).unwrap(),
-        "revision": session.revision("main.wzi").unwrap(),
+        "hover": session.hover(file, at).unwrap(),
+        "revision": session.revision(file).unwrap(),
     })
 }
 
@@ -754,5 +758,51 @@ fn a_truncated_rehearsal_module_has_a_witness_that_checks_with_its_project() {
     assert_eq!(
         answer.reason,
         Some("another source has diagnostics once the prefix is truncated")
+    );
+}
+
+#[test]
+fn prefix_queries_leave_the_rehearsal_project_as_a_checker_that_never_asked() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generated/selfhost");
+    let mut asked = Session::open_project(&root).unwrap();
+    let file = asked
+        .files()
+        .unwrap()
+        .into_iter()
+        .find(|file| file.ends_with("pipeline.wzi"))
+        .unwrap();
+    let source = asked.source(&file).unwrap().unwrap().to_string();
+    let hover = source.find("compile_and_run(source)").unwrap() as u32;
+    let fresh = observable_at(&Session::open_project(&root).unwrap(), &file, hover);
+    let retained = asked.retained();
+    for at in [
+        end_of(&source, "lines = [\"== {name}\"]") + 1,
+        end_of(&source, "for text in diag.render_all(problems) {") + 1,
+        end_of(&source, "Ok(answer) => lines.push("),
+        end_of(&source, "let tokens = "),
+    ] {
+        prefix(&asked, &file, at).unwrap();
+    }
+    assert_eq!(observable_at(&asked, &file, hover), fresh);
+    assert_eq!(asked.retained().semantic, retained.semantic);
+    let edited = source.replacen("== {name}", "=== {name}", 1);
+    asked.edit(&file, edited.clone()).unwrap();
+    let answer = prefix(
+        &asked,
+        &file,
+        end_of(&edited, "lines = [\"=== {name}\"]") + 1,
+    )
+    .unwrap();
+    assert_eq!(answer.scope.revision, 1);
+    assert_eq!(answer.verdict, wizc::api::PrefixVerdict::Possible);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(
+        asked
+            .prefix_typability_with_request(&request, &file, hover, 0)
+            .err()
+            .map(|error| error.code()),
+        Some("compiler-invalidated"),
+        "a request prepared against revision 0 is refused once the session moves past it"
     );
 }

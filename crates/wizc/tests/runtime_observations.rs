@@ -398,6 +398,74 @@ fn every_observed_park_has_a_static_suspend_fact_on_success_and_failure() {
 }
 
 #[cfg(not(target_family = "wasm"))]
+fn observed_natively(source: &str) -> Collector {
+    let modules = modules(source);
+    let checked = wizc::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = wizc::vm::compile(&checked, &units).unwrap();
+    let native = wizc::native::NativeProgram::compile(&program).unwrap();
+    let mut driver = SimulationDriver::new(47);
+    let collector = Collector::new(
+        &units,
+        Backend::Native,
+        47,
+        Default::default(),
+        Timing::Logical,
+        Limits::default(),
+    );
+    let mut observed = ObservedDriver::new(&mut driver, collector);
+    let outcome = wizc::vm::run_main_on(
+        &checked,
+        &units,
+        &wizc::authority::Launch::unflagged(&checked),
+        &mut observed,
+        Default::default(),
+        Some(wizc::vm::NativeTier {
+            program: &program,
+            native: &native,
+        }),
+    );
+    observed.collector.finish(&outcome);
+    observed.collector
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn every_park_observed_on_the_native_tier_has_a_static_suspend_fact_on_success_and_failure() {
+    for (source, failure) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/runtime_observations/static_suspension_twins.wzi"
+            ),
+            None,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/runtime_observations/static_suspension_failure.wzi"
+            ),
+            Some("panic"),
+        ),
+    ] {
+        let natively = observed_natively(source);
+        assert_eq!(natively.backend, Backend::Native);
+        assert_eq!(natively.guest.unwrap().failure_kind, failure);
+        assert!(
+            natively
+                .events
+                .iter()
+                .any(|event| matches!(event.observation.kind, Kind::Native { .. })),
+            "native code ran"
+        );
+        let vm = twin(source, false, Limits::default());
+        assert_eq!(
+            parks_have_static_suspension(source, &natively),
+            parks_have_static_suspension(source, &vm)
+        );
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
 #[test]
 fn native_continuations_report_actual_transitions_and_preserve_effects_and_costs() {
     let source = include_str!(
