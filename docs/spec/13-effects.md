@@ -236,6 +236,15 @@ inferred authority fits under it, checked where its conformance is declared
 (`ceiling-exceeded`), and a call through a bound carries the ceiling as its authority, with
 every behavior facet ([chapter 10](10-traits.md#calling-through-a-bound)).
 
+The same inclusion order decides whether changing a row in a public signature keeps every
+existing use valid. A function type's row is covariant in a result, so a returned
+function's row may narrow and widening it breaks callers; it is contravariant in a
+parameter, so a callback parameter's row may widen and narrowing it refuses arguments
+callers already pass. A row in a `pub` struct field or an interface requirement is read by
+one side and supplied by the other, so any change to it breaks one of them. The compiler
+does not yet classify such a change between two versions: its authority-transition query
+reports a changed signature as unassessed.
+
 ## What is not an authority effect
 
 **Panics are not effects.** A panic is a bug (an overflow, an index out of bounds, a failed
