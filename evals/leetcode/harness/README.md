@@ -22,20 +22,46 @@ The 2026-10-22 families `lists-and-tries`, `trees`, `graphs`, `dynamic-tables` a
 and inventory functions at the end of `comparison_inputs.py`, and each binds struct and
 enum declarations as well as functions.
 
-Three tools turn finished work into the qualification record:
+These tools prepare and qualify a comparison:
 
 ```sh
+py -3 evals/leetcode/harness/build_manifest.py
 py -3 evals/leetcode/harness/bind_contract.py FAMILY --review evals/leetcode/results/REVIEW.json
 py -3 evals/leetcode/harness/compare_arrays.py --family FAMILY --build-drivers --output BUILD.json
 py -3 evals/leetcode/harness/compare_arrays.py --family FAMILY --run --build-receipt BUILD.json --wzi-receipt WZI.json --output RUN.json
 py -3 evals/leetcode/harness/qualify.py --run FAMILY=RUN.json ... --previous PREVIOUS.json --catalogue CATALOGUE.json
 ```
 
+After editing a corpus source, regenerate its live inventory first. Without a new run,
+`build_manifest.py` refreshes source identity and retains earlier observations; it grants
+no current pass to changed inputs. The family validator refuses a stale source inventory.
+
 `bind_contract.py` recomputes every source, region and historical-manifest binding of a
 family contract from the current files and prints what it rebound. `qualify.py` accepts
 only completed runs for every family; it counts lines with `source_size.py`, one rule for
 all four languages: the solver's declarations and everything they name, transitively,
 nonblank and not comments.
+
+Qualification keeps the receipt's measurement date and compiler identity. Reusing a
+comparison requires unchanged driver bytes, execution harness, oracle and input
+population. Every retained input and output is checked against its recorded hash;
+correctness, sample and allocation summaries must agree with those outputs. A new
+source hash alone cannot make an old comparison applicable. A refused bounded native
+diagnostic remains a refusal, separate from the required portable routes.
+
+The catalogue receipt must cover every current corpus file, use a compiler built from
+the current recorded inputs, and retain the 120-second process budget. Failed catalogue
+outcomes remain failures. Its date supplies the qualification date; historical comparison
+compiler differences remain visible beside their measurements.
+
+Use `--reviews REVIEW.json` for a new source review. Each review row binds the current
+problem through `file` and `source_sha256`, and the four compared drivers through
+`drivers`: keys `wzi`, `py`, `go` and `rs`, each containing a repository-relative `path`
+and `sha256`. The existing readability judgments and `verdict: "accept"` accompany those
+bindings. Previous schema 1 or schema 2 qualifications can supply a judgment only for a
+driver whose recorded bytes are unchanged. Keep the previous qualification as a separate
+immutable evidence input; the output cannot overwrite any consumed receipt, retained
+artifact, or bound data/source input.
 
 Text uses counted Unicode scalar integers for input strings and complete output
 strings/groups. LC3 follows scalar String semantics without an ASCII restriction;
