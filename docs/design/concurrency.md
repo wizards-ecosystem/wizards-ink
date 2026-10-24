@@ -184,8 +184,9 @@ intervals and native continuation transitions remain separate categories. The
 implemented report, collection refusals and backend limits. Observation durations
 do not strengthen the scheduler's guarantees. The static `suspend` fact covers every
 observed park: a function that evaluates `spawn` carries it because its scope waits
-for the task, and the runtime tests check each observed park against the summary of
-the function that contains it.
+for the task, and the runtime tests check each park observed on the bytecode VM and on
+the native tier against the summary of the function that contains it, on a run that
+succeeds and on one that panics. The tree walker refuses tasks, so it observes no park.
 
 ## Schedule-independent scopes
 
