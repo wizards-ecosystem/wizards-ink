@@ -76,7 +76,7 @@ impl WzBytes {
             return;
         }
         let window = self.as_slice().to_vec();
-        record_cow_clone();
+        record_cow_clone(window.len());
         record_bytes_copied(window.len());
         self.storage = Heap::new(window);
         self.start = 0;

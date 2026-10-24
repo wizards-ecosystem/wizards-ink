@@ -134,6 +134,12 @@ pub enum Kind {
         site: CrossingSite,
         mode: Crossing,
     },
+    /// A write separated shared storage, copying `elements` of it. `native`
+    /// separations ran inside a native chunk and carry its transition's site.
+    CopyOnWrite {
+        elements: u64,
+        native: bool,
+    },
     CancellationCheckpoint {
         outcome: Checkpoint,
     },
@@ -273,6 +279,9 @@ pub enum Category {
         site: CrossingSite,
         mode: Crossing,
     },
+    CopyOnWrite {
+        native: bool,
+    },
     Parked {
         cause: WaitCause,
     },
@@ -334,6 +343,7 @@ impl Kind {
             Self::Resumed => Category::Resumed,
             Self::Retired => Category::Retired,
             Self::Crossed { site, mode } => Category::Crossed { site, mode },
+            Self::CopyOnWrite { native, .. } => Category::CopyOnWrite { native },
             Self::Parked { wait, .. } => Category::Parked {
                 cause: wait.cause(),
             },
@@ -448,6 +458,7 @@ impl Collector {
                     "readyQueue",
                     "cancellation",
                     "crossings",
+                    "copyOnWrite",
                     "nativeContinuations",
                 ]
             },
@@ -458,6 +469,7 @@ impl Collector {
                     "readyQueue",
                     "cancellation",
                     "crossings",
+                    "copyOnWrite",
                     "nativeContinuations",
                     "foreignCalls",
                     "componentCalls",
@@ -962,6 +974,9 @@ macro_rules! host {
 }
 
 impl RuntimeDriver for ObservedDriver<'_> {
+    fn observing(&self) -> bool {
+        true
+    }
     fn observe(&mut self, event: Observation) {
         self.collector.observe(event);
     }

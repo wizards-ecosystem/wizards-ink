@@ -314,6 +314,7 @@ use the end event's site.
 | Abandoned wait or queue entry | The interval ended without its ordinary wake or resume |
 | Cancellation or scope-failure checkpoint | Delivery was clear, deferred by cleanup, or delivered |
 | Crossing | A committed send, a spawned task's capture, or a task result moved or was copied to another task ([memory.md](memory.md#cost-model)) |
+| Copy-on-write separation | A write found its storage shared and copied it: `elements` counts what the new storage received (values, map entries, set members, or bytes for `Bytes`), and the site is the instruction that wrote ([memory.md](memory.md#cost-model)) |
 | Host callback begin and end | A guest-facing I/O, filesystem, clock, process or entropy operation returned, returned an I/O error, or unwound with a panic |
 | Native continuation transition | Compiled Wizzy code yielded, spawned, fell back, returned or failed |
 
@@ -323,9 +324,12 @@ create host-operation intervals; actual scheduling transitions have their own ev
 
 The VM and native execution paths expose these current-runtime categories. The CLI
 selects the VM or `--tree-walk`; native continuation observations use the library's
-existing native execution entry. The tree walker reports host callbacks and lists
-scheduling, waits, cancellation and native continuations as unsupported. Its ordinary
-refusal of concurrent programs remains.
+existing native execution entry. Native code does not track its program point per write,
+so a separation inside a native chunk is marked `native` and carries the site of the
+native continuation event that ends that chunk, not the writing instruction. A separation
+outside any instruction is a `<runtime transition>` row. The tree walker reports host
+callbacks and lists scheduling, waits, cancellation, copy-on-write separations and
+native continuations as unsupported. Its ordinary refusal of concurrent programs remains.
 Foreign calls and Wasm component calls are unsupported categories on every current
 backend; they require the later foreign-boundary implementations.
 

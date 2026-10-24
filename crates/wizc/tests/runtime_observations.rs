@@ -1,6 +1,6 @@
 use wizc::runtime::observations::{
-    Backend, Checkpoint, Collector, HostOperation, HostOutcome, Kind, Limits, Observation,
-    ObservedDriver, Refusal, Timing, Wait,
+    Backend, Category, Checkpoint, Collector, HostOperation, HostOutcome, Kind, Limits,
+    Observation, ObservedDriver, Refusal, Timing, Wait,
 };
 use wizc::runtime::{EffectEvent, RuntimeDriver, SimulationDriver};
 
@@ -950,4 +950,184 @@ fn crossings_report_how_each_value_crossed() {
         )),
         [(CrossingSite::Result, Crossing::Move)]
     );
+}
+
+const SEPARATIONS: &str = "fn main() uses io {
+    let base = [1, 2, 3, 4]
+    var unique = [0, 0]
+    for i in 0..3 {
+        var copy = base
+        copy[0] = i
+        unique[1] = copy[0]
+    }
+    print(\"{base[0]} {unique[1]}\")
+}
+";
+
+/// Each separation's one-based line, elements copied and native flag.
+fn separations(c: &Collector) -> Vec<(usize, u64, bool)> {
+    let source = c
+        .sources
+        .iter()
+        .find(|source| source.path == "main.wzi")
+        .unwrap();
+    c.events
+        .iter()
+        .filter_map(|event| match event.observation.kind {
+            Kind::CopyOnWrite { elements, native } => {
+                let site = event.observation.site.unwrap();
+                assert_eq!(site.module, source.module);
+                let line = source.source[..site.span.start as usize]
+                    .matches('\n')
+                    .count()
+                    + 1;
+                Some((line, elements, native))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Each write that separates shared storage is one event at its line, with
+/// the elements it copied; a write to unique storage is none.
+#[test]
+fn copy_on_write_separations_report_each_writing_instruction_and_its_copy() {
+    let c = twin(SEPARATIONS, false, Limits::default());
+    assert!(c.complete());
+    assert_eq!(separations(&c), [(6, 4, false); 3]);
+    let rows: Vec<_> = c
+        .aggregates
+        .iter()
+        .filter(|row| matches!(row.kind, Category::CopyOnWrite { .. }))
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].kind, Category::CopyOnWrite { native: false });
+    assert_eq!(rows[0].count, 3);
+    let summary = String::from_utf8(c.summary().unwrap()).unwrap();
+    assert!(
+        summary.contains(
+            "main.wzi:6 task Some(Task { slot: 0, generation: 0 }) CopyOnWrite { native: false }: count 3,"
+        ),
+        "{summary}"
+    );
+    let report: serde_json::Value = serde_json::from_slice(&c.json().unwrap()).unwrap();
+    let event = report["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["observation"]["kind"]["kind"] == "copyOnWrite")
+        .unwrap();
+    assert_eq!(event["observation"]["kind"]["elements"], 4);
+    assert_eq!(event["observation"]["kind"]["native"], false);
+    assert!(event["absentSource"].is_null());
+    assert!(
+        report["supported"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("copyOnWrite"))
+    );
+    let tree = twin(SEPARATIONS, true, Limits::default());
+    assert!(separations(&tree).is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&tree.json().unwrap()).unwrap();
+    assert!(
+        report["unsupported"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("copyOnWrite"))
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_separations_carry_the_site_of_the_transition_ending_their_chunk() {
+    let source = SEPARATIONS;
+    let modules = modules(source);
+    let checked = wizc::project::check_modules(&modules, 0).unwrap();
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = wizc::vm::compile(&checked, &units).unwrap();
+    let native = wizc::native::NativeProgram::compile(&program).unwrap();
+    let launch = wizc::authority::Launch::unflagged(&checked);
+    let mut inner = SimulationDriver::new(47);
+    let mut observed = ObservedDriver::new(
+        &mut inner,
+        Collector::new(
+            &units,
+            Backend::Native,
+            47,
+            Default::default(),
+            Timing::Logical,
+            Limits::default(),
+        ),
+    );
+    wizc::memory::reset_runtime_counters();
+    let outcome = wizc::vm::run_main_on(
+        &checked,
+        &units,
+        &launch,
+        &mut observed,
+        Default::default(),
+        Some(wizc::vm::NativeTier {
+            program: &program,
+            native: &native,
+        }),
+    );
+    let counters = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
+    assert_eq!(outcome.code, 0);
+    let c = observed.collector;
+    assert!(c.complete());
+    assert_eq!(counters.cow_clones, 3);
+    assert_eq!(separations(&c), [(9, 4, true); 3]);
+    let ended = c
+        .events
+        .iter()
+        .find(|event| matches!(event.observation.kind, Kind::Native { .. }))
+        .unwrap();
+    assert!(
+        c.events
+            .iter()
+            .filter(|event| matches!(event.observation.kind, Kind::CopyOnWrite { .. }))
+            .all(|event| event.sequence < ended.sequence
+                && event.observation.site == ended.observation.site)
+    );
+}
+
+#[test]
+fn separations_before_a_guest_panic_and_past_collector_capacity_are_accounted() {
+    let failing = SEPARATIONS
+        .replace(" uses io", "")
+        .replace("    print(", "    panic(");
+    let c = twin(&failing, false, Limits::default());
+    assert_eq!(c.guest.unwrap().failure_kind, Some("panic"));
+    assert_eq!(separations(&c), [(6, 4, false); 3]);
+    for (limits, reason, retained) in [
+        (
+            Limits {
+                events: 2,
+                ..Limits::default()
+            },
+            Refusal::EventCapacity,
+            2,
+        ),
+        (
+            Limits {
+                aggregates: 0,
+                ..Limits::default()
+            },
+            Refusal::AggregateCapacity,
+            0,
+        ),
+    ] {
+        let c = twin(SEPARATIONS, false, limits);
+        assert_eq!(c.guest.unwrap().code, 0);
+        assert_eq!(c.refusal, Some(reason));
+        assert_eq!(separations(&c), vec![(6, 4, false); retained]);
+        assert_eq!(c.events.len(), retained);
+        assert_eq!(c.observed, c.omitted + retained as u64);
+        assert!(c.observed > 3);
+        assert_eq!(
+            c.aggregates.iter().map(|row| row.count).sum::<u64>(),
+            retained as u64
+        );
+    }
 }

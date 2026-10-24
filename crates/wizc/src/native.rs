@@ -529,7 +529,7 @@ impl NativeIntMap {
         debug_assert_eq!(self.storage.is_unique(), Rc::strong_count(&self.data) == 1);
         if !self.storage.is_unique() {
             self.storage = Heap::new(WzMap::default());
-            crate::interp::heap::record_cow_clone();
+            crate::interp::heap::record_cow_clone(self.data.entries.len());
         }
         let data = Rc::make_mut(&mut self.data);
         let growth_limit = data.entries.len().saturating_mul(2).max(1024);

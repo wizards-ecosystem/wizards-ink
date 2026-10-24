@@ -137,7 +137,8 @@ value-semantic copies to reclamation accounting, are a decision point in
 - **Observability is a design requirement**, not tooling garnish: implicit-copy
   warnings, a "COW clone happened here" profiler event, and a `unique`-assertion
   annotation (FIP-style); Swift's decade of COW folklore is mostly an observability
-  failure.
+  failure. The profiler event ships as the `copyOnWrite` runtime observation
+  ([cost model](#cost-model)).
 - **The analysis is specified as inferred modes** ([ADR-0023](../decisions/0023-theory-first.md)):
   uniqueness/borrow/locality facts are stated in mode-system vocabulary (OxCaml ICFP
   2024; Lorenzen's work bridges Perceus and modes), so mode-system results transfer
@@ -286,8 +287,12 @@ because its type forbids a copy, moves unless something else shares it, or is co
 It also names every list or `Bytes` slice as a window that keeps its source's storage
 alive. `wzi run --observations` reports a `crossed` event for every committed send, spawned
 capture and task result, with its site and whether it moved or was copied, beside the
-scheduling and host events of [tooling.md](tooling.md#runtime-observations). The runtime
-counters behind `wizc::memory::runtime_counters` count allocations, frees, count
+scheduling and host events of [tooling.md](tooling.md#runtime-observations). It reports
+a `copyOnWrite` event for every write that separated shared storage, with the writing
+instruction's site and the elements the new storage received, and the summary counts
+them per source line, so a copy repeated in a loop shows as a count at that line. Inside
+native code the site is the native chunk's exit instead; the tree walker does not report
+them. The runtime counters behind `wizc::memory::runtime_counters` count allocations, frees, count
 operations, copy-on-write clones, reuse, deferred drops, `Bytes` slices with the bytes
 they retain and the bytes separating writes copy, and crossings by move, by copy and by
 promotion; promotion stays zero because only `Shared<T>` and actor state promote

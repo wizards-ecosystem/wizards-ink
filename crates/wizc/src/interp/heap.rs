@@ -224,6 +224,10 @@ struct Engine {
     machines: u32,
     live: u64,
     counters: RuntimeCounters,
+    watchers: u32,
+    /// Elements each copy-on-write separation copied since a watcher last took them.
+    separations: Vec<u64>,
+    separations_refused: bool,
 }
 
 impl Engine {
@@ -261,7 +265,7 @@ impl Engine {
 
 thread_local! {
     static ENGINE: RefCell<Engine> = RefCell::new(Engine::default());
-    static TRACKING: Cell<bool> = const { Cell::new(false) };
+    static INSTRUMENTS: Cell<u8> = const { Cell::new(0) };
     static RETIRED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -337,8 +341,90 @@ impl Drop for RunningMachine {
     }
 }
 
+const COUNTING: u8 = 1;
+const WATCHING: u8 = 2;
+
+fn instruments() -> u8 {
+    INSTRUMENTS.try_with(Cell::get).unwrap_or(0)
+}
+
+fn set_instrument(instrument: u8, on: bool) {
+    let _ = INSTRUMENTS.try_with(|instruments| {
+        instruments.set(if on {
+            instruments.get() | instrument
+        } else {
+            instruments.get() & !instrument
+        })
+    });
+}
+
 pub(crate) fn tracking() -> bool {
-    TRACKING.try_with(Cell::get).unwrap_or(false)
+    instruments() & COUNTING != 0
+}
+
+/// Records each copy-on-write separation for an observer for as long as it lives.
+pub(crate) struct SeparationWatch {
+    armed: bool,
+    taken: Vec<u64>,
+    _confined: PhantomData<Rc<()>>,
+}
+
+impl SeparationWatch {
+    pub(crate) fn new() -> Self {
+        let armed = engine(|engine| engine.watchers += 1).is_some();
+        if armed {
+            set_instrument(WATCHING, true);
+        }
+        Self {
+            armed,
+            taken: Vec::new(),
+            _confined: PhantomData,
+        }
+    }
+
+    /// The elements of each separation since the last take, and whether one
+    /// could not be recorded.
+    pub(crate) fn take(&mut self) -> (&[u64], bool) {
+        self.taken.clear();
+        let refused = engine(|engine| {
+            std::mem::swap(&mut engine.separations, &mut self.taken);
+            std::mem::take(&mut engine.separations_refused)
+        })
+        .unwrap_or(false);
+        (&self.taken, refused)
+    }
+}
+
+impl Drop for SeparationWatch {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let _ = engine(|engine| {
+            engine.watchers -= 1;
+            if engine.watchers == 0 {
+                set_instrument(WATCHING, false);
+                engine.separations = Vec::new();
+                engine.separations_refused = false;
+            }
+        });
+    }
+}
+
+pub(crate) trait Elements {
+    fn elements(&self) -> usize;
+}
+
+impl<T> Elements for Vec<T> {
+    fn elements(&self) -> usize {
+        self.len()
+    }
+}
+
+impl<T> Elements for std::collections::VecDeque<T> {
+    fn elements(&self) -> usize {
+        self.len()
+    }
 }
 
 fn engine<R>(f: impl FnOnce(&mut Engine) -> R) -> Option<R> {
@@ -628,11 +714,11 @@ pub(crate) fn reset_counters() {
             ..RuntimeCounters::default()
         };
     });
-    let _ = TRACKING.try_with(|tracking| tracking.set(true));
+    set_instrument(COUNTING, true);
 }
 
 pub(crate) fn stop_counters() {
-    let _ = TRACKING.try_with(|tracking| tracking.set(false));
+    set_instrument(COUNTING, false);
 }
 
 fn acquire(tag: TypeId, layout: Layout) -> Option<FreeBlock> {
@@ -799,11 +885,25 @@ pub(crate) fn record_crossing(crossing: crate::runtime::observations::Crossing) 
     });
 }
 
-pub(crate) fn record_cow_clone() {
-    if !tracking() {
+/// One copy-on-write separation that gave the writer `elements` elements of
+/// storage of its own: values, map entries, set members, or bytes.
+pub(crate) fn record_cow_clone(elements: usize) {
+    let instruments = instruments();
+    if instruments == 0 {
         return;
     }
-    let _ = engine(|engine| engine.counters.cow_clones += 1);
+    let _ = engine(|engine| {
+        if instruments & COUNTING != 0 {
+            engine.counters.cow_clones += 1;
+        }
+        if instruments & WATCHING != 0 {
+            if engine.separations.try_reserve(1).is_ok() {
+                engine.separations.push(elements as u64);
+            } else {
+                engine.separations_refused = true;
+            }
+        }
+    });
 }
 
 pub(crate) fn record_byte_slice(retained: usize) {
@@ -1018,7 +1118,7 @@ impl<T: 'static> Heap<T> {
 
     pub(crate) fn make_mut(&mut self) -> &mut T
     where
-        T: Clone,
+        T: Clone + Elements,
     {
         if !self.is_unique() {
             // SAFETY: every live `Heap<T>` points to an initialized `Node<T>`.
@@ -1026,7 +1126,7 @@ impl<T: 'static> Heap<T> {
             // SAFETY: every live `Heap<T>` points to an initialized `Node<T>`.
             let reset = unsafe { self.ptr.as_ref().reset };
             let replacement = Self::new_with(T::clone(self), drain, reset);
-            record_cow_clone();
+            record_cow_clone(replacement.elements());
             *self = replacement;
         }
         // SAFETY: the uniqueness check or replacement leaves this as the sole
