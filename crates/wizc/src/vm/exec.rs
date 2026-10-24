@@ -864,7 +864,10 @@ impl<'a> Vm<'a> {
         Ok(self.coverage.take().map(|collector| {
             let mut report = collector.report(self.program, units);
             report.cleanup_complete &= unfinished_bodies.is_empty();
-            report.unfinished_bodies = unfinished_bodies;
+            report.unfinished_bodies = unfinished_bodies
+                .into_iter()
+                .map(|body| self.program.general_body(BodyId(body)).0)
+                .collect();
             report
         }))
     }

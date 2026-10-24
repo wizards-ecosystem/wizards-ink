@@ -221,3 +221,105 @@ fn missing_metadata_and_native_coverage_refuse_before_guest_execution() {
     drop(vm);
     assert!(driver.stdout.is_empty());
 }
+
+/// Runs both tests of the Copy-call fixture under coverage, entering the Copy body
+/// where the compiler chose it or, for the control, never.
+fn copy_call_report(copy: bool) -> (Report, Program, BodyId) {
+    let source = include_str!("../../../tests/fixtures/embedded/programs/coverage/copy_calls.wzi");
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let mut program = super::super::compile(&checked, &units).unwrap();
+    let pick = checked
+        .world
+        .fns
+        .iter()
+        .position(|info| info.name == "pick")
+        .unwrap();
+    let general = program.fns[pick];
+    assert!(program.copy_fns[pick].is_some());
+    if !copy {
+        for body in &mut program.bodies {
+            body.copy_calls.clear();
+        }
+    }
+    let mut driver = crate::runtime::SimulationDriver::new(1);
+    let report = {
+        let mut vm = super::super::Vm::new(&program, &checked, &mut driver).unwrap();
+        vm.enable_coverage().unwrap();
+        vm.call_test(0).unwrap();
+        assert!(vm.call_test(1).is_err());
+        vm.take_coverage(&units).unwrap().unwrap()
+    };
+    (report, program, general)
+}
+
+#[test]
+fn a_copy_body_counts_for_its_general_body_and_declares_nothing() {
+    let (copied, program, general) = copy_call_report(true);
+    let (control, _, _) = copy_call_report(false);
+    assert_eq!(copied.total_instructions, control.total_instructions);
+    assert_eq!(copied.total_branch_outcomes, control.total_branch_outcomes);
+    assert_eq!(
+        copied
+            .failure_kinds
+            .iter()
+            .map(|kind| kind.declared)
+            .collect::<Vec<_>>(),
+        control
+            .failure_kinds
+            .iter()
+            .map(|kind| kind.declared)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        copied.total_instructions,
+        program
+            .bodies()
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| program.general_body(BodyId(*index as u32)).0 == *index as u32)
+            .map(|(_, body)| body.code.len())
+            .sum::<usize>()
+    );
+    assert!(
+        copied
+            .sites
+            .iter()
+            .all(|site| site.body == program.general_body(BodyId(site.body)).0)
+    );
+    let branches: Vec<_> = copied
+        .sites
+        .iter()
+        .filter(|site| site.body == general.0 && site.branch)
+        .collect();
+    assert_eq!(branches.len(), 2);
+    for site in branches {
+        assert!(
+            site.counts.taken > 0 && site.counts.not_taken > 0,
+            "{site:?}"
+        );
+    }
+    let source = include_str!("../../../tests/fixtures/embedded/programs/coverage/copy_calls.wzi");
+    let lines = |report: &Report| {
+        report
+            .sites
+            .iter()
+            .filter(|site| site.body == general.0 && site.counts.executions > 0)
+            .map(|site| source[..site.span.start as usize].matches('\n').count() + 1)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(lines(&copied), lines(&control));
+    let panicked = |report: &Report| {
+        report
+            .failures
+            .iter()
+            .filter(|site| site.body == general.0 && site.kind == "panic" && site.counts.failed())
+            .count()
+    };
+    assert_eq!(panicked(&copied), 1);
+    assert_eq!(panicked(&copied), panicked(&control));
+}

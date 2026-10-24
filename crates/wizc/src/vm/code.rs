@@ -726,6 +726,14 @@ impl Program {
         self.fns.get(id.0 as usize).copied()
     }
 
+    /// The general body a Copy body was planned from, or the body itself.
+    pub fn general_body(&self, body: BodyId) -> BodyId {
+        self.copy_fns
+            .iter()
+            .position(|copy| *copy == Some(body))
+            .map_or(body, |function| self.fns[function])
+    }
+
     /// The body a call enters: its callee's Copy body from a call site
     /// compiled for it, otherwise the general one.
     pub(crate) fn call_target(&self, function: FnId, copy: bool) -> BodyId {

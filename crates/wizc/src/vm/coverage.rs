@@ -565,9 +565,14 @@ impl Collector {
         self.observe(anchor, FailureSiteKind::Cleanup, "cleanupFailed", "failed");
     }
 
-    pub(crate) fn report(self, program: &Program, units: &[ModuleUnit<'_>]) -> Report {
+    pub(crate) fn report(mut self, program: &Program, units: &[ModuleUnit<'_>]) -> Report {
+        let homes = homes(program);
+        self.fold_copies(&homes);
         let mut sites = Vec::new();
         for (body_index, (body, counts)) in program.bodies().iter().zip(self.counts).enumerate() {
+            if homes[body_index].is_some() {
+                continue;
+            }
             for (pc, counts) in counts.into_iter().enumerate() {
                 sites.push(InstructionSite {
                     program: 0,
@@ -622,6 +627,136 @@ impl Collector {
             cleanups: self.cleanups,
         }
     }
+
+    /// Credits what ran in a Copy body to its general body's sites, and drops the Copy
+    /// body's own sites from the declared population.
+    fn fold_copies(&mut self, homes: &[Option<Home>]) {
+        for (copy, home) in homes.iter().enumerate() {
+            let Some(home) = home else {
+                continue;
+            };
+            for (pc, counts) in std::mem::take(&mut self.counts[copy])
+                .into_iter()
+                .enumerate()
+            {
+                if let Some(target) = home.pcs[pc] {
+                    let general = &mut self.counts[home.body as usize][target as usize];
+                    general.executions = general.executions.saturating_add(counts.executions);
+                    general.taken = general.taken.saturating_add(counts.taken);
+                    general.not_taken = general.not_taken.saturating_add(counts.not_taken);
+                }
+            }
+            for (id, site) in std::mem::take(&mut self.failures[copy])
+                .into_iter()
+                .enumerate()
+            {
+                if let Some(target) = home.sites[id] {
+                    let general = &mut self.failures[home.body as usize][target as usize].counts;
+                    let counts = site.counts;
+                    general.attempts = general.attempts.saturating_add(counts.attempts);
+                    general.signals = general.signals.saturating_add(counts.signals);
+                    general.consultations =
+                        general.consultations.saturating_add(counts.consultations);
+                    general.clear_attempts =
+                        general.clear_attempts.saturating_add(counts.clear_attempts);
+                    general.failed_attempts = general
+                        .failed_attempts
+                        .saturating_add(counts.failed_attempts);
+                    general.clear_boundaries = general
+                        .clear_boundaries
+                        .saturating_add(counts.clear_boundaries);
+                    general.failed_boundaries = general
+                        .failed_boundaries
+                        .saturating_add(counts.failed_boundaries);
+                }
+            }
+        }
+        let anchor = |anchor: &mut CodeAnchor| {
+            if let Some(home) = &homes[anchor.body as usize] {
+                anchor.body = home.body;
+                anchor.pc = anchor.pc.and_then(|pc| home.pcs[pc as usize]);
+            }
+        };
+        self.observations.retain_mut(|observation| {
+            if let Some(home) = &homes[observation.anchor.body as usize] {
+                let Some(site) = home.sites[observation.site as usize] else {
+                    return false;
+                };
+                observation.site = site;
+            }
+            anchor(&mut observation.anchor);
+            true
+        });
+        for (sequence, observation) in self.observations.iter_mut().enumerate() {
+            observation.sequence = sequence as u64;
+        }
+        for cleanup in &mut self.cleanups {
+            anchor(&mut cleanup.anchor);
+        }
+        for outcome in &mut self.host_outcomes {
+            anchor(&mut outcome.anchor);
+        }
+    }
+}
+
+/// Where a Copy body's instructions and failure sites stand in its general body.
+struct Home {
+    body: u32,
+    pcs: Vec<Option<u32>>,
+    sites: Vec<Option<u32>>,
+}
+
+/// For each Copy body, its general body and the counterpart of each instruction and
+/// failure site: the one with the same source span and kind, in order of occurrence.
+fn homes(program: &Program) -> Vec<Option<Home>> {
+    let mut homes: Vec<Option<Home>> = program.bodies().iter().map(|_| None).collect();
+    for (function, copy) in program.copy_fns.iter().enumerate() {
+        let Some(copy) = copy else {
+            continue;
+        };
+        let general = program.fns[function];
+        let (from, to) = (program.body(*copy), program.body(general));
+        let key = |body: &super::code::Body, pc: usize| {
+            (body.spans[pc], std::mem::discriminant(&body.code[pc]))
+        };
+        let mut targets = std::collections::HashMap::<_, std::collections::VecDeque<u32>>::new();
+        for pc in 0..to.code.len() {
+            targets.entry(key(to, pc)).or_default().push_back(pc as u32);
+        }
+        let pcs = (0..from.code.len())
+            .map(|pc| {
+                targets
+                    .get_mut(&key(from, pc))
+                    .and_then(|pcs| pcs.pop_front())
+            })
+            .collect();
+        let sites = |body: &super::code::Body| {
+            body.failure_metadata
+                .as_ref()
+                .map_or(&[][..], |metadata| metadata.sites.as_slice())
+                .to_vec()
+        };
+        let (from_sites, mut to_sites) = (
+            sites(from),
+            sites(to).into_iter().map(Some).collect::<Vec<_>>(),
+        );
+        let sites = from_sites
+            .iter()
+            .map(|site| {
+                let target = to_sites
+                    .iter()
+                    .position(|candidate| *candidate == Some(*site))?;
+                to_sites[target] = None;
+                Some(target as u32)
+            })
+            .collect();
+        homes[copy.0 as usize] = Some(Home {
+            body: general.0,
+            pcs,
+            sites,
+        });
+    }
+    homes
 }
 
 pub(crate) struct Driver<'a> {

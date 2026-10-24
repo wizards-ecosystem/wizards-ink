@@ -25,7 +25,8 @@
   calls, and any function whose body holds a closure, a `spawn` or a `scope`. An
   unbounded generic function cannot be used as a function value at all
   (`effect-polymorphic-value`). Resource instantiations keep their structural cleanup on
-  every exit.
+  every exit. `wzi test --coverage` counts what runs in the `Copy` plan for the general
+  body's sites and declares no sites for it.
 
 ## Repro
 
