@@ -124,6 +124,16 @@
       {
         "encoding": "u16le-work-and-source",
         "origins": [
+          "crates/wizc/tests/fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi",
+          "fuzz/fuzz_targets/checker_rollback.rs"
+        ],
+        "path": "interface-conformance",
+        "sha256": "3210573c27bb3892dc681c983c75657e1903980dbc873fd8006eb67e70e2658e",
+        "shape": "successful-interface-conformance-candidate"
+      },
+      {
+        "encoding": "u16le-work-and-source",
+        "origins": [
           "examples/v0.1/pattern_matching.wzi",
           "fuzz/fuzz_targets/checker_rollback.rs"
         ],
@@ -173,6 +183,16 @@
       }
     ],
     "compiler_budgets": [
+      {
+        "encoding": "nine-profile-choices-and-source",
+        "origins": [
+          "crates/wizc/tests/fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi",
+          "fuzz/fuzz_targets/compiler_budgets.rs"
+        ],
+        "path": "interface-conformance",
+        "sha256": "10d5776fc89de5903fcedbcf5eca2bdbe5a0b895df4aa9dd550022f9b24f6dc3",
+        "shape": "interface-dictionary-check-with-maximum-profile"
+      },
       {
         "encoding": "nine-profile-choices-and-source",
         "origins": [
@@ -255,6 +275,15 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
+          "crates/wizc/tests/fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi"
+        ],
+        "path": "interface-conformance.wzi",
+        "sha256": "32561c89a332943c9c8223020f79608af9df4f71f8b5bec8e2b701b6ab21b8d3",
+        "shape": "interface-and-conditional-conformance-layout"
+      },
+      {
+        "encoding": "lossy-utf8-source",
+        "origins": [
           "crates/wizc/tests/fixtures/embedded/layout-inputs/fmt/adversarial_layouts-16.wzi"
         ],
         "path": "loop-layout.wzi",
@@ -311,6 +340,15 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
+          "crates/wizc/tests/fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi"
+        ],
+        "path": "interface-conformance.wzi",
+        "sha256": "32561c89a332943c9c8223020f79608af9df4f71f8b5bec8e2b701b6ab21b8d3",
+        "shape": "interface-and-conform-keywords"
+      },
+      {
+        "encoding": "lossy-utf8-source",
+        "origins": [
           "examples/v0.1/strings.wzi"
         ],
         "path": "string-forms.wzi",
@@ -354,6 +392,15 @@
         "path": "collections.wzi",
         "sha256": "3472050b4184b9fdb7c693e65a8815a14684db554b97990f3b0e6696a38aac8b",
         "shape": "loops-maps-and-collection-calls"
+      },
+      {
+        "encoding": "lossy-utf8-source",
+        "origins": [
+          "crates/wizc/tests/fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi"
+        ],
+        "path": "interface-conformance.wzi",
+        "sha256": "32561c89a332943c9c8223020f79608af9df4f71f8b5bec8e2b701b6ab21b8d3",
+        "shape": "interface-conform-and-bounded-generic-declarations"
       },
       {
         "encoding": "lossy-utf8-source",

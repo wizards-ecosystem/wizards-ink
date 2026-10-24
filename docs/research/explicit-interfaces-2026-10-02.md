@@ -816,3 +816,79 @@ as native code.
 These controls establish the stated `tested` behavior; they add no interface syntax or
 failure rule. Combined qualification, G-046's hold dependencies and the owner's
 declaration remain separate from this focused result.
+
+## 2026-10-24 backend attribution and unattended jobs
+
+M1-S1 asks for the eight crucibles with backend attribution and applicable unattended
+reports. This section states both at `main` `50183a7a` plus the fuzz seeds added with it.
+
+### Which backend runs each crucible
+
+`interface_crucibles_attribute_their_backends` in `crates/wizc/tests/traits.rs` pins the
+attribution. For each crucible's clean program it runs the tree walker and the VM, checks
+that they print the same output, then runs the native-enabled VM with the default
+execution profile and FIFO simulation scheduling, checks exit 0 and the same output, and
+asserts the native tier's region starts and VM fallbacks. `cargo test --locked -p wizc
+--test traits interface_crucibles_attribute_their_backends`, run from the repository root
+on Windows, passed. The counts are `tested`:
+
+| Crucible | Program | Native region starts | VM fallbacks |
+| --- | --- | ---: | ---: |
+| Serializer and decoder | `a_serializer_and_decoder_conform_explicitly-01.wzi` | 30 | 30 |
+| Serializer and decoder, derived `std.json` twin | `a_serializer_and_decoder_conform_explicitly-03.wzi` | 1161 | 1153 |
+| Logger sink | `a_logger_sink_keeps_its_authority_ceiling-01.wzi` with `sink-01.wzi` | 10 | 10 |
+| Database driver | `a_database_driver_is_swapped_by_conformance-01.wzi` with `driver-01.wzi` | 25 | 25 |
+| Iterator, prelude `Iterator` | `an_iterator_is_a_conformance_not_a_privilege-01.wzi` | 42 | 41 |
+| Iterator, the program's own | `an_iterator_is_a_conformance_not_a_privilege-03.wzi` | 42 | 41 |
+| Error conversion | `an_error_converts_through_the_prelude_interface-01.wzi` | 37 | 37 |
+| Error conversion, generic | `an_error_converts_through_the_prelude_interface-03.wzi` | 3 | 3 |
+| HTTP middleware | `http_middleware_composes_through_an_interface-01.wzi` | 36 | 36 |
+| Mock beside the real implementation | `a_mock_conforms_beside_the_real_implementation-01.wzi` | 12 | 12 |
+| Conditional generic conformance | `a_conditional_generic_conformance_needs_its_bound-01.wzi` | 32 | 32 |
+
+Every crucible now enters native code, which replaces the Stage 3 observation that six
+of them started no native region. Every region but ten hands its chunk back to the VM:
+the derived twin finishes eight regions natively and each iterator program one. No
+crucible runs wholly native, so these counts are regional execution with fallback, not
+evidence that a requirement call compiles completely to native code. The mock's guest
+`test` blocks run on the tree walker and the VM only.
+
+### Which unattended jobs apply
+
+`scripts/nightly.py` runs six jobs. No nightly manifest at this revision is retained,
+so this states what each job exercises once it runs, not a result.
+
+- **fuzz.** The five targets whose input carries source each gained an
+  `interface-conformance` seed, derived from
+  `a_conditional_generic_conformance_needs_its_bound-01.wzi`: an interface, two
+  conformances, one of them conditional on its element's bound, and a call through a
+  bounded generic function. `lexer` and `parser` hold their reconstruction invariants
+  over the `interface` and `conform` declarations and bounds; `formatter_idempotence`
+  formats them twice; `checker_rollback` type-checks the conformances and the dispatched
+  call in a prepared candidate, drops it, and compares the commit with a fresh session;
+  `compiler_budgets` runs every phase, checking included, twice under the maximum
+  profile and compares outcomes and accounting. [`fuzz/corpus/inventory.json`](../../fuzz/corpus/inventory.json)
+  binds each seed to its digest and a new shape. Each seed replayed once through its
+  target on Windows with status zero; no AFL campaign has run them yet. No fuzz target
+  executes an interface program: `backend_differential` generates programs without
+  interfaces, and the bytecode seeds hold none.
+- **coverage.** `cargo llvm-cov --workspace --locked --summary-only` runs every
+  workspace test that is not ignored, so it runs the eight crucible tests, the
+  attribution test and the requirement-call resource controls under instrumentation and
+  fails if one fails. Its report is a whole-workspace summary; it does not say which
+  lines interface code covers and adds no check beyond the tests' own.
+- **soak.** `cargo test --release --locked -- --ignored --nocapture` runs only ignored
+  tests, and no interface crucible is ignored, so the soak does not run them. The one
+  interface program it does run is the predictability snippet `s11_mirrors`, which
+  converts an error through a `ConvertsTo` conformance, under eight seeded schedules on
+  the VM in `predictability_keys_hold_under_every_seeded_schedule`.
+- **asan.** Its `interp::` filter includes
+  `the_host_enters_no_function_with_an_interface_bound`, a host-entry refusal over one
+  interface declaration; no dispatch program runs under the sanitizer.
+- **miri** and **compiler-memory** exercise no interface program: Miri's filters select
+  heap, value, unifier and native continuation tests, and the memory gate checks three
+  generated workloads without interfaces.
+
+The applicable reports for M1-S1 are therefore fuzz and coverage. Interface dispatch
+under unattended mutation, sanitizers or long schedules remains unexercised, and a
+nightly manifest at the candidate revision is still due.

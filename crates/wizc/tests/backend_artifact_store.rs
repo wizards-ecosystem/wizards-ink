@@ -143,6 +143,15 @@ fn assert_host_facts(scenario: Scenario, facts: &CaseFacts) {
             };
             assert_eq!(prefix.observed_files.get(path), Some(value));
         }
+        if let HostResult::Bytes { value } = &observed.result {
+            let HostRequest::ReadBytes { path } = &occurrence.request else {
+                panic!("byte response for non-read")
+            };
+            assert_eq!(
+                prefix.observed_files.get(path).map(String::as_bytes),
+                Some(value.as_slice())
+            );
+        }
         if occurrence.injected {
             assert_eq!(facts.fault_files.as_ref(), Some(&prefix.observed_files));
         }
@@ -286,7 +295,10 @@ fn finite_workloads_qualify_every_baseline_occurrence_and_fresh_persistence() {
                         assert_eq!(failure.cause, FailureCause::Panic);
                         assert!(failure.message.starts_with("stdout failed:"));
                     }
-                    HostRequest::ReadText { .. } | HostRequest::WriteText { .. } => {
+                    HostRequest::ReadText { .. }
+                    | HostRequest::WriteText { .. }
+                    | HostRequest::ReadBytes { .. }
+                    | HostRequest::WriteBytes { .. } => {
                         assert!(case.facts.failure.is_none())
                     }
                     _ => panic!("unexpected application host boundary"),
@@ -294,10 +306,11 @@ fn finite_workloads_qualify_every_baseline_occurrence_and_fresh_persistence() {
                 assert_host_facts(scenario, &case.facts);
             }
             if scenario == Scenario::Cold {
+                assert!(report.baseline.facts.host_occurrences.iter().any(|occurrence| matches!(&occurrence.request, HostRequest::WriteBytes { path, .. } if path.starts_with("artifacts/"))));
                 cold_files = Some(report.baseline.facts.files.clone());
             }
             if scenario == Scenario::Warm {
-                assert!(!report.baseline.facts.host_occurrences.iter().any(|occurrence| matches!(&occurrence.request, HostRequest::WriteText { path, .. } if path.starts_with("artifacts/"))));
+                assert!(!report.baseline.facts.host_occurrences.iter().any(|occurrence| matches!(&occurrence.request, HostRequest::WriteText { path, .. } | HostRequest::WriteBytes { path, .. } if path.starts_with("artifacts/"))));
                 let review = oracle::review(scenario, &report.baseline.facts);
                 assert!(
                     review

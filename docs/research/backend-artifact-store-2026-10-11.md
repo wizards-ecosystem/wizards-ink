@@ -129,3 +129,28 @@ durability, rollback, native-execution, scheduler-exhaustiveness or performance 
 follows from this workload. Later bytes, codecs, transfer and package stages remain
 separate. Quiet-host measurements, applicable unattended qualification and real reader
 results remain open where M1 requires them.
+
+## 2026-10-24 artifacts move to `Bytes`
+
+The application now stores each artifact as `Bytes`: `build` encodes the artifact body
+with `encode_utf8`, and `publish` looks it up, writes it and reads it back with
+`fs.read_bytes` and `fs.write_bytes`, comparing whole byte values. Dependencies and
+releases stay text. The artifact bytes are the UTF-8 encoding of the same body, so the
+expected file maps, request contract and model are unchanged. The trace adapter
+consumes `ReadBytes` and `WriteBytes` as the model's reads and writes, and reports an
+artifact write that is not UTF-8 as a violation; `assert_host_facts` checks each
+returned byte read against the model's file map as it already did for text reads.
+
+`cargo test --locked -p wizc --test backend_artifact_store`, run from the repository
+root on Windows, passed all 17 tests. Each scenario still injects `PermissionDenied` at
+every baseline host occurrence, and the case counts match the table above. The byte
+operations are 15 of those cases: Cold 6, Fresh warm 2, Changed 3, Collision 1, Mixed 3
+and Missing 0, since the missing dependency rejects before the cache is read. The Cold
+scenario now asserts that its baseline writes an artifact through `WriteBytes`, so a
+regression to text storage fails the test. A CLI run of the README procedure from a
+fresh directory printed the same sixteen messages, exited 0, and left the eight files
+with exactly the contents the README lists; a second run reported both requests
+`published` from the byte cache. This is `tested` on the VM simulator and observed once on the Windows
+filesystem. The byte path carries UTF-8 text, so it does not press on binary formats,
+endian access or invalid UTF-8; those stay with
+[the `Bytes` tests](../../crates/wizc/tests/bytes.rs).

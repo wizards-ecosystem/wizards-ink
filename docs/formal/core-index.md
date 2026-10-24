@@ -143,7 +143,9 @@ neither a general proof nor final M1 qualification.
 ## Shipped surface coverage
 
 The `core_law` test defines an exhaustive Rust match over every lowered enum. Adding a
-variant therefore fails compilation until its stable key is mapped here.
+variant therefore fails compilation until its stable key is mapped here, and each row
+must name at least one rule of
+[Core's total surface elaboration](core.md#4-total-surface-elaboration).
 
 | Surface key | Rules | Fixtures |
 | --- | --- | --- |

@@ -238,6 +238,40 @@ fn every_lowered_surface_variant_is_indexed() {
 }
 
 #[test]
+fn every_lowered_surface_key_names_an_elaboration_rule() {
+    let root = root();
+    let core = std::fs::read_to_string(root.join("docs/formal/core.md")).expect("Core relation");
+    let index =
+        std::fs::read_to_string(root.join("docs/formal/core-index.md")).expect("Core index");
+    let elaboration = rule_definitions(section(
+        &core,
+        "## 4. Total surface elaboration",
+        Some("## 5. "),
+    ));
+    assert!(
+        elaboration.contains("E-EXPR"),
+        "elaboration section moved: {elaboration:?}"
+    );
+    let surface = section(
+        &index,
+        "## Shipped surface coverage",
+        Some("## Specified propositions"),
+    );
+    for row in rows(surface) {
+        let key = code_spans(row[0])
+            .into_iter()
+            .next()
+            .expect("surface row has a key");
+        assert!(
+            code_spans(row[1])
+                .iter()
+                .any(|rule| elaboration.contains(rule)),
+            "{key} names no rule of Core's total surface elaboration"
+        );
+    }
+}
+
+#[test]
 fn every_stated_property_has_specified_evidence() {
     let root = root();
     let index =

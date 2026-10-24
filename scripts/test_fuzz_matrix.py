@@ -412,13 +412,13 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(
             {target: len(entries) for target, entries in inventory.items()},
             {
-                "lexer": 6,
-                "parser": 6,
-                "formatter_idempotence": 6,
-                "checker_rollback": 6,
+                "lexer": 7,
+                "parser": 7,
+                "formatter_idempotence": 7,
+                "checker_rollback": 7,
                 "bytecode_validator": 4,
                 "backend_differential": 7,
-                "compiler_budgets": 6,
+                "compiler_budgets": 7,
             },
         )
         self.assertEqual(
@@ -427,7 +427,7 @@ class ValidationTests(unittest.TestCase):
                 for target, entries in inventory.items()
                 for name in entries
             ),
-            10_887,
+            13_843,
         )
 
     def test_seed_inventory_rejects_changed_and_unlisted_seed_bytes(self):

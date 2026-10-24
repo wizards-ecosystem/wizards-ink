@@ -76,3 +76,46 @@ treated as fully native and the native lowering panicked.
   each stands until a program shows otherwise.
 - Load-sensitive tests that failed under concurrent builds and passed alone.
 - The status, roadmap, decision-status and claims sentences each row's evidence supports.
+
+## 2026-10-24 Core rules against corpus admission
+
+G-120's M1 stage requires Core rules, total elaboration, fixtures and index coverage
+before each M1 construct enters an accepted corpus. For most of the constructs in this
+record the order on `main` was the reverse: the example corpus admitted the construct on
+2026-10-16 and Core stated it on 2026-10-17. The table pairs, from git history at `main`
+`50183a7a`, the commit that first added each construct's rules or index rows to
+[core.md](../formal/core.md) or [core-index.md](../formal/core-index.md) with the commit
+that first added a program using it to the running example corpus (`examples/v0.1`,
+`v0.2`, `v0.3` and `site`, whose goldens `corpus.rs` checks). Each commit is followed by
+the first-parent commit of `main` that brought it there, with that commit's date.
+
+| Construct | Core rules or index rows | First example-corpus program | Order on `main` |
+| --- | --- | --- | --- |
+| Fixed-width integers | `e7391b5e` (`Fixed(k)` domain, checked, wrapping and saturating families), via `9bd6e231`, 10-17 | `v0.3/checksums.wzi`, `5114e2e8`, on `main` 10-16 | Reversed |
+| Raw floats | `e7391b5e` (`Raw(w)` domain), via `9bd6e231`, 10-17 | None; the fixtures arrived with `5114e2e8`, 10-16 | No corpus program; fixtures before Core |
+| `Bytes` | `12477c4e` (`[P-BYTES]`), via `55426965`, 10-17 | `v0.3/archive.wzi`, `0039d53a`, via `55426965`, 10-17 | Same merge; the example precedes the rules inside the merged branch |
+| Bit operators | `e7391b5e` (`& \| ^ ~ << >>` under `[P-PURE]`), via `9bd6e231`, 10-17 | `v0.3/checksums.wzi`, `5114e2e8`, 10-16 | Reversed |
+| Interfaces | `f0ea9112` (item keys under `[E-PROGRAM]`) and `117e78a9` (`[S-CONFORM]`, `[S-ENTAIL]`, `[E-REQUIRE]`), both via `076633de`, 10-09 | `v0.3/interfaces.wzi`, `91ca9f0e`, via `076633de`, 10-09 | Held: same merge, Core commits first |
+| Derived JSON | `60f9e966` (`[S-DERIVE]`, `[E-DERIVE]`), on `main` 10-17 20:21 | `v0.3/config_loader.wzi`, `e522dce0`, on `main` 10-17 15:44 | Reversed |
+| Effect rows in function types | `e7391b5e` (function types carry a row), via `9bd6e231`, 10-17 | `v0.3/router.wzi`, `e12f7c1f`, via `863878ff`, 10-16 | Reversed |
+| Two-phase calls | `e7391b5e` (two-phase `inout` in `[S-CALL]` and `[R-CALL]`), via `9bd6e231`, 10-17 | None by its own spelling; it relaxes calls every example makes. Its fixture arrived with `4648fd94`, via `2bd05e34`, 10-16 | No corpus program; fixture before Core |
+| `if let` and `while let` | `e7391b5e` (`[E-EXPR]` and `[E-STMT]` rows), via `9bd6e231`, 10-17 | `v0.3/job_queue.wzi`, `eda3b4cf`, via `5cc89742`, 10-16 | Reversed |
+| Struct updates | `e7391b5e` (`[E-EXPR]` row), via `9bd6e231`, 10-17 | `v0.3/settings.wzi`, `c18c0705`, via `2bd05e34`, 10-16 | Reversed |
+| Ordering chains | Index row `expr.chain` in `eda3b4cf`, via `5cc89742`, 10-16; the `[E-EXPR]` elaboration in `e7391b5e`, via `9bd6e231`, 10-17 | `v0.3/job_queue.wzi`, `eda3b4cf`, 10-16 | Index row in the same commit; the rule reversed |
+| `Transfer` | The T5 statement in `9312e088`, via `5cc89742`, 10-16; the structural predicate and one owner per handoff in `e7391b5e`, via `9bd6e231`, 10-17 | `v0.3/pipeline.wzi`, `9312e088`, 10-16 | Proposition in the same commit; the rules reversed |
+| Read parameters | `a30e8c25` (the index's read-parameter section and rules), on `main` 10-23 18:04:02 | None; the fixtures arrived with `e8c53fdc`, via `198c0488`, 10-23 18:04:21 | Held: Core one first-parent commit earlier |
+| Labeled enum payloads | `e7391b5e` (`[E-PATTERN]` and the labeled constructor in `[E-EXPR]`), via `9bd6e231`, 10-17 | `v0.3/settings.wzi` (`Problem`), `c18c0705`, via `2bd05e34`, 10-16 | Reversed |
+| Optional import aliases | `e7391b5e` (a bare import binds its last segment, in `[E-PROGRAM]`), via `9bd6e231`, 10-17 | `eda3b4cf` rewrote `v0.1/read_file.wzi` and six other running examples to bare imports, via `5cc89742`, 10-16 | Reversed; `[E-PROGRAM]` already resolved imports in general |
+
+Three constructs held the order: interfaces, read parameters, and `Bytes` within one
+merge. Ten were admitted to the example corpus before Core stated their rules: fixed-width
+integers, bit operators, derived JSON, effect rows, `if let` and `while let`, struct
+updates, ordering chains, `Transfer`, labeled payloads and optional import aliases. For
+raw floats and two-phase calls no example program uses the construct by its own
+spelling, and their fixtures preceded Core. The gap ran from about five hours for
+derived JSON to about a day and a half for fixed-width integers; every rule now exists, `core_law.rs` checks that each
+surface key is indexed, names an elaboration rule of
+[Core section 4](../formal/core.md#4-total-surface-elaboration) and has existing
+fixtures, and no row is declared held. The order itself is not enforced by any test, so
+this M1 clause stands as recorded history, not as a held precondition; whether the
+reversal blocks G-120's M1 stage is the owner's decision.
