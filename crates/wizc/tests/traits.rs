@@ -1263,104 +1263,124 @@ fn a_conditional_generic_conformance_needs_its_bound() {
 /// of zero regions means the program ran on the VM alone.
 #[test]
 fn interface_crucibles_attribute_their_backends() {
-    let crucibles: [(&str, &str, &[(&str, &str)], (u64, u64)); 11] = [
+    let counts = |source: &str, modules: &[(&str, &str)]| {
+        let (_, transitions) = run_attributed(source, modules);
+        (transitions.region_starts, transitions.vm_fallbacks)
+    };
+    for (name, found, expected) in [
         (
             "serializer",
-            include_str!(
-                "fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-01.wzi"
+            counts(
+                include_str!(
+                    "fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-01.wzi"
+                ),
+                &[],
             ),
-            &[],
             (30, 30),
         ),
         (
             "derived serializer",
-            include_str!(
-                "fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-03.wzi"
+            counts(
+                include_str!(
+                    "fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-03.wzi"
+                ),
+                &[],
             ),
-            &[],
             (1161, 1153),
         ),
         (
             "logger sink",
-            include_str!(
-                "fixtures/embedded/programs/interfaces/a_logger_sink_keeps_its_authority_ceiling-01.wzi"
+            counts(
+                include_str!(
+                    "fixtures/embedded/programs/interfaces/a_logger_sink_keeps_its_authority_ceiling-01.wzi"
+                ),
+                &[("sink", SINK)],
             ),
-            &[("sink", SINK)],
             (10, 10),
         ),
         (
             "database driver",
-            include_str!(
-                "fixtures/embedded/programs/interfaces/a_database_driver_is_swapped_by_conformance-01.wzi"
+            counts(
+                include_str!(
+                    "fixtures/embedded/programs/interfaces/a_database_driver_is_swapped_by_conformance-01.wzi"
+                ),
+                &[("driver", DRIVER)],
             ),
-            &[("driver", DRIVER)],
             (25, 25),
         ),
         (
             "prelude iterator",
-            include_str!(
-                "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-01.wzi"
+            counts(
+                include_str!(
+                    "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-01.wzi"
+                ),
+                &[],
             ),
-            &[],
             (42, 41),
         ),
         (
             "own iterator",
-            include_str!(
-                "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-03.wzi"
+            counts(
+                include_str!(
+                    "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-03.wzi"
+                ),
+                &[],
             ),
-            &[],
             (42, 41),
         ),
         (
             "error conversion",
-            include_str!(
-                "fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-01.wzi"
+            counts(
+                include_str!(
+                    "fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-01.wzi"
+                ),
+                &[],
             ),
-            &[],
             (37, 37),
         ),
         (
             "generic error conversion",
-            include_str!(
-                "fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-03.wzi"
+            counts(
+                include_str!(
+                    "fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-03.wzi"
+                ),
+                &[],
             ),
-            &[],
             (3, 3),
         ),
         (
             "http middleware",
-            include_str!(
-                "fixtures/embedded/programs/interfaces/http_middleware_composes_through_an_interface-01.wzi"
+            counts(
+                include_str!(
+                    "fixtures/embedded/programs/interfaces/http_middleware_composes_through_an_interface-01.wzi"
+                ),
+                &[],
             ),
-            &[],
             (36, 36),
         ),
         (
             "mock",
-            include_str!(
-                "fixtures/embedded/programs/interfaces/a_mock_conforms_beside_the_real_implementation-01.wzi"
+            counts(
+                include_str!(
+                    "fixtures/embedded/programs/interfaces/a_mock_conforms_beside_the_real_implementation-01.wzi"
+                ),
+                &[],
             ),
-            &[],
             (12, 12),
         ),
         (
             "conditional conformance",
-            include_str!(
-                "fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi"
+            counts(
+                include_str!(
+                    "fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi"
+                ),
+                &[],
             ),
-            &[],
             (32, 32),
         ),
-    ];
-    let mut found = Vec::new();
-    let mut expected = Vec::new();
-    for (name, source, modules, counts) in crucibles {
-        let (_, transitions) = run_attributed(source, modules);
-        found.push((name, (transitions.region_starts, transitions.vm_fallbacks)));
-        expected.push((name, counts));
+    ] {
+        assert_eq!(found, expected, "{name}");
     }
-    assert_eq!(found, expected);
 }
 
 /// Calls through a bound by dot, by name and with a label; a generic passing
