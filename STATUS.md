@@ -68,8 +68,10 @@ function declarations (WZA-005, WZA-006), G-055's refusal diagnostics, the appro
 [audit qualification](evals/leetcode/qualification.json) was rebuilt after LC73, LC210
 and LC211 adopted `List.any`: all ten comparison families and the full catalogue ran
 again at `6dfa832f`, before the WZA-005, WZA-006 and WZA-014 compiler changes, and 130 of
-150 tasks remain qualified. WZA-011's generic cleanup cost is still open: its structural
-cleanup witness is designed but not implemented, so LC271 still times out.
+150 tasks remain qualified. WZA-011 is repaired on `main`: a direct call whose type arguments are all `Copy` runs
+the callee's Copy plan, so a shared list passes and slices there without a copy
+([cost model](docs/design/memory.md#cost-model)). LC271 passes outside a qualification
+run and is requalified with the other tasks at the candidate.
 The quiet-host measurements, exact-candidate unattended qualification and declarations
 remain outstanding. Under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) the integrator declares M1 rows as release
 delegate. G-135 is part of the declaration packet; the four standing rows retain their
