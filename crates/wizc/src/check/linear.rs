@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, ExprId, ExprKind, StmtKind};
 use crate::check::infer::TableStorage;
+use crate::check::traits::TraitSet;
 use crate::check::transaction::PreparedMapCapacity;
 use crate::check::transaction::retire::{
     self, PreparedDiagnosticBatch, Retirement, TransferredVec, add, admit,
@@ -263,6 +264,7 @@ pub(crate) fn observe<'m>(
             &checked.module_tables,
             definition,
             Some(offset),
+            None,
         )?;
         retire::finish(budget, output, Ok(()))?;
         Ok(observed)
@@ -284,7 +286,30 @@ pub(in crate::check) fn analyze_definition(
     tables: &[ModuleTables],
     definition: Definition,
 ) -> Result<AnalysisResult> {
-    let (output, _) = analyze_observing(budget, world, modules, tables, definition, None)?;
+    let (output, _) = analyze_observing(budget, world, modules, tables, definition, None, None)?;
+    Ok(output)
+}
+
+/// Plans a function's own body as if every type parameter had `Copy`, over
+/// the published tables and temporaries; parameter defaults are not walked.
+pub(in crate::check) fn analyze_assuming_copy(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &[ModuleTables],
+    function: FnId,
+    bounds: &[TraitSet],
+) -> Result<AnalysisResult> {
+    let definition = Definition::Function(function);
+    let (output, _) = analyze_observing(
+        budget,
+        world,
+        modules,
+        tables,
+        definition,
+        None,
+        Some(bounds),
+    )?;
     Ok(output)
 }
 
@@ -295,11 +320,13 @@ fn analyze_observing(
     tables: &[ModuleTables],
     definition: Definition,
     observe: Option<u32>,
+    assumed: Option<&[TraitSet]>,
 ) -> Result<(AnalysisResult, Option<Vec<ObservedBinding>>)> {
     let context = AnalysisContext {
         world,
         modules,
         tables,
+        assumed,
     };
     budget.nodes(1)?;
     let mut output = ModuleOutput::new(budget)?;
@@ -312,15 +339,18 @@ fn analyze_observing(
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         let index = table_index(budget, info.module, tables.len())?;
         let ast = module_ast(budget, modules, info.module)?;
-        collect::allocate_temps(
-            budget,
-            world,
-            ast,
-            &tables[index],
-            info.module,
-            std::iter::once(info.body).chain(info.params.iter().filter_map(|param| param.default)),
-            &mut output,
-        )?;
+        if assumed.is_none() {
+            collect::allocate_temps(
+                budget,
+                world,
+                ast,
+                &tables[index],
+                info.module,
+                std::iter::once(info.body)
+                    .chain(info.params.iter().filter_map(|param| param.default)),
+                &mut output,
+            )?;
+        }
         observed = analyze_body(
             budget,
             &context,
@@ -330,7 +360,7 @@ fn analyze_observing(
             info.body,
             observe,
         )?;
-        for param in &info.params {
+        for param in info.params.iter().filter(|_| assumed.is_none()) {
             budget.work(1)?;
             if let Some(default) = param.default {
                 analyze_body(
@@ -379,6 +409,7 @@ struct AnalysisContext<'a> {
     world: &'a World,
     modules: &'a [(String, &'a ast::Module)],
     tables: &'a [ModuleTables],
+    assumed: Option<&'a [TraitSet]>,
 }
 
 fn analyze_body(
@@ -400,6 +431,7 @@ fn analyze_body(
         &context.tables[index],
         output,
     )?;
+    walk.assumed = context.assumed;
     walk.body = walk.expr_span(body)?;
     if let Some(offset) = observe {
         walk.observe = Some((offset, walk.body));
@@ -735,6 +767,8 @@ struct Walk<'a> {
     spawned: Option<(ExprId, u32)>,
     /// The body being walked, which bounds where a binding can be used again.
     body: Span,
+    /// Bounds that give every type parameter `Copy`, for a specialized plan.
+    assumed: Option<&'a [TraitSet]>,
 }
 
 impl<'a> Walk<'a> {
@@ -786,6 +820,7 @@ impl<'a> Walk<'a> {
             observed: None,
             spawned: None,
             body: Span::new(0, 0),
+            assumed: None,
         })
     }
 
@@ -938,6 +973,9 @@ impl<'a> Walk<'a> {
     }
 
     fn linear_temp(&self, expr: ExprId) -> Result<Option<u32>> {
+        if self.assumed.is_some() && self.linear_ty(expr)?.is_none() {
+            return Ok(None);
+        }
         self.budget.lookup(4)?;
         if let Some(slot) = self.tables.linear_temps.get(&expr) {
             return Ok(Some(*slot));
@@ -947,7 +985,28 @@ impl<'a> Walk<'a> {
 
     fn linear_ty(&self, expr: ExprId) -> Result<Option<&'a Ty>> {
         self.budget.lookup(4)?;
-        Ok(self.tables.linear_exprs.get(&expr))
+        self.linear_entry(expr)
+    }
+
+    fn linear_entry(&self, expr: ExprId) -> Result<Option<&'a Ty>> {
+        self.still_linear(self.tables.linear_exprs.get(&expr))
+    }
+
+    fn linear_pat(&self, pat: ast::PatId) -> Result<Option<&'a Ty>> {
+        self.still_linear(self.tables.linear_pats.get(&pat))
+    }
+
+    fn still_linear(&self, ty: Option<&'a Ty>) -> Result<Option<&'a Ty>> {
+        match (ty, self.assumed) {
+            (Some(ty), Some(bounds))
+                if !self
+                    .world
+                    .is_linear_in(self.budget, self.module, ty, bounds)? =>
+            {
+                Ok(None)
+            }
+            _ => Ok(ty),
+        }
     }
 
     fn report(&mut self, code: &'static str, span: Span, message: &'static str) -> Result<()> {
@@ -1060,9 +1119,12 @@ impl<'a> Walk<'a> {
         for (slot, param) in info.params.iter().enumerate() {
             self.budget.work(1)?;
             if (param.inout || param.read)
-                && self
-                    .world
-                    .is_linear_in(self.budget, info.module, &param.ty, &info.bounds)?
+                && self.world.is_linear_in(
+                    self.budget,
+                    info.module,
+                    &param.ty,
+                    self.assumed.unwrap_or(&info.bounds),
+                )?
             {
                 let slot = u32::try_from(slot).map_err(|_| self.budget.overflow_error())?;
                 let ownership = if param.read {
@@ -1163,7 +1225,7 @@ impl<'a> Walk<'a> {
             self.budget.lookup(4)?;
             self.budget.lookup(4)?;
             if matches!(self.ast.pat(*pat).kind, ast::PatKind::Wildcard(_))
-                && self.tables.linear_pats.contains_key(pat)
+                && self.linear_pat(*pat)?.is_some()
                 && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(pat)
             {
                 push_scalar(self.budget, &mut slots, &mut capacity, || *slot)?;
@@ -1667,7 +1729,7 @@ impl<'a> Walk<'a> {
                 self.budget.work(1)?;
                 self.budget.lookup(4)?;
                 self.budget.lookup(4)?;
-                if let Some(ty) = self.tables.linear_pats.get(pat)
+                if let Some(ty) = self.linear_pat(*pat)?
                     && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(pat)
                 {
                     self.declare(*slot, self.ast.pat(*pat).span, ty)?;
@@ -1680,7 +1742,7 @@ impl<'a> Walk<'a> {
 
     fn bind_borrowed(&mut self, pat: ast::PatId) -> Result<()> {
         self.budget.lookup(4)?;
-        let Some(ty) = self.tables.linear_pats.get(&pat) else {
+        let Some(ty) = self.linear_pat(pat)? else {
             return Ok(());
         };
         self.budget.lookup(4)?;

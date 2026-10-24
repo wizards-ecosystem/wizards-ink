@@ -1822,6 +1822,9 @@ fn insert_releases(
             .push(crate::vm::code::OwnershipClass::None);
         body.unwind.push(plan);
     }
+    for pc in &mut body.copy_calls {
+        *pc = mapping[*pc as usize];
+    }
     debug_assert_eq!(body.code.len(), body.spans.len());
     debug_assert_eq!(body.code.len(), body.scalar_results.len());
     debug_assert_eq!(body.code.len(), body.unwind.len());
@@ -2448,6 +2451,7 @@ mod tests {
 
             unwind: vec![0; code.len()],
             reuse_capacity: code.len() as u32,
+            copy_calls: Vec::new(),
             cells: Vec::new(),
             spans: vec![Span::new(0, 0); code.len()],
             code,

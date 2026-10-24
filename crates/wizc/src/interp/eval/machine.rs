@@ -491,6 +491,11 @@ impl<'i, 'a> Machine<'i, 'a> {
         self.frame().module
     }
 
+    /// The ownership plan of the current frame.
+    fn ownership(&self) -> crate::check::Ownership<'a> {
+        self.interp.ownership(self.frame())
+    }
+
     fn value(&self, result: Flow<Value>) -> Action {
         match result {
             Ok(value) => Action::Value(value),
@@ -708,7 +713,7 @@ impl Machine<'_, '_> {
                 next: 0,
                 key: None,
                 displaced: Vec::new(),
-                cleanup_displaced: self.interp.tables(module).linear_exprs.contains_key(&expr),
+                cleanup_displaced: self.ownership().linear_expr(expr),
                 span,
             }),
             ast::ExprKind::Tuple(elems) if elems.is_empty() => Action::Value(Value::unit()),
@@ -955,12 +960,11 @@ impl Machine<'_, '_> {
                                 primary.suppressed.push(failure);
                             }
                             AfterCleanup::Value(_) => {
+                                let ownership = self.ownership();
                                 let frame = self.frames.last_mut().expect("cleanup owner frame");
                                 let caller = frame.entry_drops.get_or_insert_with(|| {
-                                    self.interp
-                                        .tables(state.module)
-                                        .unwind_drops
-                                        .get(&state.span)
+                                    ownership
+                                        .unwind_drops(state.span)
                                         .into_iter()
                                         .flatten()
                                         .cloned()
@@ -1020,10 +1024,8 @@ impl Machine<'_, '_> {
                     panic.unwind_module = module;
                     panic.unwind_span = state.span;
                     let drops = self
-                        .interp
-                        .tables(module)
-                        .pre_call_drops
-                        .get(&state.expr)
+                        .ownership()
+                        .pre_call_drops(state.expr)
                         .into_iter()
                         .flatten()
                         .cloned()
@@ -1331,13 +1333,16 @@ impl Machine<'_, '_> {
                     })
                 }
                 IndexKind::ListSlice => {
-                    let result = if self.interp.tables(module).linear_temps.contains_key(&expr) {
+                    let result = if self.ownership().linear_temp(expr).is_some() {
                         let ast::ExprKind::Index { base: source, .. } =
                             self.interp.ast(module).expr(expr).kind
                         else {
                             unreachable!("slice continuation belongs to index expression")
                         };
-                        let slot = self.interp.tables(module).linear_temps[&source];
+                        let slot = self
+                            .ownership()
+                            .linear_temp(source)
+                            .expect("a moved slice source has a temporary");
                         drop(base);
                         let frame = self.frames.last_mut().expect("slice owner frame");
                         let range = self.interp.world().range;
@@ -1423,12 +1428,7 @@ impl Machine<'_, '_> {
                     unreachable!("tuple assignment value survived checking")
                 };
                 self.clear_tuple_target_aliases(&targets);
-                let value = if self
-                    .interp
-                    .tables(self.module())
-                    .linear_temps
-                    .contains_key(&source)
-                {
+                let value = if self.ownership().linear_temp(source).is_some() {
                     None
                 } else {
                     Some(Value::Tuple(values))
@@ -1647,10 +1647,8 @@ impl Machine<'_, '_> {
             }
             Cont::ReadDefaults(values, module, span) => {
                 let drops = self
-                    .interp
-                    .tables(module)
-                    .drops
-                    .get(&span)
+                    .ownership()
+                    .drops(span)
                     .into_iter()
                     .flatten()
                     .filter(|drop| self.frame().temps.contains(&drop.slot))
@@ -1724,7 +1722,7 @@ impl Machine<'_, '_> {
                 self.clear_tuple_target_aliases(&nested);
                 continue;
             }
-            if !self.interp.tables(module).linear_exprs.contains_key(target) {
+            if !self.ownership().linear_expr(*target) {
                 continue;
             }
             let place = self
@@ -1770,8 +1768,10 @@ impl Machine<'_, '_> {
         if let Some(local) = local {
             return Self::swap_tuple_path(local, path, value);
         }
-        let module = self.module();
-        let slot = self.interp.tables(module).linear_temps[&source];
+        let slot = self
+            .ownership()
+            .linear_temp(source)
+            .expect("a moved tuple source has a temporary");
         let frame = self.frames.last_mut().expect("active frame");
         let mut tuple = self.interp.take_slot(frame, slot);
         let previous = Self::swap_tuple_path(&mut tuple, path, value);
@@ -1790,8 +1790,7 @@ impl Machine<'_, '_> {
     }
 
     fn forget_expr(&mut self, expr: ExprId) {
-        let module = self.module();
-        let Some(slot) = self.interp.tables(module).linear_temps.get(&expr).copied() else {
+        let Some(slot) = self.ownership().linear_temp(expr) else {
             return;
         };
         if matches!(self.frame().slots[slot as usize], Slot::Uninit) {
@@ -1806,10 +1805,8 @@ impl Machine<'_, '_> {
         let span = self.interp.ast(module).expr(expr).span;
         let children = self.frame().temps[mark..].to_vec();
         let drops: Vec<OwnedDrop> = self
-            .interp
-            .tables(module)
-            .drops
-            .get(&span)
+            .ownership()
+            .drops(span)
             .into_iter()
             .flatten()
             .filter(|drop| children.contains(&drop.slot))
@@ -1824,7 +1821,7 @@ impl Machine<'_, '_> {
             let frame = self.frames.last_mut().expect("active frame");
             drop(self.interp.take_slot(frame, slot));
         }
-        if !own || !self.interp.tables(module).linear_temps.contains_key(&expr) {
+        if !own || self.ownership().linear_temp(expr).is_none() {
             if drops.is_empty() {
                 return Action::Value(value);
             }
@@ -1839,8 +1836,7 @@ impl Machine<'_, '_> {
     }
 
     fn own_result(&mut self, expr: ExprId, value: Value) -> Action {
-        let module = self.module();
-        let Some(slot) = self.interp.tables(module).linear_temps.get(&expr).copied() else {
+        let Some(slot) = self.ownership().linear_temp(expr) else {
             return Action::Value(value);
         };
         let frame = self.frames.last_mut().expect("active frame");
@@ -1895,13 +1891,10 @@ impl Machine<'_, '_> {
     }
 
     fn start_cleanup(&mut self, span: Span, after: AfterCleanup) -> Action {
-        let module = self.module();
         let drops = self
-            .interp
-            .tables(module)
-            .drops
-            .get(&span)
-            .cloned()
+            .ownership()
+            .drops(span)
+            .map(<[_]>::to_vec)
             .unwrap_or_default()
             .into_iter()
             .map(OwnedDrop::from)
@@ -1983,6 +1976,7 @@ impl Machine<'_, '_> {
             unreachable!("only panics unwind frames")
         };
         let module = self.module();
+        let ownership = self.ownership();
         let drops = self
             .frames
             .last_mut()
@@ -1990,11 +1984,9 @@ impl Machine<'_, '_> {
             .entry_drops
             .take()
             .unwrap_or_else(|| {
-                self.interp
-                    .tables(module)
-                    .unwind_drops
-                    .get(&panic.unwind_span)
-                    .cloned()
+                ownership
+                    .unwind_drops(panic.unwind_span)
+                    .map(<[_]>::to_vec)
                     .unwrap_or_default()
                     .into_iter()
                     .map(OwnedDrop::from)
@@ -2025,6 +2017,7 @@ impl Machine<'_, '_> {
                     module,
                     span,
                     CallAdmission::Cleanup,
+                    false,
                 );
             }
             if state.next == state.drops.len() {
@@ -2039,6 +2032,7 @@ impl Machine<'_, '_> {
                         module,
                         span,
                         CallAdmission::Cleanup,
+                        false,
                     );
                 }
                 if let Some(ownership) = state.retire {
@@ -2213,10 +2207,16 @@ impl Machine<'_, '_> {
 impl Machine<'_, '_> {
     fn builtin_retain(&self, id: BuiltinId, expr: ExprId) -> crate::interp::builtins::RetainMask {
         let sig = self.interp.world().builtin(id);
-        let bounds = self.frame().bounds_key.map_or(&[][..], |key| {
-            self.interp.tables(self.module()).bodies[&key]
-                .param_bounds
-                .as_slice()
+        let copy = self
+            .frame()
+            .copy_variant
+            .and_then(|function| self.interp.checked.copy_bounds(function));
+        let bounds = copy.unwrap_or_else(|| {
+            self.frame().bounds_key.map_or(&[][..], |key| {
+                self.interp.tables(self.module()).bodies[&key]
+                    .param_bounds
+                    .as_slice()
+            })
         });
         let actual = self
             .interp
@@ -2242,11 +2242,7 @@ impl Machine<'_, '_> {
     /// caller keeps it.
     fn borrows_arg(&self, state: &ResolvedCall, param: usize, arg: ExprId) -> bool {
         self.interp.world().param_is_read(&state.res.target, param)
-            && self
-                .interp
-                .tables(self.module())
-                .linear_exprs
-                .contains_key(&arg)
+            && self.ownership().linear_expr(arg)
     }
 
     /// A binding or a field path through one: the linear places the ownership
@@ -2361,10 +2357,8 @@ impl Machine<'_, '_> {
                     if let Err(signal) = self.interp.with_place(self.frame(), place, |_| ()) {
                         let module = self.module();
                         let drops = self
-                            .interp
-                            .tables(module)
-                            .pre_call_drops
-                            .get(&state.expr)
+                            .ownership()
+                            .pre_call_drops(state.expr)
                             .expect("checked call has a pending caller plan")
                             .iter()
                             .cloned()
@@ -2499,6 +2493,11 @@ impl Machine<'_, '_> {
                 if let Some(steps) = self.interp.tables(module).dictionaries.get(&state.expr) {
                     params.extend(self.dictionaries(steps));
                 }
+                let copy = self.interp.checked.copy_call(
+                    module,
+                    state.expr,
+                    self.frame().copy_variant.is_some(),
+                );
                 self.enter_named(
                     id,
                     params,
@@ -2506,6 +2505,7 @@ impl Machine<'_, '_> {
                     module,
                     state.span,
                     CallAdmission::Guest,
+                    copy,
                 )
             }
             CallTarget::Builtin(id) => {
@@ -2601,6 +2601,7 @@ impl Machine<'_, '_> {
                     module,
                     state.span,
                     CallAdmission::Guest,
+                    false,
                 )
             }
         }
@@ -2685,6 +2686,7 @@ impl Machine<'_, '_> {
                     module,
                     span,
                     CallAdmission::Guest,
+                    false,
                 )
             }
             Value::Builtin(id) => {
@@ -2720,6 +2722,10 @@ impl Machine<'_, '_> {
         }
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one named-call entry takes its delivery, site, admission and plan"
+    )]
     fn enter_named(
         &mut self,
         id: FnId,
@@ -2728,6 +2734,7 @@ impl Machine<'_, '_> {
         caller_module: ModuleId,
         span: Span,
         admission: CallAdmission,
+        copy: bool,
     ) -> Action {
         let (writebacks, expr) = delivery;
         let info = self.interp.world().fn_info(id);
@@ -2757,6 +2764,7 @@ impl Machine<'_, '_> {
         let params = args.len();
         let mut frame = self.interp.new_frame(module, body);
         frame.dictionaries = Some(patterns.len() as u32);
+        frame.copy_variant = copy.then_some(id);
         for (index, value) in args.into_iter().enumerate() {
             self.interp.write_slot(&mut frame, index as u32, value);
         }
@@ -2896,10 +2904,8 @@ impl Machine<'_, '_> {
 
     fn delivery_drops(&mut self, call: ExprId, ordinal: u32) {
         let drops = self
-            .interp
-            .tables(self.module())
-            .writeback_drops
-            .get(&(call, ordinal))
+            .ownership()
+            .writeback_drops(call, ordinal)
             .expect("checked failed-delivery ordinal has a caller plan")
             .iter()
             .cloned()
@@ -3017,11 +3023,7 @@ impl Machine<'_, '_> {
                         return Action::EvalPlace(iterable);
                     }
                     let slot = self.interp.tables(module).iter_slots[&iterable];
-                    let linear = self
-                        .interp
-                        .tables(module)
-                        .linear_exprs
-                        .contains_key(&iterable);
+                    let linear = self.ownership().linear_expr(iterable);
                     self.conts.push(Cont::IterStart {
                         pat,
                         body,

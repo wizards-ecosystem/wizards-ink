@@ -207,9 +207,7 @@ impl<'a> Compiler<'a> {
                     self.set_scalar_hint(part, scalar);
                     let operand_mode = match mode {
                         Mode::Test { .. } => OperandMode::Borrow,
-                        Mode::Bind if self.tables(module).linear_pats.contains_key(&pat) => {
-                            OperandMode::Move
-                        }
+                        Mode::Bind if self.ownership().linear_pat(pat) => OperandMode::Move,
                         Mode::Bind => OperandMode::Copy,
                     };
                     self.emit_field(part, value, operand_mode, index, span);
@@ -309,13 +307,11 @@ impl<'a> Compiler<'a> {
                 ast::PatKind::Wildcard(_) => self.store_pattern_binding(pat, value, span, mode),
                 ast::PatKind::Tuple(elems) => {
                     pending.push(Step::Release(self.mark()));
-                    if matches!(mode, Mode::Bind)
-                        && self.tables(module).linear_pats.contains_key(&pat)
-                    {
+                    if matches!(mode, Mode::Bind) && self.ownership().linear_pat(pat) {
                         let moved = elems
                             .iter()
                             .enumerate()
-                            .filter(|(_, pat)| self.tables(module).linear_pats.contains_key(pat))
+                            .filter(|(_, pat)| self.ownership().linear_pat(**pat))
                             .map(|(index, _)| vec![index as u32])
                             .collect();
                         pending.push(Step::Dispose(value, moved));
@@ -341,12 +337,10 @@ impl<'a> Compiler<'a> {
                             let test = self.temp();
                             self.emit(Op::IsVariant(test, value, *enm, *variant), span);
                             fails.push(self.emit(Op::JumpIfFalse(test, 0), span));
-                        } else if self.tables(module).linear_pats.contains_key(&pat) {
+                        } else if self.ownership().linear_pat(pat) {
                             let moved = fields
                                 .iter()
-                                .filter(|(_, sub)| {
-                                    self.tables(module).linear_pats.contains_key(sub)
-                                })
+                                .filter(|(_, sub)| self.ownership().linear_pat(*sub))
                                 .map(|(index, _)| vec![*index])
                                 .collect();
                             pending.push(Step::Dispose(value, moved));
@@ -411,9 +405,7 @@ impl<'a> Compiler<'a> {
                             {
                                 let moved = fields
                                     .iter()
-                                    .filter(|(_, pat)| {
-                                        self.tables(module).linear_pats.contains_key(pat)
-                                    })
+                                    .filter(|(_, pat)| self.ownership().linear_pat(*pat))
                                     .map(|(index, _)| vec![*index])
                                     .collect();
                                 pending.push(Step::Dispose(value, moved));
@@ -542,7 +534,7 @@ impl<'a> Compiler<'a> {
                     span,
                 );
             } else {
-                let operand_mode = if self.tables(self.module()).linear_pats.contains_key(&pat) {
+                let operand_mode = if self.ownership().linear_pat(pat) {
                     OperandMode::Move
                 } else {
                     OperandMode::Copy

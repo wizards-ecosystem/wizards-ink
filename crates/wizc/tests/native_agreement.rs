@@ -1166,3 +1166,70 @@ fn corpus_runs_natively_like_the_vm() {
     assert!(divergences.is_empty(), "{}", divergences.join("\n"));
     assert!(ran >= 458, "only {ran} programs ran");
 }
+
+/// The VM enters a generic function's Copy body on a direct call with `Copy` type
+/// arguments; the native tier calls the general body, and both give the same answer.
+#[test]
+fn copy_calls_and_native_general_calls_agree() {
+    let ledger = include_str!("fixtures/embedded/programs/resources/module-01.wzi");
+    let template = include_str!(
+        "fixtures/embedded/templates/resources/copy_instantiations_share_their_list_through_generic_calls-01.wzi"
+    );
+    for (source, expected, failure) in [
+        (
+            format!(
+                "{ledger}{}",
+                include_str!(
+                    "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-01.wzi"
+                )
+            ),
+            "names 3 3 b\nclosed second\nclosed first\nledgers 2\nrelayed 1\nclosed right\n\
+             closed left\nwindow 1\nclosed wrapped\nclosure 1\nclosed middle\nclosed relayed\n",
+            None,
+        ),
+        (
+            format!(
+                "{ledger}{}",
+                include_str!(
+                    "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-02.wzi"
+                )
+            ),
+            "names 2\nclosed second\nclosed first\nclosed held\n",
+            Some("too many"),
+        ),
+        (
+            format!(
+                "{ledger}{}",
+                include_str!(
+                    "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-03.wzi"
+                )
+            ),
+            "closed held\n",
+            Some("too many"),
+        ),
+        (template.replace("COUNT", "64"), "4160\n", None),
+    ] {
+        let compiled = compile_group(&source, &[]).expect("the fixture is a program");
+        assert!(
+            compiled
+                .program
+                .bodies()
+                .iter()
+                .any(|body| !body.copy_calls.is_empty())
+        );
+        let native = NativeProgram::compile(&compiled.program).expect("the fixture lowers");
+        let vm = compiled.run(None);
+        wizc::native::reset_transitions();
+        let native = compiled.run(Some(&native));
+        assert!(wizc::native::transitions().region_starts > 0);
+        assert_eq!(native, vm);
+        assert_eq!(native.stdout, expected);
+        let outcome = native
+            .outcome
+            .expect("the native tier does not panic the host");
+        match failure {
+            Some(failure) => assert!(outcome.failure.is_some_and(|found| found.contains(failure))),
+            None => assert_eq!((outcome.code, outcome.failure), (0, None)),
+        }
+    }
+}

@@ -1618,3 +1618,156 @@ fn a_closure_cannot_capture_an_inout_resource() {
         1,
     );
 }
+
+/// Checks a program, compiles it, and returns how many calls enter a Copy body.
+fn copy_calls(body: &str) -> usize {
+    let source = format!("{LEDGER}{body}");
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let program = vm::compile(&checked, &units(&modules)).unwrap();
+    program
+        .bodies()
+        .iter()
+        .map(|body| body.copy_calls.len())
+        .sum()
+}
+
+#[test]
+fn generic_calls_close_resource_lists_once() {
+    let ordinary = include_str!(
+        "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-01.wzi"
+    );
+    assert!(copy_calls(ordinary) > 0);
+    assert_eq!(
+        output(ordinary),
+        "names 3 3 b\nclosed second\nclosed first\nledgers 2\nrelayed 1\nclosed right\n\
+         closed left\nwindow 1\nclosed wrapped\nclosure 1\nclosed middle\nclosed relayed\n"
+    );
+    for (source, expected) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-02.wzi"
+            ),
+            "names 2\nclosed second\nclosed first\nclosed held\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-03.wzi"
+            ),
+            "closed held\n",
+        ),
+    ] {
+        assert!(copy_calls(source) > 0);
+        let (out, panic) = run_both(source);
+        assert_eq!(out, expected);
+        assert!(panic.starts_with("panic: too many"), "{panic}");
+    }
+    let profile = wizc::execution::ExecutionOptions {
+        max_call_depth: 4_000,
+    }
+    .validate()
+    .expect("the recursion budget is supported");
+    for (source, expected) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-04.wzi"
+            ),
+            "names 1\nclosed deep\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-05.wzi"
+            ),
+            "closed held\n",
+        ),
+    ] {
+        assert!(copy_calls(source) > 0);
+        let (out, panic) = run_both_with_profile(source, Some(profile));
+        assert_eq!(out, expected);
+        assert!(
+            panic.contains("resource limit reached: guest-call-depth (limit 4000, attempted 4001)"),
+            "{panic}"
+        );
+    }
+}
+
+#[test]
+fn cancellation_closes_resources_around_a_copy_frame() {
+    let source = include_str!(
+        "fixtures/embedded/programs/resources/cancellation_closes_resources_around_a_copy_frame-01.wzi"
+    );
+    assert!(copy_calls(source) > 0);
+    let (out, panic) = run_vm(source);
+    assert_eq!(out, "closed held second\nclosed held first\n");
+    assert!(panic.starts_with("panic: child failed\n"), "{panic}");
+}
+
+fn counted(source: &str, use_vm: bool) -> (String, wizc::memory::RuntimeCounters) {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors());
+    let units = units(&modules);
+    let mut out = Vec::new();
+    wizc::memory::reset_runtime_counters();
+    let result = if use_vm {
+        vm::run_main(
+            &checked,
+            &units,
+            vec!["main.wzi".to_string()],
+            interp::eval::TEST_SEED,
+            &mut out,
+        )
+    } else {
+        interp::run_main(
+            &checked,
+            &units,
+            vec!["main.wzi".to_string()],
+            interp::eval::TEST_SEED,
+            &mut out,
+        )
+    };
+    let counters = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
+    result.expect("the cost probe runs");
+    (String::from_utf8(out).expect("utf-8"), counters)
+}
+
+/// A shared `List<String>` handed to an unbounded generic function and sliced
+/// through prelude `slice` costs a constant amount per call on both backends.
+#[test]
+fn copy_instantiations_share_their_list_through_generic_calls() {
+    let template = include_str!(
+        "fixtures/embedded/templates/resources/copy_instantiations_share_their_list_through_generic_calls-01.wzi"
+    );
+    for use_vm in [true, false] {
+        let counters = [64u64, 128, 256].map(|count| {
+            let (out, counters) = counted(&template.replace("COUNT", &count.to_string()), use_vm);
+            assert_eq!(out, format!("{}\n", count * count + count));
+            assert_eq!(counters.cow_clones, 0, "{counters:?}");
+            assert_eq!(counters.live, 0, "{counters:?}");
+            counters
+        });
+        for (name, read) in [
+            (
+                "allocations",
+                (|c| c.allocations) as fn(&wizc::memory::RuntimeCounters) -> u64,
+            ),
+            ("retains", |c| c.retains),
+            ("releases", |c| c.releases),
+        ] {
+            let [small, medium, large] = counters.each_ref().map(read);
+            assert_eq!(
+                large - medium,
+                2 * (medium - small),
+                "{name} on the {} grows linearly: {counters:?}",
+                if use_vm { "VM" } else { "tree walker" }
+            );
+        }
+    }
+}

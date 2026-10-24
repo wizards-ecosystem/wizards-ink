@@ -109,9 +109,7 @@ impl<'a> Compiler<'a> {
                 };
                 self.call(expr, receiver, args, false, dst, span);
             }
-            ExprKind::Index { base, index }
-                if self.tables(module).linear_exprs.contains_key(&expr) =>
-            {
+            ExprKind::Index { base, index } if self.ownership().linear_expr(expr) => {
                 let mark = self.mark();
                 self.after_temp(base, move |this, base| {
                     this.after_temp(index, move |this, index| {
@@ -430,7 +428,7 @@ impl<'a> Compiler<'a> {
                     this.failure_probe(signal, site, FailureProbePhase::Signal);
                     let ok_at = this.here();
                     this.patch(skip, ok_at);
-                    let moved = this.tables(module).linear_exprs.contains_key(&expr);
+                    let moved = this.ownership().linear_expr(expr);
                     this.emit_field(
                         dst,
                         value,
@@ -442,7 +440,7 @@ impl<'a> Compiler<'a> {
                         0,
                         span,
                     );
-                    if this.tables(module).linear_exprs.contains_key(&inner) {
+                    if this.ownership().linear_expr(inner) {
                         let plan = this.intern_plan(CleanupPlan {
                             vacancies: Vec::new(),
                             entries: vec![CleanupDrop {
@@ -499,8 +497,7 @@ impl<'a> Compiler<'a> {
                         for (index, value) in values.into_iter().enumerate() {
                             this.move_into(start + index as u32, value, span);
                         }
-                        let cleanup_displaced =
-                            this.tables(this.module()).linear_exprs.contains_key(&expr);
+                        let cleanup_displaced = this.ownership().linear_expr(expr);
                         this.emit(Op::MapLit(dst, start, count, cleanup_displaced), span);
                         this.release(mark);
                     }),

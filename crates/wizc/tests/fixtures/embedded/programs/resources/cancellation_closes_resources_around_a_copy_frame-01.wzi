@@ -1,0 +1,25 @@
+fn park<T>(xs: List<T>, ready: Channel<Int>, blocked: Channel<Int>) -> Int {
+    ready.send(xs.len())
+    blocked.receive().unwrap()
+}
+
+fn worker(ready: Channel<Int>, blocked: Channel<Int>) -> Int uses io {
+    let ledgers = [Ledger(name: "held first"), Ledger(name: "held second")]
+    let names = ["a", "b"]
+    park(names, ready, blocked) + ledgers.len()
+}
+
+fn boom() -> Int {
+    panic("child failed")
+}
+
+fn main() uses io {
+    let ready: Channel<Int> = channel(0)
+    let blocked: Channel<Int> = channel(0)
+    scope {
+        let task = spawn worker(ready, blocked)
+        let _ = ready.receive()
+        let _ = spawn boom()
+        print("{task.join()}")
+    }
+}

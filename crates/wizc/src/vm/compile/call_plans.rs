@@ -6,9 +6,8 @@ mod tests;
 
 impl Compiler<'_> {
     pub(super) fn call_plan(&self, expr: ExprId) -> Vec<CleanupDrop> {
-        self.tables(self.module())
-            .pre_call_drops
-            .get(&expr)
+        self.ownership()
+            .pre_call_drops(expr)
             .into_iter()
             .flatten()
             .map(|drop| CleanupDrop {
@@ -20,9 +19,8 @@ impl Compiler<'_> {
 
     pub(super) fn writeback_plan(&mut self, expr: ExprId, ordinal: u32) -> u32 {
         let entries = self
-            .tables(self.module())
-            .writeback_drops
-            .get(&(expr, ordinal))
+            .ownership()
+            .writeback_drops(expr, ordinal)
             .expect("checked writeback delivery state")
             .iter()
             .map(|drop| CleanupDrop {
@@ -52,8 +50,7 @@ impl Compiler<'_> {
         if let Some(plan) = self.frame().span_plans.get(&span) {
             return *plan;
         }
-        let module = self.module();
-        let plan = match self.tables(module).unwind_drops.get(&span) {
+        let plan = match self.ownership().unwind_drops(span) {
             Some(drops) => {
                 let entries = drops
                     .iter()
