@@ -13,8 +13,9 @@ Decisions: [ADR-0012 (generics in v0.1)](../decisions/0012-generics-in-v01.md),
 [ADR-0081 (opaque types)](../decisions/0081-opaque-types-seal-construction.md),
 [ADR-0082 (structural linearity)](../decisions/0082-linearity-is-structural.md),
 [ADR-0116 (map literal collisions)](../decisions/0116-map-literal-collisions-are-explicit-abandonment.md),
-[ADR-0134 (systems numerics)](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md), and
-[ADR-0157 (numeric domains)](../decisions/0157-numeric-domains-preserve-their-values.md).
+[ADR-0134 (systems numerics)](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md),
+[ADR-0157 (numeric domains)](../decisions/0157-numeric-domains-preserve-their-values.md), and
+[ADR-0165 (`List.any`)](../decisions/0165-list-any-stops-at-the-first-match.md).
 
 ## Built-in scalar types
 
@@ -448,7 +449,13 @@ operator works on `Result`; failure handling belongs to `try`
   `max()` (→ `T?`), `last()` (→ `T?`), `reversed()` (the elements back to front, as a
   value), `to_set()`, `count(f)` (how many elements `f` accepts), `all(f)` (whether `f`
   accepts every element, stopping at the first it refuses, and `true` for an empty list),
+  `any(f)` (whether `f` accepts an element, stopping at the first it accepts, and `false`
+  for an empty list),
   on `List<Int>`: `sum()`, and on `List<String>`: `join(sep)`.
+  `any` requires `T: Copy`, visits elements from left to right, and calls no predicate
+  after a match. It is an ordinary by-value prelude function; callback effects,
+  suspension and failures follow ordinary calls, including effects inferred when the
+  list is empty.
   `filled(count: n, value: v)` builds a list of `n` copies
   ([ADR-0094](../decisions/0094-the-evidence-gated-collection-surface-lands.md)), and
   `insertion_point` is the first index at which a value could be inserted keeping a sorted

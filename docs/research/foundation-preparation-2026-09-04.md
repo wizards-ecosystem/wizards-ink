@@ -39,7 +39,7 @@ regressions into the existing roadmap. Completing that audit is part of Foundati
 preparation; keeping its historical measurements separate from later repairs preserves
 its independent grading role.
 
-The [Courier and Conclave mapping](consumer-foundation-handoff-2026-09-05.md) checks
+The [Courier and Conclave mapping](consumer-foundation-acceptance.md) checks
 this roadmap against the owner's downstream requirements and identifies future test
 opportunities. The owner will write both applications. Ink's scope is its own language,
 runtime, libraries and bounded fixtures; their implementation and delivery are not
@@ -57,7 +57,7 @@ rule: the retained fixed point remains required by
 | Observed inconsistency | Resolution and retained source |
 | --- | --- |
 | The OS page was staged as current design navigation while its body described a nonnormative proposal: unsigned numerics still followed an old FFI milestone, `Bytes` remained an open fork, and the one-version bootstrap rule remained active | Preserve the original [OS study](archive/os-userland-study-2026-09-04.md), with its original commit dates and adjusted links. The [current guide](../os-userland.md) now points to accepted records, G-082, the runtime's actual contract, and Gate 1 |
-| The AI-era investigation plan still called itself queued despite the canonical roadmap and revised identity | Retain it as a [historical proposal](archive/ai-era-native-plan.md), with re-entry through the existing subtraction gate |
+| The AI-era investigation plan still called itself queued despite the canonical roadmap and revised identity | The proposal was retired and is now removed; any investigation enters through the existing subtraction gate |
 | Launch strategy called external review optional even though Gate 1 requires it | Bind ATTN-10 and the timing map to the [Gate 1 crucible](../launch/readiness.md#crucibles); the repeated two-reader preview rehearsal remains preferred |
 | Claims, media lessons, and outlet timing still assigned self-hosting to Beat 2 | Align them to the accepted [news beats](../launch/news-beats.md): retained fixed point at Beat 1, first public compatibility transition at Beat 2 |
 | Reader copy described frozen syntax after six further forms had been accepted | Describe accepted syntax without asserting a baseline has been declared |

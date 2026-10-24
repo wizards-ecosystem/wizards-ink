@@ -174,6 +174,8 @@ decision instead.
 | [0161](0161-json-encodings-are-derived-where-std-json-is-imported.md) | A struct or enum has a JSON encoding only when every part has one and its declaring module imports `std.json`, so programs without the import pay nothing |
 | [0162](0162-the-surface-batch-starts-on-the-implemented-interface-contract.md) | The surface batch rows start on the implemented interface contract and G-031 on the implemented query spine, holding after G-046 and G-028; a completion round implements a row as one task across the lanes it crosses |
 | [0163](0163-a-scope-owns-its-childrens-leftover-results.md) | A scope owns its children's leftover task results and closes them in its own task at exit; a task handle cannot outlive its scope, so a deterministic scope admits effectful task results |
+| [0164](0164-a-query-reads-its-receiver.md) | A direct call lends a `read` parameter while its caller retains ownership; by-value stays the default, and caller-owned temporaries and defaults close after the call |
+| [0165](0165-list-any-stops-at-the-first-match.md) | `List.any` visits Copy elements from left to right and stops at the first matching predicate result |
 
 ## Researched and not taken
 

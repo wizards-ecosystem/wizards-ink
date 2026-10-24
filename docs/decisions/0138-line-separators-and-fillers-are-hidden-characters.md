@@ -10,7 +10,7 @@
 [ADR-0124](0124-source-is-what-it-renders.md) refuses a character that renders as nothing
 or reorders the text around it, and closes the set at the bidirectional controls, the soft
 hyphen, the zero-width space, the word joiner, the four invisible operators, and a stray
-byte-order mark. The [2026-09-03 audit handoff](../research/archive/audit-handoff-2026-09-03.md)
+byte-order mark. The 2026-09-03 audit
 asked whether "renders as nothing" also covers six code points the set omits:
 
 - `U+2028` LINE SEPARATOR and `U+2029` PARAGRAPH SEPARATOR, Unicode categories Zl and Zp.

@@ -14,20 +14,82 @@ fixed point and [Gate 2](launch/readiness.md#gate-2-public-preview).
 
 ## Scalar compiler handoff
 
-The [scalar handoff record](research/wizards-os-scalar-handoff-2026-09-10.md) defines the
-Ink-owned qualification for Wizard's OS WZ-001 through WZ-004. At one reachable pinned Ink
-revision, it requires two clean source fetches using the same acquired toolchain and locked
-dependencies, the standalone source-to-artifact command, version identification and
-rejection, the detached runtime, the allocation-only target witness, and byte-identical
-scalar artifacts. The implementation supplies those local boundaries; the exact remote
-clean-fetch and two-build comparison remain pending in that record. The three
-language-owned contract identities are `wizzy.bytecode-v1`, `wizzy.runtime-v1`, and
-`wizzy.effects-v1`.
+Wizard's OS WZ-001 through WZ-004 require source-bound qualification of the closed
+scalar v1 contract at one pinned, reachable Ink revision. This procedure is prepared;
+the remote two-clean-build comparison has no passing result recorded here.
+[ADR-0114](decisions/0114-portable-bytecode-is-a-closed-runtime-contract.md) and
+[ADR-0115](decisions/0115-portable-images-are-verified-and-budgeted.md) govern the
+artifact; the [portable-bytecode design](design/portable-bytecode.md) owns its exact
+boundary, and [STATUS.md](../STATUS.md) owns implementation status.
 
-This handoff gives the OS owner concrete inputs for its separate compiler-gate decision
-and for disposable boundary experiments. It does not open that gate, provide a Wizard's
-OS adapter, establish target ABI compatibility, or deliver G-082. Durable userland work
-still starts only after Foundation Gate 1 under the sequence above.
+| External criterion | Required Ink-owned evidence |
+| --- | --- |
+| Wizard's OS WZ-001 | The advertised remote ref resolves to the requested full commit. Two independent empty repositories fetch it and detach at the same revision and tree. A recorded Rustup bootstrap acquires the exact committed Rust release, profile, components and bare target in a fresh evidence-local `RUSTUP_HOME`; pinned Cargo fetches all locked dependencies into a fresh evidence-local `CARGO_HOME`. |
+| Wizard's OS WZ-002 | `wzi build` emits the scalar v1 artifact from standalone source. `no_std + alloc` `wizrt` decodes and loads it without `wizc`, an AST, compiler maps or host services. Detached `wizrun` supplies the host adapter and executes it without a compiler service; an unsupported major version is refused before execution. |
+| Wizard's OS WZ-003 | Production-source and dependency audits and the bare `x86_64-unknown-none` builds pass. The ordinary VM, detached host adapter and allocation-only target witness execute the same shared fixture. |
+| Wizard's OS WZ-004 | Builds A and B use independent clean fetches, locked inputs and separate target directories and emit byte-identical artifacts with matching SHA-256 digests. This does not claim reproducible compiler or runner binaries. |
+
+Run the qualification manually from the repository root after the selected implementation
+commit is reachable at the advertised remote. Replace `<reachable-commit>` with that full
+commit; the command below is a procedure, not a recorded run:
+
+```text
+python3 scripts/os_handoff_gate.py --revision <reachable-commit> --remote https://github.com/wizards-ecosystem/wizards-ink.git --ref refs/heads/main --output target/os-handoff-final
+```
+
+The [gate runner](../scripts/os_handoff_gate.py) and its
+[tests](../scripts/test_os_handoff_gate.py) own the executable checks. CI tests the runner;
+it does not schedule this manual, revision-specific qualification. The runner validates
+only the supported `rust-toolchain.toml` fields (`channel`, `profile`, `components`,
+`targets`), requires an exact release, a profile and the bare target, and rejects unknown
+fields, duplicate names and multi-token names. It acquires that complete configuration,
+runs pinned `cargo fetch --locked` once, then builds offline with the shared fetched
+package cache and separate build targets. It removes ambient build flags, disables
+incremental compilation and records the controlled environment, including the pinned
+commit timestamp as `SOURCE_DATE_EPOCH`.
+
+Each checkout must stay clean before and after its host build, target-witness test,
+bare-target build and artifact execution. The schema-1 `execution.json` report retains
+the remote/ref and advertised object, source revision/tree and input hashes, host and tool
+identities, exact commands and environments, working directories, exit status, durations,
+bounded stdout/stderr hashes, per-build executable hashes and artifact comparisons. A
+passing receipt also names that report's SHA-256; missing, failed or unexecuted fields are
+not evidence.
+
+The shared fixture is
+[`compiler_vm_and_detached_runtime_agree_on_the_scalar_contract-01.wzi`](../crates/wizc/tests/fixtures/embedded/programs/artifact/compiler_vm_and_detached_runtime_agree_on_the_scalar_contract-01.wzi).
+Its expected output is `portable` followed by a line feed, with SHA-256
+`3f8eb8d483dcd4a2b5d317b7a61b792c2eb2188a4e8291083a6a2561419268be`.
+For each build, the runner copies the accepted artifact and changes only header major
+version 1 to 2. `wizrun` must exit 1, write no stdout and write exactly
+`error: artifact version is unsupported\n` to stderr before any platform operation.
+Both rejection records must agree apart from their evidence paths.
+
+The language-owned contract tokens are `wizzy.bytecode-v1`, `wizzy.runtime-v1` and
+`wizzy.effects-v1`. The portable-bytecode design specifies their header and version rules;
+these tokens are not a Wizard's OS platform ABI. The source and resolved-metadata audits
+require the following dependency closure, rejecting build scripts or production
+dependencies in `wizrt`, misdirected aliases and host/compiler references in its
+production sources:
+
+| Component | Production dependencies | Development dependencies |
+| --- | --- | --- |
+| `wizrt` | none | none |
+| `wizrun` | `wizrt` | none |
+| `wizrt-target-witness` | `wizrt` | `wizc` |
+
+The witness's exact-filter integration test must report one pass. Its audited body checks
+the shared source, runs the ordinary VM, builds the artifact, executes it through the
+allocation-only adapter and compares output; comments and string literals do not satisfy
+that audit. No compiler code enters its production closure.
+
+A passing run measures one scalar artifact on one host, not package builds, other
+artifacts, cross-host reproducibility or the self-hosting fixed point. Scalar v1 excludes
+aggregates, resources, concurrency, capability-taking entry points and the rest of the
+full language. The allocation-only witness supplies no Wizard's OS adapter or target ABI
+result. Only the OS owner can use the receipt in its separate compiler-gate decision;
+this procedure does not open that gate, deliver G-082 or open Foundation Gate 1. Durable
+userland work still starts only after the baseline above.
 
 ## Foundation work for the OS
 

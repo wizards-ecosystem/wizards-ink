@@ -84,7 +84,8 @@ own rules and conformance fixtures, indexed beside it:
 - values, `let`/`var`, blocks, nominal data with labeled variants and struct updates,
   generics, patterns with `if let` and `while let`, ordering chains, fixed-width integers,
   raw floats, and derived operations;
-- by-value and two-phase `inout` parameters, second-class places, exclusivity, and COW
+- by-value, call-scoped `read`, and two-phase `inout` parameters, second-class places,
+  caller-owned read temporaries and defaults, exclusivity, and COW
   values;
 - nominal authority plus complete capture summaries, including provenance, forwarding,
   cleanup type positions, behavior facets, uncertainty, and the rows function types carry;

@@ -10,7 +10,7 @@
 [ADR-0044](0044-multi-line-strings.md) refused escape suppression and named the evidence
 that would reopen it: text that "needs escape suppression badly enough that `{{`, `}}` and
 `\` are the reported obstacle rather than a nuisance". The
-[self-hosting rehearsal](../research/archive/pre-bootstrap-readiness-2026-08-29.md) reported
+[self-hosting rehearsal](../../generated/README.md#rehearsal-evidence) reported
 exactly that, twice, from two passes that did not see each other's work.
 
 A compiler is a program about programs, so it embeds source in tests, fixtures, messages

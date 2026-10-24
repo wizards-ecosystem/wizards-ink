@@ -285,10 +285,7 @@ replace hosted platform qualification or finish the other Foundation rows.
 Historical algorithm runs and scoped runtime attempts retain their original inputs and
 deadlines. Neither earlier failures nor their subsequent corrected attempts are relabeled.
 
-The [worktree record](archive/worktree-consolidation-2026-09-05.md#subsequent-g-027-runtime-worktree)
-retains the active implementation directory until verified integration and evidence
-retention. No folder, branch, PR or required Git object is retired here. G-020's hosted
-evidence and the other open Foundation rows remain governed by the existing roadmap;
+G-020's hosted evidence and the other open Foundation rows remain governed by the existing roadmap;
 this implementation makes no public switch or self-hosting compiler.
 
 ## Git line endings follow-up

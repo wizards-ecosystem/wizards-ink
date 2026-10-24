@@ -2,10 +2,11 @@
 
 ## Outcome
 
-The repository-wide review found three reportable issues. Two medium-severity MCP
-confinement findings were repaired in this working tree. One medium-severity
-compiler-service availability finding remains an explicitly unimplemented M1 program
-item. No critical or high-severity finding was validated.
+The 2026-09-04 repository-wide review found three reportable issues. Two medium-severity
+MCP confinement findings were repaired in the reviewed working tree. The medium-severity
+compiler-service availability finding was then unimplemented M1 work; its current
+disposition is recorded under SEC-2026-003 below. No critical or high-severity finding was
+validated in that review.
 
 This was a source review of the dirty working tree, so there is no immutable target
 revision. The Codex Security workbench launcher could not start because its subprocess
@@ -65,16 +66,30 @@ retained directory capability. Pure Windows prefix-policy tests cover every reje
 
 - Severity: Medium
 - Confidence: High
-- State: open; owned by G-024
+- State: mitigation implemented; final qualification open under G-024
 - CWE: CWE-770, allocation of resources without limits or throttling
 
-ADR-0099 correctly bounds one inbound JSON message to 64 MiB and bounds LSP headers. Modern
-MCP also caps open workspace handles at 32. The shared `Service`, however, has no aggregate
+At the audit snapshot, ADR-0099 bounded one inbound JSON message to 64 MiB and bounded LSP headers. Modern
+MCP also capped open workspace handles at 32. The shared `Service`, however, had no aggregate
 limit for source bytes, modules, files, open programs, or compiler query state; the legacy
-MCP service has no program-count cap. A local stdio peer can retain successive large edits
-or many projects until the process exhausts memory. Hostile parse, inference, candidate,
-import, and query work also lacks the deterministic per-input budgets required by the
+MCP service had no program-count cap. A local stdio peer could retain successive large edits
+or many projects until the process exhausted memory. Hostile parse, inference, candidate,
+import, and query work also lacked the deterministic per-input budgets required by the
 project's availability property.
+
+**Current disposition, reviewed at `3dc5d3fc` on 2026-10-23:** the absence-of-limits claim
+no longer describes the implementation. Under
+[ADR-0154](../decisions/0154-persistent-frontends-bound-state-before-publication.md),
+`ServiceLimits` in [queries.rs](../../crates/wzi/src/queries.rs) admits aggregate programs,
+modules, retained source and buffers before publication, including active and spare
+versions. The service's boundary, refusal, panic, cancellation and rollback regression
+tests sit beside that admission. [CompilerLimits](../../crates/wizc/src/compiler_control.rs)
+and the request controls used by serve, LSP and both MCP eras bound compiler work and
+logical storage as well as inputs and answers. Logical accounting is not a measured host
+memory ceiling. Static triage remains `needs_review`: the exact candidate still needs
+G-024's complete owner-retirement, memory-ceiling, fuzz and retained-state qualification.
+This correction records implemented controls; it is neither a new whole-repository scan
+nor closure of the finding.
 
 This is not safely closed by choosing an isolated byte or file-count constant. The program
 of record already assigns the complete invariant to

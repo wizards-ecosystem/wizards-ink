@@ -42,5 +42,8 @@ The repository-wide [2026-09-04 scan](security-scan-2026-09-04.md) now assigns t
 identifiers. SEC-2026-001 (confined reload following a replaced path) and SEC-2026-002
 (Windows namespace I/O before rejection) are repaired by the audited change with
 capability-relative source loading. SEC-2026-003 (aggregate compiler-service resource
-exhaustion) remains open under G-024; its complete budget and cancellation design is not
-replaced by an isolated size constant.
+exhaustion) has implemented aggregate admission, request budgets and cancellation controls
+under ADR-0154. Its [current disposition](security-scan-2026-09-04.md#sec-2026-003-compiler-services-retain-attacker-sized-aggregate-state)
+remains `needs_review` under G-024 until the exact candidate's complete retirement,
+memory-ceiling, fuzz and retained-state evidence qualifies it. The historical absence of
+limits is no longer a current implementation claim.

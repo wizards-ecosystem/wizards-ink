@@ -12,7 +12,7 @@ crosses between text and integers.
 
 [01 — Lexical](../spec/01-lexical.md) requires the escape `\u{XXXX}`. Decoding one needs
 two conversions: a hex digit to its value, and a value to the character it names. The
-[self-hosting rehearsal](../research/archive/pre-bootstrap-readiness-2026-08-29.md) found that the
+[self-hosting rehearsal](../../generated/README.md#rehearsal-evidence) found that the
 first can be faked with a match over twenty-two one-character strings and **the second
 cannot be expressed at all**, because no operation builds `"A"` from `65`. A Wizzy lexer
 therefore cannot implement Wizzy's own lexical specification, which makes this the first

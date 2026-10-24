@@ -9,7 +9,8 @@
   time in `most = max(most, coins)`); `probes/perf_call_and_concat_costs.wzi`
 - Law: spec/03 lists `max(Int, Int) -> Int` as a primitive; no cost is specified.
 - Status of law: gap.
-- Planned: none known; G-028 owns runtime cost.
+- Planned: unresolved runtime cost; G-029 owns cost invariants and G-098 owns measured
+  cost attribution. G-028 measures compiler scalability, not guest execution cost.
 
 ## Repro
 

@@ -1,6 +1,6 @@
 # ADR-0003: Value Semantics + Explicit `inout`
 
-- Status: accepted (amended by ADR-0018)
+- Status: accepted (amended by ADR-0018 and [ADR-0164](0164-a-query-reads-its-receiver.md), which adds the non-consuming `read` parameter mode)
 - Date: 2026-08-23
 
 ## Problem

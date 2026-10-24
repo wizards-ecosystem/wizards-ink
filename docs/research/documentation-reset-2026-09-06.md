@@ -367,7 +367,7 @@ trace surfaced:
 
 - **Accepted without a delivery path.** ADR-0023 decision 5 (prefix-typability); ADR-0121's
   "better end state" (type interning), which names no phase and has no roadmap row, as the
-  [audit handoff](archive/audit-handoff-2026-09-03.md) already recorded; ADR-0119's query law,
+  2026-09-03 audit already recorded; ADR-0119's query law,
   wider than its one test.
 - **Roadmap items without a current rationale.** None: every row carries a decision and a
   record or `none yet` with its acceptance.

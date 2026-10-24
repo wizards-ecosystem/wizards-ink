@@ -434,8 +434,7 @@ empty member context rather than falling back to unrelated global symbols.
 `possible_tokens(position)` is still last, for the reason below. `expectedType` answers
 from the checker's own result, between tokens too on the recovered expression paths the
 query API supports; a bare missing right-hand side still recovers as `Unit` before the
-query layer and offers no `fits`, so not every incomplete parser state is a hole position
-([ROADMAP.md](../../ROADMAP.md#v02-engine--honesty), the query API entry).
+query layer and offers no `fits`, so not every incomplete parser state is a hole position.
 
 An agent asks *"what can legally appear here?"* instead of guessing:
 

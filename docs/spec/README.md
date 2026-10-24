@@ -42,6 +42,5 @@ fence; `wzi no-parse` is the only opt-out, for deliberately invalid or non-progr
 fragments. Follow the [writing guide](../writing.md) and
 [documentation workflow](../README.md#changing-a-fact) when editing.
 
-The [syntax-lock handoff](../research/archive/syntax-lock-handoff-2026-08-26.md) and
-[foundation audit](../research/archive/audit-2026-08-26-foundations.md) retain historical
-reconciliation evidence.
+The [foundation matrix](../research/foundation-law-matrix.md) maps the accepted rules
+to their specifications and implementation evidence.

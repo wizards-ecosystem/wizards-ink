@@ -11,7 +11,7 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 | --- | --- | --- |
 | Program milestone | M0 (law reconciliation) held on 2026-09-06 ([declaration](docs/research/milestone-declarations-2026-09-06.md)); M1 (Foundation repair and the final pre-baseline surface) in progress, with every feature row implemented and tested on its current execution paths ([record](docs/research/m1-surface-completion-2026-10-15.md)) and its declarations waiting on foundation qualification; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
 | Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root; nothing narrows it below the entry and no standard-library operation takes one, so authority below the entry is still ambient | [ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) |
-| Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that runs on both backends, not a compiler that builds the compiler | [readiness record](docs/research/self-hosting-readiness-2026-09-01.md) |
+| Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that runs on both backends, not a compiler that builds the compiler | [rehearsal and checks](generated/README.md#the-self-hosting-rehearsal) |
 | Packages | Not built: no resolver, lockfile, registry, or build plugins, and no manifest; `wzi new` writes none because nothing would read one | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |
 | WebAssembly and native | Neither foreign boundary exists; CI compiles `wizc` for `wasm32` as a target only, and the native C-ABI boundary is accepted but unbuilt | [ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md) |
 | Multicore | One host thread; the scheduler is single-threaded and schedule-deterministic, which is a property of this scheduler, not a language guarantee | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
@@ -39,19 +39,39 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 | Concurrency | Green tasks, scopes, channels, cancellation, deterministic simulation; `Transfer` is derived structurally, a resource moves between tasks with one owner and one close at every handoff, crossings are counted as move, copy or promote, a scope closes its children's leftover results in its own task at exit, and no task handle outlives its scope | One host thread; no shared mutable state; VM only; a copy at a crossing is copy-on-write sharing in this runtime; a channel left holding an effectful payload inside `scope deterministic` is refused |
 | Collections | Insertion-ordered maps and sets over one tombstoned representation; deque drains, `insert_if_absent`, the `Iterator` interface and the aggregate helpers the graded catalogue needed | Maps never reach the native tier by design; `for` does not consume an iterator |
 | Serialization | Derived JSON over an ordinary `std.json` loaded from the embedded standard-source registry: one encoding per type, exact integers, byte arrays, labeled variants, external names and path-aware errors | A type has an encoding only when its module imports `std.json`; map values and reused generic values need `Copy` |
-| Compiler queries | Typed holes, `expectedType`, `allowedEffects`, `contextFor` with authority, ownership, cleanup and suspension facts, and `prefixTypability` with witnesses, through `serve`, MCP and the LSP | The prefix latency bound is met at 100K lines and marginal at 10K in development runs; quiet-host qualification is outstanding |
+| Compiler queries | Typed holes, `expectedType`, `allowedEffects`, `contextFor` with authority, ownership, cleanup and suspension facts, and `prefixTypability` with witnesses, through `serve`, MCP and the LSP | A diagnostic-free published program can supply a one-check prefix witness; fallback search may use up to three checks. Quiet-host latency qualification is outstanding |
 | Tooling | Every command in the [CLI reference](site/src/content/docs/reference/cli.md); `wzi --help` at the same revision is the fact | No released editor integration |
 | Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); configurable editor and query operations enter [declared compiler limits](docs/research/compiler-budgets-2026-09-06.md). Completed and partially completed checker results have tested producer-side cleanup admission. Request-scoped query answers, active request-error messages, recoverable load failures, and semantic rename rejections use controlled normal retirement at their publication or conversion boundary. The language server cancels withdrawn requests and bounds queued frames and bytes without blocking cancellation. Shared services admit aggregate program, module, text and buffer state before publication; LSP file authorities are local-only. The [historical soak](benchmarks/editor-retention/RESULTS.md) covers twelve input, trait and arena dimensions at its named revision. The current ordinary gate covers twenty-six semantic and thirty-eight ordinary owner dimensions, including one retirement-bill scalar per owned inference, linearity, effect, reach and determinism result, with flat byte and owner floors across seven workloads; applicable retained soak and memory qualification for these expanded observations remains outstanding |
-| Portable bytecode | A verified, budgeted scalar v1 contract and detached runner; the [Wizard's OS scalar handoff](docs/research/wizards-os-scalar-handoff-2026-09-10.md) is prepared for source-bound qualification at one pinned reachable revision | The remote two-clean-build comparison, Wizard's OS adapter, target ABI result, full-language compatibility, OS gate, G-082, and Foundation Gate 1 remain open |
+| Portable bytecode | A verified, budgeted scalar v1 contract and detached runner; the [Wizard's OS scalar procedure](docs/os-userland.md#scalar-compiler-handoff) is prepared for source-bound qualification at one pinned reachable revision | The remote two-clean-build comparison, Wizard's OS adapter, target ABI result, full-language compatibility, OS gate, G-082, and Foundation Gate 1 remain open |
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
-Ubuntu CLI check and a nightly differential/rehearsal soak. The
+Linux CLI check and a nightly differential/rehearsal soak. Ordinary Linux jobs and the
+site build select the laptop runner; Windows, macOS, coverage and scheduled nightly jobs
+select GitHub-hosted runners. The laptop has passed an
+[Actions prerequisite check](https://github.com/wizards-ecosystem/wizards-ink/actions/runs/40028287678) for
+Python 3.13.7, TLS, SQLite, temporary virtual environments and retained artifact delivery;
+the ordinary compiler and site jobs still need to run at the combined candidate. The
 [latest local gate](docs/research/milestone-declarations-2026-09-06.md#the-gate)
 passes on Windows GNU and on Linux under WSL; macOS has never been exercised. Inspected
 hosted jobs were refused before any step ran because of account payment/spending
 restrictions; hosted platform qualification remains open.
 
 ## Implemented but experimental or incomplete
+
+M1's feature implementations are ahead of its qualification and owner declarations.
+The [completion order](ROADMAP.md#m1-completion-order) retains every remaining gate.
+The current completion work includes the `read` parameter mode and its cleanup/default
+argument checks, the WZA-010/WZA-011 collection-copy repairs, recovery for malformed
+interpolation and rejected nested function declarations, G-055's remaining refusal
+diagnostics, the approved `List.any` helper, and the Miri fixture-embedding repair.
+`List.any` passes its focused behavior and compiler controls; its algorithm comparisons
+and the combined qualification remain outstanding. These changes require review and
+passing checks before integration.
+The quiet-host measurements, exact-candidate unattended qualification, six-reader study
+and owner declarations remain outstanding. G-135 is part of the declaration packet;
+the four standing rows retain their later delivery stages.
+The reader study cannot start while independent participants are unavailable. Its
+executable answer keys can be checked now; those checks do not replace reader evidence.
 
 - **Native tier.** Cranelift lowering executes hot regions and is covered by
   VM/native differential tests, but there is no user-facing native-output command.
@@ -120,9 +140,10 @@ restrictions; hosted platform qualification remains open.
   executed it. The retained-state plateau G-024 requires is `tested`, within one release
   run on one machine, by the
   [editor-retention soak of 2026-10-03](benchmarks/editor-retention/RESULTS.md); the
-  [current scale matrix](benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
-  qualifies inference reuse within every Tier A bound, and current Tier B qualification
-  remains due for its separate Foundation bounds.
+  [2026-10-10 scale matrix](benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
+  qualified inference reuse within every Tier A bound at `0476ae39`. Later query changes
+  require refreshed Tier A measurements; Tier B qualification remains due for its separate
+  Foundation bounds.
 
 - **Guest-call budget.** G-027 implements validated
   default/explicit profiles, per-task admission, typed host failures, CLI controls,
@@ -159,9 +180,8 @@ the compiler. The gate it waits on is Gate 1, the Foundation and Bootstrap Basel
 [ADR-0127](docs/decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md),
 [readiness](docs/launch/readiness.md#gate-1-foundation-and-bootstrap-baseline)), and that
 gate is not declared: the owner declares it when every Gate 1 item holds, and no commit
-creates it by the passage of time. The memory half of the old one-version rule is closed
-now that the deferred-drop path conforms; the rule itself is replaced by the declared
-baseline ([readiness audit](docs/research/self-hosting-readiness-2026-09-01.md)).
+creates it by the passage of time. ADR-0126 replaced the old one-version interval with
+this declared baseline.
 
 ## Accepted and not yet specified
 
@@ -206,9 +226,8 @@ ergonomic forms, are implemented and listed above.
 - Scheduling is single-threaded and schedule-deterministic. That is a property of this
   scheduler, not a language guarantee, and it is weaker than the schedule independence a
   `deterministic` scope buys.
-- The closed scalar v1 contract's handoff plan requires a two-clean-build comparison,
-  which remains pending in its
-  [source-bound record](docs/research/wizards-os-scalar-handoff-2026-09-10.md). A passing
+- The closed scalar v1 contract's [qualification procedure](docs/os-userland.md#scalar-compiler-handoff)
+  requires a source-bound two-clean-build comparison, which remains pending. A passing
   measurement would not establish reproducible compiler binaries, package builds, other
   artifacts, or the whole language. Reproducible packages remain M2 work and the
   reproducible self-hosting fixed point remains M4 work in the

@@ -38,6 +38,10 @@ There is no `add`, `audit`, package-install, native-output, component-output, or
 Wasm-output command. CI compiles the compiler itself for a Wasm target; that is not a Wasm
 backend for Wizzy programs.
 
+`check` writes compiler diagnostics to stdout because they are its report. Other commands
+write compiler diagnostics to stderr, keeping stdout available for program output and
+command results.
+
 `run`, `test`, and `repl` also take `--max-call-depth N`, the maximum number of
 simultaneous guest calls per task (default 65,536); reaching it stops the task with a
 typed resource-limit outcome described under

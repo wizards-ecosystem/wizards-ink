@@ -83,8 +83,16 @@ recorded beside its disposition.
 
 **Findings.** [WZA-010](findings/WZA-010-indexed-place-push-copies-inner-list.md) and
 [WZA-011](findings/WZA-011-unbounded-generic-list-argument-cost.md) are P1 runtime costs;
-[WZA-012](findings/WZA-012-run-prints-warnings-on-stdout.md), warnings on `wzi run`'s
-stdout, is repaired; [WZA-013](findings/WZA-013-builtin-call-overhead-in-tight-loops.md),
+WZA-012's warning-stream repair is integrated in `62141411`: the
+[tooling stream rule](../../docs/design/tooling.md#design-rules-for-all-tooling) sends
+compiler diagnostics to stderr except when diagnostics are the command's product.
+The audit reported warning blocks before the `R` lines from all 78 comparison drivers;
+those drivers also removed redundant aliases. The
+[CLI regression](../../crates/wzi/tests/cli.rs),
+`warnings_go_to_stderr_unless_the_report_is_the_product`, covers `run`, tree-walk `run`,
+`test`, `check` and `check --deny-warnings`. This is the integrated repair and retained
+regression, not a new run of the current candidate.
+[WZA-013](findings/WZA-013-builtin-call-overhead-in-tight-loops.md),
 [WZA-014](findings/WZA-014-tree-walk-concat-reassignment-is-quadratic.md) and
 [WZA-015](findings/WZA-015-remaining-library-gaps.md) record smaller costs and the
 remaining library gaps.
@@ -111,13 +119,19 @@ implementations. The 40 historical author pass claims credit nothing on their ow
 150 scope reviews are marked `review-inputs-changed` because the law and context files
 they recorded have since changed.
 
-Every finding is reconciled against this binary in its own record:
+The following verdicts describe this historical binary. The
+[current findings index](FINDINGS.md) records later repairs and remaining obligations.
+The WZA-003 and WZA-004 probes ran with the release binary identified above:
+`wzi check evals/leetcode/probes/diag_inout_self_read.wzi` exited 1 with one
+`exclusivity` diagnostic at 5:5; `wzi check evals/leetcode/probes/diag_let_bound_closure.wzi`
+exited 1 with `escaping-capture` at 5:28. These observations do not describe a later
+compiler, and the later two-phase repair does not change the recorded WZA-003 failure.
 
 | Finding | Verdict at `0f3049a` | Evidence |
 | --- | --- | --- |
 | [WZA-001](findings/WZA-001-vm-internal-panic-at-depth-limit.md) | dissolved | `a9cf638` and `583a4a2`, G-027: the VM reports the typed `guest-call-depth` limit like the tree walker |
 | [WZA-002](findings/WZA-002-call-depth-limit-blocks-recursive-solutions.md) | dissolved | `583a4a2`, G-027 and ADR-0137: default budget 65,536; depth 4,100 and a 10,000-node chain pass |
-| [WZA-003](findings/WZA-003-inout-exclusivity-rejects-self-referencing-arguments.md) | reproduced | `exclusivity` error; G-040 open |
+| [WZA-003](FINDINGS.md) | reproduced | `exclusivity` error; G-040 open |
 | [WZA-004](findings/WZA-004-let-bound-closure-cannot-mutate-captures.md) | reproduced | `escaping-capture` error |
 | [WZA-005](findings/WZA-005-lone-brace-in-string-cascades.md) | reproduced | five diagnostics for repro A; no `unparsed-hole` for repro B |
 | [WZA-006](findings/WZA-006-nested-fn-cascade-leaks-error-type.md) | reproduced | six diagnostics, first renders `{error}` |

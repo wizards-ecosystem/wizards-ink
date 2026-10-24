@@ -6,7 +6,7 @@
 > [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
 
 An adversarial pass over the implemented tree, run the day after the
-[pre-bootstrap handoff](pre-bootstrap-handoff-2026-08-29.md) closed. It found two
+pre-bootstrap handoff closed. It found two
 complexity defects in the ordered containers and one class of rot in the evidence
 corpus. All three are fixed; what is left is written down below rather than left to be
 rediscovered.
@@ -20,7 +20,7 @@ ADRs and normative specs remain authoritative. This records evidence and state.
 
 Two build notes, both of which cost time here:
 
-- The [pre-bootstrap handoff](pre-bootstrap-handoff-2026-08-29.md)'s warning holds:
+- The pre-bootstrap handoff's warning holds:
   `cargo test --workspace` at full parallelism exhausts memory on this machine. `-j 2`
   throughout.
 - `cmd 2>&1 | tail` in a shell reports `tail`'s exit code, not cargo's. Two apparent

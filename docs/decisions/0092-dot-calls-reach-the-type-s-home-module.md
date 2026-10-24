@@ -35,7 +35,7 @@ that dot-calls work on any function. The rule they actually get is narrower and 
 says so.
 
 The design question is what the reader should have inferred. The
-[self-hosting rehearsal](../research/archive/pre-bootstrap-readiness-2026-08-29.md) makes it
+[self-hosting rehearsal](../../generated/README.md#rehearsal-evidence) makes it
 concrete: a compiler is almost entirely cross-module calls, so nearly every dot-chain in
 one becomes prefix-call form, and the language's headline call syntax is unavailable in the
 program that matters most to it.

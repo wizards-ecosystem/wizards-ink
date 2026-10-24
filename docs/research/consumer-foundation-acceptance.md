@@ -1,21 +1,20 @@
 # Courier and Conclave Foundation acceptance mapping
 
-This maps the owner-supplied Courier and Conclave handoffs into existing
-[roadmap](../../ROADMAP.md) owners. It records consumer requirements and planned
-acceptance, not implemented capabilities or an opened consumer/language gate. The
-handoff texts were staged in this repository while the mapping was written and were
-removed once it was complete; `wizards-courier/docs/wizzy-handoff.md` and
-`wizards-conclave/docs/wizzy-handoff.md` remain their owning registers, and this
-document is Ink's whole record of what they ask for. Neither is a second Ink roadmap
-or a language decision.
+This reference maps Courier and Conclave requirements to existing
+[roadmap](../../ROADMAP.md) owners. It records planned acceptance, not implemented
+capabilities or an opened consumer or language gate. The owning registers are
+`wizards-courier/docs/wizzy-handoff.md` and
+`wizards-conclave/docs/wizzy-handoff.md`; this is Ink's complete requirement mapping,
+not a second roadmap or a language decision.
+
 The owner will write Courier and Conclave. Ink owns its language/runtime/library
 work and bounded standalone language fixtures; this mapping assigns it no work in
 either project, dependent-project delivery schedule, notification duty or consumer
 gate-opening action.
 
-The reviewed Ink source is `ea4c11bbb8ff309f60d86b6d34ee1cb0f25fbd6b`, whose only
-addition over `7ae3565` is the Conclave handoff. Active memory-oracle changes were
-present separately. Conclave's handoff names its source
+The 2026-09-05 mapping reviewed Ink source
+`ea4c11bbb8ff309f60d86b6d34ee1cb0f25fbd6b`, whose only addition over `7ae3565` was
+the Conclave handoff. Conclave's handoff names its source
 `92809b237c8f37b4b73a48467591b3041317514f`; the locally inspected Courier register is
 at `d2ca136a987ecae6ff3813375b3bf7543bd6679d`. These are requirements snapshots,
 not dependency pins or qualification receipts. No consumer application or host
@@ -25,10 +24,9 @@ qualification was executed for this mapping.
 
 Courier is a durable local job vendor; Conclave is a local project orchestrator.
 Their overlapping requirements provide future test opportunities for G-110's existing
-backend artifact-store and package/interop crucibles. They do not add a fifth crucible, require a bespoke native
-broker, or replace the algorithm corpus or compiler-shaped rehearsal. The older
-[AI-era investigation](archive/ai-era-native-plan.md) mentioned Conclave, but remains a
-historical proposal; this dated mapping supplies the actual consumer contracts.
+backend artifact-store and package/interop crucibles. They do not add a fifth crucible,
+require a bespoke native broker, or replace the algorithm corpus or compiler-shaped
+rehearsal. The requirement index below supplies the consumer contracts.
 
 G-070 owns authority-taking mechanisms, G-081 their host/data behavior, and G-082
 the shared target-driver seam. G-072 owns the threat-model entry before attenuation.
@@ -113,47 +111,36 @@ design, and neither consumer needs multicore, actors or `Shared<T>` before these
 primitives exist. Neither omission narrows M2's independent package, interop, native
 and component gates.
 
-## Reconciliation of stale or overly broad handoff claims
+## Contract boundaries
 
-- Courier's statement that JSON has no roadmap row is too broad.
-  [ADR-0027](../decisions/0027-serialization.md) already specifies derived `Json`,
-  G-046 names serializer/decoder conformance, and M2 names the ordinary outer ring.
-  Bounded streaming framing and duplicate-key visibility still need explicit library
-  acceptance. The consumer does not supersede derived field/schema behavior.
-- Durable append/sync and process identity are not separate admitted Ink rows, but
-  G-070/G-081 already own their mechanisms and host semantics. Their condensed
-  acceptance omitted the required durability stages, partial effects and identity
-  outcomes; the roadmap clarification makes those obligations traceable.
-- Courier's older `none` cross-references now map durable append to WZ-015,
-  clocks/dates to WZ-007, qualified process identity to WZ-013, and opened metadata to
-  WZ-018. WC-011 overlaps WZ-020 as well as digest WZ-006; owner-only creation supports
-  WZ-020 but does not by itself supply private secret/channel semantics.
-- `std.fs.list_dir` already exists as an ambient text-path primitive; WC-013's
-  metadata and authority-bound version are still missing. Existing root `Caps`,
-  language tasks, text filesystem calls, wall-clock milliseconds and scalar
-  `wizrun` do not establish scoped host processes, byte streams, monotonic timers
-  or a host-capable standalone product. A Rust dependency is not a guest API.
-- G-080 retains prior security-fix regressions. It does not replace implementation
-  or qualification of these new host mechanisms. A path string/canonicalization
-  alone cannot satisfy the opened-root/object contract the handoffs describe.
-- Conclave WZ-010 closes a consumer placement decision, not Ink's G-072 threat model
-  or platform support. Courier's Linux/Windows mechanism examples and one-second
-  expectation are consumer requirements to qualify, not universal runtime promises.
-- Courier needs neither SQLite/native C ABI nor HTTP for its first wire/log design.
-  This does not remove M2's independent package/interop, native or component gates.
-  Neither consumer demands multicore, actors, Shared or a compiler rewrite before
-  these Foundation primitives can be designed and tested.
+[ADR-0027](../decisions/0027-serialization.md) specifies derived `Json`, and G-046
+owns serializer/decoder conformance. Raw JSON, bounded NDJSON framing and duplicate-key
+visibility do not supersede derived field/schema behavior. Durable append, synchronization
+and process identity belong to G-070/G-081, including partial effects and unavailable
+identity outcomes. Owner-only creation supports WZ-020 without supplying its complete
+private secret or peer-channel contract.
+
+Existing root `Caps`, language tasks, ambient text-path filesystem calls, wall-clock
+milliseconds and scalar `wizrun` do not establish scoped host processes, byte streams,
+monotonic timers or a host-capable standalone product. A Rust dependency is not a guest
+API. G-080 retains prior security-fix regressions; it does not qualify new host mechanisms.
+A path string or canonicalization alone cannot establish the identity of an opened root
+and object.
+
+Conclave WZ-010 closes its placement decision, not Ink's G-072 threat model or platform
+support. Courier's Linux/Windows mechanism examples and one-second expectation remain
+consumer requirements to qualify, not universal runtime promises.
 
 ## Dependency order and unresolved design contracts
 
-The existing order stays: reconcile M0, complete G-020 through G-028 before G-046
-leads the corpus-driven surface batch, then finish M1 and enter M2 through G-072.
-Bytes, stored-function effects, Transfer, cancellation-atomic ownership and the
-failure table precede their dependent host APIs. Secure randomness retains its
-existing order before networking. G-082 preserves the OS path without fake ambient
-filesystem, environment or wall-clock APIs. M3 declaration, M4's eventual fixed
-point and M5's public gate remain distinct; this mapping schedules no self-hosting
-implementation or public action.
+The [roadmap's M1 completion order](../../ROADMAP.md#m1-completion-order) and
+[ADR-0162](../decisions/0162-the-surface-batch-starts-on-the-implemented-interface-contract.md)
+own the current start and qualification dependencies. Bytes, stored-function effects,
+Transfer, cancellation-atomic ownership and the failure table precede their dependent
+host APIs. Secure randomness retains its existing order before networking. G-082 preserves
+the OS path without ambient filesystem, environment or wall-clock APIs. M3 declaration,
+M4's eventual fixed point and M5's public gate remain distinct; this mapping schedules no
+self-hosting implementation or public action.
 
 What each owner gains from the pressure, and the design mistake the consumer would
 otherwise make plausible:

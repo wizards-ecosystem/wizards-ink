@@ -37,7 +37,7 @@ Three facts make that interval unsatisfiable rather than merely unmet:
 - There are no versions. [ADR-0104](0104-unreleased-semantics-need-no-migration-epoch.md)
   records that "the repository has no release tags, no published toolchain, and no
   versioned acceptance program", so "one full version" has no clock to run on. The
-  [self-hosting readiness record](../research/self-hosting-readiness-2026-09-01.md) drew
+  [retained rehearsal evidence](../../generated/README.md#rehearsal-evidence) drew
   the consequence: "no later full version exists over which stability can be observed",
   and "'stable through one full version' cannot be claimed from elapsed days or passing
   tests."
@@ -60,7 +60,7 @@ which G-004 names as the defect to remove.
 
 [`generated/selfhost/`](../../generated/selfhost/) is a compiler-shaped rehearsal, nine
 source modules and a test module with 47 tests passing on both backends, that the
-[readiness record](../research/self-hosting-readiness-2026-09-01.md) recommends keeping
+[retained rehearsal evidence](../../generated/README.md#rehearsal-evidence) recommends keeping
 "as an executable rehearsal" and not turning "into the bootstrap artifact" until the
 interval is held. Its own "What remains" list makes the third step "Complete one full
 version without a syntax or memory-model change; reset that proving interval if an
@@ -148,8 +148,8 @@ change item with its dependencies, record, and acceptance, and a test keeps that
   version exists; every accepted change restarts it, so the foundation work the program
   orders would defer self-hosting indefinitely; and an interval held by waiting is a
   schedule, which ADR-0122 already refused as a way of deciding.
-- A calendar freeze at v0.3, the deadline table in
-  [phase-3.5](../research/archive/phase-3.5-syntax-freeze.md) ("Now to v0.3, cheapest window";
+- A calendar freeze at v0.3, the 2026-08-25 syntax plan's deadline table
+  ("Now to v0.3, cheapest window";
   "v0.4 self-hosting, hard freeze"): the freeze it declared on 2026-08-25 was reopened four
   times by accepted records within a week, which is the evidence that a date freezes
   nothing. A baseline is declared when its checklist holds at one commit, not when a

@@ -25,9 +25,8 @@ declaration. The lane report at `8bcaed7b` listed fourteen rows that each waited
 and G-031 waiting on G-028, whose remaining acceptance is likewise qualification of an
 implemented spine ([record](../research/compiler-owned-spine-2026-10-02.md)). Read as
 start edges, those edges serialized the whole surface batch behind evidence rows whose
-outcome cannot change the dependent designs. The
-[2026-10-11 handoff](../research/archive/m1-completion-handoff-2026-10-11.md) recorded this
-as the pending owner decision; the owner resolved it by directing that the remaining M1
+outcome cannot change the dependent designs. This was the pending owner decision on
+2026-10-11; the owner resolved it by directing that the remaining M1
 implementation proceed, and the
 [completion round](../research/m1-surface-completion-2026-10-15.md) implemented every
 dependent row as prototyping under the program map while this record was prepared.

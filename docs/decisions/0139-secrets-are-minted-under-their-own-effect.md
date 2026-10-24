@@ -126,9 +126,8 @@ first network service mints a session token. The promise left three things open.
 - G-049: `bytes` and `expose_bytes` follow `Bytes`.
 - [Gate 2](../launch/readiness.md): the preview service's session token comes from
   `std.secrets`.
-- The [consumer handoff](../research/consumer-foundation-handoff-2026-09-05.md) items
-  WC-011 and WZ-020 are answered by this record; it is a historical handoff and is not
-  edited.
+- The [consumer requirements](../research/consumer-foundation-acceptance.md) items
+  WC-011 and WZ-020 are answered by this record.
 - The [OS userland study](../research/archive/os-userland-study-2026-09-04.md) left randomness
   open for the operating system; this record decides the language's side and leaves the
   OS's own source to that project.

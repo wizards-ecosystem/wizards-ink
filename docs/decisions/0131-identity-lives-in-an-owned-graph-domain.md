@@ -72,7 +72,7 @@ that is the shape it needs, and today Wizzy offers only the untyped version of i
 
 The second program is ADR-0071's own revisit clause. A required program that "genuinely
 needs an identity graph rather than an indexed data graph" is the self-hosted compiler,
-and the [readiness record](../research/self-hosting-readiness-2026-09-01.md) already lists
+and the [retained rehearsal evidence](../../generated/README.md#rehearsal-evidence) already lists
 the compiler as the required program. ADR-0032's trigger, a graph that "cannot be
 expressed as indices into a `Shared<Map>`", is met by the same crucible: a symbol graph
 as `Shared<Map<Int, Symbol>>` is the DIY route with a lock on it.

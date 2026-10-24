@@ -59,7 +59,7 @@ Each row's concrete experiment and cleanup contract is defined under the same id
 
 ## Trust and failure limits
 
-Filesystem confinement must bind the granted root and opened object, including replacement, symlinks and host case rules. Existing compiler-service source confinement is a different consumer and cannot qualify a future filesystem capability. DNS names similarly cannot stand in for the actual admitted endpoint. These target-driver obligations come from the [consumer requirements](consumer-foundation-handoff-2026-09-05.md), especially root-bound files, process identity and private peer contracts.
+Filesystem confinement must bind the granted root and opened object, including replacement, symlinks and host case rules. Existing compiler-service source confinement is a different consumer and cannot qualify a future filesystem capability. DNS names similarly cannot stand in for the actual admitted endpoint. These target-driver obligations come from the [consumer requirements](consumer-foundation-acceptance.md), especially root-bound files, process identity and private peer contracts.
 
 For native code, the checked wrapper's contract is evidence about the wrapper. Memory isolation, simulation adequacy and crash containment stop at the foreign call. Component enforcement requires a real component boundary and handed imports, not merely Wasm compilation. External children inherit host authority unless a separately qualified OS restriction enforces less.
 

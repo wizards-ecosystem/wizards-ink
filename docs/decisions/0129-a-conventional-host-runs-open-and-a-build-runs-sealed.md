@@ -34,8 +34,8 @@ answers pull in different directions.
   constitution ([research/godfile-2026-09-03.md](../research/archive/godfile-2026-09-03.md),
   non-goals) refuses "arbitrary package install scripts", and nothing in `docs/` did
   before it.
-- [research/capability-runtime-handoff-2026-09-02.md](../research/archive/capability-runtime-handoff-2026-09-02.md)
-  states the constraint any answer has to keep: "A scoped grant is refused rather than
+- The 2026-09-02 capability-runtime assessment stated the constraint any answer has to
+  keep: "A scoped grant is refused rather than
   widened", and "an attenuation API that silently accepts what it cannot enforce is worse
   than one that does not exist".
 
@@ -66,8 +66,8 @@ those decisions become law without moving what ADR-0123 fixed.
   authority, and watch a denied operation fail safely. Steps 3 and 4 are the diff and
   policy this record defines; step 5 is the restricted mode; step 6 is the runtime
   enforcement G-070 delivers.
-- [research/capability-runtime-handoff-2026-09-02.md](../research/archive/capability-runtime-handoff-2026-09-02.md)
-  records the order the runtime is built in and the refusal it must not lose.
+- The [authority design](../design/authority.md) owns the runtime boundaries and the
+  refusal of scoped grants the current runtime cannot enforce.
 
 The three modes, as the CLI will spell them once G-071 lands. The flags that exist today
 are the `--allow` and `--deny-all` pair; the mode names and `--audit` are the landing site

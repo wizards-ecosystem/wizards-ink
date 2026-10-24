@@ -44,6 +44,30 @@ remain `specified`; scoped conformance does not prove either proposition. The ex
 countdown supplies one Windows observation at 65,536 calls; it does not establish all
 program shapes, aggregate memory bounds or other target platforms.
 
+## Read parameters
+
+[ADR-0164](../decisions/0164-a-query-reads-its-receiver.md) adds a direct-call parameter
+mode whose caller retains ownership. `S-CALL` and `S-CONFORM` require matching modes and
+reject overlapping loans or consuming uses; `E-PLACE` distinguishes a loan from a Copy
+value read; `R-CALL` leaves temporary and default cleanup with the caller. These rules
+are `specified`, with scoped executable controls in
+`crates/wizc/tests/resources.rs` and `crates/wizc/tests/native_agreement.rs`.
+
+The resource fixtures
+`crates/wizc/tests/fixtures/embedded/programs/resources/a_read_parameter_borrows_and_a_by_value_one_consumes-01.wzi`
+and
+`crates/wizc/tests/fixtures/embedded/programs/resources/a_read_parameter_cannot_be_given_away-01.wzi`
+cover direct calls, interfaces, consuming wrappers and rejected uses. The four
+`a_read_default_stays_owned_by_the_call` fixtures exercise caller-owned defaults on
+success, callee panic, later-default failure, and cleanup failure with a pending linear
+result. The cancellation fixture is
+`crates/wizc/tests/fixtures/embedded/programs/resources/cancellation_closes_a_parked_read_default-01.wzi`;
+the call-site authority refusal is
+`crates/wizc/tests/fixtures/embedded/programs/resources/a_read_default_requires_its_cleanup_authority-01.wzi`.
+The native default-ownership test requires observed native execution and VM agreement.
+The tree walker covers its common subset and refuses tasks. These controls establish
+neither a general proof nor final M1 qualification.
+
 ## Rules
 
 | Rule | Family | Fixtures |

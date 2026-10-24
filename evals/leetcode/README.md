@@ -21,8 +21,8 @@ an audit program that disagrees with them is evidence, not a proposal.
 | `RESEARCH.md` | External test systems and patterns, with sources, and the solution rubric |
 | `REPORT.md` | Interim evidence report; grades remain unassigned until their evidence is complete |
 | `qualification.json` | The qualified comparison solutions with their sizes, readability, allocations, diagnostics, pinned examples and run bindings, plus all 150 dispositions; `crates/wizc/tests/leetcode.rs` pins it to the files |
-| `FINDINGS.md` | Index of every finding, one line each |
-| `findings/WZA-NNN-slug.md` | One finding per file: repro, expected, actual, law cited, action |
+| `FINDINGS.md` | Current dispositions for every finding ID, with canonical repair references |
+| `findings/WZA-NNN-slug.md` | Detailed findings with live obligations or evidence; resolved stale narratives are removed after their canonical references are recorded |
 | `problems/lcNNNN_slug.wzi` | One LeetCode problem per file with inline `test` blocks |
 | `problems/manifest.json` | All 150 catalog entries, actual files, recovered reviews, and separate current verification |
 | `problems/catalog.json` | All 150 selected task identities and original scope predictions, including unattempted entries |
@@ -147,7 +147,9 @@ The latest source-bound result is the [crucible run](results/crucible-0f3049a.js
 committed base `0f3049a`. It passes all 82 files, with 390 test blocks per backend at a
 120-second subprocess budget, and its 1,829 compiler inputs match that commit's bytes
 with no overlay. The [reconciliation](results/reconciliation.md) binds every current
-pass to it. Each [finding](FINDINGS.md) records whether it reproduces against that binary.
+pass to it. The [historical probe table](REPORT.md#latest-source-bound-run-at-0f3049a)
+records which findings reproduced against that binary; the [findings index](FINDINGS.md)
+separately records current dispositions.
 The runs below remain history.
 
 An earlier complete [portfolio run](results/memory-oracle-reviewed82-2026-09-05.json)

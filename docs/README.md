@@ -67,7 +67,7 @@ to it, or teaches around it without restating it.
 | What may be said publicly and with which caveat | [launch/claims.md](launch/claims.md) | Every public surface is checked against its forbidden list |
 | Release gates and their checklists | [launch/readiness.md](launch/readiness.md) | ROADMAP names the gate each milestone closes |
 | Dated evidence: studies, proposals, implementation records, live audits | [research/](research/README.md) | Nonnormative; a record's date is the state it examined, never a current claim |
-| Closed handoffs, retired plans, preserved studies, finished audits | [research/archive/](research/README.md#archive) | Kept for the trail behind a dated banner; never a live instruction, and `law.rs` keeps live records out of it |
+| Retained historical evidence | [research/archive/](research/README.md#archive) | Evidence still supporting a decision or claim stays source-bound behind a dated banner; superseded handoffs are deleted after their live obligations reach the canonical owner |
 | License terms and attribution | [LICENSE-MIT](../LICENSE-MIT), [LICENSE-APACHE](../LICENSE-APACHE), [NOTICE](../NOTICE) | Summaries link to the full texts; crate distribution copies remain byte-identical |
 | Names and logo permissions | [TRADEMARK.md](../TRADEMARK.md) | README and site explanations link to this policy |
 | Contribution and decision authority | [CONTRIBUTING.md](../CONTRIBUTING.md), [GOVERNANCE.md](../GOVERNANCE.md) | Support and community pages route readers to the relevant procedure |
@@ -81,9 +81,10 @@ to it, or teaches around it without restating it.
 - **Current state**: STATUS.md and the foundation matrix. Changed whenever the tree changes.
 - **Plan**: ROADMAP.md, docs/lanes.md, and the readiness gates. Changed by an owner
   decision, never by drift.
-- **Evidence**: everything under research/, dated. Never rewritten; corrected by a dated note
-  or by a later record that the index points to. A record whose work has closed moves to
-  research/archive/ with a banner, and its links follow it.
+- **Evidence**: dated studies, measurements and declarations under research/. Keep the
+  source revision and limitations of evidence that supports a decision or claim. Delete
+  superseded handoffs and obsolete plans once their live obligations have reached the
+  canonical owner and their links have been updated; do not retain them as session logs.
 - **View**: the site, the README's copied blocks, the agent skill's generated reference, and
   the machine-readable exports. Regenerated, never edited by hand.
 

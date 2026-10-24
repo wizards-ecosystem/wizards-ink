@@ -59,7 +59,7 @@ The [module ergonomics record](../research/module-ergonomics-at-scale-2026-09-02
 measured the rehearsal at that scale: 254 of 343 cross-module qualifications, 74 percent,
 were removable under [ADR-0093](0093-an-import-may-name-a-type.md), and nowhere in the
 program did the decided rules fail to express what a compiler needs. The
-[readiness record](../research/self-hosting-readiness-2026-09-01.md) found no missing
+[retained rehearsal evidence](../../generated/README.md#rehearsal-evidence) found no missing
 bootstrap primitive and no backend divergence, and recommended that the real compiler wait
 for the language to stop moving. That is the shape of the problem: the language carries a
 compiler, the rehearsal is not one, and nothing said what the real one had to close.

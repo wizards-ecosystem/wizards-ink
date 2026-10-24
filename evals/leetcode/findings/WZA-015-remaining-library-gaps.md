@@ -25,15 +25,25 @@ honest spelling the language has; none hides the gap.
 | Open-ended slice `xs[i..]` | LC312 reference, LC2 drivers | `xs[i..xs.len()]` |
 | `Set.to_list()` | LC212 test | a loop that pushes each element |
 
-`any` is the only one asked for by a solver and by three tests. Adding it moves the
-prelude inventory, the determinism work pins and the hole-fit list, all owned by the
-library stream, so it is recorded here rather than added from the audit lane.
+`any` is the only one asked for by a solver and by three tests. The owner approved
+[ADR-0165](../../../docs/decisions/0165-list-any-stops-at-the-first-match.md) on 2026-10-23:
+Copy elements, left-to-right visitation, false for an empty list, and return at the first
+match, with ordinary callback effects and failures. The prelude implementation passes
+the [focused runtime controls](../../../crates/wizc/tests/list_any.rs), including
+suspension and cancellation on the VM and native-enabled runtime; the sequential tree
+walker retains its explicit concurrency refusal. Integrated qualification and algorithm
+comparisons remain open. This decision does not close G-056 or the other gaps in the table.
+
+The direct uses in LC73, LC210 and LC211 now use `any`. LC212 keeps its four recursive
+calls joined by `||`: expressing them as `any` would construct a four-element list and
+add callback and helper frames at each recursive step. This is a source-level cost
+argument, not a measured speed comparison.
 
 ## Suggested action
 
-Decide `any` with the same evidence rule that admitted `all` and `count`. The `&=` and
+Finish qualifying `any` against ADR-0165 and verify the three changed uses. The `&=` and
 `|=` diagnostic repair is implemented under G-055; neither operator is admitted. Its
 acceptance tests use `faucet/bit_assignment-01.wzi` to require targeted refusal and
-operand recovery in the parser, lowering, resilience and query suites. The library
+operand recovery in the parser, lowering, resilience and query suites. The other library
 gaps stay open. Descending ranges remain the open Range decision recorded by the
 library stream.

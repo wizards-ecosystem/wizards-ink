@@ -9,9 +9,9 @@ Status: **nonnormative evidence report**
 
 Checkpoint scope: this report records the recovery snapshot that preceded ADRs 0069–0077
 and the later foundation tranches. Unless a passage has an explicit later disposition,
-“current” means current at that audited checkpoint. The live implementation queue and
-completed follow-through are recorded in the
-[syntax-lock handoff](syntax-lock-handoff-2026-08-26.md).
+“current” means current at that audited checkpoint. Current implementation obligations
+are owned by the [foundation matrix](../foundation-law-matrix.md) and the
+[roadmap](../../../ROADMAP.md).
 
 This audit reconstructs the six commits from `origin/main` through `9035c2e`, checks
 the uncommitted resume handoff against the repository, and separates four things that the
@@ -71,8 +71,8 @@ endpoint linearity as complete repairs.
 
 The implementation work was not paused in an unstaged Rust patch. It was committed as
 `9035c2e`; the later worktree contained only a rewrite of
-[the recovery ledger](recovery-ledger-2026-08-29.md) and an untracked
-[AI-era research plan](ai-era-native-plan.md). The latter is a separate investigation,
+the recovery ledger and an untracked
+AI-era research plan. The latter is a separate investigation,
 not part of the syntax-freeze correctness checkpoint.
 
 The six local commits combine:

@@ -216,7 +216,7 @@ For future host fixtures, the harness owns temporary canary roots, helper proces
 
 ## Acceptance and evidence boundary
 
-Every threat named by G-072 has a disposition in [the model](capability-runtime-threat-model-2026-10-07.md) and a paired contract above. C10/C13/C14/C15 preserve the qualified root/process/private-secret/peer requirements in [the consumer handoff](consumer-foundation-handoff-2026-09-05.md); they qualify reusable language mechanisms, not Courier or Conclave applications.
+Every threat named by G-072 has a disposition in [the model](capability-runtime-threat-model-2026-10-07.md) and a paired contract above. C10/C13/C14/C15 preserve the qualified root/process/private-secret/peer requirements in [the consumer requirements](consumer-foundation-acceptance.md); they qualify reusable language mechanisms, not Courier or Conclave applications.
 
 C09 is an input to the existing G-051/G-092 corpus contract, not an implementation of that model. Both rows require the independent ownership model to import no runtime code, distinguishing sender-owned, in flight, receiver-owned and retired. Copied data, moved resources and delegated capabilities remain different modes. Mailboxes and native handles join that corpus when their owning implementation exists.
 

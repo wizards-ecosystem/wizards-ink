@@ -27,7 +27,8 @@ exercise. Existing pre-extension fixtures do not establish these transitions.
 
 The relation covers the shipped compiler:
 modules, nominal data, generics and derived traits, fixed-width integers and raw floats,
-values and mutation, functions and two-phase `inout`, function types with effect rows,
+values and mutation, functions with by-value, `read` and two-phase `inout` parameters,
+function types with effect rows,
 constants, effects and marks, interfaces and `try` conversion, resources, scopes, tasks,
 channels and moves between them, cancellation, panic, resource-limit outcomes, driver
 effects, and process termination. Future capability values, `Shared`, components,
@@ -58,7 +59,7 @@ C     : conformance id -> (type parameters and bounds, head, interface id,
 entry : function id
 ```
 
-A requirement has a name, parameter types with their `inout` flags, a result type and an
+A requirement has a name, parameter types with their by-value, `read` or `inout` modes, a result type and an
 authority ceiling, written over the interface's parameters and `Self`. A conformance's
 head is a nominal datatype id or an intrinsic type constructor, applied to the
 conformance's own parameters in order. A type parameter carries structural bounds and
@@ -100,6 +101,13 @@ and a row the checker infers for a body annotation is settled to the join of the
 authority of every function value that reaches it before Core. Exact capture summaries
 remain attached to concrete function values and resolved call targets; a stored `Fn`
 type carries only its row.
+
+A declared function or requirement additionally records each parameter's mode, which is
+by-value, `read`, or `inout`. A direct call may resolve to any of these declarations.
+A declaration with a `read` parameter is not a function value: `Fn` contains no borrowed
+parameter mode. A closure may call that declaration directly, but the closure's own
+ordinary parameters remain by-value. This distinction is
+[ADR-0164](../decisions/0164-a-query-reads-its-receiver.md).
 
 ### 1.2 Capture summaries
 
@@ -175,13 +183,14 @@ requirement of `match`, so a checked match always selects an arm.
 `[G-TERM]` Core terms are:
 
 ```text
-e ::= v | read(p) | move(p) | mark(tau)
+e ::= v | read(p) | move(p) | mark(tau, e*)
     | tuple(e*) | ctor(d, c, e*) | list(e*) | map((e, e)*)
     | unary(op, e) | binary(op, e, e)
     | field(e, i) | index(e, e) | range(e, e, inclusive)
     | if(e, e, e) | match(e, (q, guard?, e)+)
     | block(stmt*, e) | closure(f, captures)
-    | call(e, value-args*; place-args*) | primitive(b, value-args*; place-args*)
+    | call(callee, value-args*; read-args*; place-args*)
+    | primitive(b, value-args*; read-args*; place-args*)
     | return(e) | break | continue
     | loop(lk, e)
     | spawn(e) | scope(mode, e)
@@ -192,7 +201,17 @@ stmt ::= bind(immutable | mutable, q, e)
 lk ::= iterate(q, e) | iterate_inout(x, p) | pretest(e) | infinite
 
 mode ::= ordinary | deterministic
+
+callee   ::= f | e
+read-arg ::= loan(p) | owned_read(e)
 ```
+
+`f` in a callee is a directly resolved declaration, not a stored function value.
+Arguments retain their written evaluation order and resolved parameter positions across
+the three mode groups. `loan(p)` and `owned_read(e)` are second-class call arguments:
+neither is a value or can escape its call. A loan reads caller-owned storage;
+`owned_read(e)` gives the caller temporary ownership of the evaluated argument while the
+callee reads it. Neither form is the Copy value read `read(p)`.
 
 String interpolation, optional access, `try`, UFCS, labels/defaults, compound assignment,
 ordering chains, `if let`/`while let`, struct updates, and collection constructor syntax
@@ -299,7 +318,7 @@ by move, with one owner at every instant.
 Delta; Gamma; L; depth |- e : tau ; L' ! S
 ```
 
-`Gamma` maps locals to `(tau, immutable | mutable | inout)`. `L` maps every structural
+`Gamma` maps locals to `(tau, immutable | mutable | read | inout)`. `L` maps every structural
 linear leaf place to `live`, `moved`, or `partially-moved(children)`. `depth` is the
 lexically enclosing scope count in the current function/closure body. The judgment gives
 the resulting ownership map and full summary.
@@ -312,6 +331,9 @@ arity and fields and joins operand summaries. Reading a place requires it live; 
 `L` unchanged when `Copy(tau)` and otherwise is a move. `move(p)` marks precisely the
 selected structural leaves moved. Reconstructing a partially moved aggregate with all
 missing leaves restores it to live.
+No move may select a linear leaf rooted in a `read` parameter. Copyable fields of that
+parameter may be read normally; the entire parameter or a field path may be lent to
+another `read` parameter. A read root is neither mutable nor an owner for cleanup.
 
 `[S-BIND]` A binding checks its initializer, matches the irrefutable binding pattern, and
 adds its structural leaves to `L`. Assignment requires a mutable/inout root, checks the
@@ -349,9 +371,18 @@ call through a value of that type has summary `A` as `supplied` origins with eve
 facet, because the type does not say which function the value holds. A `forwarded`
 parameter stays flow-sensitive while the callee only calls it.
 
-`[S-CALL]` A resolved call checks the callee, value arguments, and inout-place index
-expressions in written argument order, and only then begins exclusive access to the inout
-places. Labels/defaults have already selected one parameter order. Inout places must have
+`[S-CALL]` A resolved call checks the callee and every argument, including read arguments
+and inout-place index expressions, in written argument order, and only then begins
+exclusive access to the inout places. Labels/defaults have already selected one parameter
+order. Each read parameter has one plain-name binder. A linear argument that is a binding
+or field path through a binding becomes `loan(p)` and must be live; the call keeps that
+loan from argument evaluation until return or failure. A later argument may not move an
+overlapping place. No inout argument may overlap a read loan of the same call, regardless
+of written order. Other read arguments become `owned_read(e)`;
+their temporary cleanup summary joins the call's summary, including when an omitted
+argument evaluates a resource-bearing default. Read loans do not change `L`.
+
+Inout places must have
 mutable/inout roots and be pairwise nonoverlapping. A value argument may read a place the
 call passes inout, because it is evaluated before access begins; a closure written in a
 value argument may run while the call holds the places, so its captured places must not
@@ -390,8 +421,10 @@ outside the scope (assignment, `&` argument, mutating receiver), or leave the fu
 `return` or `try` (`task-escapes-scope`). A handle passed to a function value is not
 followed; `[R-JOIN]` defines a join that reaches it after the scope exits.
 
-`[S-MARK]` A recovery node has the expected type, sets `U = true`, and otherwise introduces
-no authority. The checker may continue locally, but security, determinism, query-safety,
+`[S-MARK]` `mark(tau, children)` checks its retained children in written order without
+imposing the rejected operator's operand or result constraints. It has the expected type,
+joins the children's summaries and sets `U = true`; the mark itself introduces no
+authority. The checker may continue locally, but security, determinism, query-safety,
 and compatibility consumers must report the unknown top.
 
 `[S-CONFORM]` `C` is well formed when, for every conformance `c`:
@@ -404,7 +437,7 @@ and compatibility consumers must report the unknown top.
   that unify with `c`'s once the two are renamed apart;
 - matching: every requirement `r` of `c`'s interface maps to exactly one function `f`
   whose type parameters are `c`'s and whose parameter names after the receiver, parameter
-  types, `inout` flags and result type equal `r`'s with `Self := head(params(c))` and the
+  types, parameter modes and result type equal `r`'s with `Self := head(params(c))` and the
   interface's parameters `:= args(c)`, and whose inferred authority is a subset of `r`'s
   ceiling (an absent ceiling is empty); every parameter `r` types as a function is lent
   for the call, in `r` and in `f` alike;
@@ -452,7 +485,7 @@ immediate children. `spawn` and `scope` are ordinary children. Pattern guards, a
 messages, defaults, and interpolation expressions are children after elaboration.
 
 `[S-READS]` `Reads` is the analogous structural function returning places that may be
-read. `read(p)` contributes `p` plus reads in indices. `move(p)` and an assignment target
+read. `read(p)` and `loan(p)` contribute `p` plus reads in indices. `move(p)` and an assignment target
 contribute index reads but not the target value. A closure value contributes captured
 places used by its body. All immediate children of calls, guards, assertions, scopes, and
 spawn thunks are visited. This definition is total because `[G-TERM]` has no residual
@@ -481,7 +514,7 @@ parameters for which this function may instantiate a nonempty plan.
 
 ## 3. Primitive relation
 
-`[P-PURE]` A pure primitive step is `delta(b, values, inout-values) =
+`[P-PURE]` A pure primitive step is `delta(b, values, read-values, inout-values) =
 (value, inout-values')` or `panic(message)`. `delta` is closed by the generated inventory
 and these family definitions:
 
@@ -578,7 +611,9 @@ deterministic scope, or constrained to a channel role.
 
 Elaboration is a total function `E(Psurface) = Pcore`. It runs after parsing, name/type
 resolution, overload selection, effect inference, and linear checking. A failed source
-node becomes `mark(expected-type)`; a successful checked node has exactly one row below.
+node becomes `mark(expected-type, retained-children)`; a successful checked node has
+exactly one row below. Recovery children are checked but never make a rejected program
+executable.
 
 `[E-PROGRAM]` Imports resolve to module ids and disappear; a bare import binds its last
 path segment exactly as the same import written with that `as` name. Modules flatten into nominal
@@ -632,12 +667,16 @@ once, left-to-right. Assignment targets and `&` arguments require this place for
 value position, a place of type `tau` becomes `read(p)` when `Copy(tau)` and `move(p)`
 otherwise. Constants, functions, constructors, temporaries, and fields or indices rooted
 in temporaries are expressions, not places.
+For a `read` argument, a linear binding or field path through a binding instead becomes
+`loan(p)` without a move; every other expression becomes `owned_read(E(e))`. The caller
+owns this temporary until the call's outcome is delivered. A default supplied to a read
+parameter follows the same rule. No borrowed value type is introduced.
 
 `[E-EXPR]` Every lowered expression variant maps as follows:
 
 | Surface/lowered form | Core result |
 | --- | --- |
-| missing, `???` | `mark(expected-type)` |
+| missing, `???`, refused operator | `mark(expected-type, retained-children)`; a hole has no children, while an operator refusal preserves its operands for local checking |
 | integer literal | `integer` in `Int`, or `fixed(k, n)` in the domain its context selects; the checker has proved `n` fits |
 | float literal | the finite `Float` value, or `raw(w, bits)` rounded once into the width its context selects |
 | Boolean | the corresponding value |
@@ -646,7 +685,7 @@ in temporaries are expressions, not places.
 | field / index | `[E-PLACE]` when place-rooted; otherwise `field(E(base), i)` / `index(E(base), E(index))` |
 | optional field/call | one `match` on the receiver: `None => None`, `Some(x) => Some(...)` |
 | method call | the resolved call with receiver inserted as argument zero; a call through an interface bound is `[E-REQUIRE]` |
-| call | `call` or `primitive`; labels/defaults reorder/fill arguments; `&` arguments become places; a labeled variant's constructor takes the struct construction rules and becomes `ctor` in declaration order |
+| call | `call` or `primitive`; labels/defaults reorder/fill arguments; read arguments follow `[E-PLACE]`; `&` arguments become places; a labeled variant's constructor takes the struct construction rules and becomes `ctor` in declaration order |
 | struct update `T(..b, f: e, ...)` | `block` that binds a fresh `x = E(b)`, then binds each replacement `E(e)` left to right, then builds `ctor` in field order from the replacements and `move(local(x).field(i))` or `read(local(x).field(i))` for each kept field; replaced fields are never linear, so no old value needs cleanup |
 | range | `range(E(start), E(end), inclusive)` |
 | unary / ordinary binary | `unary` / `binary` with left-to-right operands, in the operands' numeric domain for arithmetic and bit operators |
@@ -707,8 +746,10 @@ E ::= []
     | unary(op,E) | binary(op,E,e) | binary(op,v,E)
     | field(E,i) | index(E,e) | index(v,E) | range(E,e,k) | range(v,E,k)
     | if(E,e,e) | match(E,arms)
-    | call(E,e*;p*) | call(v,v*,E,e*;p*)
-    | primitive(b,v*,E,e*;p*)
+    | call(E,e*;ra*;p*) | call(k,v*,E,e*;ra*;p*)
+    | call(k,e*;ra*,owned_read(E),ra*;p*)
+    | primitive(b,v*,E,e*;ra*;p*)
+    | primitive(b,e*;ra*,owned_read(E),ra*;p*)
     | return(E) | loop(iterate(q,E),e) | loop(pretest(E),e)
     | spawn(E-thunk only at child start)
 ```
@@ -717,6 +758,11 @@ Blocks evaluate statements in order and then their tail. Guards run only after t
 pattern succeeds, in arm order. Short-circuit operators and `try` are already control
 terms. Place indices are evaluated when a place argument/target is reached, after all
 earlier written arguments. These contexts are the complete evaluation-order definition.
+Here `k` is a resolved declaration or evaluated callable, and `ra` is a read argument.
+Only the next unevaluated argument in written order selects a context, regardless of its
+mode group. Reaching `loan(p)` establishes the loan without producing an owned value;
+reaching `owned_read(v)` retains `v` in the caller's typed temporary owner until the call
+finishes. Recovery marks have no runtime context or reduction.
 
 Each linear value in a `v` position is owned by the evaluation context until the local
 reduction transfers it into the result, a callee frame, or an explicit destination. The
@@ -775,21 +821,33 @@ the collection and every pre-loop copy.
 
 ### 5.2 Calls, constants, and writeback
 
-`[R-CALL]` After callee, value arguments and defaults are values and place indices are
-fixed:
+`[R-CALL]` Evaluate the callee and arguments in written order. A read loan keeps its
+caller-owned place live; an evaluated `owned_read` argument or default acquires a caller
+temporary owner outside the callee frame. Failure during any later argument retires those
+temporaries and previously acquired by-value argument owners in reverse acquisition
+order. Read loans themselves have no cleanup owner. After callee, value arguments and
+defaults are values and place indices are fixed:
 
 1. check every inout place left-to-right, then take each one left-to-right, leaving a
    hole; a place an argument made invalid, such as an index now out of range, panics at
    its check, before any place is taken, and the evaluated arguments enter structural
    cleanup, so nothing is written back;
-2. allocate a frame with value parameters, taken inout values, locals, return site,
-   writeback places, and its static cleanup plan;
+2. allocate a frame with value parameters, non-owning read parameters, taken inout values,
+   locals, return site, writeback places, and its static cleanup plan; read parameters are
+   excluded from that plan;
 3. perform the admission transition below, then evaluate the body if admitted;
 4. on ordinary `value(v)` or `return(v)`, clean remaining local linear leaves, put the
-   final inout parameters back left-to-right, retire the frame and its permit, and deliver `v`;
+   final inout parameters back left-to-right, retire the frame and its permit, then retire
+   read temporaries in reverse acquisition order and deliver `v`;
 5. on break/continue escaping the frame, produce a panic (static checking prevents this);
 6. on panic/resource-limit/cancel/terminate, do not write back: the taken values are owned by this frame
-   and its structural cleanup closes them while the caller is also unwinding.
+   and its structural cleanup closes them while the caller is also unwinding. Release the
+   read loans and retire caller-owned read temporaries after the callee's cleanup.
+
+A successful result stays owned until the caller's read-temporary cleanup finishes. If
+that cleanup fails, remaining read temporaries and any undelivered linear result are
+cleaned before the failure propagates. Normal return, refused entry, panic, cancellation,
+resource-limit and termination never transfer a read argument's cleanup to the callee.
 
 Admission occurs after step 2, when the call owns its transferred arguments. At task
 count `d`, a guest function/closure call succeeds iff `d < L`: increment the count and
