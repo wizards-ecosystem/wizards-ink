@@ -1,0 +1,33 @@
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("retired {name}")
+    }
+}
+
+fn open(name: String) -> Ledger uses io {
+    print("sender owns {name}")
+    Ledger(name: name)
+}
+
+fn hold(l: Ledger) -> Ledger uses io {
+    print("receiver owns {l.name}")
+    l
+}
+
+fn boom() -> Int {
+    panic("boom")
+}
+
+fn main() uses io {
+    let gate: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn boom()
+        let l = open("a")
+        let _: Int? = gate.receive()
+        let _ = spawn close(hold(l))
+    }
+}
