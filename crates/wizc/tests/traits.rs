@@ -1456,6 +1456,85 @@ fn requirement_resource_cancellation_closes_the_suspended_receiver_once() {
     }
 }
 
+/// A resource handed to a rowed callable that a function returned and a
+/// struct stores is closed once: by its caller after it comes back, and by
+/// the callable's own frame when the call panics or is cancelled waiting.
+#[test]
+fn a_stored_callable_closes_what_it_is_handed_once() {
+    let cases = [
+        (
+            include_str!(
+                "fixtures/embedded/programs/effects/a_stored_callable_closes_what_it_is_handed_once-01.wzi"
+            ),
+            0,
+            "recorded 1\nrecorded 2\nclosed kept: 2\nclosed guard: 0\n",
+            None,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/effects/a_stored_callable_closes_what_it_is_handed_once-02.wzi"
+            ),
+            1,
+            "recorded 1\nclosed failing: 2\nclosed guard: 0\n",
+            Some("panic: entry 9 is over 5\n"),
+        ),
+    ];
+    for (source, expected_code, expected, panic) in cases {
+        for BackendOutcome {
+            backend,
+            code,
+            failure,
+            stdout,
+            ..
+        } in outcomes_everywhere(source, wizc::execution::ExecutionProfile::default())
+        {
+            assert_eq!(code, expected_code, "{backend}: {failure:?}");
+            assert_eq!(stdout, expected, "{backend}");
+            match panic {
+                Some(panic) => assert!(
+                    failure.as_deref().unwrap_or_default().starts_with(panic),
+                    "{backend}: {failure:?}"
+                ),
+                None => assert_eq!(failure, None, "{backend}"),
+            }
+        }
+    }
+
+    for BackendOutcome {
+        backend,
+        code,
+        failure,
+        stdout,
+        ..
+    } in outcomes_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/effects/a_stored_callable_closes_what_it_is_handed_once-03.wzi"
+        ),
+        wizc::execution::ExecutionProfile::default(),
+    ) {
+        assert_eq!(code, 1, "{backend}");
+        let failure = failure.unwrap_or_default();
+        if backend == "tree walker" {
+            assert_eq!(stdout, "", "{backend}");
+            assert!(
+                failure.starts_with(&format!("panic: {}\n", wizc::interp::VM_ONLY)),
+                "{backend}: {failure}"
+            );
+            continue;
+        }
+        assert_eq!(
+            stdout,
+            "recorded 1\nclosed completed: 1\nclosed guard-completed: 0\n\
+             closed cancelled: 0\nclosed guard-cancelled: 0\n",
+            "{backend}"
+        );
+        assert!(
+            failure.starts_with("panic: sibling failed\n"),
+            "{backend}: {failure}"
+        );
+    }
+}
+
 /// The checks shared by the converting-`try` resource programs, whose
 /// cleanup records into a channel, which the tree walker refuses to run.
 fn conversion_outcomes(source: &'static str, code: u8, stdout: &str) -> Vec<BackendOutcome> {
