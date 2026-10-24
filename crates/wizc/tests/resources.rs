@@ -248,6 +248,27 @@ fn a_resource_moves_on_use() {
 }
 
 #[test]
+fn a_diverging_arm_leaves_the_bound_resource_linear() {
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/a_diverging_arm_leaves_the_bound_resource_linear-01.wzi"
+        )),
+        "consume b\nclosed b\nconsume a\nclosed a\n"
+    );
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/resources/a_diverging_arm_leaves_the_bound_resource_linear-02.wzi"
+        )),
+        "consume a\nclosed a\ntaken\nnot ready\n"
+    );
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_diverging_arm_leaves_the_bound_resource_linear-03.wzi"
+    ));
+    assert_eq!(out, "consume a\nclosed a\n");
+    assert!(panic.contains("not ready"), "{panic}");
+}
+
+#[test]
 fn natural_scope_end_closes_live_resources() {
     assert_eq!(
         output(include_str!(

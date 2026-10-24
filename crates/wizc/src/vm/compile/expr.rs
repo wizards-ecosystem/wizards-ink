@@ -5,16 +5,19 @@ impl<'a> Compiler<'a> {
     pub(super) fn expr_inner(&mut self, expr: ExprId, dst: Reg) {
         let module = self.module();
         let ty = self.tables(module).expr_tys.get(&expr);
-        let ownership = ty
-            .map(|ty| {
-                self.ownership_class(
-                    module,
-                    ty,
-                    &self.frames.last().expect("an expression body").param_bounds,
-                )
-            })
-            .unwrap_or(OwnershipClass::None);
-        self.note_ownership(dst, ownership);
+        // A diverging expression writes no value, so the arms that do declare `dst`.
+        if !matches!(ty, Some(Ty::Never)) {
+            let ownership = ty
+                .map(|ty| {
+                    self.ownership_class(
+                        module,
+                        ty,
+                        &self.frames.last().expect("an expression body").param_bounds,
+                    )
+                })
+                .unwrap_or(OwnershipClass::None);
+            self.note_ownership(dst, ownership);
+        }
         let span = self.ast(module).expr(expr).span;
         let kind = self.ast(module).expr(expr).kind.clone();
         match kind {

@@ -1,0 +1,21 @@
+fn consume(ledger: Ledger) uses io {
+    print("consume {ledger.name}")
+}
+
+fn take(ready: Result<String, String>) -> Result<(), String> uses io {
+    let ledger = match ready {
+        Ok(name) => Ledger(name: name)
+        Err(_) => return Err("not ready")
+    }
+    consume(ledger)
+    Ok(())
+}
+
+fn main() uses io {
+    for ready in [Ok("a"), Err("b")] {
+        match take(ready) {
+            Ok(_) => print("taken")
+            Err(reason) => print(reason)
+        }
+    }
+}
