@@ -9,8 +9,15 @@
   `probes/perf_call_and_concat_costs.wzi`
 - Law: spec/02 value semantics with copy-on-write; the two backends are specified to agree
   on results, not on cost.
-- Status of law: gap.
-- Planned: none known.
+- Status of law: repaired. When the checker proves that a plain `x = rhs` reads `x`
+  once, by value, through literals, strict operators and direct by-value calls, the tree
+  walker moves the old value into that read instead of copying it. A call's evaluated
+  receiver is also moved into the call rather than retained beside it. The
+  [interpreter controls](../../../crates/wizc/src/interp/eval/tests.rs) show zero
+  copy-on-write clones for a unique 64, 128 and 256 append builder, one clone per append
+  when an alias exists, and no leak after a panic or depth refusal. No quiet timing has
+  been taken.
+- Planned: none.
 
 ## Repro
 

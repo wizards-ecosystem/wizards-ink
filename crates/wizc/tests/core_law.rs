@@ -117,6 +117,7 @@ surface_map!(stmt_key, StmtKind, STMT_KEYS, {
     StmtKind::Expr(..) => "stmt.expr",
     StmtKind::Loop(..) => "stmt.loop",
     StmtKind::Assert { .. } => "stmt.assert",
+    StmtKind::RejectedFunction(..) => "stmt.rejected_function",
 });
 
 surface_map!(loop_key, LoopKind, LOOP_KEYS, {
@@ -127,7 +128,7 @@ surface_map!(loop_key, LoopKind, LOOP_KEYS, {
 });
 
 surface_map!(pattern_key, PatKind, PATTERN_KEYS, {
-    PatKind::Missing => "pat.missing",
+    PatKind::Missing(..) => "pat.missing",
     PatKind::Wildcard(..) => "pat.wildcard",
     PatKind::Path { .. } => "pat.path",
     PatKind::Tuple(..) => "pat.tuple",

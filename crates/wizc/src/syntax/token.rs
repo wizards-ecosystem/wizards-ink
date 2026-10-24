@@ -60,8 +60,10 @@ pub enum TokenKind {
     StringText,
     HoleOpen,
     HoleClose,
+    HoleRejected,
     FormatSpec,
     StringClose,
+    StringRejected,
 
     Plus,
     Minus,

@@ -13,6 +13,17 @@ impl Checker<'_> {
         self.budget.work(1)?;
 
         Ok(match self.resolve_name(name)? {
+            Resolved::MarkedLocal(mark, ty) => {
+                self.insert_marked_name(expr, mark)?;
+                if self.const_mode && !matches!(ty, Ty::Error) {
+                    self.error("const-expr", span, format_args!(
+                        "`{name}` is not in scope here: a default argument is evaluated before the call, so it cannot read a parameter or a local"
+                    ))?;
+                    materialize::error_type(self.budget)?
+                } else {
+                    ty
+                }
+            }
             // A default is evaluated where the *caller* stands, before the
             // frame it would belong to exists, so no parameter or local is in
             // scope in one. The names resolve: the parameters are declared

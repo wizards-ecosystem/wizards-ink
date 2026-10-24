@@ -323,6 +323,7 @@ fn schedule_children(
             for stmt in block.stmts.iter().rev() {
                 budget.work(1)?;
                 match &stmt.kind {
+                    StmtKind::RejectedFunction(_) => {}
                     StmtKind::Let { value, .. }
                     | StmtKind::Assign { value, .. }
                     | StmtKind::Expr(value) => pending.push(budget, || *value)?,

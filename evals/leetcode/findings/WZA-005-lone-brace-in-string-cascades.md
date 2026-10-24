@@ -7,8 +7,11 @@
 - Area: parser
 - Found by: scratch probe and the repository's own `SYNTAX_STYLE.wzi` line 40
 - Law: spec/08 "An unescaped `{` that opens a hole whose contents are not an expression is `error[unparsed-hole]`, reported at the brace with a fix-it that doubles both braces. The lexer has already read the text after the brace as code, so what the parser then finds wrong with it is about a program nobody wrote; those complaints go with the reading, and the one diagnostic that remains names the brace."
-- Status of law: defect (the spec promises one diagnostic)
-- Planned: none found.
+- Status of law: repaired. Repro A is one `unparsed-hole`. Repro B is one
+  `pattern-string-hole` with the missing `=>`, and the next arm is still read; spec/08
+  records the pattern rule. The [resilience tests](../../../crates/wizc/tests/resilience.rs)
+  cover both repros. G-023 and G-024 qualification remains open.
+- Planned: none.
 
 ## Repro A
 

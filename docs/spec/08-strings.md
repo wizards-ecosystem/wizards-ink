@@ -47,6 +47,11 @@ wrong with it is about a program nobody wrote; those complaints go with the read
 the one diagnostic that remains names the brace. Source embedded in a string is usually
 better written `raw"..."`, which turns holes off entirely.
 
+A string pattern is literal text, so a hole in one is `error[pattern-string-hole]`. In a
+match arm such as `"{" => "}"`, the hole is lexically valid and reads the `=>` as part of
+its nested string. The arm is then refused once, with `pattern-string-hole` and the
+missing `=>`, and the next arm is read as written.
+
 ## Multi-line strings
 
 Three quotes delimit a string that may span lines. It is the same interpolating,

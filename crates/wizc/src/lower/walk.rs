@@ -11,6 +11,8 @@ pub(super) enum Role {
     Arg,
     ClosureParams,
     ClosureParam,
+    FunctionParams,
+    FunctionParam,
     StringParts,
     StringHole,
     MatchArm,
@@ -55,6 +57,8 @@ pub(super) enum Built {
     Arg(Arg),
     Params(Vec<ClosureParam>),
     Param(ClosureParam),
+    FunctionParams(Vec<Param>),
+    FunctionParam(Param),
     Parts(Vec<StrPart>),
     Part(StrPart),
     Arm(MatchArm),
@@ -158,10 +162,11 @@ impl Lowerer<'_, '_, '_> {
             self.meter.nodes(1)?;
             let value = match input.role {
                 Role::Expr => Built::Expr(self.missing_expr(input.span)?),
-                Role::Pat => Built::Pat(self.alloc_pat(PatKind::Missing, input.span)?),
+                Role::Pat => Built::Pat(self.alloc_pat(PatKind::Missing(Vec::new()), input.span)?),
                 Role::Type => Built::Type(self.alloc_type(TypeRefKind::Missing, input.span)?),
                 Role::Args => Built::Args(Vec::new()),
                 Role::ClosureParams => Built::Params(Vec::new()),
+                Role::FunctionParams => Built::FunctionParams(Vec::new()),
                 _ => unreachable!("only optional children may be absent"),
             };
             return push(
@@ -263,7 +268,13 @@ impl Lowerer<'_, '_, '_> {
                     }
                 }
                 N::LiteralPat => {
-                    if let Some(string) = self.node_of(node, N::StringExpr)? {
+                    if let Some(string) = self
+                        .nodes(node, |kind| {
+                            matches!(kind, N::StringExpr | N::RejectedStringExpr)
+                        })?
+                        .first()
+                        .copied()
+                    {
                         add!(Role::StringParts, Some(string));
                     }
                 }
@@ -315,8 +326,23 @@ impl Lowerer<'_, '_, '_> {
                     add!(Role::Type, Some(ty));
                 }
             }
+            Role::FunctionParams => {
+                for param in self.nodes(node, |kind| kind == N::Param)? {
+                    self.meter.work(1)?;
+                    add!(Role::FunctionParam, Some(param));
+                }
+            }
+            Role::FunctionParam => {
+                add!(Role::Pat, self.pat_child(node)?);
+                add!(Role::Type, self.type_child(node)?);
+                if let Some(&default) = self.expr_children(node)?.first() {
+                    add!(Role::Expr, Some(default));
+                }
+            }
             Role::StringParts => {
-                for hole in self.nodes(node, |kind| kind == N::StringHole)? {
+                for hole in self.nodes(node, |kind| {
+                    matches!(kind, N::StringHole | N::RejectedStringHole)
+                })? {
                     self.meter.work(1)?;
                     add!(Role::StringHole, Some(hole));
                 }
@@ -348,7 +374,7 @@ impl Lowerer<'_, '_, '_> {
             };
         }
         match self.kind(node)? {
-            N::StringExpr => {
+            N::StringExpr | N::RejectedStringExpr => {
                 add!(Role::StringParts, Some(node));
             }
             N::ParenExpr
@@ -515,6 +541,13 @@ impl Lowerer<'_, '_, '_> {
                     add!(Role::Type, Some(ty));
                 }
                 add!(Role::Expr, self.expr_after(node, T::Eq)?);
+            }
+            N::RejectedFunction => {
+                add!(Role::FunctionParams, self.node_of(node, N::ParamList)?);
+                if let Some(ty) = self.type_child(node)? {
+                    add!(Role::Type, Some(ty));
+                }
+                add!(Role::Expr, self.node_of(node, N::Block)?);
             }
             N::AssignStmt => {
                 let expressions = self.expr_children(node)?;

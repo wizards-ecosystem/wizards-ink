@@ -231,3 +231,75 @@ fn cancellation_before_next_cursor_read_preserves_the_completed_prefix() {
     assert_eq!(usage.work, 2);
     assert_eq!(usage.storage, 0);
 }
+
+#[test]
+fn rejected_string_owners_have_exact_budget_boundaries() {
+    for source in [
+        "\"{\" == \"{\"\nlet next = 1\n",
+        "\"\"\"\n{(\"broken\nremaining\n\"\"\"\nlet next = 1\n",
+        "\"{(\"broken",
+        "\"{n:.2\"\nlet next = 1\n",
+    ] {
+        let run =
+            |limits| with_test_meter(limits, source, |meter, _| lex_with_meter(source, meter));
+        let (result, usage) = run(CompilerLimits::V1);
+        let lexed = result.unwrap();
+        assert!(
+            lexed
+                .tokens
+                .iter()
+                .any(|t| t.kind == TokenKind::HoleRejected)
+        );
+        assert!(usage.diagnostics > 0);
+        for (work, storage, diagnostics, succeeds) in [
+            (usage.work, usage.storage, usage.diagnostics, true),
+            (usage.work - 1, usage.storage, usage.diagnostics, false),
+            (usage.work, usage.storage - 1, usage.diagnostics, false),
+            (usage.work, usage.storage, usage.diagnostics - 1, false),
+        ] {
+            let limits = CompilerLimits {
+                work,
+                storage,
+                diagnostics,
+                ..CompilerLimits::V1
+            };
+            let (result, actual) = run(limits);
+            if succeeds {
+                assert_eq!(result.unwrap(), lexed);
+                assert_eq!(actual, usage);
+            } else {
+                assert_eq!(result.unwrap_err(), budget(limits));
+            }
+        }
+    }
+}
+
+#[test]
+fn cancellation_at_a_failed_string_keeps_its_unpublished_owner_chain() {
+    let source = "\"{(\"broken\n";
+    let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, control| {
+        let mut lexer = Lexer {
+            meter,
+            source,
+            token_capacity: 0,
+            diagnostic_capacity: 0,
+            stack_capacity: 0,
+            pos: 0,
+            tokens: Vec::new(),
+            diagnostics: Vec::new(),
+            stack: Vec::new(),
+        };
+        lexer.normal_token()?;
+        lexer.string_piece()?;
+        lexer.normal_token()?;
+        lexer.normal_token()?;
+        let prefix = lexer.tokens.clone();
+        assert_eq!(lexer.stack.len(), 3);
+        control.cancel_handle().cancel();
+        assert_eq!(lexer.string_piece(), Err(CompilerError::Cancelled));
+        assert_eq!(lexer.tokens, prefix);
+        assert_eq!(lexer.stack.len(), 3);
+        Ok(())
+    });
+    assert_eq!(result, Err(CompilerError::Cancelled));
+}

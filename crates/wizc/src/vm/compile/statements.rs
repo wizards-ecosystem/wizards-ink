@@ -7,6 +7,9 @@ impl<'a> Compiler<'a> {
         let mark = self.mark();
         self.defer(move |this| this.release(mark));
         match stmt.kind {
+            ast::StmtKind::RejectedFunction(_) => {
+                unreachable!("rejected declaration survived checking")
+            }
             ast::StmtKind::Let { target, value, .. } => self.after_temp(value, move |this, reg| {
                 this.bind(target, reg, span);
                 this.abandon(span);

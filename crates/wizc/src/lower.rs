@@ -261,7 +261,7 @@ impl<'s, 'm, 'db> Lowerer<'s, 'm, 'db> {
         self.find_token(node, |token| match kind {
             N::StructItem => matches!(token.kind, T::Struct | T::Resource),
             N::EnumItem => token.kind == T::Enum,
-            N::FnItem | N::RequirementItem => token.kind == T::Fn,
+            N::FnItem | N::RequirementItem | N::RejectedFunction => token.kind == T::Fn,
             N::ConstItem => token.kind == T::Let,
             N::EffectItem => token.kind == T::Effect,
             N::InterfaceItem => token.kind == T::Interface,
@@ -352,6 +352,7 @@ impl<'s, 'm, 'db> Lowerer<'s, 'm, 'db> {
             .expr())
     }
 
+    #[cfg(test)]
     fn lower_pat(&mut self, node: NodeId) -> Result<PatId, CompilerError> {
         Ok(self
             .walk(walk::Input::new(
@@ -392,6 +393,7 @@ fn is_expr_kind(kind: NodeKind) -> bool {
             | N::LiteralExpr
             | N::HoleExpr
             | N::StringExpr
+            | N::RejectedStringExpr
             | N::ParenExpr
             | N::TupleExpr
             | N::ListExpr
@@ -1185,6 +1187,108 @@ mod tests {
         })
         .join()
         .expect("mixed pattern and expression lowering fits the ordinary thread stack");
+    }
+
+    #[test]
+    fn rejected_functions_keep_signature_children_without_item_or_closure_identity() {
+        let source = "fn main() {\nfn helper<T: Copy>(x: read T, y: inout Int, z: Int = unknown) -> T uses io { x }\nhelper(1)\n}\n";
+        let lexed = crate::syntax::lex(source).unwrap();
+        let parsed = crate::syntax::parse(source).unwrap();
+        assert_eq!(
+            parsed
+                .diagnostics
+                .iter()
+                .map(|d| d.code)
+                .collect::<Vec<_>>(),
+            ["local-named-function"]
+        );
+        let lowered = lower(source, &lexed, &parsed.tree);
+        assert!(lowered.diagnostics.is_empty());
+        let module = lowered.module;
+        assert_eq!(module.items.len(), 1);
+        assert!(
+            !module
+                .exprs
+                .iter()
+                .any(|expr| matches!(expr.kind, ExprKind::Closure { .. }))
+        );
+        let Item::Fn(main) = &module.items[0] else {
+            panic!("main")
+        };
+        let ExprKind::Block(block) = &module.expr(main.body).kind else {
+            panic!("body")
+        };
+        let StmtKind::RejectedFunction(function) = &block.stmts[0].kind else {
+            panic!("rejected function")
+        };
+        assert_eq!(function.name.text, "helper");
+        assert_eq!(function.generics.len(), 1);
+        assert_eq!(function.generics[0].bounds.len(), 1);
+        assert_eq!(function.params.len(), 3);
+        assert!(function.params[0].read && !function.params[0].inout);
+        assert!(function.params[1].inout && !function.params[1].read);
+        assert!(
+            matches!(&module.expr(function.params[2].default.unwrap()).kind, ExprKind::Name(name) if name == "unknown")
+        );
+        assert!(function.ret.is_some());
+        assert_eq!(
+            function.uses.as_ref().unwrap().effects[0].segments[0].text,
+            "io"
+        );
+        assert!(matches!(
+            module.expr(function.body).kind,
+            ExprKind::Block(_)
+        ));
+        assert!(matches!(
+            module.expr(block.tail.unwrap()).kind,
+            ExprKind::Call { .. }
+        ));
+    }
+
+    #[test]
+    fn rejected_string_patterns_keep_holes_as_marks_and_preserve_real_arm_bodies() {
+        for source in [
+            "fn main() {\nmatch text {\n\"{\" => \"}\"\n_ => missing\n}\n}\n",
+            "fn main() {\nmatch text {\n\"{unknown}\" => bad_body\n_ => missing\n}\n}\n",
+        ] {
+            let lexed = crate::syntax::lex(source).unwrap();
+            let parsed = crate::syntax::parse(source).unwrap();
+            let lowered = lower(source, &lexed, &parsed.tree);
+            assert_eq!(
+                lowered
+                    .diagnostics
+                    .iter()
+                    .filter(|d| d.code == "pattern-string-hole")
+                    .count(),
+                1
+            );
+            let module = lowered.module;
+            let arms = module
+                .exprs
+                .iter()
+                .find_map(|expr| match &expr.kind {
+                    ExprKind::Match { arms, .. } => Some(arms),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(arms.len(), 2);
+            let PatKind::Missing(children) = &module.pat(arms[0].pat).kind else {
+                panic!("marked pattern")
+            };
+            assert_eq!(children.len(), 1);
+            assert!(
+                matches!(&module.expr(arms[1].body).kind, ExprKind::Name(name) if name == "missing")
+            );
+            if source.contains("bad_body") {
+                assert!(
+                    matches!(&module.expr(arms[0].body).kind, ExprKind::Name(name) if name == "bad_body")
+                );
+            } else {
+                assert!(
+                    matches!(&module.expr(arms[0].body).kind, ExprKind::Missing(children) if children.is_empty())
+                );
+            }
+        }
     }
 
     #[test]

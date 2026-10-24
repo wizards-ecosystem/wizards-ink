@@ -1258,3 +1258,241 @@ fn copy_inout_cell_stays_observable_during_callback_reentry() {
     assert!(result.is_ok());
     assert_eq!(output, "[1]\n[1, 2]\n[3]\n[3, 4]\n7\n[7, 8]\n");
 }
+
+fn replacement_read(checked: &Checked, body: ExprId, module: ModuleId) -> (ExprId, u32) {
+    let reads = checked
+        .tables(module)
+        .name_res
+        .iter()
+        .filter_map(|(expr, res)| match res {
+            NameRes::Local(slot) if checked.replacement_read(module, body, *expr, *slot) => {
+                Some((*expr, *slot))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(reads.len(), 1);
+    reads[0]
+}
+
+#[test]
+fn proved_replacement_moves_the_direct_owner_and_preserves_real_aliases() {
+    let (modules, checked) = load("fn main() {\n var values = [1]\n values = values\n}");
+    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+    let main = checked.world.fn_info(named(&checked, "main"));
+    let (read, slot) = replacement_read(&checked, main.body, main.module);
+    for shared in [false, true] {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut driver =
+            crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+        let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
+        let mut frame = interp.new_frame(main.module, main.body);
+        crate::interp::heap::reset_counters();
+        let values = WzList::new(vec![Value::Int(1)]);
+        let alias = shared.then(|| values.clone());
+        frame.slots[slot as usize] = Slot::Direct(Value::List(values));
+        let retains = crate::interp::heap::counters().retains;
+        let Value::List(mut values) = interp.eval_resolved_name(&mut frame, read).unwrap() else {
+            panic!("the proved read retains the list value");
+        };
+        assert_eq!(crate::interp::heap::counters().retains, retains);
+        assert!(matches!(
+            frame.slots[slot as usize],
+            Slot::Direct(Value::Unit)
+        ));
+        values.push(Value::Int(2));
+        assert_eq!(
+            crate::interp::heap::counters().cow_clones,
+            u64::from(shared)
+        );
+        if let Some(alias) = &alias {
+            assert!(matches!(alias.as_slice(), [Value::Int(1)]));
+        }
+        let place = Place {
+            root: NameRes::Local(slot),
+            projs: Vec::new(),
+            span: modules[0].ast().expr(read).span,
+        };
+        interp
+            .place_write(&mut frame, &place, Value::List(values))
+            .unwrap();
+        assert!(matches!(
+            &frame.slots[slot as usize],
+            Slot::Direct(Value::List(values))
+                if matches!(values.as_slice(), [Value::Int(1), Value::Int(2)])
+        ));
+        drop(frame);
+        drop(alias);
+        drop(interp);
+        let counters = crate::interp::heap::counters();
+        crate::interp::heap::stop_counters();
+        assert_eq!(counters.live, 0, "{counters:?}");
+        assert_eq!(counters.allocations, counters.logical_frees, "{counters:?}");
+    }
+}
+
+#[test]
+fn replacement_requires_its_exact_body_and_direct_slot_at_execution() {
+    let (modules, checked) = load("fn main() {\n var values = [1]\n values = values\n}");
+    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+    let main = checked.world.fn_info(named(&checked, "main"));
+    let (read, slot) = replacement_read(&checked, main.body, main.module);
+    for cell in [false, true] {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut driver =
+            crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+        let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
+        let mut frame = interp.new_frame(main.module, main.body);
+        crate::interp::heap::reset_counters();
+        let value = Value::List(WzList::new(vec![Value::Int(1)]));
+        if cell {
+            frame.slots[slot as usize] = Slot::Cell(Heap::new(RefCell::new(value)));
+        } else {
+            frame.slots[slot as usize] = Slot::Direct(value);
+            frame.bounds_key = None;
+        }
+        let retains = crate::interp::heap::counters().retains;
+        let value = interp.eval_resolved_name(&mut frame, read).unwrap();
+        assert_eq!(crate::interp::heap::counters().retains, retains + 1);
+        assert!(matches!(value, Value::List(_)));
+        assert!(matches!(interp.read_slot(&frame, slot), Value::List(_)));
+        drop(value);
+        drop(frame);
+        drop(interp);
+        let counters = crate::interp::heap::counters();
+        crate::interp::heap::stop_counters();
+        assert_eq!(counters.live, 0, "{counters:?}");
+        assert_eq!(counters.allocations, counters.logical_frees, "{counters:?}");
+    }
+}
+
+#[test]
+fn replacement_normal_writeback_preserves_a_snapshot() {
+    let source = r#"
+fn main() uses io {
+    var values = [1]
+    let snapshot = values
+    values = values
+    values.push(2)
+    print("{snapshot} {values}")
+}
+"#;
+    let (output, result) = run(source, 8, "main");
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(output, "[1] [1, 2]\n");
+}
+
+#[test]
+fn replacement_rhs_failure_unwinds_with_primary_and_suppressed_cleanup() {
+    let source = r#"
+resource Guard { name: String }
+fn close(guard: Guard) uses io {
+    match guard {
+        Guard(name: name) => {
+            print("closed {name}")
+            panic("close")
+        }
+    }
+}
+fn main() uses io {
+    var value = 8
+    let guard = Guard(name: "held")
+    value = value / (1 - 1)
+}
+"#;
+    let (_, checked) = load(source);
+    let main = checked.world.fn_info(named(&checked, "main"));
+    replacement_read(&checked, main.body, main.module);
+    let (output, result) = run(source, 8, "main");
+    let panic = failure(result);
+    assert_eq!(output, "closed held\n");
+    assert_eq!(panic.message, "division by zero");
+    assert_eq!(panic.suppressed.len(), 1);
+    assert_eq!(panic.suppressed[0].message, "close");
+}
+
+fn concat_builder_counters(
+    n: u32,
+    element: &str,
+    alias: bool,
+) -> crate::interp::heap::RuntimeCounters {
+    let snapshot = if alias {
+        "let seen = out\n        "
+    } else {
+        ""
+    };
+    let source = format!(
+        "fn main() uses io {{\n    var out = List<{element}>()\n    for i in 0..{n} {{\n        {snapshot}out = out.concat([{}])\n    }}\n    print(\"{{out.len()}}\")\n}}\n",
+        if element == "Int" { "i" } else { "[i]" }
+    );
+    crate::interp::heap::reset_counters();
+    let (output, result) = run(&source, 8, "main");
+    let counters = crate::interp::heap::counters();
+    crate::interp::heap::stop_counters();
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(output, format!("{n}\n"));
+    assert_eq!(counters.live, 0, "{counters:?}");
+    assert_eq!(counters.allocations, counters.logical_frees, "{counters:?}");
+    counters
+}
+
+#[test]
+fn a_replaced_concat_builder_extends_in_place_and_an_alias_still_copies() {
+    for element in ["Int", "List<Int>"] {
+        let retains = [64, 128, 256].map(|n| {
+            let counters = concat_builder_counters(n, element, false);
+            assert_eq!(counters.cow_clones, 0, "{element} {n}: {counters:?}");
+            counters.retains
+        });
+        assert_eq!(
+            retains[2] - retains[1],
+            2 * (retains[1] - retains[0]),
+            "{element}"
+        );
+        let aliased = concat_builder_counters(64, element, true);
+        assert_eq!(aliased.cow_clones, 64, "{element}: {aliased:?}");
+    }
+}
+
+#[test]
+fn a_transferred_replacement_unwinds_from_a_later_argument_and_the_callee() {
+    for (body, message) in [
+        ("out = joined(out, stop())", "after the transfer"),
+        ("out = failing(out)", "inside the callee"),
+    ] {
+        let source = format!(
+            "fn stop() -> List<Int> uses io {{\n    print(\"stopping\")\n    panic(\"after the transfer\")\n}}\nfn joined(left: List<Int>, right: List<Int>) -> List<Int> {{ left.concat(right) }}\nfn failing(values: List<Int>) -> List<Int> uses io {{\n    print(\"{{values.len()}}\")\n    panic(\"inside the callee\")\n}}\nfn main() uses io {{\n    var out = [1, 2]\n    {body}\n}}\n"
+        );
+        let (_, checked) = load(&source);
+        let main = checked.world.fn_info(named(&checked, "main"));
+        replacement_read(&checked, main.body, main.module);
+        crate::interp::heap::reset_counters();
+        let (_, result) = run(&source, 8, "main");
+        let counters = crate::interp::heap::counters();
+        crate::interp::heap::stop_counters();
+        assert_eq!(failure(result).message, message);
+        assert_eq!(counters.live, 0, "{body}: {counters:?}");
+        assert_eq!(
+            counters.allocations, counters.logical_frees,
+            "{body}: {counters:?}"
+        );
+    }
+}
+
+#[test]
+fn a_transferred_replacement_survives_a_depth_refusal_in_a_nested_call() {
+    let source = "fn deep(values: List<Int>, n: Int) -> List<Int> {\n    if n == 0 { values } else { deep(values, n - 1) }\n}\nfn main() {\n    var out = [1]\n    out = deep(out, 16)\n}\n";
+    let (_, checked) = load(source);
+    let main = checked.world.fn_info(named(&checked, "main"));
+    replacement_read(&checked, main.body, main.module);
+    crate::interp::heap::reset_counters();
+    let (_, result) = run(source, 8, "main");
+    let counters = crate::interp::heap::counters();
+    crate::interp::heap::stop_counters();
+    let panic = failure(result);
+    resource_limit(&panic, 8, 9, "deep");
+    assert_eq!(counters.live, 0, "{counters:?}");
+    assert_eq!(counters.allocations, counters.logical_frees, "{counters:?}");
+}

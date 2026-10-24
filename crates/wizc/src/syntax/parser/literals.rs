@@ -32,7 +32,14 @@ pub(super) enum Frame {
         saved: bool,
     },
     String,
-    StringNext(MarkOpened),
+    StringNext {
+        mark: MarkOpened,
+        rejected: bool,
+    },
+    StringAfterHole {
+        mark: MarkOpened,
+        rejected: bool,
+    },
     Hole {
         mark: MarkOpened,
         brace: Span,
@@ -107,6 +114,7 @@ impl Parser<'_, '_, '_> {
                     let mut depth = 1usize;
                     while !self.at_eof()? {
                         match self.nth(0)? {
+                            T::HoleRejected | T::StringRejected => break,
                             T::LBracket | T::LParen | T::LBrace => depth += 1,
                             T::RBracket | T::RParen if depth == 1 => break,
                             T::RBrace => break,
@@ -247,18 +255,22 @@ impl Parser<'_, '_, '_> {
             Frame::String => {
                 let mark = self.open()?;
                 self.expect(T::StringOpen)?;
-                work.push(Step::Literal(Frame::StringNext(mark)))?;
+                work.push(Step::Literal(Frame::StringNext {
+                    mark,
+                    rejected: false,
+                }))?;
             }
-            Frame::StringNext(mark) => match self.nth(0)? {
+            Frame::StringNext { mark, rejected } => match self.nth(0)? {
                 T::StringText => {
                     self.advance()?;
-                    work.push(Step::Literal(Frame::StringNext(mark)))?;
+                    work.push(Step::Literal(Frame::StringNext { mark, rejected }))?;
                 }
                 T::HoleOpen => {
                     let hole = self.open()?;
                     let brace = self.cur_span()?;
                     self.advance()?;
                     let saved = self.set_nl(false)?;
+                    self.skip_newlines()?;
                     let before = self.diagnostics.len();
                     work.schedule([
                         Step::Parse(Rule::Expression(0)),
@@ -268,30 +280,67 @@ impl Parser<'_, '_, '_> {
                             saved,
                             before,
                         }),
-                        Step::Literal(Frame::StringNext(mark)),
+                        Step::Literal(Frame::StringAfterHole { mark, rejected }),
                     ])?;
                 }
                 T::StringClose => {
                     self.advance()?;
-                    work.emit(self.close(mark, StringExpr)?)?;
+                    work.emit(self.close(
+                        mark,
+                        if rejected {
+                            RejectedStringExpr
+                        } else {
+                            StringExpr
+                        },
+                    )?)?;
                 }
-                _ => work.emit(self.close(mark, StringExpr)?)?,
+                T::StringRejected => {
+                    self.advance()?;
+                    work.emit(self.close(mark, RejectedStringExpr)?)?;
+                }
+                _ => work.emit(self.close(mark, RejectedStringExpr)?)?,
             },
+            Frame::StringAfterHole { mark, rejected } => {
+                let child = work.closed()?;
+                self.meter.work(1)?;
+                let rejected = rejected
+                    || matches!(
+                        self.events[child.index],
+                        Event::Open {
+                            kind: RejectedStringHole,
+                            ..
+                        }
+                    );
+                work.push(Step::Literal(Frame::StringNext { mark, rejected }))?;
+            }
             Frame::Hole {
                 mark,
                 brace,
                 saved,
                 before,
             } => {
-                if self.at(T::FormatSpec)? {
+                let formatted = self.at(T::FormatSpec)?;
+                if formatted {
                     self.advance()?;
                 }
-                if !self.at(T::HoleClose)? {
+                let rejected = !self.at(T::HoleClose)?;
+                if rejected && !(formatted && self.at(T::HoleRejected)?) {
                     self.unparsed_hole(brace, before)?;
                 }
-                self.expect(T::HoleClose)?;
+                if rejected && self.at(T::HoleRejected)? {
+                    self.advance()?;
+                } else {
+                    self.expect(T::HoleClose)?;
+                }
                 self.restore_nl(saved)?;
-                work.emit(self.close(mark, StringHole)?)?;
+                work.emit(self.close(
+                    mark,
+                    if rejected {
+                        RejectedStringHole
+                    } else {
+                        StringHole
+                    },
+                )?)?;
             }
         }
         Ok(())

@@ -3120,6 +3120,13 @@ fn same_semantics(
             || !same_map(
                 meter,
                 4,
+                &before.marked_names,
+                &after.marked_names,
+                |meter, before, after| same_scalar(meter, before, after),
+            )?
+            || !same_map(
+                meter,
+                4,
                 &before.call_type_args,
                 &after.call_type_args,
                 |meter, before, after| same_ty_slice(meter, before, after),

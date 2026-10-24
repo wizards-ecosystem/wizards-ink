@@ -156,8 +156,8 @@ No dimension is graded. A grade needs complete evidence rows, and every dimensio
 lacks at least one:
 - **Coverage:** 68 catalog tasks lack an implementation, and original-task fidelity gaps
   remain open.
-- **Correctness:** WZA-005 remains an open defect, and backend agreement is not an
-  independent oracle.
+- **Correctness:** backend agreement is not an independent oracle. WZA-005 is repaired,
+  but its G-023 qualification is open.
 - **Diagnostics:** the probes have no reviewed expectations.
 - **Tooling, performance and differentiation:** their evidence rows do not exist yet.
 

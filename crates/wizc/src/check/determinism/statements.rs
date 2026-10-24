@@ -18,6 +18,9 @@ impl<'a> Checker<'a, '_> {
         let span = stmt.span;
         work.defer(self.budget, Frame::Cleanup(span))?;
         match &stmt.kind {
+            StmtKind::RejectedFunction(_) => {
+                work.value = self.workspace.value_unknown(self.budget)?;
+            }
             StmtKind::Let { target, value, .. } => {
                 let (target, value) = (*target, *value);
                 work.defer(self.budget, Frame::LetDone { target, value })?;

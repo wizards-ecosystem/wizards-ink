@@ -122,12 +122,16 @@ impl<'s> Lexer<'s, '_, '_> {
                             "unterminated-string",
                             format_args!("{}", "string literal is never closed"),
                         )?;
-                        break;
+                        self.reject_string_owners(true)?;
+                        continue;
                     }
                     self.string_piece()?;
                 }
                 _ => {
                     if self.at_eof() {
+                        if !self.stack.is_empty() {
+                            self.reject_string_owners(true)?;
+                        }
                         break;
                     }
                     self.normal_token()?;
@@ -1156,7 +1160,7 @@ impl<'s> Lexer<'s, '_, '_> {
                         "unterminated-string",
                         format_args!("{}", "string literal is never closed"),
                     )?;
-                    self.stack.pop();
+                    self.reject_string_owners(true)?;
                     return Ok(());
                 }
                 Some('\r' | '\n') if !multiline => {
@@ -1165,7 +1169,7 @@ impl<'s> Lexer<'s, '_, '_> {
                         "unterminated-string",
                         format_args!("{}", "string literal is never closed"),
                     )?;
-                    self.stack.pop();
+                    self.reject_string_owners(false)?;
                     return Ok(());
                 }
                 Some('\r') => {
@@ -1261,6 +1265,22 @@ impl<'s> Lexer<'s, '_, '_> {
                     }
                 }
             }
+        }
+    }
+
+    fn reject_string_owners(&mut self, eof: bool) -> Result<(), CompilerError> {
+        loop {
+            self.meter.work(1)?;
+            let kind = match self.stack.last() {
+                None => return Ok(()),
+                Some(Frame::Str {
+                    multiline: true, ..
+                }) if !eof => return Ok(()),
+                Some(Frame::Str { .. }) => TokenKind::StringRejected,
+                Some(Frame::Hole { .. }) => TokenKind::HoleRejected,
+            };
+            self.emit_at(kind, self.pos)?;
+            self.stack.pop();
         }
     }
 
@@ -1458,15 +1478,9 @@ impl<'s> Lexer<'s, '_, '_> {
             )?;
         }
         self.emit(TokenKind::FormatSpec, start)?;
-        // A spec that ran to the end of its line or to the closing quote ends
-        // the hole with it. Leaving the hole open handed that quote to
-        // `normal_token`, which opened a *second* string with it and swallowed
-        // the rest of the file: one missing `}` drew ten diagnostics, nine of
-        // them about the wreckage. The close is zero-width, so the token
-        // stream still reconstructs the source byte for byte.
         if !closed {
+            self.emit_at(TokenKind::HoleRejected, self.pos)?;
             self.stack.pop();
-            self.emit_at(TokenKind::HoleClose, self.pos)?;
         }
         Ok(())
     }

@@ -8,6 +8,10 @@ pub(super) enum Rule {
     TypeArguments,
     String,
     Statement,
+    Function {
+        rejected: bool,
+    },
+    Parameters,
     NestedIf,
     /// The test of an `if` or a `while`: a `Bool` or `let PAT = EXPR`.
     Condition,
@@ -24,6 +28,7 @@ pub(super) enum Step {
     Literal(literals::Frame),
     Control(controls::Frame),
     Statement(statements::Frame),
+    Function(functions::Frame),
     Pattern(patterns::Frame),
     Type(types::Frame),
 }
@@ -102,6 +107,7 @@ impl Parser<'_, '_, '_> {
                 Step::Literal(frame) => self.literal_step(frame, &mut work)?,
                 Step::Control(frame) => self.control_step(frame, &mut work)?,
                 Step::Statement(frame) => self.statement_step(frame, &mut work)?,
+                Step::Function(frame) => self.function_step(frame, &mut work)?,
                 Step::Pattern(frame) => self.pattern_step(frame, &mut work)?,
                 Step::Type(frame) => self.type_step(frame, &mut work)?,
             }
@@ -131,6 +137,10 @@ impl Parser<'_, '_, '_> {
             ])?,
             Rule::Block => work.push(Step::Statement(statements::Frame::Block))?,
             Rule::Statement => work.push(Step::Statement(statements::Frame::Start))?,
+            Rule::Function { rejected } => {
+                work.push(Step::Function(functions::Frame::Start { rejected }))?
+            }
+            Rule::Parameters => work.push(Step::Function(functions::Frame::Parameters))?,
             Rule::NestedIf => work.push(Step::Control(controls::Frame::If))?,
             Rule::Condition => {
                 if self.at(T::Let)? {

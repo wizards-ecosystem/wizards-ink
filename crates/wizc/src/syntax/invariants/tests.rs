@@ -8,6 +8,162 @@ const RECOVERED: &str = include_str!(
 );
 
 #[test]
+fn rejected_named_functions_keep_lossless_headers_defaults_and_nested_bodies() {
+    use crate::syntax::kind::NodeKind;
+    let source = "fn main() {\nfn helper<T: Copy>(x: read T, y: inout Int, z: Int = {\nfn nested(v: Int) -> Int { v }\n0\n}) -> T uses io { x }\nlet after = 1\n}\nfn next() {}\n";
+    let lexed = crate::syntax::lex(source).unwrap();
+    let parsed = crate::syntax::parse(source).unwrap();
+    assert_eq!(parsed.tree.reconstruct(&lexed, source), source);
+    assert_eq!(
+        parsed
+            .diagnostics
+            .iter()
+            .map(|d| d.code)
+            .collect::<Vec<_>>(),
+        ["local-named-function", "local-named-function"]
+    );
+    assert_eq!(
+        parsed
+            .tree
+            .nodes
+            .iter()
+            .filter(|n| n.kind == NodeKind::RejectedFunction)
+            .count(),
+        2
+    );
+    assert_eq!(
+        parsed
+            .tree
+            .nodes
+            .iter()
+            .filter(|n| n.kind == NodeKind::FnItem)
+            .count(),
+        2
+    );
+    assert!(
+        !parsed
+            .tree
+            .nodes
+            .iter()
+            .any(|n| n.kind == NodeKind::ClosureExpr)
+    );
+    let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, _| {
+        tree(source, &lexed, &parsed.tree, meter)
+    });
+    assert!(result.unwrap());
+}
+
+#[test]
+fn rejected_delimiters_keep_lossless_tokens_and_surrounding_owners() {
+    use crate::syntax::{kind::NodeKind, token::TokenKind};
+    for source in [
+        "fn f() {\nassert \"{\" == \"{\"\nlet next = 1\n}\n",
+        "fn f() {\nlet s = \"{if true { \"broken\nlet next = 1\n}\n",
+        "fn f() {\nlet s = \"{match n { _ => \"broken\nlet next = 1\n}\n",
+        "fn f() {\nlet s = \"{[: \"broken\nlet next = 1\n}\n",
+        "fn f() {\nlet s = \"\"\"\n{(\"broken\nremaining\n\"\"\"\nlet next = 1\n}\n",
+        "fn f() {\nlet s = \"{n:.2\"\nlet next = 1\n}\n",
+        "fn f() {\nlet s = \"{(\"broken",
+    ] {
+        let lexed = crate::syntax::lex(source).unwrap();
+        let parsed = crate::syntax::parse(source).unwrap();
+        let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, _| {
+            Ok(super::lexed(source, &lexed, meter)? && tree(source, &lexed, &parsed.tree, meter)?)
+        });
+        assert!(result.unwrap());
+        assert_eq!(parsed.tree.reconstruct(&lexed, source), source);
+        assert!(
+            lexed
+                .tokens
+                .iter()
+                .any(|t| t.kind == TokenKind::HoleRejected)
+        );
+        for token in &lexed.tokens {
+            if matches!(
+                token.kind,
+                TokenKind::StringRejected | TokenKind::HoleRejected
+            ) {
+                assert!(token.span.is_empty());
+            }
+        }
+        assert!(
+            parsed
+                .tree
+                .nodes
+                .iter()
+                .any(|n| n.kind == NodeKind::RejectedStringExpr),
+            "{source}"
+        );
+        if let Some(next) = source.find("let next") {
+            let body = parsed
+                .tree
+                .nodes
+                .iter()
+                .find(|n| {
+                    n.kind == NodeKind::Block && n.span.start as usize == source.find('{').unwrap()
+                })
+                .unwrap();
+            assert!(
+                body.children.iter().any(|child| match child {
+                    Child::Node(id) => {
+                        let node = parsed.tree.node(*id);
+                        node.kind == NodeKind::LetStmt && node.span.start == next as u32
+                    }
+                    Child::Token(_) => false,
+                }),
+                "{source}"
+            );
+        }
+        if let Some(closer) = source.rfind("\"\"\"") {
+            assert!(
+                lexed
+                    .tokens
+                    .iter()
+                    .any(|t| { t.kind == TokenKind::StringClose && t.span.start == closer as u32 })
+            );
+        }
+    }
+}
+
+#[test]
+fn live_multiline_holes_and_nested_strings_keep_real_delimiters() {
+    use crate::syntax::{kind::NodeKind, token::TokenKind};
+    for source in [
+        "fn f() {\nlet s = \"{if true {\n1\n} else {\n2\n}}\"\ns\n}\n",
+        "fn f() {\nlet s = \"{match n {\n_ => \"ok\"\n}}\"\ns\n}\n",
+        "fn f() {\nlet s = \"{\n\"\"\"\ntext\n\"\"\"\n}\"\ns\n}\n",
+        "fn f() {\nlet s = \"{([1, 2])[0]}\"\ns\n}\n",
+        "fn f() {\nlet s = \"{{}} {\"a\\\"b\"}\"\nlet raw_text = raw\"{\"\ns\n}\n",
+    ] {
+        let lexed = crate::syntax::lex(source).unwrap();
+        let parsed = crate::syntax::parse(source).unwrap();
+        assert!(
+            lexed.diagnostics.is_empty(),
+            "{source}: {:?}",
+            lexed.diagnostics
+        );
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "{source}: {:?}",
+            parsed.diagnostics
+        );
+        assert_eq!(parsed.tree.reconstruct(&lexed, source), source);
+        assert!(
+            !lexed
+                .tokens
+                .iter()
+                .any(|t| { matches!(t.kind, TokenKind::HoleRejected | TokenKind::StringRejected) })
+        );
+        assert!(!parsed.tree.nodes.iter().any(|n| {
+            matches!(
+                n.kind,
+                NodeKind::RejectedStringExpr | NodeKind::RejectedStringHole
+            )
+        }));
+    }
+}
+
+#[test]
 fn source_and_recovered_trees_retain_exact_tokens_and_significant_spans() {
     for source in ["", "  \n", "\"界 {1 + @}\"", VALID, RECOVERED] {
         let lexed = crate::syntax::lex(source).unwrap();

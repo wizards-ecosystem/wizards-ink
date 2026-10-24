@@ -69,6 +69,7 @@ impl<'a> Walk<'a> {
                         checker.visible_from = Some(stmt.span.end);
                         checker.bind_binder_pattern(target, &bind_ty, mutable, false, None)?;
                         checker.visible_from = None;
+                        walk.rejected_pattern_children(target)?;
                         walk.result(if matches!(checker.shallow(&value_ty)?, Ty::Never) {
                             materialize::never_type(checker.budget)?
                         } else {
@@ -136,6 +137,7 @@ impl<'a> Walk<'a> {
                     walk.infer(expr, None)?;
                 }
                 ast::StmtKind::Loop(loop_kind) => walk.loop_statement(loop_kind)?,
+                ast::StmtKind::RejectedFunction(function) => walk.rejected_function(function)?,
                 ast::StmtKind::Assert { cond, message } => {
                     walk.next(move |checker, walk| {
                         let ty = walk.take()?;
@@ -194,6 +196,7 @@ impl<'a> Walk<'a> {
                         Ok(())
                     })?;
                     walk.loop_body(body)?;
+                    walk.rejected_pattern_children(pat)?;
 
                     Ok(())
                 })?;
@@ -387,6 +390,7 @@ impl<'a> Walk<'a> {
                 })?;
                 walk.infer(guard, None)?;
             }
+            walk.rejected_pattern_children(arm.pat)?;
 
             Ok(())
         })?;
@@ -503,5 +507,149 @@ impl Checker<'_> {
             }
         }
         Ok(())
+    }
+}
+
+impl<'a> Walk<'a> {
+    pub(super) fn rejected_function(&mut self, function: ast::RejectedFunction) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            checker.bind_rejected_name(&function.name, function.span)?;
+            let (signature, diagnostics) = checker.world.lower_rejected_signature(
+                checker.budget,
+                checker.module_id,
+                checker.ast,
+                &checker.generic_names,
+                &checker.param_bounds,
+                checker.active_witnesses(),
+                &function,
+            )?;
+            checker.extend_diagnostics(diagnostics)?;
+            let crate::check::world::RejectedSignature { names, bounds, witnesses, params, ret } = signature;
+            let frame = retire::admit(checker.budget, 1, || rejected::RejectedFrame {
+                names: std::mem::replace(&mut checker.generic_names, names),
+                bounds: std::mem::replace(&mut checker.param_bounds, bounds),
+                witnesses: checker.recovery_witnesses.replace(witnesses),
+                obligations: checker.obligations.len(),
+                conversions: checker.conversions.len(),
+                row_checks: checker.row_checks.len(),
+                audit: checker.audit.len(),
+                const_mode: std::mem::replace(&mut checker.const_mode, false),
+                scope_depth: std::mem::replace(&mut checker.scope_depth, 0),
+            })?;
+            checker.push_body_mode(function.body, checker.copy_ty(&ret)?, false, Some(function.span))?;
+            for (param, ty) in function.params.iter().zip(&params) {
+                checker.budget.work(1)?;
+                let root = checker.reserve_param(param.inout, checker.copy_ty(ty)?)?;
+                if (param.inout || param.read)
+                    && !matches!(&checker.ast.pat(param.pattern).kind,
+                        ast::PatKind::Path { segments, args: None } if segments.len() == 1)
+                {
+                    let (code, message) = if param.read {
+                        ("read-pattern", "a `read` parameter must be one plain name: taking it apart would move the caller's value")
+                    } else {
+                        ("inout-pattern", "an `inout` parameter must be one plain name so its value has one place to write back to")
+                    };
+                    checker.error(code, checker.ast.pat(param.pattern).span, message)?;
+                }
+                checker.bind_binder_pattern(param.pattern, ty, false, true, Some(root))?;
+            }
+            let expected = if checker.names_numeric_domain(&ret)? {
+                Some(checker.copy_ty(&ret)?)
+            } else { None };
+            walk.next(move |checker, walk| {
+                let body_ty = walk.take()?;
+                checker.check_body_result(function.body, &body_ty, &ret)?;
+                retire::finish(checker.budget, (body_ty, ret), Ok(()))?;
+                checker.settle_rejected_frame(&frame)?;
+                checker.pop_body()?;
+                let names = std::mem::replace(&mut checker.generic_names, frame.names);
+                let bounds = std::mem::replace(&mut checker.param_bounds, frame.bounds);
+                let witnesses = std::mem::replace(&mut checker.recovery_witnesses, frame.witnesses);
+                checker.const_mode = frame.const_mode;
+                checker.scope_depth = frame.scope_depth;
+                retire::finish(checker.budget, (names, (bounds, witnesses)), Ok(()))?;
+                walk.result(materialize::unit_type(checker.budget)?)
+            })?;
+            walk.infer(function.body, expected)?;
+            for (param, ty) in function.params.into_iter().zip(params).rev() {
+                if let Some(default) = param.default {
+                    walk.rejected_default(default, ty)?;
+                } else {
+                    retire::finish(checker.budget, ty, Ok(()))?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn rejected_default(&mut self, expr: ExprId, ty: Ty) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            checker.push_body(expr, checker.copy_ty(&ty)?, false)?;
+            let outer = std::mem::replace(&mut checker.const_mode, true);
+            walk.next(move |checker, walk| {
+                let ty = walk.take()?;
+                retire::finish(checker.budget, ty, Ok(()))?;
+                checker.const_mode = outer;
+                checker.pop_body()
+            })?;
+            walk.infer(expr, Some(ty))
+        })
+    }
+
+    pub(super) fn rejected_pattern_children(&mut self, pat: PatId) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let mut pending = Vec::new();
+            let mut capacity = 0;
+            let mut children = Vec::new();
+            let mut child_capacity = 0;
+            finalize::push(checker.budget, &mut pending, &mut capacity, pat)?;
+            while let Some(pat) = pending.pop() {
+                checker.budget.work(1)?;
+                match &checker.ast.pat(pat).kind {
+                    ast::PatKind::Missing(retained) => {
+                        for child in retained {
+                            finalize::push(
+                                checker.budget,
+                                &mut children,
+                                &mut child_capacity,
+                                (*child, checker.ast.pat(pat).span),
+                            )?;
+                        }
+                    }
+                    ast::PatKind::Wildcard(parts)
+                    | ast::PatKind::Tuple(parts)
+                    | ast::PatKind::Or(parts) => {
+                        for child in parts.iter().rev() {
+                            finalize::push(checker.budget, &mut pending, &mut capacity, *child)?;
+                        }
+                    }
+                    ast::PatKind::Path {
+                        args: Some(args), ..
+                    } => {
+                        for arg in args.args.iter().rev() {
+                            finalize::push(checker.budget, &mut pending, &mut capacity, arg.pat)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for (child, boundary) in children.into_iter().rev() {
+                walk.next(move |checker, walk| {
+                    checker.push_body_mode(
+                        child,
+                        materialize::error_type(checker.budget)?,
+                        false,
+                        Some(boundary),
+                    )?;
+                    walk.next(|checker, walk| {
+                        let ty = walk.take()?;
+                        retire::finish(checker.budget, ty, Ok(()))?;
+                        checker.pop_body()
+                    })?;
+                    walk.infer(child, None)
+                })?;
+            }
+            Ok(())
+        })
     }
 }

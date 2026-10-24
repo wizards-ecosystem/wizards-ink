@@ -1,0 +1,11 @@
+fn outer(xs: List<Int>) -> Int {
+    fn helper(x: Int) -> Int {
+        x * 2
+    }
+    var s = 0
+    for x in xs {
+        s += helper(x)
+    }
+    let later: Int = "text"
+    s + later
+}

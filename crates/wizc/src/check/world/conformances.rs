@@ -122,7 +122,7 @@ pub struct ConformanceInfo {
 
 /// One interface bound on a type parameter, which is also one dictionary the
 /// generic receives.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BoundWitness {
     pub param: u32,
     pub interface: InterfaceId,

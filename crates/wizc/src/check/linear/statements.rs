@@ -4,6 +4,7 @@ use super::*;
 impl<'a> Walk<'a> {
     pub(super) fn start_stmt(&mut self, stmt: &'a ast::Stmt, work: &mut Work<'a>) -> Result<()> {
         match &stmt.kind {
+            StmtKind::RejectedFunction(_) => {}
             StmtKind::Let { target, value, .. } => {
                 work.push(|| Frame::Let {
                     target: *target,

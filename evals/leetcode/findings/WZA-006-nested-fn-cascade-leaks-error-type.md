@@ -7,8 +7,12 @@
 - Area: parser, checker
 - Found by: scratch probe while writing `AUTHORING.md`
 - Law: spec/05 declares functions at module level only and never mentions nested declarations; spec/04 "Typed holes" and spec/08 establish that a cascade after one mistake is a defect the language cares about ("one hole never cascades into errors about the code around it").
-- Status of law: gap (the spec is silent on nested `fn`), plus a diagnostic defect (the `{error}` placeholder is not a user-facing type).
-- Planned: none found.
+- Status of law: repaired. spec/05 now says a named function is declared at module
+  scope; a nested `fn name(...)` is one `local-named-function`, its signature and body are
+  still checked, and later uses of the name are not reported again. No diagnostic renders
+  `{error}`. The [resilience tests](../../../crates/wizc/tests/resilience.rs) cover the
+  repro and an error inside the refused body. G-023 and G-024 qualification remains open.
+- Planned: none.
 
 ## Repro
 

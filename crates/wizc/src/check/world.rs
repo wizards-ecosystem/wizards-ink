@@ -46,6 +46,29 @@ use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
+pub(in crate::check) struct RejectedSignature {
+    pub names: Vec<String>,
+    pub bounds: Vec<TraitSet>,
+    pub witnesses: Vec<BoundWitness>,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+}
+
+impl retire::Retirement for RejectedSignature {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(
+            budget,
+            [
+                &self.names as &dyn retire::Retirement,
+                &self.bounds,
+                &self.witnesses,
+                &self.params,
+                &self.ret,
+            ],
+        )
+    }
+}
+
 #[derive(Clone, Copy)]
 enum HashablePosition {
     MapKey,
@@ -3359,6 +3382,131 @@ impl World {
             }
         }
         self.effects.lookup_for(meter, None, &text)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::check) fn lower_rejected_signature(
+        &self,
+        budget: &dyn Budget,
+        module_id: ModuleId,
+        module: &ast::Module,
+        leading_names: &[String],
+        leading_bounds: &[TraitSet],
+        leading_witnesses: &[BoundWitness],
+        function: &ast::RejectedFunction,
+    ) -> Result<(RejectedSignature, Transferred<Vec<Diagnostic>>), CompilerError> {
+        use crate::check::transaction::copy::BeforeImage;
+        use crate::compiler_control::materialize::{RetirementPermit, text_eq};
+
+        let meter = Controlled(budget);
+        let mut diagnostics = TransferredVec::new(budget)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let signature = owner.try_create(|| {
+            let mut names = bootstrap::materialize::vector(&meter)?;
+            let mut name_capacity = 0;
+            for name in leading_names {
+                meter.work(1)?;
+                let name = bootstrap::materialize::text_record(&meter, name)?;
+                meter.grow(&mut names, &mut name_capacity, 1)?;
+                names.push(name);
+            }
+            for generic in &function.generics {
+                meter.work(1)?;
+                for name in names.iter_mut().take(leading_names.len()) {
+                    if text_eq(budget, name, &generic.name.text)? {
+                        meter.work(1)?;
+                        name.clear();
+                    }
+                }
+                let name = bootstrap::materialize::text_record(&meter, &generic.name.text)?;
+                meter.grow(&mut names, &mut name_capacity, 1)?;
+                names.push(name);
+            }
+            let bounds = declarations::resolve_bounds_after_with(
+                &meter,
+                module,
+                leading_bounds,
+                &function.generics,
+            )?;
+            let scope = TypeLoweringScope {
+                module_id,
+                module,
+                generics: &names,
+                bounds: &bounds,
+            };
+            let mut checks = bootstrap::materialize::vector(&meter)?;
+            let mut check_capacity = 0;
+            let mut witnesses = bootstrap::materialize::vector(&meter)?;
+            let mut witness_capacity = 0;
+            for witness in leading_witnesses {
+                meter.work(1)?;
+                let witness = witness.copy_in(budget)?;
+                meter.grow(&mut witnesses, &mut witness_capacity, 1)?;
+                witnesses.push(witness);
+            }
+            let own = self.interface_bounds(
+                &meter,
+                scope,
+                meter.index(leading_names.len())?,
+                &function.generics,
+                true,
+                &mut diagnostics,
+                &mut checks,
+                &mut check_capacity,
+            )?;
+            for witness in own {
+                meter.work(1)?;
+                meter.grow(&mut witnesses, &mut witness_capacity, 1)?;
+                witnesses.push(witness);
+            }
+            let mut params = bootstrap::materialize::vector(&meter)?;
+            let mut param_capacity = 0;
+            for param in &function.params {
+                meter.work(1)?;
+                let ty = self.lower_parameter_type(
+                    &meter,
+                    scope,
+                    param.ty,
+                    &mut diagnostics,
+                    &mut checks,
+                    &mut check_capacity,
+                )?;
+                meter.grow(&mut params, &mut param_capacity, 1)?;
+                params.push(ty);
+            }
+            let ret = match function.ret {
+                Some(ty) => self.lower_signature_type(
+                    &meter,
+                    scope,
+                    ty,
+                    &mut diagnostics,
+                    &mut checks,
+                    &mut check_capacity,
+                )?,
+                None => {
+                    bootstrap::materialize::tuple(&meter, bootstrap::materialize::vector(&meter)?)?
+                }
+            };
+            let uses = self.resolve_uses_with(
+                &meter,
+                module_id,
+                function.uses.as_ref(),
+                &mut diagnostics,
+            )?;
+            uses.retire_in(budget)?;
+            self.validate_signature_types_with(&meter, module_id, checks, &mut diagnostics)?;
+            meter.nodes(1)?;
+            meter.poll()?;
+            Ok::<_, CompilerError>(RejectedSignature {
+                names,
+                bounds,
+                witnesses,
+                params,
+                ret,
+            })
+        })?;
+        Ok((signature.into_inner(), diagnostics.finish()))
     }
 
     /// TypeRef to Ty within a module and a generic scope; `bare_row` is the

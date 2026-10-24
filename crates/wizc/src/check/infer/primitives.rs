@@ -186,6 +186,9 @@ impl Checker<'_> {
     }
 
     pub(super) fn push_inout_type(&mut self, call: ExprId, param: u32, ty: Ty) -> CheckResult<()> {
+        if self.recovery_boundary().is_some() {
+            return finish(self.budget, ty, Ok(()));
+        }
         let bounds = materialize::sequence(self.budget, &self.param_bounds, |bounds| {
             bounds.copy_in(self.budget)
         });
@@ -214,6 +217,9 @@ impl Checker<'_> {
     }
 
     pub(super) fn push_call_type_args(&mut self, expr: ExprId, args: Vec<Ty>) -> CheckResult<()> {
+        if self.recovery_boundary().is_some() {
+            return finish(self.budget, args, Ok(()));
+        }
         let prepared = match self
             .call_type_args
             .prepare_push_in(self.budget, &mut self.resources.call_type_args)
@@ -387,6 +393,9 @@ impl Checker<'_> {
         )
     }
     pub(super) fn insert_call_res(&mut self, key: ExprId, value: CallRes) -> CheckResult<()> {
+        if self.recovery_boundary().is_some() {
+            return finish(self.budget, value, Ok(()));
+        }
         self.tables.insert_in(
             |tables| &mut tables.call_res,
             key,
@@ -455,6 +464,9 @@ impl Checker<'_> {
         key: ExprId,
         value: Vec<Evidence>,
     ) -> CheckResult<()> {
+        if self.recovery_boundary().is_some() {
+            return finish(self.budget, value, Ok(()));
+        }
         self.tables.insert_in(
             |tables| &mut tables.dictionaries,
             key,

@@ -279,7 +279,7 @@ impl<'c, 'a> Patterns<'c, 'a> {
     }
 
     #[cfg(test)]
-    fn current_scope_bindings(&self) -> CheckResult<Vec<(String, u32)>> {
+    fn current_scope_bindings(&self) -> CheckResult<Vec<(String, resources::ScopeBinding)>> {
         self.checker.budget.work(1)?;
         match self.checker.body().scopes.last() {
             Some(scope) => materialize::sequence(self.checker.budget, scope, |(name, slot)| {
@@ -336,7 +336,7 @@ impl<'c, 'a> Patterns<'c, 'a> {
             .push_pat_ty(pat, self.checker.copy_ty(&expected)?)?;
         let span = self.checker.ast.pat(pat).span;
         match materialize::copy_pat_kind(self.checker.budget, &self.checker.ast.pat(pat).kind)? {
-            ast::PatKind::Missing => {}
+            ast::PatKind::Missing(_) => {}
             ast::PatKind::Wildcard(refused) => {
                 let slot = self
                     .checker
@@ -650,7 +650,9 @@ impl Checker<'_> {
     }
 
     #[cfg(test)]
-    pub(super) fn current_scope_bindings(&mut self) -> CheckResult<Vec<(String, u32)>> {
+    pub(super) fn current_scope_bindings(
+        &mut self,
+    ) -> CheckResult<Vec<(String, resources::ScopeBinding)>> {
         Patterns::new(self, Mode::Match).current_scope_bindings()
     }
 }

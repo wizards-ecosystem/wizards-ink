@@ -65,6 +65,7 @@ struct ResolvedCall {
     optional: bool,
     span: Span,
     receiver_value: Option<Value>,
+    receiver_evaluated: bool,
     receiver_place: Option<Place>,
     given_values: Vec<Option<Value>>,
     given_places: Vec<Option<Place>>,
@@ -92,6 +93,7 @@ impl ResolvedCall {
             optional,
             span,
             receiver_value: None,
+            receiver_evaluated: false,
             receiver_place: None,
             given_values: (0..len).map(|_| None).collect(),
             given_places: (0..len).map(|_| None).collect(),
@@ -852,6 +854,7 @@ impl Machine<'_, '_> {
                     Ok(value) => value,
                     Err(signal) => return Action::Signal(*signal),
                 };
+                state.receiver_evaluated = true;
                 state.receiver_value = Some(if state.optional {
                     match self.interp.expect_option(value) {
                         Some(value) => value,
@@ -1617,6 +1620,7 @@ impl Machine<'_, '_> {
                 self.next_place(state)
             }
             Cont::ReceiverValue(mut state) => {
+                state.receiver_evaluated = true;
                 state.receiver_value = Some(if state.optional {
                     match self.interp.expect_option(value) {
                         Some(value) => value,
@@ -2423,7 +2427,7 @@ impl Machine<'_, '_> {
                     }
                     None => state
                         .params
-                        .push(state.receiver_value.clone().expect("receiver evaluated")),
+                        .push(state.receiver_value.take().expect("receiver evaluated")),
                 },
                 ArgSource::Given(0) if matches!(state.res.target, CallTarget::StructUpdate(_)) => {
                     state.params.push(Value::unit());
@@ -2458,7 +2462,7 @@ impl Machine<'_, '_> {
 
     fn dispatch_resolved(&mut self, state: ResolvedCall) -> Action {
         let module = self.module();
-        if state.receiver_value.is_some()
+        if state.receiver_evaluated
             && let Some(receiver) = state.receiver
             && !self
                 .param_of(&state, ArgSource::Receiver)
@@ -2966,6 +2970,9 @@ impl Machine<'_, '_> {
     fn start_stmt(&mut self, stmt: ast::Stmt) -> Action {
         let module = self.module();
         match stmt.kind {
+            ast::StmtKind::RejectedFunction(_) => {
+                unreachable!("rejected declaration survived checking")
+            }
             ast::StmtKind::Let { target, value, .. } => {
                 self.conts.push(Cont::Let {
                     pattern: target,

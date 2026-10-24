@@ -40,6 +40,7 @@ pub enum NodeKind {
     ReturnStmt,
     AssertStmt,
     ExprStmt,
+    RejectedFunction,
 
     NameExpr,
     LiteralExpr,
@@ -47,6 +48,8 @@ pub enum NodeKind {
     HoleExpr,
     StringExpr,
     StringHole,
+    RejectedStringExpr,
+    RejectedStringHole,
     ParenExpr,
     TupleExpr,
     ListExpr,

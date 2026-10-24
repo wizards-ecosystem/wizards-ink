@@ -111,7 +111,7 @@ impl Walk<'_> {
                 PatKind::Tuple(items) | PatKind::Or(items) | PatKind::Wildcard(items) => {
                     pending.extend(items.iter().rev().copied())?;
                 }
-                PatKind::Missing
+                PatKind::Missing(_)
                 | PatKind::LitInt(_)
                 | PatKind::LitBool(_)
                 | PatKind::LitStr(_)
@@ -135,6 +135,7 @@ impl Walk<'_> {
         for stmt in block.stmts.iter().rev() {
             self.budget.work(1)?;
             match &stmt.kind {
+                StmtKind::RejectedFunction(_) => {}
                 StmtKind::Let { target, value, .. } => {
                     pending.push(|| Step::Bind(*target))?;
                     pending.push(|| Step::Expr(*value, boundary))?;

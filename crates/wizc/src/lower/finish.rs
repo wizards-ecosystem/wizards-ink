@@ -22,28 +22,43 @@ impl Lowerer<'_, '_, '_> {
         Ok(match input.role {
             Role::Expr => Built::Expr(self.finish_expr(node, children)?),
             Role::Pat => {
-                let kind = if self.kind(node)? == N::LiteralPat
-                    && self.node_of(node, N::StringExpr)?.is_some()
-                {
-                    let string = self
-                        .node_of(node, N::StringExpr)?
-                        .expect("the literal string");
+                let string = if self.kind(node)? == N::LiteralPat {
+                    self.nodes(node, |kind| {
+                        matches!(kind, N::StringExpr | N::RejectedStringExpr)
+                    })?
+                    .first()
+                    .copied()
+                } else {
+                    None
+                };
+                let kind = if let Some(string) = string {
                     let mut text = String::new();
                     let mut capacity = 0;
+                    let mut retained = Vec::new();
+                    let mut retained_capacity = 0;
+                    let mut rejected = self.kind(string)? == N::RejectedStringExpr;
                     for part in children.next().expect("string parts").parts() {
                         self.meter.work(1)?;
                         match part {
                             StrPart::Text(part) => {
                                 self.meter.append_text(&mut text, &mut capacity, &part)?
                             }
-                            StrPart::Hole { .. } => self.error(
-                                "pattern-string-hole",
-                                self.span(string)?,
-                                format_args!("string patterns are literal: no `{{}}` holes"),
-                            )?,
+                            StrPart::Hole { expr, .. } => {
+                                self.error(
+                                    "pattern-string-hole",
+                                    self.span(string)?,
+                                    format_args!("string patterns are literal: no `{{}}` holes"),
+                                )?;
+                                rejected = true;
+                                push(self.meter, &mut retained, &mut retained_capacity, expr)?;
+                            }
                         }
                     }
-                    PatKind::LitStr(text)
+                    if rejected {
+                        PatKind::Missing(retained)
+                    } else {
+                        PatKind::LitStr(text)
+                    }
                 } else {
                     let children = collect(self.meter, children.map(Built::pat))?;
                     self.finish_pat(node, children)?
@@ -126,6 +141,30 @@ impl Lowerer<'_, '_, '_> {
                 self.meter.nodes(1)?;
                 Built::Param(ClosureParam { pattern, ty })
             }
+            Role::FunctionParams => Built::FunctionParams(collect(
+                self.meter,
+                children.map(|child| {
+                    let Built::FunctionParam(param) = child else {
+                        unreachable!("a function parameter")
+                    };
+                    param
+                }),
+            )?),
+            Role::FunctionParam => {
+                let pattern = children.next().expect("the parameter pattern").pat();
+                let ty = children.next().expect("the parameter type").ty();
+                let default = children.next().map(Built::expr);
+                let inout = self.has(node, T::Inout)?;
+                let read = self.has(node, T::Ident)?;
+                self.meter.nodes(1)?;
+                Built::FunctionParam(Param {
+                    pattern,
+                    inout,
+                    read,
+                    ty,
+                    default,
+                })
+            }
             Role::StringParts => Built::Parts(self.finish_string_parts(node, children)?),
             Role::StringHole => {
                 let expr_node = self.expr_children(node)?.first().copied();
@@ -134,7 +173,9 @@ impl Lowerer<'_, '_, '_> {
                     None => String::new(),
                 };
                 let expr = children.next().expect("the hole expression").expr();
-                let format = if let Some(token) = self.token_of(node, T::FormatSpec)? {
+                let format = if self.kind(node)? != N::RejectedStringHole
+                    && let Some(token) = self.token_of(node, T::FormatSpec)?
+                {
                     let text = token.span.text(self.source);
                     match text::parse_format_spec(self.meter, &text[1..])? {
                         Ok(spec) => Some(spec),
@@ -179,6 +220,17 @@ impl Lowerer<'_, '_, '_> {
             N::LiteralExpr => self.literal(node)?,
             N::HoleExpr => ExprKind::Hole,
             N::StringExpr => ExprKind::Str(children.next().expect("string parts").parts()),
+            N::RejectedStringExpr => {
+                let mut retained = Vec::new();
+                let mut capacity = 0;
+                for part in children.next().expect("rejected string parts").parts() {
+                    self.meter.work(1)?;
+                    if let StrPart::Hole { expr, .. } = part {
+                        push(self.meter, &mut retained, &mut capacity, expr)?;
+                    }
+                }
+                ExprKind::Missing(retained)
+            }
             N::ParenExpr => {
                 return Ok(children
                     .next()
@@ -448,6 +500,39 @@ impl Lowerer<'_, '_, '_> {
         cut_short: bool,
     ) -> Result<Option<StmtKind>, CompilerError> {
         Ok(match self.kind(node)? {
+            N::RejectedFunction => {
+                let Built::FunctionParams(params) = children.next().expect("function parameters")
+                else {
+                    unreachable!("function parameters")
+                };
+                let ret_node = self.type_child(node)?;
+                let ret = ret_node.map(|_| children.next().expect("return type").ty());
+                let body = children.next().expect("rejected function body").expr();
+                let name = self.item_name(node)?;
+                let generics = self.generics(node)?;
+                let uses = self
+                    .node_of(node, N::UsesClause)?
+                    .map(|clause| self.uses_clause(clause))
+                    .transpose()?;
+                let sig_end = if let Some(ret) = ret_node {
+                    self.span(ret)?.end
+                } else if let Some(params) = self.node_of(node, N::ParamList)? {
+                    self.span(params)?.end
+                } else {
+                    name.span.end
+                };
+                self.meter.nodes(1)?;
+                Some(StmtKind::RejectedFunction(RejectedFunction {
+                    name,
+                    generics,
+                    params,
+                    ret,
+                    uses,
+                    sig_end,
+                    body,
+                    span: self.span(node)?,
+                }))
+            }
             N::LetStmt => {
                 let target = children.next().expect("a binding pattern").pat();
                 let ty =
@@ -640,7 +725,9 @@ impl Lowerer<'_, '_, '_> {
                     self.meter.nodes(1)?;
                     push(self.meter, &mut parts, &mut capacity, StrPart::Text(value))?;
                 }
-                Child::Node(hole) if self.kind(hole)? == N::StringHole => {
+                Child::Node(hole)
+                    if matches!(self.kind(hole)?, N::StringHole | N::RejectedStringHole) =>
+                {
                     at_line_start = false;
                     let Built::Part(part) = holes.next().expect("a string hole") else {
                         unreachable!("a string hole")

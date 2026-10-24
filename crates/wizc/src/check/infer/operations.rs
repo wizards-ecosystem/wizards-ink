@@ -408,7 +408,7 @@ impl Checker<'_> {
         } else {
             None
         };
-        if !inout {
+        if !inout && self.recovery_boundary().is_none() {
             let slot = self.reserve_hidden(self.resolve(&ty)?)?;
             self.tables.insert_in(
                 |tables| &mut tables.iter_slots,
@@ -433,6 +433,10 @@ impl Checker<'_> {
     ) -> CheckResult<Ty> {
         self.budget.work(1)?;
         match self.resolve_name(name)? {
+            Resolved::MarkedLocal(mark, ty) => {
+                self.insert_marked_name(expr, mark)?;
+                Ok(ty)
+            }
             Resolved::Value(res, ty) => {
                 self.insert_name_res(expr, res)?;
                 if need_mut {
@@ -602,7 +606,7 @@ impl Checker<'_> {
                 match &self.ast.expr(expr).kind {
                     ExprKind::Name(name) => {
                         break match self.resolve_name(name)? {
-                            Resolved::Value(_, ty) => ty,
+                            Resolved::Value(_, ty) | Resolved::MarkedLocal(_, ty) => ty,
                             _ => materialize::error_type(self.budget)?,
                         };
                     }

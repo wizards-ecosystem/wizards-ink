@@ -28,6 +28,7 @@ mod machine;
 #[cfg(test)]
 mod tests;
 
+#[derive(Debug)]
 pub enum Signal {
     Return(Value),
     Break,
@@ -457,6 +458,21 @@ impl<'a> Interp<'a> {
         let module = frame.module;
         let res = self.tables(module).name_res[&expr];
         match res {
+            NameRes::Local(slot)
+                if matches!(frame.slots.get(slot as usize), Some(Slot::Direct(_)))
+                    && frame.bounds_key.is_some_and(|body| {
+                        self.checked.replacement_read(module, body, expr, slot)
+                    }) =>
+            {
+                self.place_take(
+                    frame,
+                    &Place {
+                        root: res,
+                        projs: Vec::new(),
+                        span: self.ast(module).expr(expr).span,
+                    },
+                )
+            }
             NameRes::Local(slot) => Ok(self.read_slot(frame, slot)),
             NameRes::Capture(idx) => Ok(frame.captures[idx as usize].read()),
             NameRes::Const(id) => self.const_value(id),
@@ -716,7 +732,7 @@ impl<'a> Interp<'a> {
     fn match_pattern(&mut self, frame: &mut Frame, pat: PatId, value: &Value) -> bool {
         let module = frame.module;
         match self.ast(module).pat(pat).kind.clone() {
-            ast::PatKind::Missing => true,
+            ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
             ast::PatKind::Wildcard(_) => {
                 if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
                     self.write_slot(frame, *slot, value.clone());
@@ -839,7 +855,7 @@ impl<'a> Interp<'a> {
                     self.write_slot(frame, *slot, value);
                 }
             }
-            ast::PatKind::Missing => {}
+            ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
             ast::PatKind::Tuple(elems) => {
                 let Value::Tuple(values) = value else {
                     unreachable!("tuple binding type survived checking")

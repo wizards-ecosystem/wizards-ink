@@ -3,7 +3,8 @@ use super::{BodyCtx, CaptureInfo, CaptureKey, CheckResult, LocalInfo};
 use crate::check::transaction::retire::{Publication, Retirement, add, record};
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, Hole, IndexKind,
-    InoutSource, ModuleTables, NameRes, PatRes, StorageRoot, Ty, linear, world::Evidence,
+    InoutSource, MarkedName, ModuleTables, NameRes, PatRes, StorageRoot, Ty, linear,
+    world::Evidence,
 };
 use crate::compiler_control::materialize::Budget;
 
@@ -19,6 +20,8 @@ macro_rules! fixed {
 
 fixed!(
     NameRes,
+    MarkedName,
+    super::resources::ScopeBinding,
     StorageRoot,
     CallTarget,
     ArgSource,
@@ -26,6 +29,10 @@ fixed!(
     CaptureSource,
     Evidence
 );
+
+impl crate::check::transaction::retire::FixedRetirement for super::resources::ScopeBinding {
+    const RETIREMENT_WORK: u64 = 1;
+}
 
 impl Retirement for crate::check::types::Row {
     fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
@@ -53,6 +60,12 @@ impl Retirement for LocalInfo {
 impl Retirement for CaptureInfo {
     fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
         record(budget, [&self.key, &self.ty])
+    }
+}
+
+impl Retirement for super::BoundWitness {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        record(budget, [&self.args])
     }
 }
 
@@ -151,6 +164,7 @@ impl Retirement for ModuleTables {
         let Self {
             diagnostics,
             name_res,
+            marked_names,
             storage_roots,
             call_res,
             call_type_args,
@@ -181,6 +195,7 @@ impl Retirement for ModuleTables {
             [
                 diagnostics,
                 name_res,
+                marked_names,
                 storage_roots,
                 call_res,
                 call_type_args,
@@ -271,7 +286,7 @@ mod tests {
     fn table_retirement_counts_owned_payloads_without_scanning_text() {
         let control = CompilerControl::new(CompilerProfile::default());
         let mut tables = ModuleTables::default();
-        assert_eq!(tables.retirement_work_in(&control).unwrap(), 27);
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 28);
         tables.bindings.push(Binding {
             name: "ordinary name".into(),
             ty: Ty::Int,
@@ -281,11 +296,11 @@ mod tests {
             assignable: false,
             is_param: false,
         });
-        assert_eq!(tables.retirement_work_in(&control).unwrap(), 30);
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 31);
         tables.bindings[0].name = "a different ordinary name".into();
-        assert_eq!(tables.retirement_work_in(&control).unwrap(), 30);
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 31);
         tables.bindings[0].ty = Ty::List(Box::new(Ty::Bool));
-        assert_eq!(tables.retirement_work_in(&control).unwrap(), 32);
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 33);
         assert_eq!(tables.bindings[0].name, "a different ordinary name");
     }
 }

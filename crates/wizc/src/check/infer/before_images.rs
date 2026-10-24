@@ -46,6 +46,7 @@ impl BeforeImage for BodyCtx {
             key: self.key,
             ret: self.ret.copy_in(budget)?,
             escaping: self.escaping,
+            recovery: self.recovery,
             locals: self.locals.copy_in(budget)?,
             scopes: self.scopes.copy_in(budget)?,
             captures: self.captures.copy_in(budget)?,
@@ -62,6 +63,31 @@ impl BeforeImage for ScopeBindings {
         Ok(Self {
             storage: self.storage,
             entries: self.entries.copy_in(budget)?,
+        })
+    }
+}
+
+impl BeforeImage for super::resources::ScopeBinding {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        record(budget)?;
+        Ok(*self)
+    }
+}
+
+impl BeforeImage for super::MarkedName {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        record(budget)?;
+        Ok(*self)
+    }
+}
+
+impl BeforeImage for super::BoundWitness {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        record(budget)?;
+        Ok(Self {
+            param: self.param,
+            interface: self.interface,
+            args: self.args.copy_in(budget)?,
         })
     }
 }

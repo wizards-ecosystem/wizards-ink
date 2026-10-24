@@ -163,7 +163,7 @@ impl Lowerer<'_, '_, '_> {
             N::TuplePat => PatKind::Tuple(children),
             N::LiteralPat => self.literal_pat(node)?,
             N::RangePat => match self.pattern_ints(node)? {
-                None => PatKind::Missing,
+                None => PatKind::Missing(Vec::new()),
                 Some(ints) => {
                     let inclusive = self.has(node, T::DotDotEq)?;
                     let lo = ints.first().copied().unwrap_or(Exact::new(false, 0));
@@ -172,7 +172,7 @@ impl Lowerer<'_, '_, '_> {
                 }
             },
             N::OrPat => PatKind::Or(children),
-            _ => PatKind::Missing,
+            _ => PatKind::Missing(Vec::new()),
         })
     }
 
@@ -210,16 +210,16 @@ impl Lowerer<'_, '_, '_> {
 
     fn literal_pat(&mut self, node: NodeId) -> Result<PatKind, CompilerError> {
         let Some(token) = self.find_token(node, |_| true)? else {
-            return Ok(PatKind::Missing);
+            return Ok(PatKind::Missing(Vec::new()));
         };
         Ok(match token.kind {
             T::Int | T::Minus => match self.pattern_ints(node)?.as_deref() {
                 Some([value]) => PatKind::LitInt(*value),
-                _ => PatKind::Missing,
+                _ => PatKind::Missing(Vec::new()),
             },
             T::True => PatKind::LitBool(true),
             T::False => PatKind::LitBool(false),
-            _ => PatKind::Missing,
+            _ => PatKind::Missing(Vec::new()),
         })
     }
 }

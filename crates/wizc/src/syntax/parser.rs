@@ -1,6 +1,7 @@
 mod controls;
 mod driver;
 mod expressions;
+mod functions;
 mod items;
 mod literals;
 mod metering;
@@ -551,6 +552,9 @@ impl<'s> Parser<'s, '_, '_> {
         let mut open = 0u32;
         while !self.at_eof()? {
             let kind = self.nth(0)?;
+            if matches!(kind, T::HoleRejected | T::StringRejected) {
+                return Ok(());
+            }
             if opens(kind) {
                 open += 1;
             } else if closes(kind) {
@@ -846,30 +850,7 @@ impl<'s> Parser<'s, '_, '_> {
     }
 
     fn fn_item(&mut self) -> Result<(), CompilerError> {
-        let m = self.open()?;
-        self.eat(T::Pub)?;
-        self.expect(T::Fn)?;
-        if !self.operator_name()? {
-            self.expect(T::Ident)?;
-        }
-        if self.at(T::Lt)? {
-            self.generic_params()?;
-        }
-        self.param_list()?;
-        if self.at_past_newlines(T::Arrow)? {
-            self.skip_newlines()?;
-            self.advance()?;
-            self.type_ref()?;
-        }
-        if self.at_past_newlines(T::Uses)? {
-            self.skip_newlines()?;
-            self.uses_clause()?;
-        }
-        if self.at_past_newlines(T::LBrace)? {
-            self.skip_newlines()?;
-        }
-        self.block()?;
-        self.close(m, FnItem)?;
+        self.parse_rule(driver::Rule::Function { rejected: false })?;
         Ok(())
     }
 
@@ -949,38 +930,10 @@ impl<'s> Parser<'s, '_, '_> {
     }
 
     fn param_list(&mut self) -> Result<(), CompilerError> {
-        let m = self.open()?;
-        self.expect(T::LParen)?;
-        let saved = self.set_nl(false)?;
-        loop {
-            self.skip_newlines()?;
-            if self.at(T::RParen)? || self.at_eof()? {
-                break;
-            }
-            let p = self.open()?;
-            self.pattern()?;
-            self.expect(T::Colon)?;
-            if !self.eat(T::Inout)? && self.at_read_mode()? {
-                self.advance()?;
-            }
-            self.type_ref()?;
-            if self.eat(T::Eq)? {
-                self.skip_newlines()?;
-                self.expr(0)?;
-            }
-            self.close(p, Param)?;
-            self.skip_newlines()?;
-            if !self.eat(T::Comma)? {
-                break;
-            }
-        }
-        self.expect(T::RParen)?;
-        self.restore_nl(saved)?;
-        self.close(m, ParamList)?;
+        self.parse_rule(driver::Rule::Parameters)?;
         Ok(())
     }
 
-    /// `read` is a parameter mode only where a type follows it.
     fn at_read_mode(&self) -> Result<bool, CompilerError> {
         Ok(self.at(T::Ident)?
             && self.text_is(self.cur_text()?, "read")?
@@ -1090,11 +1043,21 @@ impl<'s> Parser<'s, '_, '_> {
     }
 
     fn sync_stmt(&mut self) -> Result<(), CompilerError> {
-        if self.at(T::Newline)? || self.at(T::RBrace)? || self.at_eof()? {
+        if matches!(
+            self.nth(0)?,
+            T::Newline | T::HoleRejected | T::StringRejected
+        ) || self.at(T::RBrace)?
+            || self.at_eof()?
+        {
             return Ok(());
         }
         let m = self.open()?;
-        while !self.at(T::Newline)? && !self.at(T::RBrace)? && !self.at_eof()? {
+        while !matches!(
+            self.nth(0)?,
+            T::Newline | T::HoleRejected | T::StringRejected
+        ) && !self.at(T::RBrace)?
+            && !self.at_eof()?
+        {
             self.advance()?;
         }
         self.close(m, ErrorTree)?;
@@ -1131,8 +1094,8 @@ impl<'s> Parser<'s, '_, '_> {
         while !self.at_eof()? {
             match self.nth(0)? {
                 T::HoleOpen => depth += 1,
-                T::HoleClose if depth == 0 => break,
-                T::HoleClose => depth -= 1,
+                T::HoleClose | T::HoleRejected if depth == 0 => break,
+                T::HoleClose | T::HoleRejected => depth -= 1,
                 _ => {}
             }
             self.advance()?;
@@ -1158,7 +1121,7 @@ impl<'s> Parser<'s, '_, '_> {
             Applicability::MaybeIncorrect,
         )?;
         self.push_diagnostic(diagnostic)?;
-        if self.at(T::HoleClose)? {
+        if self.at(T::HoleClose)? || self.at(T::HoleRejected)? {
             let span = Span::new(brace.start, self.cur_span()?.start);
             let required = next_len(self.unparsed_holes.len(), self.meter)?;
             self.meter.nodes(1)?;
@@ -1172,10 +1135,6 @@ impl<'s> Parser<'s, '_, '_> {
 
     fn string_expr(&mut self) -> Result<MarkClosed, CompilerError> {
         self.parse_rule(driver::Rule::String)
-    }
-
-    fn pattern(&mut self) -> Result<MarkClosed, CompilerError> {
-        self.parse_rule(driver::Rule::Pattern)
     }
 
     /// How many tokens the signed integer at `n` takes, or zero.
@@ -1365,7 +1324,9 @@ fn is_closer(kind: TokenKind) -> bool {
             | T::FatArrow
             | T::Colon
             | T::HoleClose
+            | T::HoleRejected
             | T::StringClose
+            | T::StringRejected
     )
 }
 

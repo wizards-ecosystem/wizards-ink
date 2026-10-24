@@ -390,6 +390,7 @@ impl Rebinding<'_> {
         let ModuleTables {
             diagnostics,
             name_res,
+            marked_names,
             storage_roots,
             call_res,
             call_type_args,
@@ -438,6 +439,12 @@ impl Rebinding<'_> {
             };
         }
         expr_map!(name_res, |value| self.scalar(self.name(*value)?));
+        expr_map!(marked_names, |value| self.owned(|| Ok(
+            crate::check::MarkedName {
+                declaration: self.span(value.declaration)?,
+                boundary: self.span(value.boundary)?,
+            }
+        )));
         expr_map!(storage_roots, |value| self.owned(|| Ok(StorageRoot {
             body: self.expr(value.body)?,
             slot: value.slot,

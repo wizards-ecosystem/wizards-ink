@@ -455,7 +455,7 @@ impl<'a> Walk<'a, '_> {
                 PatKind::Tuple(items) | PatKind::Or(items) | PatKind::Wildcard(items) => {
                     pending.extend(items.iter().rev().copied())?;
                 }
-                PatKind::Missing
+                PatKind::Missing(_)
                 | PatKind::LitInt(_)
                 | PatKind::LitBool(_)
                 | PatKind::LitStr(_)
@@ -505,6 +505,7 @@ impl<'a> Walk<'a, '_> {
 
     fn stmt(&mut self, stmt: &'a ast::Stmt) -> Result<(), CompilerError> {
         match &stmt.kind {
+            StmtKind::RejectedFunction(_) => {}
             StmtKind::Let {
                 mutable,
                 target,

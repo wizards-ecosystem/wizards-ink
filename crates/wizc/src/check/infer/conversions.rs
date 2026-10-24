@@ -128,7 +128,7 @@ impl Checker<'_> {
         let result = (|| {
             let scope = BoundScope {
                 traits: &self.param_bounds,
-                interfaces: self.witnesses,
+                interfaces: self.active_witnesses(),
             };
             let steps = match world.entails_in(self.budget, from, interface, &args, scope)? {
                 Entailment::Holds(steps) => steps,

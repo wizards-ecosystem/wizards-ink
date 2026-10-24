@@ -827,7 +827,10 @@ fn prefix_shape(meter: &dyn Budget, tokens: &[Token]) -> Result<Option<Shape>, C
         if token.kind == TokenKind::Match {
             pending_match = Some(shape.frames.len());
         }
-        if token.kind != TokenKind::Eof {
+        if !matches!(
+            token.kind,
+            TokenKind::Eof | TokenKind::StringRejected | TokenKind::HoleRejected
+        ) {
             last = Some(token.kind);
             if !matches!(
                 token.kind,

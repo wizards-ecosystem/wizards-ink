@@ -85,6 +85,28 @@ fn invalid_spans_item_roots_and_expression_pattern_type_cycles_are_refused() {
 }
 
 #[test]
+fn marked_pattern_children_cannot_form_cross_arena_cycles() {
+    let source = "fn main() { match value { \"{nested}\" => 0 } }\n";
+    let original = crate::lower::lower(source).unwrap().module.clone();
+    assert!(valid(source, &original));
+    let owner = original
+        .exprs
+        .iter()
+        .position(|expr| matches!(expr.kind, ExprKind::Match { .. }))
+        .unwrap();
+    let pattern = original
+        .pats
+        .iter()
+        .position(|pat| matches!(pat.kind, PatKind::Missing(_)))
+        .unwrap();
+    for child in [ExprId(owner as u32), ExprId(u32::MAX)] {
+        let mut module = original.clone();
+        module.pats[pattern].kind = PatKind::Missing(vec![child]);
+        assert!(!valid(source, &module));
+    }
+}
+
+#[test]
 fn closure_indexes_are_bijective_and_source_owned() {
     let original = crate::lower::lower(CLOSURE).unwrap().module.clone();
     let (&expr, &id) = original.closure_ids.iter().next().unwrap();
@@ -118,24 +140,30 @@ fn arena_inspection_exact_work_refusal_cancellation_and_panic_are_unpublished() 
     let run = |limits| with_test_meter(limits, CLOSURE, |meter, _| check(CLOSURE, &module, meter));
     let (baseline, usage) = run(CompilerLimits::V1);
     assert!(baseline.unwrap());
-    assert_eq!(usage.storage, 0);
-    assert!(usage.work > 0);
+    assert!(usage.work > 0 && usage.storage > 0);
     assert_eq!(
         run(CompilerLimits {
             work: usage.work,
-            storage: 0,
+            storage: usage.storage,
             ..CompilerLimits::V1
         }),
         (Ok(true), usage)
     );
-    assert!(matches!(
-        run(CompilerLimits {
+    for limits in [
+        CompilerLimits {
             work: usage.work - 1,
             ..CompilerLimits::V1
-        })
-        .0,
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
+        },
+        CompilerLimits {
+            storage: usage.storage - 1,
+            ..CompilerLimits::V1
+        },
+    ] {
+        assert!(matches!(
+            run(limits).0,
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+    }
     let (result, _) = with_test_meter(CompilerLimits::V1, CLOSURE, |meter, control| {
         control.cancel_handle().cancel();
         check(CLOSURE, &module, meter)

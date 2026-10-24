@@ -925,3 +925,51 @@ fn bit_assignment_refusal_keeps_operand_diagnostics_and_ordinary_bit_expressions
     assert!(codes(ordinary).is_empty());
     assert_eq!(wizc::fmt::format(ordinary).unwrap(), ordinary);
 }
+
+#[test]
+fn a_lone_brace_string_is_one_unparsed_hole() {
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/syntax-errors/strings/a_lone_brace_string_is_one_unparsed_hole-01.wzi"
+        )),
+        ["unparsed-hole"]
+    );
+}
+
+#[test]
+fn a_rejected_string_pattern_keeps_the_next_arm() {
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/syntax-errors/strings/a_rejected_string_pattern_keeps_the_next_arm-01.wzi"
+        )),
+        ["pattern-string-hole", "expected", "unknown-name"]
+    );
+}
+
+#[test]
+fn a_rejected_named_function_keeps_its_scope_and_hides_nothing_else() {
+    for (source, rest) in [
+        (
+            include_str!(
+                "fixtures/embedded/syntax-errors/resilience/a_rejected_named_function_keeps_its_scope-01.wzi"
+            ),
+            "type-mismatch",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/syntax-errors/resilience/a_rejected_named_function_keeps_its_scope-02.wzi"
+            ),
+            "unknown-name",
+        ),
+    ] {
+        let found = session(source).diagnostics().unwrap();
+        let codes: Vec<_> = found.iter().map(|entry| entry.diagnostic.code).collect();
+        assert_eq!(codes, ["local-named-function", rest]);
+        assert!(
+            found
+                .iter()
+                .all(|entry| !entry.diagnostic.message.contains("{error}")),
+            "{found:?}"
+        );
+    }
+}

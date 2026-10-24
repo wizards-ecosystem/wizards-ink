@@ -34,6 +34,49 @@ fn marker(code: &'static str, start: u32, end: u32) -> Diagnostic {
     Diagnostic::error(code, Span::new(start, end), "")
 }
 
+#[test]
+fn rejected_hole_diagnostics_end_before_the_following_statement() {
+    let source = "fn f() {\nassert \"{\" == \"{\"\nlet next = 1;\n}\n";
+    let lexed = crate::syntax::lex(source).unwrap();
+    let parsed = crate::syntax::parse(source).unwrap();
+    let diagnostics = diagnostics(&lexed, &parsed);
+    assert_eq!(
+        diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+        ["unparsed-hole", "no-semicolons"]
+    );
+    assert_eq!(parsed.unparsed_holes.len(), 1);
+    let boundary = source.find("\nlet next").unwrap() as u32;
+    assert_eq!(parsed.unparsed_holes[0].end, boundary);
+    assert_eq!(diagnostics[0].fixits[0].edits.len(), 1);
+    assert_eq!(diagnostics[0].fixits[0].edits[0].replacement, "{{");
+    let control = control(CompilerLimits::V1);
+    let metered = diagnostics_with_budget(&control, &lexed, &parsed).unwrap();
+    assert_eq!(metered, diagnostics);
+    let mut visited = Vec::new();
+    visit_with_budget(&control, &lexed, &parsed, |d| {
+        visited.push(d.code);
+        Ok(())
+    })
+    .unwrap();
+    visited.sort_unstable();
+    assert_eq!(visited, ["no-semicolons", "unparsed-hole"]);
+}
+
+#[test]
+fn rejected_format_spec_keeps_its_existing_primary_diagnostic() {
+    let source = "fn f() {\nlet s = \"{n:.2\"\nlet next = 1\n}\n";
+    let lexed = crate::syntax::lex(source).unwrap();
+    let parsed = crate::syntax::parse(source).unwrap();
+    assert!(parsed.unparsed_holes.is_empty());
+    assert_eq!(
+        diagnostics(&lexed, &parsed)
+            .iter()
+            .map(|d| d.code)
+            .collect::<Vec<_>>(),
+        ["unterminated-format-spec"]
+    );
+}
+
 fn control(limits: CompilerLimits) -> CompilerControl {
     CompilerControl::new(limits.validate().unwrap())
 }

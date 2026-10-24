@@ -40,6 +40,20 @@ fn reject_body_shell(
 
 impl Checker<'_> {
     pub(super) fn insert_name_res(&mut self, expr: ExprId, value: NameRes) -> CheckResult<()> {
+        if let Some(boundary) = self.recovery_boundary() {
+            if let NameRes::Local(slot) = value
+                && let Some(binding) = self.body().locals[slot as usize].binding
+            {
+                self.insert_marked_name(
+                    expr,
+                    MarkedName {
+                        declaration: self.tables.bindings[binding].decl,
+                        boundary,
+                    },
+                )?;
+            }
+            return Ok(());
+        }
         let storage = self.storage_root(value)?;
         self.tables.insert_in(
             |tables| &mut tables.name_res,
@@ -343,6 +357,16 @@ impl Checker<'_> {
     }
 
     pub(super) fn push_body(&mut self, key: ExprId, ret: Ty, escaping: bool) -> CheckResult<()> {
+        self.push_body_mode(key, ret, escaping, self.recovery_boundary())
+    }
+
+    pub(super) fn push_body_mode(
+        &mut self,
+        key: ExprId,
+        ret: Ty,
+        escaping: bool,
+        recovery: Option<Span>,
+    ) -> CheckResult<()> {
         let span = self.ast.expr(key).span;
         let storage = match self.resources.body(self.budget) {
             Ok(storage) => storage,
@@ -395,6 +419,7 @@ impl Checker<'_> {
                 key,
                 ret,
                 escaping,
+                recovery,
                 locals: Vec::new(),
                 scopes: scopes.into_inner(),
                 captures: Vec::new(),
@@ -451,6 +476,14 @@ impl Checker<'_> {
 
     pub(super) fn pop_body(&mut self) -> CheckResult<()> {
         let current = self.body();
+        if current.recovery.is_some() {
+            let retired = current.retirement_work_in(self.budget)?;
+            self.budget.work(add(self.budget, retired, 2)?)?;
+            self.scope_spans.pop();
+            self.bodies
+                .pop_in(|bodies| bodies, self.budget, &mut self.resources.bodies)?;
+            return Ok(());
+        }
         let closure = self.bodies.len() > 1
             && matches!(self.ast.expr(current.key).kind, ExprKind::Closure { .. });
         let mut retired = 2;
@@ -543,7 +576,7 @@ impl Checker<'_> {
         Ok(())
     }
 
-    fn binding_exists(&self, name: &str) -> CheckResult<bool> {
+    pub(super) fn binding_exists(&self, name: &str) -> CheckResult<bool> {
         for (bound, _) in self.body().scopes.last().expect("scope").iter() {
             self.budget.work(1)?;
             if text_eq(self.budget, bound, name)? {
@@ -589,6 +622,14 @@ impl Checker<'_> {
     }
 
     fn push_bound_name(&mut self, name: &str, slot: u32) -> CheckResult<()> {
+        self.push_scope_binding(name, resources::ScopeBinding::Local(slot))
+    }
+
+    pub(super) fn push_scope_binding(
+        &mut self,
+        name: &str,
+        binding: resources::ScopeBinding,
+    ) -> CheckResult<()> {
         self.budget.nodes(1)?;
         let storage = self.body().scopes.last().expect("scope").storage;
         let budget = self.budget;
@@ -608,7 +649,7 @@ impl Checker<'_> {
         )?;
         prepared
             .producer()?
-            .try_publish(|| Ok((copy_text(budget, name)?, slot)))
+            .try_publish(|| Ok((copy_text(budget, name)?, binding)))
     }
 
     fn push_binding(&mut self, binding: BindingSpec<'_>) -> CheckResult<usize> {
@@ -767,6 +808,9 @@ impl Checker<'_> {
     /// its first captures, so a call in it reaches dictionary `i` as capture
     /// `i` however deep the closure is nested.
     pub(super) fn capture_dictionaries(&mut self) -> CheckResult<()> {
+        if self.recovery_boundary().is_some() {
+            return Ok(());
+        }
         let top = self.bodies.len() - 1;
         let escaping = self.bodies[top].escaping;
         for index in 0..self.witnesses.len() {
@@ -820,26 +864,17 @@ impl Checker<'_> {
 
     pub(super) fn lookup_local(&mut self, name: &str) -> CheckResult<Option<LocalLookup>> {
         let top = self.bodies.len() - 1;
-        for (index, capture) in self.bodies[top].captures.iter().enumerate() {
-            self.budget.work(1)?;
-            if capture.key.names(self.budget, name)? {
-                return Ok(Some((
-                    NameRes::Capture(index as u32),
-                    self.copy_ty(&capture.ty)?,
-                    capture.mutability == Mutability::Yes,
-                    capture.is_fn_param,
-                    true,
-                )));
-            }
-        }
         let mut owner = None;
         'bodies: for level in (0..=top).rev() {
             self.budget.work(1)?;
             for scope in self.bodies[level].scopes.iter().rev() {
                 self.budget.work(1)?;
-                for (bound, slot) in scope.iter().rev() {
+                for (bound, binding) in scope.iter().rev() {
                     self.budget.work(1)?;
                     if text_eq(self.budget, bound, name)? {
+                        let resources::ScopeBinding::Local(slot) = binding else {
+                            return Ok(None);
+                        };
                         owner = Some((level, *slot));
                         break 'bodies;
                     }
@@ -849,6 +884,9 @@ impl Checker<'_> {
         let Some((level, slot)) = owner else {
             return Ok(None);
         };
+        if level != top && self.recovery_boundary().is_some() {
+            return Ok(None);
+        }
         self.mark_used(level, slot as usize)?;
         let local = &self.bodies[level].locals[slot as usize];
         let ty = self.copy_ty(&local.ty)?;

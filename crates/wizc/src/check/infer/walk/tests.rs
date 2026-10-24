@@ -382,9 +382,9 @@ fn deep_pattern_alternatives_share_bindings_and_marked_paths_keep_order() {
         assert_eq!(
             checker.current_scope_bindings().unwrap(),
             [
-                ("first".to_owned(), 0),
-                ("second".to_owned(), 1),
-                ("third".to_owned(), 2)
+                ("first".to_owned(), resources::ScopeBinding::Local(0)),
+                ("second".to_owned(), resources::ScopeBinding::Local(1)),
+                ("third".to_owned(), resources::ScopeBinding::Local(2))
             ]
         );
         assert!(checker.tables.diagnostics.is_empty());

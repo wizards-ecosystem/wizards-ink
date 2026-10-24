@@ -394,6 +394,18 @@ pub struct FnDef {
 }
 
 #[derive(Clone, Debug)]
+pub struct RejectedFunction {
+    pub name: Name,
+    pub generics: Vec<GenericParam>,
+    pub params: Vec<Param>,
+    pub ret: Option<TypeId>,
+    pub uses: Option<UsesClause>,
+    pub sig_end: u32,
+    pub body: ExprId,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
 pub struct Param {
     pub pattern: PatId,
     pub inout: bool,
@@ -676,6 +688,7 @@ pub struct Stmt {
 
 #[derive(Clone, Debug)]
 pub enum StmtKind {
+    RejectedFunction(RejectedFunction),
     Let {
         mutable: bool,
         target: PatId,
@@ -720,7 +733,7 @@ pub struct Pat {
 
 #[derive(Clone, Debug)]
 pub enum PatKind {
-    Missing,
+    Missing(Vec<ExprId>),
     /// `_`, carrying the arguments it does not take. Lowering refuses those,
     /// and keeping them is what lets their names still bind: a body told
     /// `cannot find x` about a name the author did write is a cascade rather

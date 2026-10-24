@@ -417,6 +417,26 @@ impl Checker<'_> {
             {
                 return Ok(true);
             }
+            if let ExprKind::Block(block) = &expr.kind {
+                for stmt in &block.stmts {
+                    self.budget.work(1)?;
+                    if matches!(stmt.kind, ast::StmtKind::RejectedFunction(_))
+                        && span.start <= stmt.span.start
+                        && stmt.span.end <= span.end
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        for pat in &self.ast.pats {
+            self.budget.work(1)?;
+            if matches!(pat.kind, ast::PatKind::Missing(_))
+                && span.start <= pat.span.start
+                && pat.span.end <= span.end
+            {
+                return Ok(true);
+            }
         }
         Ok(false)
     }
@@ -473,7 +493,7 @@ impl Checker<'_> {
                 &args,
                 BoundScope {
                     traits: &self.param_bounds,
-                    interfaces: self.witnesses,
+                    interfaces: self.active_witnesses(),
                 },
             )?;
             retire_tys(self.budget, &args)?;
@@ -845,7 +865,7 @@ fn insert_final<K: Eq + Hash, V>(
     Ok(())
 }
 
-fn push<T>(
+pub(super) fn push<T>(
     budget: &dyn Budget,
     values: &mut Vec<T>,
     capacity: &mut u64,

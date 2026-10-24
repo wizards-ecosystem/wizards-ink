@@ -22,6 +22,7 @@ mod obligations;
 mod patterns;
 mod probes;
 mod recovery;
+mod rejected;
 mod transactions;
 mod walk;
 #[cfg(test)]
@@ -53,7 +54,7 @@ use crate::check::world::{
 };
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
-    InoutMode, InoutSource, ModuleTables, NameRes, PatRes, StorageRoot,
+    InoutMode, InoutSource, MarkedName, ModuleTables, NameRes, PatRes, StorageRoot,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 type CheckResult<T> = Result<T, CompilerError>;
@@ -474,6 +475,7 @@ struct BodyCtx {
     key: ExprId,
     ret: Ty,
     escaping: bool,
+    recovery: Option<Span>,
     locals: Vec<LocalInfo>,
     scopes: Vec<ScopeBindings>,
     captures: Vec<CaptureInfo>,
@@ -487,6 +489,7 @@ impl PartialEq for BodyCtx {
         self.key == other.key
             && self.ret == other.ret
             && self.escaping == other.escaping
+            && self.recovery == other.recovery
             && self.locals == other.locals
             && self.scopes == other.scopes
             && self.captures == other.captures
@@ -498,6 +501,7 @@ impl PartialEq for BodyCtx {
 
 enum Resolved {
     Value(NameRes, Ty),
+    MarkedLocal(MarkedName, Ty),
     BareVariants(Vec<(EnumId, u32)>),
     StructVariants(StructId, Vec<(EnumId, u32)>),
     EnumType(EnumId),
@@ -687,6 +691,7 @@ inference_checker! {
         bodies: Journal<Vec<BodyCtx>> => Journaled,
         generic_names: Vec<String> => Cloned,
         param_bounds: Vec<TraitSet> => Cloned,
+        recovery_witnesses: Option<Vec<BoundWitness>> => Cloned,
         obligations: Obligations => Appended,
         span_hint: Span => Cloned,
         audit: Append<(Span, Ty)> => Appended,
@@ -747,6 +752,7 @@ impl<'a> Checker<'a> {
             bodies,
             generic_names,
             param_bounds,
+            recovery_witnesses: None,
             obligations: Obligations::default(),
             span_hint: Span::new(0, 0),
             audit: Append::default(),
@@ -834,7 +840,7 @@ impl<'a> Checker<'a> {
                 module: self.module_id,
                 unifier: &mut self.u,
                 bounds: &self.param_bounds,
-                witnesses: self.witnesses,
+                witnesses: self.recovery_witnesses.as_deref().unwrap_or(self.witnesses),
                 names: &self.generic_names,
             },
         )
@@ -905,18 +911,27 @@ impl<'a> Checker<'a> {
             self.budget.work(1)?;
             for scope in &context.scopes {
                 self.budget.work(1)?;
-                for (name, slot) in scope {
+                for (name, entry) in scope {
                     self.budget.work(1)?;
-                    let local = *slot as usize;
-                    let binding = context.locals[local]
-                        .binding
-                        .expect("a scoped local has a binding");
-                    let declaration = self.tables.bindings[binding].decl;
+                    let (declaration, local) = match entry {
+                        resources::ScopeBinding::Local(slot) => {
+                            let local = *slot as usize;
+                            let binding = context.locals[local]
+                                .binding
+                                .expect("a scoped local has a binding");
+                            (self.tables.bindings[binding].decl, Some(local))
+                        }
+                        resources::ScopeBinding::Marked(mark) => (mark.declaration, None),
+                    };
                     let mut declarations = Vec::new();
                     reserve_vec(self.budget, &mut declarations, &mut 0, 1)?;
                     self.budget.nodes(1)?;
                     declarations.push(declaration);
                     recovered.bind(self.budget, copy_text(self.budget, name)?, declarations)?;
+                    let Some(local) = local else { continue };
+                    if self.recovery_boundary().is_some() && body + 1 != self.bodies.len() {
+                        continue;
+                    }
                     self.budget.lookup(8)?;
                     let new_entry = !slots.contains_key(&declaration);
                     slot_storage.reserve_insert(self.budget, &mut slots, new_entry)?;
@@ -939,7 +954,7 @@ impl<'a> Checker<'a> {
             module: self.module_id,
             unifier: &self.u,
             bounds: &self.param_bounds,
-            witnesses: self.witnesses,
+            witnesses: self.active_witnesses(),
             names: &self.generic_names,
         }
     }
@@ -1108,7 +1123,7 @@ impl<'a> Checker<'a> {
     ) -> CheckResult<Vec<CallTarget>> {
         let mut found = Vec::new();
         let mut capacity = 0;
-        for (bound, witness) in self.witnesses.iter().enumerate() {
+        for (bound, witness) in self.active_witnesses().iter().enumerate() {
             self.budget.work(1)?;
             if witness.param != param
                 || !self
@@ -1152,7 +1167,7 @@ impl<'a> Checker<'a> {
     fn receiverless_requirements(&self, name: &str) -> CheckResult<Vec<CallTarget>> {
         let mut found = Vec::new();
         let mut capacity = 0;
-        for (bound, witness) in self.witnesses.iter().enumerate() {
+        for (bound, witness) in self.active_witnesses().iter().enumerate() {
             self.budget.work(1)?;
             if !self
                 .world
@@ -1199,7 +1214,7 @@ impl<'a> Checker<'a> {
         let Some(first) = args.first() else {
             return Ok(false);
         };
-        for witness in self.witnesses {
+        for witness in self.active_witnesses() {
             self.budget.work(1)?;
             if !self
                 .world
@@ -1243,7 +1258,7 @@ impl<'a> Checker<'a> {
     /// interface's parameters as the bound's arguments, then `Self` as the
     /// bounded parameter.
     fn requirement_substitution(&self, bound: u32) -> CheckResult<Vec<Ty>> {
-        let witness = &self.witnesses[bound as usize];
+        let witness = &self.active_witnesses()[bound as usize];
         self.budget.nodes(1)?;
         let mut values = RetirementPermit::new(self.budget, 1)?.create(Vec::new);
         reserve_vec(self.budget, values.as_mut(), &mut 0, witness.args.len() + 1)?;

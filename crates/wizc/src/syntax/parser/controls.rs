@@ -25,8 +25,14 @@ pub(super) enum Frame {
         saved: bool,
         before: usize,
     },
-    MatchGuard(MarkOpened),
-    MatchValue(MarkOpened),
+    MatchGuard {
+        mark: MarkOpened,
+        first: usize,
+    },
+    MatchValue {
+        mark: MarkOpened,
+        first: usize,
+    },
     Closure,
     ClosureNext {
         mark: MarkOpened,
@@ -160,7 +166,11 @@ impl Parser<'_, '_, '_> {
                 while self.at(T::Newline)? || self.at(T::Comma)? {
                     self.advance()?;
                 }
-                if self.at(T::RBrace)? || self.at_eof()? {
+                if matches!(
+                    self.nth(0)?,
+                    T::RBrace | T::HoleRejected | T::StringRejected
+                ) || self.at_eof()?
+                {
                     self.expect(T::RBrace)?;
                     self.restore_nl(saved)?;
                     work.emit(self.close(mark, MatchExpr)?)?;
@@ -169,7 +179,10 @@ impl Parser<'_, '_, '_> {
                     let arm = self.open()?;
                     work.schedule([
                         Step::Parse(Rule::Pattern),
-                        Step::Control(Frame::MatchGuard(arm)),
+                        Step::Control(Frame::MatchGuard {
+                            mark: arm,
+                            first: before,
+                        }),
                         Step::Control(Frame::MatchAfter {
                             mark,
                             saved,
@@ -178,8 +191,8 @@ impl Parser<'_, '_, '_> {
                     ])?;
                 }
             }
-            Frame::MatchGuard(mark) => {
-                work.push(Step::Control(Frame::MatchValue(mark)))?;
+            Frame::MatchGuard { mark, first } => {
+                work.push(Step::Control(Frame::MatchValue { mark, first }))?;
                 if self.at(T::If)? {
                     let guard = self.open()?;
                     self.advance()?;
@@ -189,8 +202,14 @@ impl Parser<'_, '_, '_> {
                     ])?;
                 }
             }
-            Frame::MatchValue(mark) => {
-                self.expect(T::FatArrow)?;
+            Frame::MatchValue { mark, first } => {
+                if !self.eat(T::FatArrow)? {
+                    self.swallowed_arrow(first)?;
+                    self.expect(T::FatArrow)?;
+                    self.sync_stmt()?;
+                    work.emit(self.close(mark, MatchArm)?)?;
+                    return Ok(());
+                }
                 self.skip_newlines()?;
                 let rule = if self.at(T::LBrace)? {
                     Rule::Block
@@ -204,8 +223,10 @@ impl Parser<'_, '_, '_> {
                 saved,
                 before,
             } => {
-                if !self.at(T::Newline)?
-                    && !self.at(T::Comma)?
+                if !matches!(
+                    self.nth(0)?,
+                    T::Newline | T::HoleRejected | T::StringRejected
+                ) && !self.at(T::Comma)?
                     && !self.at(T::RBrace)?
                     && !self.at_eof()?
                 {
@@ -215,7 +236,9 @@ impl Parser<'_, '_, '_> {
                     )?;
                     self.sync_stmt()?;
                 }
-                if self.pos == before {
+                if self.pos == before
+                    && !matches!(self.nth(0)?, T::HoleRejected | T::StringRejected)
+                {
                     self.advance()?;
                 }
                 work.push(Step::Control(Frame::MatchNext { mark, saved }))?;
@@ -295,6 +318,43 @@ impl Parser<'_, '_, '_> {
                 if self.eat(T::Arrow)? {
                     work.push(Step::Parse(Rule::Type))?;
                 }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Parser<'_, '_, '_> {
+    /// A string pattern whose hole read the arm's `=>` as code: the refusal
+    /// names the hole, since lowering never sees an arm the parser refused.
+    fn swallowed_arrow(&mut self, first: usize) -> Result<(), CompilerError> {
+        if self.sig.get(first).map(|&i| self.lexed.tokens[i].kind) != Some(T::StringOpen) {
+            return Ok(());
+        }
+        let mut depth = 0u32;
+        let mut hole = false;
+        for index in first..self.pos {
+            self.meter.work(1)?;
+            let token = self.lexed.tokens[self.sig[index]];
+            match token.kind {
+                T::StringOpen => depth += 1,
+                T::HoleOpen => hole = true,
+                T::StringClose | T::StringRejected => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if hole {
+                            let start = self.lexed.tokens[self.sig[first]].span.start;
+                            let diagnostic = self.meter.diagnostic(
+                                "pattern-string-hole",
+                                Span::new(start, token.span.end),
+                                format_args!("string patterns are literal: no `{{}}` holes"),
+                            )?;
+                            self.push_diagnostic(diagnostic)?;
+                        }
+                        return Ok(());
+                    }
+                }
+                _ => {}
             }
         }
         Ok(())

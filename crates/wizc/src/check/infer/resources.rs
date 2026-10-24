@@ -14,6 +14,7 @@ use crate::compiler_control::materialize::{Budget, reserve_vec};
 pub(crate) struct TableStorage {
     pub(in crate::check) diagnostics: Cell<u64>,
     pub(in crate::check) name_res: MapStorage,
+    pub(in crate::check) marked_names: MapStorage,
     pub(in crate::check) storage_roots: MapStorage,
     pub(in crate::check) call_res: MapStorage,
     pub(in crate::check) call_type_args: MapStorage,
@@ -68,9 +69,10 @@ impl TableStorage {
         self.map_storages().into_iter().all(MapStorage::settled)
     }
 
-    pub(super) fn map_storages(&self) -> [&MapStorage; 22] {
+    pub(super) fn map_storages(&self) -> [&MapStorage; 23] {
         [
             &self.name_res,
+            &self.marked_names,
             &self.storage_roots,
             &self.call_res,
             &self.call_type_args,
@@ -272,11 +274,17 @@ impl InferenceResources {
 #[derive(Clone, Debug)]
 pub(super) struct ScopeBindings {
     pub(super) storage: usize,
-    pub(super) entries: Vec<(String, u32)>,
+    pub(super) entries: Vec<(String, ScopeBinding)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScopeBinding {
+    Local(u32),
+    Marked(super::MarkedName),
 }
 
 impl Deref for ScopeBindings {
-    type Target = Vec<(String, u32)>;
+    type Target = Vec<(String, ScopeBinding)>;
     fn deref(&self) -> &Self::Target {
         &self.entries
     }
@@ -288,15 +296,15 @@ impl PartialEq for ScopeBindings {
     }
 }
 
-impl PartialEq<Vec<(String, u32)>> for ScopeBindings {
-    fn eq(&self, other: &Vec<(String, u32)>) -> bool {
+impl PartialEq<Vec<(String, ScopeBinding)>> for ScopeBindings {
+    fn eq(&self, other: &Vec<(String, ScopeBinding)>) -> bool {
         &self.entries == other
     }
 }
 
 impl<'a> IntoIterator for &'a ScopeBindings {
-    type Item = &'a (String, u32);
-    type IntoIter = std::slice::Iter<'a, (String, u32)>;
+    type Item = &'a (String, ScopeBinding);
+    type IntoIter = std::slice::Iter<'a, (String, ScopeBinding)>;
     fn into_iter(self) -> Self::IntoIter {
         self.entries.iter()
     }

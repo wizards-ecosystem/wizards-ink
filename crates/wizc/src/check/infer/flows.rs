@@ -171,6 +171,9 @@ impl Checker<'_> {
     }
 
     fn push_flow(&mut self, flow: PendingFlow) -> CheckResult<()> {
+        if self.recovery_boundary().is_some() {
+            return retire::finish(self.budget, flow, Ok(()));
+        }
         let prepared = match self
             .flows
             .prepare_push_in(self.budget, &mut self.resources.flows)

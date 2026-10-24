@@ -15,9 +15,9 @@ use super::types::Ty;
 use super::types::materialize::Controlled;
 use super::{AstIdentity, Checked, ExecutionModule, MainAbi, MainEntry, ModuleTables};
 
-const MODULE_TABLE_RETIREMENT_WORK: u64 = 27;
+const MODULE_TABLE_RETIREMENT_WORK: u64 = 28;
 const EXECUTION_MODULE_RETIREMENT_WORK: u64 = 8;
-const CHECKED_ADDED_RETIREMENT_WORK: u64 = 3;
+const CHECKED_ADDED_RETIREMENT_WORK: u64 = 4;
 const NO_MAIN_RETIREMENT_WORK: u64 = 1;
 const MAIN_RETIREMENT_WORK: u64 = 4;
 const FILENAME_DIAGNOSTIC_ADDED_RETIREMENT_WORK: u64 = 6;
@@ -49,6 +49,7 @@ struct PartialChecked {
     main: Option<MainEntry>,
     const_graph: ConstGraph,
     execution_modules: Option<Vec<ExecutionModule>>,
+    replacement_plan: Option<super::replacement::Plan>,
     execution_identity: Arc<()>,
 }
 
@@ -91,6 +92,7 @@ struct ReadyPayload {
     main: Option<MainEntry>,
     const_graph: ConstGraph,
     execution_modules: Option<Vec<ExecutionModule>>,
+    replacement_plan: Option<super::replacement::Plan>,
     execution_identity: Arc<()>,
 }
 
@@ -341,6 +343,7 @@ impl CheckedProducer<'_> {
                 main: main.into_inner(),
                 const_graph,
                 execution_modules: None,
+                replacement_plan: None,
                 execution_identity: Arc::new(()),
             }),
         };
@@ -364,6 +367,7 @@ impl PartialChecked {
             &self.main,
             &self.const_graph,
             &self.execution_modules,
+            &self.replacement_plan,
             &self.execution_identity,
         )
     }
@@ -384,6 +388,7 @@ fn prepare_checked_drop(
     main: &Option<MainEntry>,
     const_graph: &ConstGraph,
     execution_modules: &Option<Vec<ExecutionModule>>,
+    replacement_plan: &Option<super::replacement::Plan>,
     execution_identity: &Arc<()>,
 ) -> Result<(), CompilerError> {
     world.prepare_drop(&Controlled(budget))?;
@@ -400,6 +405,7 @@ fn prepare_checked_drop(
     work = add(budget, work, main.retirement_work_in(budget)?)?;
     work = add(budget, work, const_graph.retirement_work_in(budget)?)?;
     work = add(budget, work, execution_modules.retirement_work_in(budget)?)?;
+    work = add(budget, work, replacement_plan.retirement_work_in(budget)?)?;
     work = add(budget, work, execution_identity.retirement_work_in(budget)?)?;
     budget.work(work)?;
     budget.poll()
@@ -431,6 +437,7 @@ impl Checked {
             &self.main,
             &self.const_graph,
             &self.execution_modules,
+            &self.replacement_plan,
             &self.execution_identity,
         )
     }
@@ -485,13 +492,28 @@ impl PreparedChecked {
             Ok(replacement) => replacement,
             Err(error) => return Err(self.reject_error(budget, error)),
         };
+        let plan = match super::replacement::build(
+            budget,
+            &self.value.as_ref().world,
+            modules,
+            fallback,
+            &self.value.as_ref().module_tables,
+        ) {
+            Ok(plan) => plan,
+            Err(error) => {
+                let error = replacement.reject_in(budget, error);
+                return Err(self.reject_error(budget, error));
+            }
+        };
         let mut checked = self;
+        let partial = checked.value.as_mut();
         let result = replace_execution_modules(
             budget,
-            &mut checked.value.as_mut().execution_modules,
+            &mut partial.execution_modules,
+            &mut partial.replacement_plan,
             replacement,
-        )
-        .and_then(|()| budget.poll());
+            plan,
+        );
         match result {
             Ok(()) => Ok(checked),
             Err(error) => Err(checked.reject_error(budget, error)),
@@ -562,6 +584,7 @@ impl PreparedChecked {
             main,
             const_graph,
             execution_modules,
+            replacement_plan,
             execution_identity,
         } = self.value.into_inner();
         drop(table_storage);
@@ -574,6 +597,7 @@ impl PreparedChecked {
             main,
             const_graph,
             execution_modules,
+            replacement_plan,
             execution_identity,
         }))
     }
@@ -610,6 +634,7 @@ impl ReadyChecked {
             main: checked.main,
             const_graph: checked.const_graph,
             execution_modules: checked.execution_modules,
+            replacement_plan: checked.replacement_plan,
             execution_identity: checked.execution_identity,
         }
     }
@@ -816,26 +841,26 @@ fn execution_module(
 pub(super) fn replace_execution_modules(
     budget: &dyn Budget,
     target: &mut Option<Vec<ExecutionModule>>,
+    target_plan: &mut Option<super::replacement::Plan>,
     replacement: Transferred<Vec<ExecutionModule>>,
+    plan: Transferred<super::replacement::Plan>,
 ) -> Result<(), CompilerError> {
     let prepared = (|| {
         budget.work(1)?;
         if let Some(previous) = target.as_ref() {
-            let work = previous.retirement_work_in(budget)?;
-            budget.work(work)?;
+            budget.work(previous.retirement_work_in(budget)?)?;
+        }
+        if let Some(previous) = target_plan.as_ref() {
+            budget.work(previous.retirement_work_in(budget)?)?;
         }
         budget.poll()
     })();
     if let Err(error) = prepared {
-        return replacement.finish_in(budget, Err(error));
+        let error = replacement.reject_in(budget, error);
+        return Err(plan.reject_in(budget, error));
     }
-    match target {
-        Some(previous) => {
-            let previous = std::mem::replace(previous, replacement.into_inner());
-            drop(previous);
-        }
-        None => *target = Some(replacement.into_inner()),
-    }
+    *target = Some(replacement.into_inner());
+    *target_plan = Some(plan.into_inner());
     Ok(())
 }
 
@@ -1016,7 +1041,7 @@ mod tests {
     fn checked_shell_admission_is_exact_and_one_under() {
         let exact = CompilerControl::new(
             CompilerLimits {
-                work: 4,
+                work: 5,
                 storage: 2 * LOGICAL_NODE_BYTES,
                 ..CompilerLimits::V1
             }
@@ -1027,13 +1052,13 @@ mod tests {
         assert_eq!(
             exact.usage(),
             CompilerUsage {
-                work: 4,
+                work: 5,
                 storage: 2 * LOGICAL_NODE_BYTES,
                 ..CompilerUsage::default()
             }
         );
 
-        for (work, storage) in [(3, 2 * LOGICAL_NODE_BYTES), (4, 2 * LOGICAL_NODE_BYTES - 1)] {
+        for (work, storage) in [(4, 2 * LOGICAL_NODE_BYTES), (5, 2 * LOGICAL_NODE_BYTES - 1)] {
             let one_under = CompilerControl::new(
                 CompilerLimits {
                     work,
@@ -1051,9 +1076,13 @@ mod tests {
 
         let formula = CompilerControl::new(CompilerProfile::default());
         let execution_modules = None::<Vec<ExecutionModule>>;
+        let replacement_plan = None::<super::super::replacement::Plan>;
         let execution_identity = Arc::new(());
         assert_eq!(
-            record(&formula, [&execution_modules, &execution_identity]),
+            record(
+                &formula,
+                [&execution_modules, &replacement_plan, &execution_identity]
+            ),
             Ok(CHECKED_ADDED_RETIREMENT_WORK)
         );
     }
@@ -1391,13 +1420,14 @@ mod tests {
 
     const WORLD_PREPARATION_WORK: u64 = 5_189 + 98;
     const WORLD_PREPARATION_STORAGE: u64 = 1_072;
-    const MODULE_TABLES_FORMULA: (u64, u64, u64) = (1 + 27, 1 + 27, 0);
+    const MODULE_TABLES_FORMULA: (u64, u64, u64) = (1 + 28, 1 + 28, 0);
     const CONST_TYS_FORMULA: (u64, u64, u64) = (2, 2, 0);
     const EFFECTS_FORMULA: (u64, u64, u64) = (3, 3, 0);
     const ENTRY_FORMULA: (u64, u64, u64) = (1, 1, 0);
     const MAIN_FORMULA: (u64, u64, u64) = (1, 1, 0);
     const CONST_GRAPH_FORMULA: (u64, u64, u64) = (3, 3, 0);
     const EXECUTION_MODULES_FORMULA: (u64, u64, u64) = (10, 10, 0);
+    const REPLACEMENT_PLAN_FORMULA: (u64, u64, u64) = (3, 3, 0);
     const EXECUTION_IDENTITY_FORMULA: (u64, u64, u64) = (1, 1, 0);
     const OUTER_RECORD_WORK: u64 = 1;
     const FIELD_RETIREMENT_WORK: u64 = MODULE_TABLES_FORMULA.0
@@ -1407,6 +1437,7 @@ mod tests {
         + MAIN_FORMULA.0
         + CONST_GRAPH_FORMULA.0
         + EXECUTION_MODULES_FORMULA.0
+        + REPLACEMENT_PLAN_FORMULA.0
         + EXECUTION_IDENTITY_FORMULA.0;
     const FIELD_FORMULA_WORK: u64 = MODULE_TABLES_FORMULA.1
         + CONST_TYS_FORMULA.1
@@ -1415,6 +1446,7 @@ mod tests {
         + MAIN_FORMULA.1
         + CONST_GRAPH_FORMULA.1
         + EXECUTION_MODULES_FORMULA.1
+        + REPLACEMENT_PLAN_FORMULA.1
         + EXECUTION_IDENTITY_FORMULA.1;
     const FIELD_FORMULA_STORAGE: u64 = MODULE_TABLES_FORMULA.2
         + CONST_TYS_FORMULA.2
@@ -1423,6 +1455,7 @@ mod tests {
         + MAIN_FORMULA.2
         + CONST_GRAPH_FORMULA.2
         + EXECUTION_MODULES_FORMULA.2
+        + REPLACEMENT_PLAN_FORMULA.2
         + EXECUTION_IDENTITY_FORMULA.2;
     const CHECKED_RETIREMENT_FIXTURE_WORK: u64 = 2
         + WORLD_PREPARATION_WORK
@@ -1469,10 +1502,11 @@ mod tests {
         assert_retirement_formula(&checked.main, MAIN_FORMULA);
         assert_retirement_formula(&checked.const_graph, CONST_GRAPH_FORMULA);
         assert_retirement_formula(&checked.execution_modules, EXECUTION_MODULES_FORMULA);
+        assert_retirement_formula(&checked.replacement_plan, REPLACEMENT_PLAN_FORMULA);
         assert_retirement_formula(&checked.execution_identity, EXECUTION_IDENTITY_FORMULA);
-        assert_eq!(FIELD_RETIREMENT_WORK, 49);
-        assert_eq!(FIELD_FORMULA_WORK, 49);
-        assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 5_287 + 2 + 98 + 2);
+        assert_eq!(FIELD_RETIREMENT_WORK, 53);
+        assert_eq!(FIELD_FORMULA_WORK, 53);
+        assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 5_287 + 2 + 106 + 2);
         assert_eq!(CHECKED_RETIREMENT_FIXTURE_STORAGE, 1_072);
 
         let cleanup = CompilerControl::new(CompilerProfile::default());
@@ -1684,6 +1718,28 @@ mod tests {
     }
 
     #[test]
+    fn marked_name_provenance_participates_in_table_equality_and_retirement() {
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let mut first = ModuleTables::default();
+        let mut second = ModuleTables::default();
+        let name = crate::ast::ExprId(3);
+        let mark = super::super::MarkedName {
+            declaration: crate::span::Span::new(4, 10),
+            boundary: crate::span::Span::new(1, 30),
+        };
+        first.marked_names.insert(name, mark);
+        assert_ne!(first, second);
+        assert_eq!(
+            first.retirement_work_in(&budget).unwrap(),
+            MODULE_TABLE_RETIREMENT_WORK + 3
+        );
+        second.marked_names.insert(name, mark);
+        assert_eq!(first, second);
+        second.marked_names.get_mut(&name).unwrap().boundary.end += 1;
+        assert_ne!(first, second);
+    }
+
+    #[test]
     fn execution_module_owner_matches_its_retirement_formula() {
         let module =
             crate::project::analyze_source("main", "main.wzi", "fn main() {}".to_string()).unwrap();
@@ -1703,36 +1759,61 @@ mod tests {
         let budget = CompilerControl::new(CompilerProfile::default());
         let first = execution_modules(&budget, std::slice::from_ref(&module), None).unwrap();
         let mut target = None;
-        replace_execution_modules(&budget, &mut target, first).unwrap();
+        let mut target_plan = None;
+        let first_plan = empty_replacement_plan(&budget);
+        replace_execution_modules(&budget, &mut target, &mut target_plan, first, first_plan)
+            .unwrap();
         let original = target.as_ref().unwrap().as_ptr();
+        let original_plan = std::ptr::from_ref(target_plan.as_ref().unwrap());
 
         let cancelled = CompilerControl::new(CompilerProfile::default());
         let replacement =
             execution_modules(&cancelled, std::slice::from_ref(&module), None).unwrap();
+        let replacement_plan = empty_replacement_plan(&cancelled);
         assert!(cancelled.cancel_handle().cancel());
         assert_eq!(
-            replace_execution_modules(&cancelled, &mut target, replacement),
+            replace_execution_modules(
+                &cancelled,
+                &mut target,
+                &mut target_plan,
+                replacement,
+                replacement_plan
+            ),
             Err(CompilerError::Cancelled)
         );
         assert_eq!(target.as_ref().unwrap().as_ptr(), original);
+        assert_eq!(
+            std::ptr::from_ref(target_plan.as_ref().unwrap()),
+            original_plan
+        );
+    }
+
+    fn empty_replacement_plan(budget: &dyn Budget) -> Transferred<super::super::replacement::Plan> {
+        super::super::replacement::build(budget, &super::super::world::World::new(), &[], None, &[])
+            .unwrap()
     }
 
     #[test]
-    fn replacement_keeps_the_option_shell_and_retires_only_the_old_vector() {
+    fn paired_replacement_keeps_option_shells_and_retires_old_payloads() {
         let budget = CompilerControl::new(CompilerProfile::default());
         let mut target = None;
+        let mut target_plan = None;
 
         let first = TransferredVec::<ExecutionModule>::new(&budget)
             .unwrap()
             .finish();
-        replace_execution_modules(&budget, &mut target, first).unwrap();
-        assert_eq!(budget.usage().work, 2);
+        let first_plan = empty_replacement_plan(&budget);
+        replace_execution_modules(&budget, &mut target, &mut target_plan, first, first_plan)
+            .unwrap();
+        assert_eq!(budget.usage().work, 5);
 
         let second = TransferredVec::<ExecutionModule>::new(&budget)
             .unwrap()
             .finish();
-        replace_execution_modules(&budget, &mut target, second).unwrap();
-        assert_eq!(budget.usage().work, 6);
+        let second_plan = empty_replacement_plan(&budget);
+        replace_execution_modules(&budget, &mut target, &mut target_plan, second, second_plan)
+            .unwrap();
+        assert_eq!(budget.usage().work, 16);
     }
 
     #[test]

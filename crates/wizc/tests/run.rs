@@ -385,3 +385,11 @@ fn every_format_spec_renders_what_the_table_says() {
          1,234,567.5|1,234,567.50\n"
     );
 }
+
+#[test]
+fn interpolation_holes_hold_whole_expressions_and_nested_strings() {
+    let out = run_ok(include_str!(
+        "fixtures/embedded/programs/resilience/valid_interpolation_boundaries-01.wzi"
+    ));
+    assert_eq!(out, "wizzy {literal} nested wizzy 3\nmulti wizzy\nyes\n\n");
+}

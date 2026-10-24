@@ -35,6 +35,9 @@ impl Checker<'_> {
     }
 
     fn resolve_local_name(&mut self, name: &str) -> CheckResult<Option<Resolved>> {
+        if let Some(marked) = self.resolve_marked_local(name)? {
+            return Ok(Some(marked));
+        }
         Ok(self
             .lookup_local(name)?
             .map(|(res, ty, _, _, _)| Resolved::Value(res, ty)))
@@ -221,7 +224,7 @@ impl Checker<'_> {
                 firsts.push(label);
             }
         }
-        for witness in self.witnesses {
+        for witness in self.active_witnesses() {
             self.budget.work(1)?;
             for requirement in &self.world.interface_info(witness.interface).requirements {
                 self.budget.work(1)?;

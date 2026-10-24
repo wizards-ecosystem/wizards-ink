@@ -174,6 +174,7 @@ fn assemble(
     fields!(
         maps(
             name_res,
+            marked_names,
             storage_roots,
             call_res,
             call_type_args,

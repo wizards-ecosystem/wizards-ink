@@ -269,6 +269,9 @@ pub(super) fn copy_stmt(budget: &dyn Budget, value: &ast::Stmt) -> CheckResult<a
             value: *value,
         },
         ast::StmtKind::Expr(expr) => ast::StmtKind::Expr(*expr),
+        ast::StmtKind::RejectedFunction(function) => {
+            ast::StmtKind::RejectedFunction(copy_rejected_function(budget, function)?)
+        }
         ast::StmtKind::Loop(kind) => ast::StmtKind::Loop(match kind {
             ast::LoopKind::Iter {
                 inout,
@@ -295,6 +298,56 @@ pub(super) fn copy_stmt(budget: &dyn Budget, value: &ast::Stmt) -> CheckResult<a
     Ok(ast::Stmt {
         kind,
         span: value.span,
+    })
+}
+
+fn copy_rejected_function(
+    budget: &dyn Budget,
+    function: &ast::RejectedFunction,
+) -> CheckResult<ast::RejectedFunction> {
+    record(budget)?;
+    Ok(ast::RejectedFunction {
+        name: copy_name(budget, &function.name)?,
+        generics: sequence(budget, &function.generics, |generic| {
+            record(budget)?;
+            Ok(ast::GenericParam {
+                name: copy_name(budget, &generic.name)?,
+                bounds: sequence(budget, &generic.bounds, |bound| Ok(*bound))?,
+            })
+        })?,
+        params: sequence(budget, &function.params, |param| {
+            record(budget)?;
+            Ok(ast::Param {
+                pattern: param.pattern,
+                inout: param.inout,
+                read: param.read,
+                ty: param.ty,
+                default: param.default,
+            })
+        })?,
+        ret: function.ret,
+        uses: function
+            .uses
+            .as_ref()
+            .map(|uses| {
+                record(budget)?;
+                Ok::<_, CompilerError>(ast::UsesClause {
+                    effects: sequence(budget, &uses.effects, |effect| {
+                        record(budget)?;
+                        Ok(ast::EffectPath {
+                            segments: sequence(budget, &effect.segments, |name| {
+                                copy_name(budget, name)
+                            })?,
+                            span: effect.span,
+                        })
+                    })?,
+                    span: uses.span,
+                })
+            })
+            .transpose()?,
+        sig_end: function.sig_end,
+        body: function.body,
+        span: function.span,
     })
 }
 

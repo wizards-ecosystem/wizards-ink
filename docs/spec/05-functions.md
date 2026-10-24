@@ -17,6 +17,10 @@ fn distance(a: Point, b: Point) -> Float {
   and variants are `refutable-binder`. `inout` and `read` remain plain names because
   a borrowed parameter keeps one place for its caller.
 - `-> Type` is omitted for unit-returning functions.
+- A named function is declared at module scope. `fn name(...)` inside a body is
+  `local-named-function`; a local function value is a closure bound by
+  `let name = fn(...) { ... }`. The refused declaration still checks its signature and
+  body, and its name stays in scope as a mark, so later uses of it are not reported again.
 - Parameters are immutable inside the body unless declared `inout`
   ([chapter 2](02-bindings-and-mutation.md)).
 - One name carries as many functions as can be told apart by what they take *first*,

@@ -1951,7 +1951,7 @@ fn member_access_with_request(
     while index > 0 {
         meter.work(1)?;
         match lexed.tokens[index - 1].kind {
-            TokenKind::Eof => index -= 1,
+            TokenKind::Eof | TokenKind::StringRejected | TokenKind::HoleRejected => index -= 1,
             TokenKind::Newline => {
                 trailing_trivia = true;
                 newline_after = true;

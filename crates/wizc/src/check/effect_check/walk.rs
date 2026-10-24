@@ -12,6 +12,7 @@ use crate::span::Span;
 enum Step<'a> {
     Expr(ExprId, Position),
     Stmt(&'a ast::Stmt),
+    Pattern(ast::PatId),
     Abandon(Span),
     Structural(ExprId, Position),
     FnValue(ExprId),
@@ -146,6 +147,7 @@ impl<'a> Walker<'a> {
             match step {
                 Step::Expr(expr, position) => self.schedule_expr(expr, position, &mut pending)?,
                 Step::Stmt(stmt) => self.schedule_stmt(stmt, &mut pending)?,
+                Step::Pattern(pat) => self.schedule_pattern(pat, &mut pending)?,
                 Step::Abandon(span) => self.abandon(span)?,
                 Step::Structural(expr, position) => self.place_structural_fn(expr, position)?,
                 Step::FnValue(expr) => {
@@ -303,6 +305,7 @@ impl<'a> Walker<'a> {
                 let position = self.branch_position(expr, position)?;
                 for arm in arms.iter().rev() {
                     self.budget.work(1)?;
+                    pending.push(|| Step::Pattern(arm.pat))?;
                     pending.push(|| Step::Expr(arm.body, position))?;
                     let span = self.ast().pat(arm.pat).span;
                     pending.push(|| Step::Abandon(span))?;
@@ -410,7 +413,9 @@ impl<'a> Walker<'a> {
     ) -> Result<(), CompilerError> {
         pending.push(|| Step::Abandon(stmt.span))?;
         match &stmt.kind {
+            StmtKind::RejectedFunction(_) => self.effects.unknown = true,
             StmtKind::Let { target, value, .. } => {
+                pending.push(|| Step::Pattern(*target))?;
                 self.budget.lookup(4)?;
                 let position = match self.tables.pat_res.get(target) {
                     Some(PatRes::Binding(slot)) => Position::Bind(self.scopes.len() - 1, *slot),
@@ -445,6 +450,7 @@ impl<'a> Walker<'a> {
                     body,
                     ..
                 } => {
+                    pending.push(|| Step::Pattern(*pat))?;
                     pending.push(|| Step::Expr(*body, Position::Value))?;
                     let span = self.ast().pat(*pat).span;
                     pending.push(|| Step::Abandon(span))?;
@@ -464,6 +470,29 @@ impl<'a> Walker<'a> {
                 }
                 pending.push(|| Step::Expr(*cond, Position::Value))?;
             }
+        }
+        Ok(())
+    }
+
+    fn schedule_pattern(
+        &mut self,
+        pat: ast::PatId,
+        pending: &mut Pending<'a>,
+    ) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
+        match &self.ast().pat(pat).kind {
+            ast::PatKind::Missing(_) => self.effects.unknown = true,
+            ast::PatKind::Path {
+                args: Some(args), ..
+            } => {
+                pending.extend(args.args.iter().rev().map(|arg| Step::Pattern(arg.pat)))?;
+            }
+            ast::PatKind::Tuple(parts)
+            | ast::PatKind::Or(parts)
+            | ast::PatKind::Wildcard(parts) => {
+                pending.extend(parts.iter().rev().copied().map(Step::Pattern))?;
+            }
+            _ => {}
         }
         Ok(())
     }

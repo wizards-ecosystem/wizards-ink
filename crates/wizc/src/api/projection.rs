@@ -2461,6 +2461,12 @@ impl<'session, 'request> Projection<'session, 'request> {
             return Ok(Some(location));
         }
         let tables = &self.session.checked.module_tables[index];
+        if let Some(expression) = self.expr_at(index, offset)? {
+            meter.lookup(4)?;
+            if let Some(marked) = tables.marked_names.get(&expression) {
+                return self.locate(index, marked.declaration).map(Some);
+            }
+        }
         if let Some(pattern) = self.pat_at(index, offset)? {
             meter.lookup(4)?;
             let (module, span) = match tables.pat_res.get(&pattern) {
@@ -2706,6 +2712,20 @@ impl<'session, 'request> Projection<'session, 'request> {
         let Some(expression) = self.expr_at(index, offset)? else {
             return Ok(None);
         };
+        meter.lookup(4)?;
+        if let Some(marked) = tables.marked_names.get(&expression) {
+            meter.lookup(4)?;
+            let ty = self.show_at(
+                index,
+                offset,
+                tables.expr_tys.get(&expression).unwrap_or(&Ty::Error),
+            )?;
+            let what = copy_owned_text(meter, "marked name")?;
+            let declaration = Some(self.locate(index, marked.declaration)?);
+            return self
+                .hover_value(what, Some(ty), None, String::new(), declaration)
+                .map(Some);
+        }
         let mut ty = None;
         let widening = self.widening(index, offset)?;
         for widened in &widening {

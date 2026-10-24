@@ -554,3 +554,82 @@ fn assert_refusal_budgets(source: &str, expected: &[&str]) {
     });
     assert_eq!(result.unwrap_err(), CompilerError::Cancelled);
 }
+
+#[test]
+fn rejected_holes_and_missing_match_arrows_have_exact_parser_budgets() {
+    for source in [
+        "fn f() {\nassert \"{\" == \"{\"\nlet next = 1\n}\n",
+        "fn f() {\nlet s = \"{if true { \"broken\nlet next = 1\n}\n",
+        "fn f() {\nlet s = \"{match n { _ => \"broken\nlet next = 1\n}\n",
+        "fn f() {\nlet s = \"{[: \"broken\nlet next = 1\n}\n",
+        "fn f() {\nlet s = \"\"\"\n{(\"broken\nremaining\n\"\"\"\nlet next = 1\n}\n",
+    ] {
+        assert_refusal_budgets(source, &["unparsed-hole"]);
+    }
+    let source = "fn f() {\nmatch c {\n\"{\" => \"}\"\n_ => \"\"\n}\n}\n";
+    assert_refusal_budgets(source, &["pattern-string-hole", "expected"]);
+    let parsed = crate::syntax::parse(source).unwrap();
+    let arms: Vec<_> = parsed
+        .tree
+        .nodes
+        .iter()
+        .filter(|n| n.kind == MatchArm)
+        .collect();
+    assert_eq!(arms.len(), 2);
+    assert_eq!(arms[1].span.start as usize, source.find("_ =>").unwrap());
+    assert!(parsed.unparsed_holes.is_empty());
+}
+
+#[test]
+fn rejected_function_worklists_have_exact_budgets_and_cancel_without_a_tree() {
+    assert_refusal_budgets(
+        "fn main() {\nfn helper<T: Copy>(x: read T, y: Int = {\nfn nested() {}\n1\n}) -> T uses io { x }\nlet after = 2\n}\n",
+        &["local-named-function", "local-named-function"],
+    );
+    std::thread::spawn(|| {
+        let mut source = "fn main() {\n".to_owned();
+        for _ in 0..60 {
+            source.push_str("fn helper(x: Int = {\n");
+        }
+        source.push_str("0\n");
+        for _ in 0..60 {
+            source.push_str("}) { x }\n0\n");
+        }
+        source.push_str("}\n");
+        let parsed = crate::syntax::parse(&source).unwrap();
+        assert_eq!(parsed.diagnostics.len(), 60);
+        assert!(
+            parsed
+                .diagnostics
+                .iter()
+                .all(|d| d.code == "local-named-function")
+        );
+    })
+    .join()
+    .expect("rejected function defaults stay on the parser worklist");
+}
+
+#[test]
+fn recovery_scans_leave_rejected_delimiters_for_their_owners() {
+    let source = "\"{([\"broken\nlet next = 1\n";
+    let lexed = crate::syntax::lex(source).unwrap();
+    for balanced in [false, true] {
+        let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, _| {
+            let mut parser = cursor_fixture(source, &lexed, meter);
+            parser.pos = 2;
+            assert_eq!(parser.nth(0)?, T::LParen);
+            if balanced {
+                parser.skip_balanced(false)?;
+            } else {
+                parser.sync_stmt()?;
+            }
+            assert_eq!(parser.nth(0)?, T::StringRejected);
+            let before = parser.pos;
+            parser.sync_stmt()?;
+            parser.skip_balanced(false)?;
+            assert_eq!(parser.pos, before);
+            Ok(())
+        });
+        result.unwrap();
+    }
+}

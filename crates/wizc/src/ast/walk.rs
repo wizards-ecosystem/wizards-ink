@@ -72,6 +72,15 @@ impl Stmt {
         use super::{LoopKind as L, StmtKind as T};
         sink.inspect()?;
         match &self.kind {
+            T::RejectedFunction(function) => {
+                for param in &function.params {
+                    sink.inspect()?;
+                    if let Some(default) = param.default {
+                        sink.push(default)?;
+                    }
+                }
+                sink.push(function.body)?;
+            }
             T::Expr(expr) | T::Let { value: expr, .. } => sink.push(*expr)?,
             T::Assert { cond, message } => {
                 sink.push(*cond)?;

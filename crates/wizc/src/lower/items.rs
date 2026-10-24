@@ -417,36 +417,15 @@ impl Lowerer<'_, '_, '_> {
     }
 
     fn fn_params(&mut self, list: NodeId) -> Result<Vec<Param>, CompilerError> {
-        let mut params = Vec::new();
-        let mut capacity = 0;
-        for param in self.nodes(list, |kind| kind == N::Param)? {
-            self.meter.work(1)?;
-            let pattern = match self.pat_child(param)? {
-                Some(pat) => self.lower_pat(pat)?,
-                None => self.alloc_pat(PatKind::Missing, self.span(param)?)?,
-            };
-            let inout = self.has(param, T::Inout)?;
-            let read = self.has(param, T::Ident)?;
-            let ty = self.lower_type_opt(self.type_child(param)?, self.span(param)?)?;
-            let default = self
-                .expr_children(param)?
-                .first()
-                .map(|&expr| self.lower_expr(expr))
-                .transpose()?;
-            self.meter.nodes(1)?;
-            push(
-                self.meter,
-                &mut params,
-                &mut capacity,
-                Param {
-                    pattern,
-                    inout,
-                    read,
-                    ty,
-                    default,
-                },
-            )?;
-        }
+        let input = walk::Input::new(
+            self.meter,
+            walk::Role::FunctionParams,
+            Some(list),
+            self.span(list)?,
+        )?;
+        let walk::Built::FunctionParams(params) = self.walk(input)? else {
+            unreachable!("function parameters")
+        };
         Ok(params)
     }
 

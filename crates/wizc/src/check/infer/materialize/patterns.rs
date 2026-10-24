@@ -6,7 +6,9 @@ pub(in crate::check::infer) fn copy_pat_kind(
 ) -> CheckResult<ast::PatKind> {
     record(budget)?;
     Ok(match value {
-        ast::PatKind::Missing => ast::PatKind::Missing,
+        ast::PatKind::Missing(children) => {
+            ast::PatKind::Missing(super::sequence(budget, children, |child| Ok(*child))?)
+        }
         ast::PatKind::Wildcard(parts) => {
             ast::PatKind::Wildcard(sequence(budget, parts, |id| Ok(*id))?)
         }

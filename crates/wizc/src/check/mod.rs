@@ -14,6 +14,7 @@ pub mod linear;
 mod module_names;
 mod naming;
 mod output;
+mod replacement;
 pub(crate) use output::{
     FilenameDiagnostics, ModuleReferences, PreparedChecked, PreparedTemporaryChecked, ReadyChecked,
 };
@@ -63,6 +64,7 @@ pub struct Checked {
     main: Option<MainEntry>,
     const_graph: ConstGraph,
     execution_modules: Option<Vec<ExecutionModule>>,
+    replacement_plan: Option<replacement::Plan>,
     execution_identity: Arc<()>,
 }
 
@@ -131,6 +133,18 @@ impl Checked {
         &self.execution_identity
     }
 
+    pub(crate) fn replacement_read(
+        &self,
+        module: ModuleId,
+        body: ast::ExprId,
+        read: ast::ExprId,
+        slot: u32,
+    ) -> bool {
+        self.replacement_plan
+            .as_ref()
+            .is_some_and(|plan| plan.contains(module, body, read, slot))
+    }
+
     pub(crate) fn const_plan(
         &self,
         target: ConstId,
@@ -160,6 +174,7 @@ impl Checked {
 pub struct ModuleTables {
     pub diagnostics: Vec<Diagnostic>,
     pub name_res: HashMap<ast::ExprId, NameRes>,
+    pub marked_names: HashMap<ast::ExprId, MarkedName>,
     pub(crate) storage_roots: HashMap<ast::ExprId, StorageRoot>,
     pub call_res: HashMap<ast::ExprId, CallRes>,
     pub call_type_args: HashMap<ast::ExprId, Vec<types::Ty>>,
@@ -251,6 +266,12 @@ pub enum NameRes {
     Builtin(types::BuiltinId),
     Variant(EnumId, u32),
     StructCtor(StructId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MarkedName {
+    pub declaration: crate::span::Span,
+    pub boundary: crate::span::Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]

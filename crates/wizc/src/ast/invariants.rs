@@ -202,7 +202,67 @@ impl Arena<'_> {
         })
     }
 
-    fn expression(&self, index: usize, expr: &Expr) -> Result<bool, CompilerError> {
+    fn pattern_expression_bounds(&self) -> Result<Vec<Option<u32>>, CompilerError> {
+        let mut bounds: Vec<Option<u32>> = Vec::new();
+        crate::compiler_control::materialize::reserve_vec(
+            self.budget,
+            &mut bounds,
+            &mut 0,
+            self.module.pats.len(),
+        )?;
+        for pat in &self.module.pats {
+            self.budget.work(1)?;
+            let mut latest = None;
+            let mut include = |child: PatId| -> Result<(), CompilerError> {
+                self.budget.lookup(4)?;
+                latest = latest.max(bounds[child.0 as usize]);
+                Ok(())
+            };
+            match &pat.kind {
+                PatKind::Wildcard(children) | PatKind::Tuple(children) | PatKind::Or(children) => {
+                    for &child in children {
+                        include(child)?;
+                    }
+                }
+                PatKind::Path {
+                    args: Some(args), ..
+                } => {
+                    for child in &args.args {
+                        include(child.pat)?;
+                    }
+                }
+                PatKind::Missing(children) => {
+                    for child in children {
+                        self.budget.work(1)?;
+                        latest = latest.max(Some(child.0));
+                    }
+                }
+                _ => {}
+            }
+            self.budget.nodes(1)?;
+            bounds.push(latest);
+        }
+        Ok(bounds)
+    }
+
+    fn pattern_before(
+        &self,
+        bounds: &[Option<u32>],
+        pat: PatId,
+        parent: usize,
+    ) -> Result<bool, CompilerError> {
+        self.budget.lookup(4)?;
+        Ok(bounds
+            .get(pat.0 as usize)
+            .is_some_and(|latest| latest.is_none_or(|child| (child as usize) < parent)))
+    }
+
+    fn expression(
+        &self,
+        index: usize,
+        expr: &Expr,
+        pattern_bounds: &[Option<u32>],
+    ) -> Result<bool, CompilerError> {
         if !self.span(expr.span)? {
             return Ok(false);
         }
@@ -250,7 +310,7 @@ impl Arena<'_> {
             }
             ExprKind::Match { arms, .. } => {
                 for arm in arms {
-                    if !self.pat(arm.pat)? {
+                    if !self.pattern_before(pattern_bounds, arm.pat, index)? {
                         return Ok(false);
                     }
                 }
@@ -258,7 +318,9 @@ impl Arena<'_> {
             }
             ExprKind::Closure { params, ret, .. } => {
                 for param in params {
-                    if !self.pat(param.pattern)? || !self.optional_type(param.ty)? {
+                    if !self.pattern_before(pattern_bounds, param.pattern, index)?
+                        || !self.optional_type(param.ty)?
+                    {
                         return Ok(false);
                     }
                 }
@@ -271,13 +333,32 @@ impl Arena<'_> {
                         return Ok(false);
                     }
                     match &stmt.kind {
+                        StmtKind::RejectedFunction(function) => {
+                            if !self.span(function.span)?
+                                || !self.name(&function.name)?
+                                || !self.generics(&function.generics)?
+                                || !self.params(&function.params)?
+                                || !self.optional_type(function.ret)?
+                                || !self.uses(&function.uses)?
+                                || !self.span(Span::new(function.sig_end, function.sig_end))?
+                            {
+                                return Ok(false);
+                            }
+                            for param in &function.params {
+                                if !self.pattern_before(pattern_bounds, param.pattern, index)? {
+                                    return Ok(false);
+                                }
+                            }
+                        }
                         StmtKind::Let { target, ty, .. } => {
-                            if !self.pat(*target)? || !self.optional_type(*ty)? {
+                            if !self.pattern_before(pattern_bounds, *target, index)?
+                                || !self.optional_type(*ty)?
+                            {
                                 return Ok(false);
                             }
                         }
                         StmtKind::Loop(LoopKind::Iter { pat, .. }) => {
-                            if !self.pat(*pat)? {
+                            if !self.pattern_before(pattern_bounds, *pat, index)? {
                                 return Ok(false);
                             }
                         }
@@ -343,8 +424,14 @@ impl Arena<'_> {
                     }
                 }
             }
-            PatKind::Missing
-            | PatKind::LitInt(_)
+            PatKind::Missing(children) => {
+                for child in children {
+                    if !self.expr(*child)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            PatKind::LitInt(_)
             | PatKind::LitBool(_)
             | PatKind::LitStr(_)
             | PatKind::Range { .. } => {}
@@ -403,13 +490,14 @@ pub(crate) fn check(
             return Ok(false);
         }
     }
-    for (index, expr) in module.exprs.iter().enumerate() {
-        if !arena.expression(index, expr)? {
+    for (index, pat) in module.pats.iter().enumerate() {
+        if !arena.pattern(index, pat)? {
             return Ok(false);
         }
     }
-    for (index, pat) in module.pats.iter().enumerate() {
-        if !arena.pattern(index, pat)? {
+    let pattern_bounds = arena.pattern_expression_bounds()?;
+    for (index, expr) in module.exprs.iter().enumerate() {
+        if !arena.expression(index, expr, &pattern_bounds)? {
             return Ok(false);
         }
     }

@@ -41,7 +41,8 @@ impl<'a> Compiler<'a> {
                 return true;
             }
             match &self.ast(self.module()).pat(pat).kind {
-                ast::PatKind::Missing | ast::PatKind::Wildcard(_) => {}
+                ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
+                ast::PatKind::Wildcard(_) => {}
                 ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
                     pending.extend(parts.iter().copied())
                 }
@@ -304,7 +305,7 @@ impl<'a> Compiler<'a> {
             };
             let kind = &self.ast(module).pat(pat).kind;
             match kind {
-                ast::PatKind::Missing => {}
+                ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
                 ast::PatKind::Wildcard(_) => self.store_pattern_binding(pat, value, span, mode),
                 ast::PatKind::Tuple(elems) => {
                     pending.push(Step::Release(self.mark()));

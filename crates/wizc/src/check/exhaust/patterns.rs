@@ -37,7 +37,7 @@ impl<'a> Cx<'a> {
             budget.poll()?;
             let mut found = false;
             let result = match &self.ast.pat(*pat.as_ref()).kind {
-                PatKind::Missing => {
+                PatKind::Missing(_) => {
                     found = true;
                     Ok(())
                 }
@@ -185,7 +185,7 @@ impl<'a> Cx<'a> {
         budget: &dyn Budget,
     ) -> Result<(), CompilerError> {
         match &self.ast.pat(pat).kind {
-            PatKind::Missing | PatKind::Wildcard(_) => {
+            PatKind::Missing(_) | PatKind::Wildcard(_) => {
                 let pattern = workspace.wild(budget)?;
                 workspace
                     .normalize_values
@@ -406,7 +406,7 @@ mod tests {
                 DPat::Ctor(DCtor::Bool(true), fields) if fields.len == 0
             ));
             retire::finish(&budget, workspace, Ok(())).unwrap();
-            ast.pats[leaf.0 as usize].kind = PatKind::Missing;
+            ast.pats[leaf.0 as usize].kind = PatKind::Missing(Vec::new());
             let cx = Cx {
                 world: &world,
                 module: ModuleId(STD_MODULES as u32),

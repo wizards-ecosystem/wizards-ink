@@ -40,7 +40,11 @@ impl Parser<'_, '_, '_> {
             }
             Frame::BlockNext { mark, saved } => {
                 self.skip_newlines()?;
-                if self.at(T::RBrace)? || self.at_eof()? {
+                if matches!(
+                    self.nth(0)?,
+                    T::RBrace | T::HoleRejected | T::StringRejected
+                ) || self.at_eof()?
+                {
                     self.expect(T::RBrace)?;
                     self.restore_nl(saved)?;
                     work.emit(self.close(mark, Block)?)?;
@@ -60,7 +64,12 @@ impl Parser<'_, '_, '_> {
                 saved,
                 before,
             } => {
-                if !self.at(T::Newline)? && !self.at(T::RBrace)? && !self.at_eof()? {
+                if !matches!(
+                    self.nth(0)?,
+                    T::Newline | T::HoleRejected | T::StringRejected
+                ) && !self.at(T::RBrace)?
+                    && !self.at_eof()?
+                {
                     self.err_here(
                         "expected",
                         format_args!("{}", "expected a newline to end the statement"),
@@ -69,7 +78,9 @@ impl Parser<'_, '_, '_> {
                 }
                 if self.pos == before {
                     self.sync_stmt()?;
-                    if self.pos == before {
+                    if self.pos == before
+                        && !matches!(self.nth(0)?, T::HoleRejected | T::StringRejected)
+                    {
                         self.advance()?;
                     }
                 }
@@ -78,6 +89,9 @@ impl Parser<'_, '_, '_> {
             Frame::Start => {
                 self.reported_too_deep = false;
                 match self.nth(0)? {
+                    T::Fn if self.nth(1)? == T::Ident => {
+                        work.push(Step::Parse(Rule::Function { rejected: true }))?;
+                    }
                     T::Let | T::Var => {
                         let mark = self.open()?;
                         self.advance()?;

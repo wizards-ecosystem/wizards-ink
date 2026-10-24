@@ -145,6 +145,9 @@ impl Recovery<'_> {
                 Step::Bind(pat, role) => {
                     mark(budget, &mut missing, self.recovery_pattern_missing(pat)?)?;
                     self.bind_recovery_pattern(pat, role, bindings)?;
+                    for child in self.rejected_pattern_inputs(pat)?.into_iter().rev() {
+                        push(budget, &mut pending, &mut capacity, Step::Expr(child))?;
+                    }
                     continue;
                 }
                 Step::MethodArgs(expr, args) => {
@@ -170,6 +173,35 @@ impl Recovery<'_> {
                 }
                 Step::Stmt(stmt) => {
                     match &stmt.kind {
+                        ast::StmtKind::RejectedFunction(function) => {
+                            mark(budget, &mut missing, true)?;
+                            let mut declarations = Vec::new();
+                            push(budget, &mut declarations, &mut 0, function.name.span)?;
+                            bindings.bind(
+                                budget,
+                                copy_text(budget, &function.name.text)?,
+                                declarations,
+                            )?;
+                            bindings.push_scope(budget)?;
+                            push(budget, &mut pending, &mut capacity, Step::ExitScope)?;
+                            push(
+                                budget,
+                                &mut pending,
+                                &mut capacity,
+                                Step::Expr(function.body),
+                            )?;
+                            for param in function.params.iter().rev() {
+                                if let Some(default) = param.default {
+                                    push(budget, &mut pending, &mut capacity, Step::Expr(default))?;
+                                }
+                                push(
+                                    budget,
+                                    &mut pending,
+                                    &mut capacity,
+                                    Step::Bind(param.pattern, PatternRole::Let),
+                                )?;
+                            }
+                        }
                         ast::StmtKind::Let {
                             target, ty, value, ..
                         } => {
@@ -396,7 +428,7 @@ impl Recovery<'_> {
                     None => (),
                 },
                 ast::PatKind::Wildcard(_)
-                | ast::PatKind::Missing
+                | ast::PatKind::Missing(_)
                 | ast::PatKind::LitInt(_)
                 | ast::PatKind::LitBool(_)
                 | ast::PatKind::LitStr(_)
@@ -404,6 +436,40 @@ impl Recovery<'_> {
             }
         }
         budget.poll()
+    }
+
+    fn rejected_pattern_inputs(&self, pat: PatId) -> CheckResult<Vec<ExprId>> {
+        let mut pending = Vec::new();
+        let mut capacity = 0;
+        let mut inputs = Vec::new();
+        let mut input_capacity = 0;
+        push(self.budget, &mut pending, &mut capacity, pat)?;
+        while let Some(pat) = pending.pop() {
+            self.budget.work(1)?;
+            match &self.ast.pat(pat).kind {
+                ast::PatKind::Missing(children) => {
+                    for child in children {
+                        push(self.budget, &mut inputs, &mut input_capacity, *child)?;
+                    }
+                }
+                ast::PatKind::Wildcard(parts)
+                | ast::PatKind::Tuple(parts)
+                | ast::PatKind::Or(parts) => {
+                    for part in parts.iter().rev() {
+                        push(self.budget, &mut pending, &mut capacity, *part)?;
+                    }
+                }
+                ast::PatKind::Path {
+                    args: Some(args), ..
+                } => {
+                    for arg in args.args.iter().rev() {
+                        push(self.budget, &mut pending, &mut capacity, arg.pat)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(inputs)
     }
 
     fn recovery_pattern_missing(&self, pat: PatId) -> CheckResult<bool> {
@@ -415,7 +481,7 @@ impl Recovery<'_> {
             budget.work(1)?;
             let pat = pending.pop().expect("a pending inference step");
             match &self.ast.pat(pat).kind {
-                ast::PatKind::Missing => return Ok(true),
+                ast::PatKind::Missing(_) => return Ok(true),
                 ast::PatKind::Wildcard(parts)
                 | ast::PatKind::Tuple(parts)
                 | ast::PatKind::Or(parts) => {
@@ -497,6 +563,14 @@ pub(super) fn collect_recovery_marks(
                 }
             }
             _ => {
+                if let ExprKind::Block(block) = &ast.expr(expr).kind {
+                    for stmt in &block.stmts {
+                        budget.work(1)?;
+                        if matches!(stmt.kind, ast::StmtKind::RejectedFunction(_)) {
+                            *missing = true;
+                        }
+                    }
+                }
                 for child in ast.expression_children_in(budget, expr)?.into_iter().rev() {
                     push(budget, &mut pending, &mut capacity, child)?;
                 }

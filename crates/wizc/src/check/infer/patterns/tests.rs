@@ -154,7 +154,10 @@ fn alternatives_share_new_slots_and_preserve_outer_bindings() {
         assert_eq!(checker.tables.pat_res[&second], PatRes::Binding(1));
         assert_eq!(
             checker.body().scopes[0].as_slice(),
-            [("outer".to_owned(), 0), ("value".to_owned(), 1)]
+            [
+                ("outer".to_owned(), resources::ScopeBinding::Local(0)),
+                ("value".to_owned(), resources::ScopeBinding::Local(1)),
+            ]
         );
         assert!(checker.tables.diagnostics.is_empty());
     });
