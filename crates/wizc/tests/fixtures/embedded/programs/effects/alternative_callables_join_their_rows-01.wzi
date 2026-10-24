@@ -1,0 +1,49 @@
+import std.fs
+
+struct Hook {
+    run: fn(String) -> String uses (fs.read, io)
+}
+
+fn quiet(text: String) -> String {
+    text
+}
+
+fn shout(text: String) -> String uses io {
+    print("shout {text}")
+    text
+}
+
+fn read(path: String) -> String uses fs.read {
+    match fs.read_text(path) {
+        Ok(text) => text
+        Err(_) => "unread {path}"
+    }
+}
+
+// Every arm's row is inside the written row, so their join is too.
+fn pick(level: Int) -> fn(String) -> String uses (fs.read, io) {
+    match level {
+        0 => quiet
+        1 => shout
+        _ => read
+    }
+}
+
+fn hook(loud: Bool) -> Hook {
+    Hook(run: if loud { shout } else { quiet })
+}
+
+// A binding written without a row takes the join of its arms.
+fn either(loud: Bool, text: String) -> String uses io {
+    let chosen = if loud { shout } else { quiet }
+    chosen(text)
+}
+
+fn main() uses fs.read, io {
+    print(pick(0)("a"))
+    print(pick(1)("b"))
+    print(pick(2)("missing.txt"))
+    print(hook(true).run("c"))
+    print(hook(false).run("d"))
+    print(either(true, "e"))
+}

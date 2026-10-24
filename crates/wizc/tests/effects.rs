@@ -644,6 +644,62 @@ fn a_row_left_to_inference_holds_what_reaches_it() {
     );
 }
 
+/// Alternative callables from `if` and `match` arms join their rows: a
+/// written row holds the join when it holds every arm, a binding without one
+/// takes the join and a call through it exercises that, and a bare stored
+/// type refuses the arm that would give it authority.
+#[test]
+fn alternative_callables_join_their_rows() {
+    let safe = include_str!(
+        "fixtures/embedded/programs/effects/alternative_callables_join_their_rows-01.wzi"
+    );
+    assert_eq!(
+        run_everywhere(safe, &[]),
+        "a\nshout b\nb\nunread missing.txt\nshout c\nc\nd\nshout e\ne\n"
+    );
+    let modules = vec![project::analyze_source("main", "main.wzi", safe.to_string()).unwrap()];
+    let session = Session::from_modules(modules, 0).unwrap();
+    let rows = session.effects().unwrap();
+    let inferred = |function: &str| {
+        rows.iter()
+            .find(|row| row.function == function)
+            .unwrap()
+            .inferred
+            .clone()
+    };
+    assert!(inferred("pick").is_empty());
+    assert!(inferred("hook").is_empty());
+    assert_eq!(inferred("either"), ["io"]);
+
+    let found = refusals(
+        include_str!(
+            "fixtures/embedded/programs/effects/alternative_callables_join_their_rows-02.wzi"
+        ),
+        &[],
+    );
+    assert_eq!(
+        found,
+        [
+            (
+                "escaping-effectful-fn",
+                "this function value uses io, but the function type it flows into is \
+                 authority-free: write `uses io` into that type"
+                    .to_string()
+            ),
+            (
+                "escaping-effectful-fn",
+                "this function value uses io, but the function type it flows into allows \
+                 only fs.read: widen that type's row to include io"
+                    .to_string()
+            ),
+            (
+                "missing-effect",
+                "`either` uses io but its signature does not say so".to_string()
+            ),
+        ]
+    );
+}
+
 /// A function value whose summary is unknown fits no row, and the refusal
 /// names where the unknown comes from.
 #[test]

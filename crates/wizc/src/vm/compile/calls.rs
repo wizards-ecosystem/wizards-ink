@@ -498,6 +498,7 @@ impl<'a> Compiler<'a> {
             }
             let field = this.tables(module).field_res[&expr];
             let function = this.temp();
+            this.note_ownership(function, OwnershipClass::Counted);
             this.emit_field(function, callee, OperandMode::Copy, field, span);
             let callee = function;
             let count = args.len() as u32;

@@ -161,7 +161,11 @@ authority fits a row flows where that row is expected: an authority-free functio
 value flows, into a field, a list, an argument, a result or a generic type argument,
 and is covariant in a function type's result and contravariant in its parameters.
 Types inside other constructors are invariant: a `List<fn()>` is not a
-`List<fn() uses io>`.
+`List<fn() uses io>`. The arms of an `if` or a `match` that produce function values
+join at the union of their rows: each arm is held to the row of the position the
+branch's value flows into, and a binding written without a row takes every arm, so a
+call through it exercises their union. Only a function type's own row joins; rows nested
+in its parameters or result must agree between arms.
 
 ```wzi
 struct Route {
