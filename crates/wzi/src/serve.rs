@@ -641,6 +641,61 @@ pub mod tests {
     }
 
     #[test]
+    fn authority_transition_distinguishes_growth_decrease_and_widening() {
+        const BEFORE: &str = include_str!(
+            "../../wizc/tests/fixtures/embedded/programs/queries/g053_authority_transition_before.wzi"
+        );
+        const GROWTH: &str = include_str!(
+            "../../wizc/tests/fixtures/embedded/programs/queries/g053_authority_transition_growth.wzi"
+        );
+        const CEILING: &str = include_str!(
+            "../../wizc/tests/fixtures/embedded/programs/queries/g053_authority_transition_ceiling.wzi"
+        );
+        for (name, before, after, expected) in [
+            (
+                "serve_growth.wzi",
+                BEFORE,
+                GROWTH,
+                ["audit", "compatible", "increased", "unchanged"],
+            ),
+            (
+                "serve_decrease.wzi",
+                GROWTH,
+                BEFORE,
+                ["changed", "compatible", "decreased", "unchanged"],
+            ),
+            (
+                "serve_widening.wzi",
+                BEFORE,
+                CEILING,
+                ["changed", "effectBreaking", "unchanged", "widened"],
+            ),
+        ] {
+            let file = scratch(name, before);
+            let params = json!({"file":file,"source":after,"expectedRevision":0,"beforeLine":2,"beforeColumn":7,"afterLine":2,"afterColumn":7});
+            let out = serve(&[
+                json!({"id":1,"method":"open","params":{"file":file}}),
+                json!({"id":2,"method":"authorityTransition","params":params}),
+                json!({"id":3,"method":"shutdown"}),
+            ]);
+            let transition = &out[2]["result"];
+            assert_eq!(transition["assessed"], true, "{transition}");
+            assert_eq!(
+                [
+                    &transition["overall"],
+                    &transition["public_compatibility"],
+                    &transition["exercise"]["change"],
+                    &transition["ceiling"]["change"],
+                ]
+                .map(Value::clone),
+                expected.map(|value| json!(value)),
+                "{name}"
+            );
+            assert_eq!(std::fs::read_to_string(file).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn an_edit_is_re_checked() {
         let file = scratch("edit.wzi", PROGRAM);
         let broken = "fn main() {\n    print(\"hi\")\n}\n";

@@ -89,6 +89,89 @@ fn authority_transition_uses_one_based_declaration_coordinates_without_writing_s
     );
 }
 
+#[test]
+fn authority_transition_distinguishes_growth_decrease_and_widening() {
+    const BEFORE: &str = include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/queries/g053_authority_transition_before.wzi"
+    );
+    const GROWTH: &str = include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/queries/g053_authority_transition_growth.wzi"
+    );
+    const CEILING: &str = include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/queries/g053_authority_transition_ceiling.wzi"
+    );
+    let root = std::env::temp_dir().join(format!(
+        "wizzy-authority-transitions-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    for (before, after, text, overall, compatibility, exercise, ceiling) in [
+        (
+            BEFORE,
+            GROWTH,
+            "Assessment: Audit; public authority-bound compatibility: Compatible\n\
+             Inferred authority exercise: Increased; effective authority bound: Unchanged",
+            "audit",
+            "compatible",
+            "increased",
+            "unchanged",
+        ),
+        (
+            GROWTH,
+            BEFORE,
+            "Assessment: Changed; public authority-bound compatibility: Compatible\n\
+             Inferred authority exercise: Decreased; effective authority bound: Unchanged",
+            "changed",
+            "compatible",
+            "decreased",
+            "unchanged",
+        ),
+        (
+            BEFORE,
+            CEILING,
+            "Assessment: Changed; public authority-bound compatibility: EffectBreaking\n\
+             Inferred authority exercise: Unchanged; effective authority bound: Widened",
+            "changed",
+            "effectBreaking",
+            "unchanged",
+            "widened",
+        ),
+    ] {
+        std::fs::write(root.join("before.wzi"), before).unwrap();
+        std::fs::write(root.join("after.wzi"), after).unwrap();
+        let args = [
+            "authority-transition",
+            "before.wzi",
+            "after.wzi",
+            "--before-line",
+            "3",
+            "--before-column",
+            "8",
+            "--after-line",
+            "3",
+            "--after-column",
+            "8",
+        ];
+        let result = wzi(&root, &args);
+        assert!(result.status.success(), "{}", out(&result));
+        assert!(out(&result).contains(text), "{}", out(&result));
+        let mut json_args = args.to_vec();
+        json_args.push("--json");
+        let result = wzi(&root, &json_args);
+        assert!(result.status.success(), "{}", out(&result));
+        let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(value["assessed"], true);
+        assert_eq!(value["overall"], overall);
+        assert_eq!(value["public_compatibility"], compatibility);
+        assert_eq!(value["exercise"]["change"], exercise);
+        assert_eq!(value["ceiling"]["change"], ceiling);
+        assert_eq!(
+            std::fs::read_to_string(root.join("before.wzi")).unwrap(),
+            before
+        );
+    }
+}
+
 const EVERY_COMMAND: &[&[&str]] = &[
     &["check"],
     &["check", "--json"],
