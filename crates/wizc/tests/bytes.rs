@@ -401,7 +401,11 @@ fn byte_files_round_trip_through_the_host_file_system() {
             ),
             "{backend}"
         );
-        assert_eq!(copied.unwrap(), [0x89, b'P', b'N', b'G', 0xff, 0], "{backend}");
+        assert_eq!(
+            copied.unwrap(),
+            [0x89, b'P', b'N', b'G', 0xff, 0],
+            "{backend}"
+        );
         assert!(
             trace.contains(&format!(
                 "fs.write_bytes:\"{root}/copy.bin\":Bytes[89 50 4e 47 ff 00]=>Ok(())"
