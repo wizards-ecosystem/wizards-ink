@@ -59,15 +59,28 @@ languages. Readability scores come from reviewers who did not write the code
 a reader study. Diagnostics are the exit status and stderr of every correctness route plus
 the authoring friction in [author-batch14](results/author-batch14-2026-10-22.json).
 
-**Full catalogue.** The [catalogue run](results/catalogue-62141411.json) at clean commit
-`62141411` checks every present program at a 120-second process budget: 130 of 131 pass
+**Requalified after `List.any`, 2026-10-24.** LC73, LC210 and LC211 replaced a search
+loop with the prelude's `List.any`
+([ADR-0165](../../docs/decisions/0165-list-any-stops-at-the-first-match.md)); in LC210
+and LC211 the change is in a test helper, not the solver. A separate reviewer accepted the
+three changed files and their drivers
+([review-batch15](results/review-batch15-2026-10-23.json)). All ten comparison families
+then ran again with the same populations, oracles and sample schedule, and every one of
+the 130 programs passed on all five routes. The current record keeps the 130 qualified
+programs and takes its earlier judgments from the archived
+[2026-10-22 record](results/qualification-130-2026-10-22.json); the table above compares
+against the [76-entry record](results/qualification-76-2026-10-11.json) that refresh
+replaced.
+
+**Full catalogue.** The [catalogue run](results/catalogue-6dfa832f.json) at clean commit
+`6dfa832f` checks every present program at a 120-second process budget: 130 of 131 pass
 on both backends with 615 agreeing test blocks each. LC271 times out
-([WZA-011](findings/WZA-011-unbounded-generic-list-argument-cost.md)). The comparison runs
-were built from compiler inputs that differ from that commit only in the pin test
-`crates/wizc/tests/leetcode.rs`, which is not part of the `wzi` binary; both runs used the
-binary with SHA-256 `39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724`.
-The [earlier run](results/catalogue-2026-10-22.json) at those inputs gave the same
-outcomes.
+([WZA-011](findings/WZA-011-unbounded-generic-list-argument-cost.md)). The catalogue and
+all ten comparison runs used the `wzi` binary with SHA-256
+`589d7daae35cb74201951c278c6d479c7d53dd2098304b50c244d1d97348631c`, built from the
+compiler inputs of that commit. The earlier runs at `62141411`
+([catalogue](results/catalogue-62141411.json)) and before it
+([catalogue](results/catalogue-2026-10-22.json)) gave the same outcomes.
 
 **Not qualified.** LC271 and the other premium-only statements (LC252, 253, 261, 269, 286,
 323) have no verifiable original contract. LC133, 138 and 141 are outside the catalogue's

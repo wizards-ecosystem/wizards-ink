@@ -64,8 +64,10 @@ The current completion work includes the `read` parameter mode and its cleanup/d
 argument checks, the WZA-010/WZA-011 collection-copy repairs, recovery for malformed
 interpolation and rejected nested function declarations, G-055's remaining refusal
 diagnostics, the approved `List.any` helper, and the Miri fixture-embedding repair.
-`List.any` passes its focused behavior and compiler controls; its algorithm comparisons
-and the combined qualification remain outstanding. These changes require review and
+`List.any` passes its focused behavior and compiler controls, and the
+[audit qualification](evals/leetcode/qualification.json) was rebuilt after LC73, LC210
+and LC211 adopted it: all ten comparison families and the full catalogue ran again at the
+current compiler, and 130 of 150 tasks remain qualified. These changes require review and
 passing checks before integration.
 The quiet-host measurements, exact-candidate unattended qualification, six-reader study
 and owner declarations remain outstanding. G-135 is part of the declaration packet;
