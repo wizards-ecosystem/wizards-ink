@@ -1,0 +1,23 @@
+   Compiling wizc v0.0.1 (<copy>\crates\wizc)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.20s
+     Running unittests src\lib.rs (target\debug\deps\wizc-e47d8ee4fd87213d.exe)
+
+running 1 test
+test syntax::lexer::metering_tests::eof_and_scalar_token_have_exact_work_and_record_costs ... FAILED
+
+failures:
+
+---- syntax::lexer::metering_tests::eof_and_scalar_token_have_exact_work_and_record_costs stdout ----
+
+thread 'syntax::lexer::metering_tests::eof_and_scalar_token_have_exact_work_and_record_costs' (34328) panicked at crates\wizc\src\syntax\lexer.rs:91:5:
+lossless lexer invariant
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    syntax::lexer::metering_tests::eof_and_scalar_token_have_exact_work_and_record_costs
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2351 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p wizc --lib`
+exit 101
