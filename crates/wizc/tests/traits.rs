@@ -1875,3 +1875,57 @@ fn transfer_is_derived_structurally() {
         ["use-after-move"]
     );
 }
+
+/// A channel or task handle never crosses, so no crossing can close a cycle
+/// of identities: a channel of channels, a channel sent on itself bare or
+/// inside a resource, a channel of tasks, and a task whose result is its
+/// spawner's channel are each refused, naming the handle.
+#[test]
+fn crossing_values_cannot_close_a_cycle() {
+    for (source, expected) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/traits/crossing_values_cannot_close_a_cycle-01.wzi"
+            ),
+            &[
+                "missing-bound: `Channel<Int>` must cross between tasks here: `Channel` needs it, but it does not",
+                "missing-bound: `Channel<Int>` must cross between tasks here: `channel` needs it, but `Channel<Int>` does not",
+            ][..],
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/traits/crossing_values_cannot_close_a_cycle-02.wzi"
+            ),
+            &["type-mismatch: this expression has type Channel<Int>, but Int is required here"],
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/traits/crossing_values_cannot_close_a_cycle-03.wzi"
+            ),
+            &[
+                "missing-bound: `Loop` must cross between tasks here: `Channel` needs it, but it does not",
+                "missing-bound: `Loop` must cross between tasks here: `Channel` needs it, but it does not",
+                "missing-bound: `Loop` must cross between tasks here: `channel` needs it, but `Channel<Loop>` does not",
+            ],
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/traits/crossing_values_cannot_close_a_cycle-04.wzi"
+            ),
+            &[
+                "missing-bound: `Task<Int>` must cross between tasks here: `Channel` needs it, but it does not",
+                "missing-bound: `Task<Int>` must cross between tasks here: `channel` needs it, but `Task<Int>` does not",
+            ],
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/traits/crossing_values_cannot_close_a_cycle-05.wzi"
+            ),
+            &[
+                "missing-bound: `Channel<Int>` must cross between tasks here: a spawned task hands its result to whoever joins it, but `Channel<Int>` does not",
+            ],
+        ),
+    ] {
+        assert_eq!(messages(source), expected, "{source}");
+    }
+}

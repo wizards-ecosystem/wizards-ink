@@ -1,0 +1,10 @@
+fn echo(back: Channel<Int>) -> Channel<Int> {
+    back
+}
+
+fn main() {
+    let ch: Channel<Int> = channel(1)
+    scope {
+        let _ = spawn echo(ch)
+    }
+}
