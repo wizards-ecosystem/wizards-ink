@@ -257,7 +257,7 @@
       "id": 210,
       "directory": "lc0210_course_schedule_ii",
       "source": "evals/leetcode/problems/lc0210_course_schedule_ii.wzi",
-      "source_sha256": "85a5223427908c1eda4861de4f9872f786eb102d67a1d3c170ef295193fb9c69",
+      "source_sha256": "05a62593d71431aafbbb21ae1eba1fd22b5bb3d839b6d909113af5d6eb2f7f60",
       "solver": "find_order",
       "solver_sha256": "48c216624f28b62c51f1a15755eb35e93126957c31e459f86e0318410c977119",
       "solver_region_sha256": "48c216624f28b62c51f1a15755eb35e93126957c31e459f86e0318410c977119",
@@ -272,6 +272,10 @@
         {
           "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
           "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch15-2026-10-23.json",
+          "sha256": "61e4a11fe7c1fbd3cea7f5d96429ca87108ab7dabcbe28b40b2932a388f28d60"
         }
       ],
       "original_domain": "`course_count` courses are numbered 0..course_count (1 <= course_count <= 2000) and each distinct prerequisite pair (course, before), with course != before and 0 <= prerequisites.len() <= course_count * (course_count - 1), says `before` must be taken first. Return any order that takes every course, or [] when none exists.",

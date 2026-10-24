@@ -1,0 +1,20 @@
+resource Ledger {
+    name: String
+}
+
+fn close(value: Ledger) uses io {
+    match value {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn holds(value: Int) -> Bool uses io {
+    let local = Ledger(name: "predicate")
+    print("visited {value}")
+    panic("predicate failed")
+}
+
+fn main() uses io {
+    let held = Ledger(name: "caller")
+    print("{[1, 2].any(holds)}")
+}

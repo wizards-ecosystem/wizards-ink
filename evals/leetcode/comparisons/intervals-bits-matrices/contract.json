@@ -535,10 +535,10 @@
       "id": 73,
       "directory": "lc0073_set_matrix_zeroes",
       "source": "evals/leetcode/problems/lc0073_set_matrix_zeroes.wzi",
-      "source_sha256": "5f327d5e3061171b2fef072748fc3d0d56ddfb9abada4d12d6c1a08b3ca310bf",
+      "source_sha256": "ef7cfe1a0f83a4c34773b907eafa7ca4dc543078d400c67b4519338f8077f05d",
       "solver": "set_matrix_zeroes",
-      "solver_sha256": "07c7c657fa71a48184b79f3a089301c0ac1b165f9d1de63927c01fc46f88c1f3",
-      "solver_region_sha256": "07c7c657fa71a48184b79f3a089301c0ac1b165f9d1de63927c01fc46f88c1f3",
+      "solver_sha256": "66feddbfb6646a7141e449acf246726fe04a124bda4e6e0683e8dcecf4a1180d",
+      "solver_region_sha256": "66feddbfb6646a7141e449acf246726fe04a124bda4e6e0683e8dcecf4a1180d",
       "helpers": [],
       "declarations": [],
       "statement": "https://leetcode.com/problems/set-matrix-zeroes/description/",
@@ -550,6 +550,10 @@
         {
           "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
           "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch15-2026-10-23.json",
+          "sha256": "61e4a11fe7c1fbd3cea7f5d96429ca87108ab7dabcbe28b40b2932a388f28d60"
         }
       ],
       "original_domain": "an m x n matrix with 1 <= m, n <= 200 and signed 32-bit cells; wherever a cell is 0, set its entire row and column to 0, in place.",

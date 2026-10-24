@@ -1,0 +1,11 @@
+resource Token {}
+
+fn close(_token: Token) {}
+
+fn holds(_token: Token) -> Bool {
+    true
+}
+
+fn main() {
+    let _ = [Token()].any(holds)
+}

@@ -79,7 +79,7 @@ fn has_cycle(course_count: Int, prerequisites: List<(Int, Int)>) -> Bool {
             }
         }
     }
-    (0..course_count).to_list().count(fn(course) { reach[course][course] }) > 0
+    (0..course_count).to_list().any(fn(course) { reach[course][course] })
 }
 
 fn chain(n: Int, close: Bool) -> List<(Int, Int)> {

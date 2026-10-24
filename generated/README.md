@@ -76,13 +76,50 @@ graduates individually, rewritten to the corpus's standard, with a human reason 
 [`selfhost/`](selfhost/) is a compiler for a small language, written in Wizzy: lexer,
 parser, resolver and type checker, evaluator, and structured diagnostics, over nine
 modules. It tests whether Wizzy can express a program shaped like a compiler; it does
-not compile Wizzy or establish self-hosting. The
-[pre-bootstrap readiness report](../docs/research/archive/pre-bootstrap-readiness-2026-08-29.md)
-retains the original findings. [STATUS.md](../STATUS.md) owns current limitations and
-[ROADMAP.md](../ROADMAP.md#program-map) owns the bootstrap acceptance.
+not compile Wizzy or establish self-hosting. [STATUS.md](../STATUS.md) owns current
+limitations; [compiler architecture](../docs/design/compiler-architecture.md#stage-0-and-self-hosting)
+and [ROADMAP.md](../ROADMAP.md#program-map) own the bootstrap contract and acceptance.
 
 Like the catalogue, it is evidence rather than acceptance corpus, so it stays here and
 nothing in it is promoted into [`examples/`](../examples/) wholesale.
+
+### Rehearsal evidence
+
+The 2026-08-29 rehearsal reported 2,213 lines over nine source modules plus its test
+module, with 44 tests. It exposed the missing character/code-point conversion and checked
+integer operations, awkward embedded-source quoting, module-boundary UFCS and imported
+variant qualification. [ADRs 0089 through 0093](../docs/decisions/README.md) own those
+accepted repairs. Its `Map.remove` complexity finding and measured timings remain in
+[ADR-0095](../docs/decisions/0095-removing-a-map-entry-is-constant-time.md); the separate
+scheduler fan-out measurements remain in
+[benchmarks/memory/RESULTS.md](../benchmarks/memory/RESULTS.md).
+
+The 2026-09-01 follow-up started from Batch 1 commit `0b8b7ed` and reported a Batch 2
+rehearsal of 2,360 lines and 47 passing tests on both backends. The final Batch 2 source
+manifest is not retained with those counts; they are historical reported evidence, not
+qualification of the current tree. The recorded modernization removed the evaluator's
+45-line checked-arithmetic helpers and associated sentinels and special cases, 55 net
+production lines. Converting all 32 existing embedded-source blocks to `raw` removed
+129 doubled-brace escapes. The lexer decoded Unicode escapes with `code_point`, checked
+accumulation and `character`, rejecting surrogates, values above `0x10FFFF`, bad digits
+and escapes longer than six digits. A 256-level parser nesting budget and three new
+Unicode/nesting tests joined the extended integer-boundary test.
+
+That follow-up reported no missing bootstrap primitive or backend divergence and
+recommended keeping an executable rehearsal while the language changed. Its proposed
+full-version stability interval and bootstrap subset are superseded by
+[ADR-0126](../docs/decisions/0126-stability-is-earned-in-stages.md) and
+[ADR-0127](../docs/decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md).
+It counted four post-freeze surface changes: raw strings, type imports, leading-operator
+continuation and intent-specific loops (ADRs 0091, 0093, 0096 and 0117). These facts explain
+the historical rationale in those later decisions; they create no current waiting period,
+fixed guest-depth limit or bootstrap declaration.
+
+The current source is [`selfhost/`](selfhost/), and
+[`crates/wizc/tests/selfhost.rs`](../crates/wizc/tests/selfhost.rs) owns its checks.
+Ordinary tests check canonical source and two folding transformations on both backends.
+Running all of the rehearsal's own tests on both backends is an explicitly ignored nightly
+check; a passing ordinary test run does not establish that full rehearsal result.
 
 ## The graded problem catalogue
 

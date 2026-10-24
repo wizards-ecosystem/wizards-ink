@@ -1,0 +1,18 @@
+fn main() uses io {
+    let values: Channel<Int> = channel(0)
+    scope {
+        let sender = spawn {
+            values.send(7)
+            values.send(2)
+        }
+        let found = [1, 2, 3].any(
+            fn(value) {
+                let received = values.receive().unwrap()
+                print("{value} after {received}")
+                value == received
+            },
+        )
+        sender.join()
+        print("{found}")
+    }
+}

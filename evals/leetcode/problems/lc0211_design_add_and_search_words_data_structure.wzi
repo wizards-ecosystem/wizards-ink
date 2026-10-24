@@ -166,7 +166,7 @@ test "matches a flat pattern scan on a small dictionary" {
         dictionary.add_word(word)
         added.push(word)
         for probe_word in probes {
-            let expected = added.count(fn(candidate) { fits(candidate, probe_word) }) > 0
+            let expected = added.any(fn(candidate) { fits(candidate, probe_word) })
             assert dictionary.search(probe_word) == expected, "search {probe_word}"
         }
     }

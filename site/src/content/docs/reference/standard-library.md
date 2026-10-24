@@ -19,7 +19,7 @@ endian reads and writes `read_T_E`, `write_T_E`, and `push_T_E` for every intege
 but `Byte` and for both raw floats (for example `read_uint32_be` and `push_float64_le`,
 with no order suffix on `int8`), and the checked UTF-8 pair `encode_utf8` and
 `decode_utf8`, which returns `Result<String, Utf8Error>`. The helpers that take a callback
-(`map`, `filter`, `sort_by_key`, `count`, `all`, `pop_front_while`, and `pop_back_while`)
+(`map`, `filter`, `sort_by_key`, `count`, `all`, `any`, `pop_front_while`, and `pop_back_while`)
 are ordinary Wizzy functions in the prelude, so a callback passed to them may suspend like
 any other code. So are the collection helpers `sum`, `last`, `reversed`, `to_set`,
 `to_list` (a range's integers as a list), `insert_if_absent` (a map entry that starts a

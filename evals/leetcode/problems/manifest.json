@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "recovery_sha256": "0bbba4bdcd6820db0d6e84334be83918e0e685279c28d108b3091dc50f83edd0",
   "catalog_sha256": "5a0c59b1dfb2faf1df56a462bc879c03c4d8c2d6f21b4be5b54019c9d199f825",
-  "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
+  "compiler_inputs_sha256": "092fa500d0d0b15f93fa65e342fcb395050ac846ce0f36a2b79c1adc16116bd7",
   "review_artifacts": [
     {
       "path": "results/review-2026-09-05.json",
@@ -403,6 +403,31 @@
           "Python, Go and Rust equivalence rests on reading the source; executed agreement is the separate comparison run."
         ],
         "runtime_status": "No pass credit; run records are separate."
+      }
+    },
+    {
+      "path": "results/review-batch15-2026-10-23.json",
+      "sha256": "61e4a11fe7c1fbd3cea7f5d96429ca87108ab7dabcbe28b40b2932a388f28d60",
+      "kind": "implementation",
+      "record": {
+        "tag": "WZAUDIT",
+        "schema": 1,
+        "date": "2026-10-23",
+        "reviewer": "Independent source review by laptop_evidence, who did not author List.any or these four use-site changes; agent judgments, not a human study",
+        "method": [
+          "Read all three complete corpus files, every one of their four concrete comparison drivers, relevant family admission/oracle/population definitions, ADR0165/prelude implementation, and the RESEARCH.md source-size/readability rubric.",
+          "Bound each current corpus file and all four drivers by exact full-file SHA256. Compared the four changed source files with original takeover base 3dc5d3fcd8c169644b3b0b6a64b4c1184db586b2: only the approved one-line replacements occur; all seventeen test blocks and their names remain. Wzi driver solver regions equal their corpus regions.",
+          "Readability scores are fresh 1..5 judgments on the cited current source (1 difficult, 3 adequate, 5 unusually clear), not copied or averaged from prior reviews. A more direct expression does not automatically raise the score of its whole solver.",
+          "Ran only static hashing, source comparison and the existing source_size.py counter with the seeds used by qualify.py. Did not run formatters, compilers, corpus tests, comparison solvers, oracle generation, allocation observers or Actions jobs. accept means no blocking source defect in this bounded review, not qualified or held."
+        ],
+        "unchanged_disposition": {
+          "id": 212,
+          "file": "problems/lc0212_word_search_ii.wzi",
+          "source_sha256": "04597faf9a9fef4c279845e514412043365e32aa49e5e1fb98fbdee16d7aec8f",
+          "unchanged_from_original_base": true,
+          "reason": "The existing spells oracle retains four short-circuit neighbour calls at lines 108..111. Replacing them with List.any would construct a four-tuple list and introduce callback capture and helper/callback frames per recursive invocation. This is a source-structure observation, not a measured cost claim. No new LC212 full-source review, readability score or execution credit is supplied."
+        },
+        "runtime_status": "No execution or pass credit. Current corpus VM/tree checks, the complete intervals-bits-matrices comparison, permitted historical comparison identity checks, full catalogue and combined qualification remain separate retained-run obligations."
       }
     },
     {
@@ -1564,8 +1589,8 @@
         {
           "path": "docs/decisions/0003-value-semantics-inout.md",
           "recorded_sha256": "212a8a8dfebaecf0455c2fb6cb4107cc26a837ffcd2524e316b2add06dd28fe2",
-          "current_sha256": "212a8a8dfebaecf0455c2fb6cb4107cc26a837ffcd2524e316b2add06dd28fe2",
-          "matches": true
+          "current_sha256": "66e7d2e7ed29fd2b1035ff1426bc4cb0df4d8aeca6200ce0759b88a6cd094671",
+          "matches": false
         },
         {
           "path": "docs/spec/02-bindings-and-mutation.md",
@@ -1576,13 +1601,13 @@
         {
           "path": "docs/spec/03-types.md",
           "recorded_sha256": "1898e6ff4719584f0ead60fe32a57b4ad39465c75fafca4194e27d24c660fef4",
-          "current_sha256": "a0e630f2fe947a75ca6ab4dac7fae529dab4a65596cda20220015d4c59ceac1d",
+          "current_sha256": "80fe6a32bb835aff463bf74b93c629471dd1ad13e309e712bd545caba5457b14",
           "matches": false
         },
         {
           "path": "docs/spec/05-functions.md",
           "recorded_sha256": "53fd92846cd6e58ad0c591ca34a643f70cd5fecc98a452a4733038c13c09d460",
-          "current_sha256": "0cf73b23e7cca4be313d1bce7f25676b5022392f96a246693e3d8f4959d3a8ad",
+          "current_sha256": "c5404125ede250ae1bb31d87f34e81fc2c83fa6e6f00563309a52d844cf8a78a",
           "matches": false
         },
         {
@@ -1600,7 +1625,7 @@
         {
           "path": "docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md",
           "recorded_sha256": "09f8beb3fb57daffdb88950c1dd1ed82a6b679135a9a35701585a72108193c73",
-          "current_sha256": "7dcff07293054cfd7ad1981b15ccfd21759d40a2d79ad5e8c9549e6507b911c1",
+          "current_sha256": "287d2faed3bf3d3bc240b91434249c3a88abc865a85ba7a7ce28513c7f8b2d68",
           "matches": false
         },
         {
@@ -1612,13 +1637,13 @@
         {
           "path": "STATUS.md",
           "recorded_sha256": "31df5c059bec6f2d797569d01c5f1f109e7a4f7f53aa4395d822e2fea17f8e86",
-          "current_sha256": "bed378e65d5c3c8490ff47f63658efba5351d9167071e64e9213f61f0d298a5b",
+          "current_sha256": "476ac704c0307d0c7b31f1744e5f09f407c872378dbb82174dac5f4abe507f41",
           "matches": false
         },
         {
           "path": "ROADMAP.md",
           "recorded_sha256": "fbcb458e21f18faa99b3fb536c9fb4ae4684822700d0f0fe353204fae23b9123",
-          "current_sha256": "0a3d76f350e009d9216579207a9fdafe8b7ab7cad59a743096e18ca218e152ac",
+          "current_sha256": "14ec950d746f8e1a2375e2241662c1fe78e6434b7d0e29cac54b699618fd9864",
           "matches": false
         }
       ],
@@ -1908,8 +1933,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -2115,7 +2140,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -2344,8 +2369,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -2389,7 +2414,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -2626,8 +2651,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -2833,7 +2858,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -3089,8 +3114,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -3314,7 +3339,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -3450,8 +3475,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -3603,7 +3628,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -3778,8 +3803,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -3823,7 +3848,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -3997,8 +4022,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -4042,7 +4067,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -4263,8 +4288,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -4470,7 +4495,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -4687,8 +4712,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -4894,7 +4919,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -5061,8 +5086,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -5214,7 +5239,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -5396,8 +5421,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -5441,7 +5466,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -5695,8 +5720,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -5920,7 +5945,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -6217,8 +6242,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -6442,7 +6467,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -6694,8 +6719,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -6901,7 +6926,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -7253,8 +7278,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -7460,7 +7485,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -7694,8 +7719,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -7739,7 +7764,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -7992,8 +8017,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -8199,7 +8224,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -8470,8 +8495,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -8695,7 +8720,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -8829,8 +8854,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -8982,7 +9007,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -9116,8 +9141,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -9269,7 +9294,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -9528,8 +9553,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -9735,7 +9760,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -9904,8 +9929,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -10057,7 +10082,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -10228,8 +10253,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/checkpoint2-lc0045-2026-09-05.json",
@@ -10453,7 +10478,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -10584,8 +10609,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -10737,7 +10762,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -11022,8 +11047,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -11229,7 +11254,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -11553,8 +11578,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -11760,7 +11785,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -12164,8 +12189,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -12371,7 +12396,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -12579,8 +12604,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/checkpoint2-lc0053-2026-09-05.json",
@@ -12804,7 +12829,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -12938,8 +12963,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch9-lc0054-2026-09-05.json",
@@ -13145,7 +13170,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -13316,8 +13341,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/checkpoint2-lc0055-2026-09-05.json",
@@ -13541,7 +13566,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -13770,8 +13795,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -13977,7 +14002,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -14111,8 +14136,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch9-lc0057-2026-09-05.json",
@@ -14318,7 +14343,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -14450,8 +14475,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch9-lc0062-2026-09-05.json",
@@ -14657,7 +14682,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -14834,8 +14859,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch7-lc0066-2026-09-05.json",
@@ -15041,7 +15066,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -15221,8 +15246,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch7-lc0070-2026-09-05.json",
@@ -15428,7 +15453,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -15560,8 +15585,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch9-lc0072-2026-09-05.json",
@@ -15767,7 +15792,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -15804,7 +15829,7 @@
         "differentiation_potential": "medium"
       },
       "present": true,
-      "source_sha256": "5f327d5e3061171b2fef072748fc3d0d56ddfb9abada4d12d6c1a08b3ca310bf",
+      "source_sha256": "ef7cfe1a0f83a4c34773b907eafa7ca4dc543078d400c67b4519338f8077f05d",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
@@ -15840,7 +15865,7 @@
               "judgment": "Author source inspection; the independent source review is the separate review-batch14 record and runtime evidence is separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch14-2026-10-22.json",
@@ -15880,6 +15905,66 @@
               },
               "defects": [
                 "none"
+              ]
+            },
+            "current_source": false
+          },
+          {
+            "review": "results/review-batch15-2026-10-23.json",
+            "review_sha256": "61e4a11fe7c1fbd3cea7f5d96429ca87108ab7dabcbe28b40b2932a388f28d60",
+            "kind": "implementation",
+            "problem_id": 73,
+            "record": {
+              "id": 73,
+              "file": "problems/lc0073_set_matrix_zeroes.wzi",
+              "source_sha256": "ef7cfe1a0f83a4c34773b907eafa7ca4dc543078d400c67b4519338f8077f05d",
+              "scope": "comparison family intervals-bits-matrices; source review only",
+              "verdict": "accept",
+              "drivers": {
+                "wzi": {
+                  "path": "evals/leetcode/comparisons/intervals-bits-matrices/lc0073_set_matrix_zeroes/main.wzi",
+                  "sha256": "1ed3f41f8d9b379e9a24b6b2ddecb67be1fbcff9b0b4022714ec40bb44557c21"
+                },
+                "py": {
+                  "path": "evals/leetcode/comparisons/intervals-bits-matrices/lc0073_set_matrix_zeroes/main.py",
+                  "sha256": "2a1abbd80d7012c207ade62432b5c11746bf2fa9cb6cf96aa3d4047b13460f9d"
+                },
+                "go": {
+                  "path": "evals/leetcode/comparisons/intervals-bits-matrices/lc0073_set_matrix_zeroes/main.go",
+                  "sha256": "8a449d0758c7caef6cc747aac87e5714b3b56d05e1c3be1afb9921f61f4fd352"
+                },
+                "rs": {
+                  "path": "evals/leetcode/comparisons/intervals-bits-matrices/lc0073_set_matrix_zeroes/main.rs",
+                  "sha256": "341604cbc6fd9eca6e4a2aaaf8a49a82a7f0199f42a9721efd4c134293f0ff65"
+                }
+              },
+              "contract": "Faithful to the retained original domain: rectangular m by n, both dimensions 1..200, signed 32-bit cells; every original zero clears its whole row and column, in place. Driver admission is supplied by the unchanged family oracle, not inferred from each decoder alone.",
+              "candidate": "Source-correct marker algorithm. Both first-edge flags are computed before any marking; interior markers are applied before the first row and column are cleared. The new positive any predicate asks the same question as !all(row[0] != 0) and stops at the same first zero under ADR0165; it does not introduce a new short-circuit optimization relative to all. The corpus and Wzi comparison solver regions are identical. All four drivers use the same marker algorithm. Go scans the whole first column even after a zero, unlike the three any forms; this preserves the result and asymptotic bound, not identical operation counts. The algorithm performs O(m*n) indexed operations with O(1) marker state. Actual container/copy costs require execution evidence; a retained value snapshot can require O(m*n) detached storage, as the corpus states.",
+              "tests_and_oracle": "Five intact test blocks: both official examples; single cells, signed extrema, one-row/one-column and independent flag cases; all 682 binary matrices through 3 by 3; retained caller snapshot; and complete 200 by 200 outputs for no zero, all zeros and an interior zero. zeroes_from_snapshot inspects original rows and columns independently of the marker technique. The unchanged Python oracle instead constructs sets of zero rows and columns and checks the complete output matrix; its maximum generator includes wide/tall 200-element shapes and corner zeros. This review inspected these assertions and oracle definitions; it executed none. The changed comparison driver requires a new completed closed-family run, including every required language/backend, population, sample and observer.",
+              "readability": {
+                "wzi": {
+                  "score": 4,
+                  "locality": "evals/leetcode/comparisons/intervals-bits-matrices/lc0073_set_matrix_zeroes/main.wzi:8 `let first_col_zero = matrix.any`. The positive predicate removes the negation pair. Named flags and two explicit interior passes keep the state transitions local.",
+                  "context": "The first row and column are reused as markers; readers must track why their original flags are captured first. inout changes the caller while a separately retained value remains independent."
+                },
+                "py": {
+                  "score": 4,
+                  "locality": "evals/leetcode/comparisons/intervals-bits-matrices/lc0073_set_matrix_zeroes/main.py:9 `first_col_zero = any`. The flag names and compact marker/clear passes make the algorithm easy to follow; the positive query is direct.",
+                  "context": "The marker invariant and chained assignment of both marker cells; mutation is visible through the supplied nested list."
+                },
+                "go": {
+                  "score": 4,
+                  "locality": "evals/leetcode/comparisons/intervals-bits-matrices/lc0073_set_matrix_zeroes/main.go:13 `func setZeroes`. One function contains all phases, with descriptive flags, explicit loops and clear for the first row.",
+                  "context": "The manual first-column loop does not stop early. The reader needs slice mutation and the marker invariant."
+                },
+                "rs": {
+                  "score": 4,
+                  "locality": "evals/leetcode/comparisons/intervals-bits-matrices/lc0073_set_matrix_zeroes/main.rs:5 `fn set_zeroes`. contains, iter().any and fill express the boundary operations directly while the interior passes remain explicit.",
+                  "context": "Mutable slices and iterator reference bindings add some context; the first-row/column marker invariant still needs to be understood."
+                }
+              },
+              "defects": [
+                "none found in the reviewed use-site change; execution and comparison qualification remain separate"
               ]
             },
             "current_source": true
@@ -15970,8 +16055,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch9-lc0073-2026-09-05.json",
@@ -16177,7 +16262,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -16364,8 +16449,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -16571,7 +16656,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -16846,8 +16931,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -17053,7 +17138,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -17338,8 +17423,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -17545,7 +17630,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -17883,8 +17968,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -18090,7 +18175,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -18222,8 +18307,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch9-lc0090-2026-09-05.json",
@@ -18429,7 +18514,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -18564,8 +18649,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -18717,7 +18802,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -18849,8 +18934,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -19002,7 +19087,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -19197,8 +19282,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -19404,7 +19489,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -19530,8 +19615,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/structured-corpus-lc0100-2026-10-11.json",
@@ -19593,7 +19678,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -19840,8 +19925,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -20047,7 +20132,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -20441,8 +20526,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -20648,7 +20733,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -20883,8 +20968,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -20928,7 +21013,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -21103,8 +21188,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -21148,7 +21233,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -21325,8 +21410,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -21370,7 +21455,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -21587,8 +21672,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -21794,7 +21879,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -22001,8 +22086,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -22046,7 +22131,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -22279,8 +22364,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -22486,7 +22571,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -22663,8 +22748,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -22708,7 +22793,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -22997,8 +23082,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -23204,7 +23289,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -23376,8 +23461,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -23421,7 +23506,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -23793,8 +23878,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch7-lc0134-2026-09-05.json",
@@ -24000,7 +24085,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -24234,8 +24319,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch7-lc0136-2026-09-05.json",
@@ -24441,7 +24526,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -24675,8 +24760,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -24828,7 +24913,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -25107,8 +25192,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -25152,7 +25237,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -25413,8 +25498,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -25620,7 +25705,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -25857,8 +25942,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -26082,7 +26167,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -26215,8 +26300,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -26368,7 +26453,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -26586,8 +26671,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -26793,7 +26878,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -27123,8 +27208,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -27366,7 +27451,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -27595,8 +27680,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -27802,7 +27887,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -27980,8 +28065,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -28025,7 +28110,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -28201,8 +28286,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -28246,7 +28331,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -28417,8 +28502,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/checkpoint2-lc0198-2026-09-05.json",
@@ -28642,7 +28727,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -28814,8 +28899,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -28859,7 +28944,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -29101,8 +29186,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -29308,7 +29393,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -29490,8 +29575,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch7-lc0202-2026-09-05.json",
@@ -29697,7 +29782,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -30026,8 +30111,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -30233,7 +30318,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -30636,8 +30721,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -30843,7 +30928,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -31237,8 +31322,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -31462,7 +31547,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -31532,7 +31617,7 @@
         "differentiation_potential": "medium"
       },
       "present": true,
-      "source_sha256": "85a5223427908c1eda4861de4f9872f786eb102d67a1d3c170ef295193fb9c69",
+      "source_sha256": "05a62593d71431aafbbb21ae1eba1fd22b5bb3d839b6d909113af5d6eb2f7f60",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
@@ -31569,7 +31654,7 @@
               "judgment": "Author source inspection; the independent source review is the separate review-batch14 record and runtime evidence is separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch14-2026-10-22.json",
@@ -31608,6 +31693,66 @@
                 }
               },
               "defects": []
+            },
+            "current_source": false
+          },
+          {
+            "review": "results/review-batch15-2026-10-23.json",
+            "review_sha256": "61e4a11fe7c1fbd3cea7f5d96429ca87108ab7dabcbe28b40b2932a388f28d60",
+            "kind": "implementation",
+            "problem_id": 210,
+            "record": {
+              "id": 210,
+              "file": "problems/lc0210_course_schedule_ii.wzi",
+              "source_sha256": "05a62593d71431aafbbb21ae1eba1fd22b5bb3d839b6d909113af5d6eb2f7f60",
+              "scope": "comparison family graphs; source review only",
+              "verdict": "accept",
+              "drivers": {
+                "wzi": {
+                  "path": "evals/leetcode/comparisons/graphs/lc0210_course_schedule_ii/main.wzi",
+                  "sha256": "c3c2d74a962385bc1d8a60d95c61ff997df6a4e755f77d37768320ea8f23bd2a"
+                },
+                "py": {
+                  "path": "evals/leetcode/comparisons/graphs/lc0210_course_schedule_ii/main.py",
+                  "sha256": "b57f1d74eabebe5d5a219265bc7e5054913aa5841ca7e4ae89b44df7360d13eb"
+                },
+                "go": {
+                  "path": "evals/leetcode/comparisons/graphs/lc0210_course_schedule_ii/main.go",
+                  "sha256": "7c61b3824f96c9ffd5b276c1a3bf6c96caafe4f695e5f9c19a74a9e190e21e74"
+                },
+                "rs": {
+                  "path": "evals/leetcode/comparisons/graphs/lc0210_course_schedule_ii/main.rs",
+                  "sha256": "4e19db390fc1dede38341318a0bce45309f8c6f5e86e4c5768a85381ee490272"
+                }
+              },
+              "contract": "Faithful to the retained original domain: 1..2000 courses, distinct non-self prerequisite pairs, up to V*(V-1) pairs; any order containing every course once and respecting every prerequisite is valid, or [] exactly when a cycle prevents one.",
+              "candidate": "All four solvers implement Kahn topological sorting with the answer list as the queue. A vertex enters only when its indegree reaches zero; processing all vertices is equivalent to an acyclic input. The comparison solver regions are unchanged. The sole edit is in has_cycle: existence of a true reachability diagonal entry replaces a full count greater than zero. Its predicate only reads the completed Floyd-Warshall matrix, so skipping later predicates preserves the oracle Boolean, not identical work or failure-budget behavior. The graph algorithm has O(V+E) logical operations and O(V+E) stored graph state; the existing indexed nested-list push cost caveat and WZA010 maximum-density qualification remain open. This review makes no measured O(V+E) runtime claim. The closure oracle remains O(V^3) logical work with O(V^2) matrix storage; any does not change that bound.",
+              "tests_and_oracle": "Six intact test blocks cover examples, several cycles, invalid-order checker controls, every directed prerequisite graph through four vertices, sparse 2000-course inputs and complete 300-vertex DAG / 200-vertex bidirectional inputs. The full original density maximum at 2000 courses is not covered by these dense controls and is not discharged here. The independent family oracle uses iterative three-colour DFS for cyclicity; check_210 requires exactly the whole vertex set and every prerequisite relation, accepting every valid topological order rather than one spelling. Its maximum generator still uses only 300/200 dense cases. Source inspection only; no previous changed-corpus pass or prior timing is transferred. Unchanged comparison measurements require their original source, harness, population, compiler and date bindings.",
+              "readability": {
+                "wzi": {
+                  "score": 4,
+                  "locality": "evals/leetcode/comparisons/graphs/lc0210_course_schedule_ii/main.wzi:13 `while next < order.len()`. The growing order list and explicit next index keep queue progress local. The corpus oracle now states diagonal existence directly with any.",
+                  "context": "Kahn indegrees and the dual role of order as both queue and answer; the independent closure oracle is separate from the solver."
+                },
+                "py": {
+                  "score": 4,
+                  "locality": "evals/leetcode/comparisons/graphs/lc0210_course_schedule_ii/main.py:13 `for course in order:`. Very compact indegree transitions and one growing list expose the algorithm with little scaffolding.",
+                  "context": "Python list iteration observes appended items; that behavior is essential to the queue loop."
+                },
+                "go": {
+                  "score": 4,
+                  "locality": "evals/leetcode/comparisons/graphs/lc0210_course_schedule_ii/main.go:24 `for head := 0;`. An explicit head index, incoming counts and early empty-result return make the queue invariant visible.",
+                  "context": "Kahn topological sorting and signed input identifiers used as slice indices after domain admission."
+                },
+                "rs": {
+                  "score": 4,
+                  "locality": "evals/leetcode/comparisons/graphs/lc0210_course_schedule_ii/main.rs:16 `while head < order.len()`. The named head/course/later values keep the queue and mutation order explicit.",
+                  "context": "Kahn topological sorting, borrowed adjacency iteration, and i64-to-usize identifier conversion under the admitted domain."
+                }
+              },
+              "defects": [
+                "none introduced by the pure oracle predicate replacement; maximum-density 2000-course runtime qualification remains pending under WZA010"
+              ]
             },
             "current_source": true
           }
@@ -31669,8 +31814,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -31714,7 +31859,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -31753,7 +31898,7 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "9cb91025614d2c92e77d82c8280a74d3a624f2b051914b997e23ff1e789c4638",
+      "source_sha256": "3ab35430715d5a629c252a2a95a895aa2bea49abfe4d8d3dfa14c03d0b58afb4",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
@@ -31790,7 +31935,7 @@
               "judgment": "Author source inspection; the independent source review is the separate review-batch14 record and runtime evidence is separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch14-2026-10-22.json",
@@ -31832,6 +31977,66 @@
                 "none"
               ],
               "follow_up": "Re-reviewed 2026-10-22: the loop is now 0..2499, giving 5,000 + 4,998 + 2 = 10,000 calls; fmt --check, check --deny-warnings, test and test --tree-walk all clean (6 passed on both backends). Defect closed; the dense dot fan-out gap remains."
+            },
+            "current_source": false
+          },
+          {
+            "review": "results/review-batch15-2026-10-23.json",
+            "review_sha256": "61e4a11fe7c1fbd3cea7f5d96429ca87108ab7dabcbe28b40b2932a388f28d60",
+            "kind": "implementation",
+            "problem_id": 211,
+            "record": {
+              "id": 211,
+              "file": "problems/lc0211_design_add_and_search_words_data_structure.wzi",
+              "source_sha256": "3ab35430715d5a629c252a2a95a895aa2bea49abfe4d8d3dfa14c03d0b58afb4",
+              "scope": "comparison family lists-and-tries; source review only",
+              "verdict": "accept",
+              "drivers": {
+                "wzi": {
+                  "path": "evals/leetcode/comparisons/lists-and-tries/lc0211_design_add_and_search_words_data_structure/main.wzi",
+                  "sha256": "a1c30f1d39444fe7b66d611e77680b36bf87cf92c2d15731d7acf6f2c30a6b14"
+                },
+                "py": {
+                  "path": "evals/leetcode/comparisons/lists-and-tries/lc0211_design_add_and_search_words_data_structure/main.py",
+                  "sha256": "b3b23f60dbd80d0bea6905c7fb8e3d9002681ecbcf1eb79057d9452546ee3328"
+                },
+                "go": {
+                  "path": "evals/leetcode/comparisons/lists-and-tries/lc0211_design_add_and_search_words_data_structure/main.go",
+                  "sha256": "f5e735863f99506591b90771e97ec19c872470008c9000757a95f2f878046e51"
+                },
+                "rs": {
+                  "path": "evals/leetcode/comparisons/lists-and-tries/lc0211_design_add_and_search_words_data_structure/main.rs",
+                  "sha256": "124491b1763dfb73b68e9d017efecdd2700b2bc87821da85af42df2fa4d9203a"
+                }
+              },
+              "contract": "Faithful to the retained original domain: add lowercase words and query exact-length patterns where each dot consumes one lowercase character; lengths 1..25, at most two dots per search, at most 10000 add/search calls. Duplicate insertion is idempotent.",
+              "candidate": "The unchanged Wzi node table and Python/Go/Rust pointer tries all mark terminals after insertion and recursively search one level per pattern character, branching over children only at a dot. The terminal check prevents prefixes from becoming words. Private integer links are sufficient because the public observation is word membership, not node identity. The changed flat test oracle uses any(fits) instead of count(fits)>0: fits only reads local character lists and compares values, so the Boolean is unchanged although later materialization/callback work is skipped. Algorithmic insertion is O(L) trie steps and search O(26^d*L) in the worst case with d<=2; stored trie space is O(total inserted characters) and recursive search depth at most L+1. Wzi chars materializes O(L) data. Map/snapshot/retirement costs are not measured by this review. Python setdefault(c, TrieNode()) eagerly constructs its default even on an existing edge, a source-visible allocation distinction from lazy Rust get_or_insert_with and the guarded Go/Wzi insertion; no allocation-performance ranking is inferred.",
+              "tests_and_oracle": "Six intact test blocks cover the official sequence, empty dictionary queries, single letters, prefix rejection, duplicates, sibling dot branches, an independent flat fits scan after each insertion, 25-letter/10000-call inputs, and value snapshots. The maximum block contains exactly 5000 inserts + 2499*2 loop queries + 2 final queries. Its miss assertions remain assertions to execute, not a proof of pseudo-word collision absence from this review. One small flat-oracle probe uses three dots, an additional out-of-original-domain control rather than an expanded qualification claim. The corpus does not include the full dense two-dot fan-out population; the unchanged family generator does, with 676 initial words and 9324 queries. Its oracle expands dot substitutions and checks a set of inserted words, independently of trie traversal, with complete per-command Boolean output. None of these tests or populations was executed here.",
+              "readability": {
+                "wzi": {
+                  "score": 4,
+                  "locality": "evals/leetcode/comparisons/lists-and-tries/lc0211_design_add_and_search_words_data_structure/main.wzi:49 `if letters[at] == \".\"`. A single matcher separates terminal, wildcard and literal cases; early return makes successful branch termination explicit. The corpus flat oracle now names existence directly.",
+                  "context": "The integer-linked node table, UFCS and value snapshots; add_child appends a node before linking it. The snapshot test demonstrates that later insertion does not alter the retained dictionary value."
+                },
+                "py": {
+                  "score": 5,
+                  "locality": "evals/leetcode/comparisons/lists-and-tries/lc0211_design_add_and_search_words_data_structure/main.py:29 `return any(matches(child, at + 1)`. The nested matcher captures the pattern and states wildcard existence in one local expression; literal lookup and terminal handling are adjacent.",
+                  "context": "Standard dictionary/trie operations. setdefault evaluates TrieNode() eagerly; readers reasoning about allocation need that additional detail even though membership behavior is clear."
+                },
+                "go": {
+                  "score": 4,
+                  "locality": "evals/leetcode/comparisons/lists-and-tries/lc0211_design_add_and_search_words_data_structure/main.go:37 `func (d *WordDictionary) matches`. The explicit terminal test and child loop show every branch of the recursive search.",
+                  "context": "A fixed 26-slot array and ASCII offset arithmetic rely on the admitted lowercase domain; nil children must be skipped."
+                },
+                "rs": {
+                  "score": 4,
+                  "locality": "evals/leetcode/comparisons/lists-and-tries/lc0211_design_add_and_search_words_data_structure/main.rs:29 `match rest.split_first()`. Pattern arms separate empty, wildcard and literal suffixes; the remaining slice removes a separate index.",
+                  "context": "Box/Option children, flatten over optional references and is_some_and; byte offsets rely on the admitted ASCII domain."
+                }
+              },
+              "defects": [
+                "none introduced by the pure flat-oracle predicate replacement; dense fan-out remains comparison-population evidence, not an inline-corpus or current-execution pass"
+              ]
             },
             "current_source": true
           }
@@ -31896,8 +32101,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -31941,7 +32146,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -32121,8 +32326,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -32166,7 +32371,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -32337,8 +32542,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/checkpoint2-lc0213-2026-09-05.json",
@@ -32562,7 +32767,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -32734,8 +32939,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -32779,7 +32984,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -32997,8 +33202,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -33204,7 +33409,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -33412,8 +33617,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -33457,7 +33662,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -33630,8 +33835,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -33675,7 +33880,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -33851,8 +34056,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -33896,7 +34101,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -34197,8 +34402,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -34404,7 +34609,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -34722,8 +34927,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -34929,7 +35134,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -35171,8 +35376,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -35378,7 +35583,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -35897,8 +36102,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch7-lc0268-2026-09-05.json",
@@ -36122,7 +36327,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -36481,8 +36686,8 @@
         ]
       },
       "verification": {
-        "status": "timeout",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -36688,7 +36893,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -36957,8 +37162,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -37002,7 +37207,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -37372,8 +37577,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -37579,7 +37784,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -37759,8 +37964,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -37804,7 +38009,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -37980,8 +38185,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch7-lc0300-2026-09-05.json",
@@ -38187,7 +38392,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -38362,8 +38567,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -38407,7 +38612,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -38581,8 +38786,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -38626,7 +38831,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -38843,8 +39048,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -39050,7 +39255,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -39320,8 +39525,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -39365,7 +39570,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -39538,8 +39743,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -39583,7 +39788,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -39885,8 +40090,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -40092,7 +40297,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -40319,8 +40524,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -40526,7 +40731,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -40804,8 +41009,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -40849,7 +41054,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -41022,8 +41227,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -41067,7 +41272,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -41243,8 +41448,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -41288,7 +41493,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -41509,8 +41714,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -41716,7 +41921,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -41891,8 +42096,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -41936,7 +42141,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -42110,8 +42315,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -42155,7 +42360,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -42330,8 +42535,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -42375,7 +42580,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -42550,8 +42755,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -42595,7 +42800,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -42886,8 +43091,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -43093,7 +43298,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -43268,8 +43473,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -43313,7 +43518,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -43586,8 +43791,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -43631,7 +43836,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -43804,8 +44009,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -43849,7 +44054,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -44023,8 +44228,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -44068,7 +44273,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -44240,8 +44445,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -44285,7 +44490,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -44599,8 +44804,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -44806,7 +45011,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -44992,8 +45197,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -45199,7 +45404,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -45475,8 +45680,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -45682,7 +45887,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -45852,8 +46057,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/checkpoint2-lc0746-2026-09-05.json",
@@ -46077,7 +46282,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -46252,8 +46457,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -46297,7 +46502,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -46471,8 +46676,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -46516,7 +46721,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -46690,8 +46895,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -46735,7 +46940,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -47102,8 +47307,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -47327,7 +47532,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -47588,8 +47793,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -47795,7 +48000,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -48150,8 +48355,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -48357,7 +48562,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -48665,8 +48870,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -48710,7 +48915,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -48890,8 +49095,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/structured-corpus-lc1046-2026-10-11.json",
@@ -48953,7 +49158,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -49136,8 +49341,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -49343,7 +49548,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -49516,8 +49721,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -49561,7 +49766,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -49734,8 +49939,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -49779,7 +49984,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -49957,8 +50162,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -50002,7 +50207,7 @@
             "binary_sha256": "39023b48c7906ecfc6431d40caf957576ded08dd5452c079d377c3b4c4c6e724",
             "compiler_inputs_sha256": "61c37fc3fd57b7beb97120bfced69d12de7d24ad12e80777eb4877bdcf8fe449",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {

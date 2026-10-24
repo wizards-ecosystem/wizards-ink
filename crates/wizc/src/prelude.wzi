@@ -52,6 +52,15 @@ pub fn all<T: Copy>(xs: List<T>, holds: fn(T) -> Bool) -> Bool {
     true
 }
 
+pub fn any<T: Copy>(xs: List<T>, holds: fn(T) -> Bool) -> Bool {
+    for x in xs {
+        if holds(x) {
+            return true
+        }
+    }
+    false
+}
+
 pub fn sum(xs: List<Int>) -> Int {
     var total = 0
     for x in xs {

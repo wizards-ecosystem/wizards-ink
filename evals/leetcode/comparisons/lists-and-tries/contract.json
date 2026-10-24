@@ -3078,7 +3078,7 @@
       "id": 211,
       "directory": "lc0211_design_add_and_search_words_data_structure",
       "source": "evals/leetcode/problems/lc0211_design_add_and_search_words_data_structure.wzi",
-      "source_sha256": "9cb91025614d2c92e77d82c8280a74d3a624f2b051914b997e23ff1e789c4638",
+      "source_sha256": "3ab35430715d5a629c252a2a95a895aa2bea49abfe4d8d3dfa14c03d0b58afb4",
       "solver": "word_dictionary",
       "solver_sha256": "10480273afed3b0d427ea1f2fb4e6c06546ebb7df230f8b135ef4a34fb4e7fa1",
       "solver_region_sha256": "10480273afed3b0d427ea1f2fb4e6c06546ebb7df230f8b135ef4a34fb4e7fa1",
@@ -3130,6 +3130,10 @@
         {
           "path": "evals/leetcode/results/review-batch14-2026-10-22.json",
           "sha256": "014f2fc6d822c0a83e77c00077da23d37cb08b83ba5aa954e2a3e41fc53b2bfa"
+        },
+        {
+          "path": "evals/leetcode/results/review-batch15-2026-10-23.json",
+          "sha256": "61e4a11fe7c1fbd3cea7f5d96429ca87108ab7dabcbe28b40b2932a388f28d60"
         }
       ],
       "original_domain": "add_word(word) and search(word) -> Bool, where a \".\" in a searched word matches any one letter. 1 <= len <= 25; added words are lowercase letters, searched words lowercase letters or \".\"; at most 2 dots per search; at most 10,000 calls.",

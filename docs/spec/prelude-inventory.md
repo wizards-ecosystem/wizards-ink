@@ -176,6 +176,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `abs` | `fn abs(Int8) -> Int8` | primitive | none | none | allowed |
 | `prelude` | `add` | `fn add<T: Hash + Copy>(inout Set<T>, T) -> ()` | primitive | none | none | allowed |
 | `prelude` | `all` | `fn all<T: Copy>(List<T>, fn(T) -> Bool) -> Bool` | Wizzy | none | forwards callback | checked with the concrete callback |
+| `prelude` | `any` | `fn any<T: Copy>(List<T>, fn(T) -> Bool) -> Bool` | Wizzy | none | forwards callback | checked with the concrete callback |
 | `prelude` | `back` | `fn back<T: Copy>(Deque<T>) -> Option<T>` | primitive | none | none | allowed |
 | `prelude` | `bit_and` | `fn bit_and(Int, Int) -> Int` | primitive | none | none | allowed |
 | `prelude` | `bit_not` | `fn bit_not(Int) -> Int` | primitive | none | none | allowed |
