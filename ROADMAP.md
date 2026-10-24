@@ -182,7 +182,7 @@ pass requires a new source-bound result and cannot be inferred from an author's 
 | G-021 | held | One inference transaction owns every speculative checker mutation; transactions nest and nothing mutates outside them | G-001, G-002, G-003, G-004, G-005, G-006, G-007, G-008 | [transaction ownership and evidence](docs/research/inference-transactions-2026-09-05.md) | Randomized candidate order, nested probes, and injected early exits leave diagnostics, types, and bindings identical to a checker that never probed ([declaration](docs/research/milestone-declarations-2026-09-06.md)) |
 | G-022 | held | Checker modules are split by state ownership after G-021: probing, patterns, exclusivity, marks, hole fits, and existing trait obligations; G-046 adds user-declared interface obligations | G-021 | [checker-owner checkpoints](docs/research/inference-transactions-2026-09-05.md#module-ownership-after-the-transaction-repair) | Each module has one state owner and unit tests; no cyclic helper modules and no duplicated semantic rule ([declaration](docs/research/milestone-declarations-2026-09-06.md)) |
 | G-023 | open | Independent semantic oracles stand beside the backend differential: metamorphic tests, a small-step Core reference, per-pass WIR invariants, translation validation for native regions | G-021 | [bounded Core, scalar and ownership oracles; bytecode structure](docs/research/semantic-oracles-2026-09-05.md); [program-owned abnormal-exit plans, ADR-0145 step 1](docs/research/wirm-plans-2026-09-22.md); [implemented and tested continuation ownership correction](docs/decisions/0152-inserted-instructions-use-continuation-ownership.md); wider gate open | Seeded mutation finds inserted wrong shared semantics; every lowering pass names the property it preserves; no differential is cited as sole evidence for a law. Holds when metamorphic relations for five transformation classes (rename, reorder independent items, inline a `let`, extract a function, add a dead branch) agree on both backends over the generated corpus, every lowering pass has a debug-mode invariant check, the small-step Core reference and native translation validation keep their stated scalar scope, and the two depth-budget gaps the [Core index](docs/formal/core-index.md#guest-depth-extension) names have fixtures. The validation ladder is fixed (decided 2026-09-07 from the [frontier integration record](docs/research/frontier-review-integration-2026-09-07.md)): first, structural and dataflow checks around the existing WIR transformations, adding definite initialization, owner disposition, borrow validity, scope and cleanup balance, metadata alignment and pointwise representation facts to the bytecode validator; second, independent semantic references widened from the 24-input ownership model and the 96-program Core model toward calls, loops, captures, abnormal cleanup and suspension, each stating its admitted subset; third, bounded native translation checks over a named scalar and control subset with explicit arithmetic and failure semantics. Every pass keeps a row in the [pass-contract table](docs/design/compiler-architecture.md#pass-contracts) naming its preconditions, preserved observations, permitted changes, refusal or fallback and evidence owner, and a negative control is required at every level: a deliberately wrong transformation, applied in an isolated checkout as the retained sensitivity experiments were, is caught by the independent expectations, and no production pass is weakened to show it. Alive2 and VeriISLE are precedents for the third level, not validators for WIR; structural verification, finite conformance and bounded validation remain different claims, and none of them moves a theorem out of `specified` |
-| G-024 | open | Compiler resource exhaustion is a designed failure: hostile source yields bounded diagnostics, never an abort, hang, or allocation explosion, and long-lived compiler and editor state stays bounded across repeated operations, discarded candidates and cancellation | G-020 | [ADR-0143](docs/decisions/0143-the-compiler-owns-its-incremental-state.md), [the query-spine record's disposition in the research index](docs/research/README.md#current-records), [retained-state soak of 2026-10-03](benchmarks/editor-retention/RESULTS.md); [declared limits and local qualification](docs/research/compiler-budgets-2026-09-06.md) | Per-input budgets, cancellation hooks for service queries, memory ceilings in stress CI, and deterministic budget-exceeded diagnostics across nesting, generics, candidate sets, imports, literals, marks, framing, and resolver graphs. Declared work, storage, diagnostic and answer limits with typed refusal and cancellation are implemented through the application-owned paths for lexing, parsing, lowering, analysis, checking, formatting and editor queries; the parser and trait solver blowups the budget exposed are repaired; the language server cancels withdrawn requests; a generated-corpus property pins exact typed refusal, deterministic accounting and clean cancellation; and validated frontend controls select limits on check, fmt, fix, serve, LSP and both MCP eras. Completed and partially completed whole-program checker results use producer-side admission for their shells and nested owners before fallible construction, transfer and publication steps. A request-owned `Checked` graph is exposed only through a temporary wrapper after its complete field walk is prepaid; REPL compilation applies the same rule to its module collection and fallibly owns generated text until retirement or transfer. Formatter results admit nonempty returned text before rendering and unstable-diagnostic shells, slots and nested owners before construction. Request-scoped query answers and active request-error messages retire after response preparation and before publication, while ordinary public results, including public formatting text, transfer to the application. CLI request owners prepare human, JSON, or SARIF failures, retire active controlled messages or recoverable load failures, and seal once; stopped compiler errors remain sticky. LSP notification and temporary-reply carriers borrow while preparing output, retire all active or omitted owners, and seal once. While a request remains active, recoverable compiler load failures normally retire their admitted aggregate, path, and message on the service/query publication boundary; semantic rename rejections normally retire their admitted aggregate and message while they are converted to controlled request text. A stop on either recoverable path uses prepaid abnormal destruction. Other compiler-originated query errors preserve their sticky stop. Field-by-field exact and one-under limits plus ordinary failure, cancellation and panic are tested. Inputs, phase and check results, session versions and final database destruction retire owner by owner through the compiler-owned spine's records since Salsa's removal on 2026-10-03 ([implementation record](docs/research/compiler-owned-spine-2026-10-02.md)); a process memory ceiling does not replace that owner-by-owner contract. The Linux runner exercises a wide import/call graph, bounded inferred-type growth and declared budget refusal twice under one `RLIMIT_AS` ceiling, while G-025 adds the compiler-budget target to its matrix. The local memory result is `pass` at `e912df1` and `d44141f`, and the compiler-budget fuzz target passed the source-bound qualification of 2026-09-13 and the nightly job of 2026-09-17 ([declaration](docs/research/milestone-declarations-2026-09-22.md)); hosted memory and fuzz qualification are out of scope by that decision. Holds when the remaining Salsa lifecycle contract is implemented, one frontend profile control exists on the CLI, the LSP and MCP, a nightly memory-ceiling job runs on the CI-equivalent runner, which is the WSL Linux runner with the pinned toolchain since hosted runners are out of scope by the owner's decision of 2026-09-18, the fuzzed diagnostic matrix is delivered as G-025's budget target, and retained state plateaus: a retention benchmark over the public session and editor paths shows no positive slope in live bytes or owner counts against historical operation count while the live project size is fixed, across alternating edits, prepared-and-discarded candidates, budget-exceeded edits, cancelled edits, file cycling and buffer open/close |
+| G-024 | open | Compiler resource exhaustion is a designed failure: hostile source yields bounded diagnostics, never an abort, hang, or allocation explosion, and long-lived compiler and editor state stays bounded across repeated operations, discarded candidates and cancellation | G-020 | [ADR-0143](docs/decisions/0143-the-compiler-owns-its-incremental-state.md), [the query-spine record's disposition in the research index](docs/research/README.md#current-records), [retained-state soak of 2026-10-03](benchmarks/editor-retention/RESULTS.md); [declared limits and local qualification](docs/research/compiler-budgets-2026-09-06.md) | Per-input budgets, cancellation hooks for service queries, memory ceilings in stress CI, and deterministic budget-exceeded diagnostics across nesting, generics, candidate sets, imports, literals, marks, framing, and resolver graphs. Declared work, storage, diagnostic and answer limits with typed refusal and cancellation are implemented through the application-owned paths for lexing, parsing, lowering, analysis, checking, formatting and editor queries; the parser and trait solver blowups the budget exposed are repaired; the language server cancels withdrawn requests; a generated-corpus property pins exact typed refusal, deterministic accounting and clean cancellation; and validated frontend controls select limits on check, fmt, fix, serve, LSP and both MCP eras. Completed and partially completed whole-program checker results use producer-side admission for their shells and nested owners before fallible construction, transfer and publication steps. A request-owned `Checked` graph is exposed only through a temporary wrapper after its complete field walk is prepaid; REPL compilation applies the same rule to its module collection and fallibly owns generated text until retirement or transfer. Formatter results admit nonempty returned text before rendering and unstable-diagnostic shells, slots and nested owners before construction. Request-scoped query answers and active request-error messages retire after response preparation and before publication, while ordinary public results, including public formatting text, transfer to the application. CLI request owners prepare human, JSON, or SARIF failures, retire active controlled messages or recoverable load failures, and seal once; stopped compiler errors remain sticky. LSP notification and temporary-reply carriers borrow while preparing output, retire all active or omitted owners, and seal once. While a request remains active, recoverable compiler load failures normally retire their admitted aggregate, path, and message on the service/query publication boundary; semantic rename rejections normally retire their admitted aggregate and message while they are converted to controlled request text. A stop on either recoverable path uses prepaid abnormal destruction. Other compiler-originated query errors preserve their sticky stop. Field-by-field exact and one-under limits plus ordinary failure, cancellation and panic are tested. Inputs, phase and check results, session versions and final database destruction retire owner by owner through the compiler-owned spine's records since Salsa's removal on 2026-10-03 ([implementation record](docs/research/compiler-owned-spine-2026-10-02.md)); a process memory ceiling does not replace that owner-by-owner contract. The Linux runner exercises a wide import/call graph, bounded inferred-type growth and declared budget refusal twice under one `RLIMIT_AS` ceiling, while G-025 adds the compiler-budget target to its matrix. The local memory result is `pass` at `e912df1` and `d44141f`, and the compiler-budget fuzz target passed the source-bound qualification of 2026-09-13 and the nightly job of 2026-09-17 ([declaration](docs/research/milestone-declarations-2026-09-22.md)); hosted memory and fuzz qualification are out of scope by that decision. Holds when the owner-by-owner retirement contract above is qualified, one frontend profile control exists on the CLI, the LSP and MCP, a nightly memory-ceiling job passes on the CI-equivalent Linux runner with the pinned toolchain (the WSL runner and, by the owner's decision of 2026-10-23, the laptop Linux runner; hosted runners remain out of scope), the fuzzed diagnostic matrix is delivered as G-025's budget target, and retained state plateaus: a retention benchmark over the public session and editor paths shows no positive slope in live bytes or owner counts against historical operation count while the live project size is fixed, across alternating edits, prepared-and-discarded candidates, budget-exceeded edits, cancelled edits, file cycling and buffer open/close |
 | G-025 | held | Fuzzing is a permanent matrix over lexer, parser, formatter, lowering, checker, rollback, linearity, effects, packages, bytecode, backends, capability scopes, bindings, and migrations | G-020, G-021 | [permanent fuzzing matrix](docs/research/fuzzing-matrix-2026-09-10.md) | Seven fixed AFL targets cover lexer reconstruction, parser recovery, formatter idempotence, checker rollback, bytecode canonicality, backend agreement and compiler-budget outcomes. Each has deterministic two-pass seed replay, a content-addressed corpus and regression staging. The runner emits one exact `cargo afl cmin` command per target and a `cargo afl tmin` command only for each retained finding. The source-bound local qualification and a 300-second campaign at one pinned revision on 2026-09-13 executed `cmin` for every target, kept every tracked seed and saved no crash or hang, so no reduction or promotion was due ([record](docs/research/fuzzing-matrix-2026-09-10.md)). Holds when every target has a retained corpus-minimization run; every distinct crash, hang or invariant failure is deterministically reproduced, reduced and promoted to `fuzz/regressions/<target>/`, or the qualification records that none occurred; the source-bound qualification and the CI-equivalent per-target jobs pass at a pinned revision, where the CI-equivalent runner is the WSL Linux runner with the pinned toolchain, hosted runners being out of scope by the owner's decision of 2026-09-18; and the owner declares it held. Held on 2026-09-22 at `d44141f`, on the seven nightly per-target jobs of 2026-09-17 and the source-bound qualification of 2026-09-13 ([declaration](docs/research/milestone-declarations-2026-09-22.md)); no hosted runner has executed the matrix, which the declaration records as a limitation. Sanitizer evidence remains G-026's |
 | G-026 | open | The unsafe runtime TCB is a security-critical subsystem: optimized RC stays, and allocator, reuse, and deferred-drop code carry expanded Miri, sanitizers, fault injection, and randomized histories | none | [scoped Miri, sanitizers and allocator fault injection](docs/research/runtime-tcb-sanitizers-2026-09-22.md); [native heap paths under Miri and AddressSanitizer](docs/research/native-heap-paths-2026-10-02.md) | No known UB; every unsafe block names its invariant and has a focused test; release claims link tool logs to a source SHA. Holds when every `unsafe` block names its invariant under a structural test, which is the workspace-denied `clippy::undocumented_unsafe_blocks` lint that every member crate inherits and CI Clippy enforces (decided 2026-09-14), Miri covers the native heap paths Cranelift does not need, one AddressSanitizer run on Linux is retained, and allocator fault-injection tests exist |
 | G-027 | held | Call depth is a declared per-task execution budget; native calls preserve logical admission through guest frames or trampolines | G-020 | [ADR-0137](docs/decisions/0137-call-depth-is-a-declared-execution-budget.md) | Per-task budgets, typed host/CLI outcomes, replay profiles and native continuations implemented; [scoped controls, the portable countdown and combined Rust gate](docs/research/guest-depth-runtime-2026-09-05.md) pass on Windows. The [fourteen-case plan](docs/research/guest-depth-budget-2026-09-05.md#acceptance-plan) has independent-reference and transition controls; feature/MSRV/target, fresh CLI and local package checks pass; final integration landed in `583a4a2` and `98ac661` on the local Windows GNU and Linux gates ([declaration](docs/research/milestone-declarations-2026-09-06.md)), with hosted platform qualification a recorded limitation |
@@ -194,7 +194,7 @@ pass requires a new source-bound result and cannot be inferred from an author's 
 | G-041 | open | Import aliases are optional: `import std.fs` binds `fs`; `as` stays for renames; collisions are errors | G-020, G-021, G-046 (hold) | [ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) | Rename, hover, completion, module-file rename, case checks, collisions, CRLF and EOF cases, rejected-import recovery; `wzi fix` removes a redundant alias |
 | G-042 | open | `if let` and `while let` bind on a refutable pattern; the expression is evaluated once and `match` stays the exhaustive construct | G-020, G-021, G-046 (hold) | [ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) | `Option`, `Result`, payloads, refutable resource patterns, loop control, cleanup, cancellation, and formatter tests |
 | G-043 | open | Enum variants carry positional or labeled payloads, never both in one variant, with the same labels in construction and patterns | G-020, G-021, G-046 (hold) | [ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) | Constructor values, direct calls, stored constructor types, exhaustiveness, shorthand, docs, rename, serialization and interface interactions |
-| G-044 | open | Struct updates use `Type(..base, field: replacement)`: base first and once, replacements left to right, one constructor layout; specified and awaiting implementation | G-020, G-021, G-046 (hold) | [ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md), [ADR-0156](docs/decisions/0156-struct-updates-start-with-the-base.md) | Generic structs, resources and partial moves, opaque types, default labels, nested updates, COW behavior, and name collisions |
+| G-044 | open | Struct updates use `Type(..base, field: replacement)`: base first and once, replacements left to right, one constructor layout; implemented, with qualification and declaration pending | G-020, G-021, G-046 (hold) | [ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md), [ADR-0156](docs/decisions/0156-struct-updates-start-with-the-base.md) | Generic structs, resources and partial moves, opaque types, default labels, nested updates, COW behavior, and name collisions |
 | G-045 | open | Ordering chains of `<`, `<=`, `>`, `>=` evaluate each operand once and short-circuit left to right | G-020, G-021, G-046 (hold) | [ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) | Side-effecting middle operands, `Int` and `Float`, `Ord` generics, direction and type diagnostics, formatter precedence |
 | G-046 | open | Named `interface` declarations with explicit `conform`; requirements and implementations are ordinary UFCS functions; one conformance per pair per package graph; requirements may carry authority ceilings | G-020, G-021, G-022, G-023 (hold), G-024 (hold), G-025 (hold), G-026 (hold), G-027 (hold), G-028 (hold) | [ADR-0133](docs/decisions/0133-an-interface-is-conformed-to-explicitly.md) | Eight crucibles: serializer and decoder, logger sink, database driver, iterator, error conversion, HTTP middleware, mock implementation, conditional generic conformance |
 | G-047 | open | Stored and returned function types carry effect rows; parameter callbacks stay capture-polymorphic; a bare stored `fn` is authority-free unless a row is written or inferred | G-020, G-021, G-046 (hold) | [ADR-0037](docs/decisions/0037-surface-forks.md) §4 | Current routers, middleware, stored callbacks, inclusion subtyping, unknown facets and serialization refusal qualify this row. Actual package interfaces and native callbacks extend its acceptance at G-073/G-074 and G-077 under the [delivery mapping](#later-stages-of-m1-obligations). The model is bounded and rank-1 under ADR-0037 §4 (decided 2026-09-07): it settles storage in fields and generic containers, returned closures, substitution and generic instantiation, joins between alternative callables, row inclusion and variance, public interface compatibility, the authority a callable retains by capture kept apart from the authority its invocation may exercise, cleanup obligations and resource restrictions, conservative recovery for holes and unresolved calls, and the summaries later native callbacks and package boundaries consume; parameter callbacks stay capture-polymorphic and a bare stored `fn` stays authority-free unless a row is written or inferred, with tools labeling the position-dependent rule. Paired programs are the acceptance: the same effectful operation stays rejected through two layers of generic storage, an alias, a returned closure and a module boundary, and the safe version passes through the same layers without adding unrelated authority to any signature; capture research (Capless, `cited`) is evidence for the obligations, not a type system to adopt |
@@ -206,7 +206,7 @@ pass requires a new source-bound result and cannot be inferred from an author's 
 | G-053 | open | `declared` and `inferred` stay separate fields in compiler APIs, manifests, docs, and diffs; widening a ceiling breaks an interface, newly exercising headroom is an audit event | G-020, G-021 | [ADR-0080](docs/decisions/0080-uses-projects-nominal-captures.md) | Current compiler and tooling producers distinguish no change, inferred increase within the ceiling, inferred decrease and ceiling expansion. Actual package updates and manifests consume those same facts at G-073/G-074/G-076 under the [delivery mapping](#later-stages-of-m1-obligations) |
 | G-054 | open | No `async`, `await`, or `nosuspend`; suspension, cancellation points, queue waits, and native dirty calls are visible in hover, trace, and profiler; non-suspending predicates are compiler-checked, not written | G-020, G-021 | [ADR-0005](docs/decisions/0005-colorless-concurrency.md) | A latency-path review answers whether control leaves a point without changing source |
 | G-055 | open | The syntax faucet closes after D17: no `and`/`or`/`not`, block comments, labeled breaks, loop values, glob imports, general operators, raw-pointer syntax, annotations, or alternate spellings before the baseline | G-020, G-021, G-040, G-041, G-042, G-043, G-044, G-045 | [ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) | Every exception needs a superseding owner decision and an accepted program |
-| G-056 | open | Library and interface gaps close before grammar grows: grouped-map update, entry APIs, deque drains, heap discoverability, iterator interfaces, ranges, builders, graph algorithms, discard ergonomics | G-020, G-021, G-046 (hold) | none yet | A curated majority of LeetCode 150 has idiomatic, complexity-appropriate solutions scored on lines, readability, allocations, and diagnostics against Go, Rust, and Python |
+| G-056 | open | Library and interface gaps close before grammar grows: grouped-map update, entry APIs, deque drains, heap discoverability, iterator interfaces, ranges, builders, graph algorithms, discard ergonomics | G-020, G-021, G-046 (hold) | [ADR-0165](docs/decisions/0165-list-any-stops-at-the-first-match.md) (`List.any`) | A curated majority of LeetCode 150 has idiomatic, complexity-appropriate solutions scored on lines, readability, allocations, and diagnostics against Go, Rust, and Python |
 | G-057 | open | One standard conversion interface is used by `try` when `E` must become `E2`; no compiler-only list of error types | G-020, G-021, G-046 (hold) | [ADR-0133](docs/decisions/0133-an-interface-is-conformed-to-explicitly.md) | Local and package-defined errors, ambiguous conversions, the authority-free requirement, and diagnostic quality |
 | G-058 | open | `wzi test` reports coverage of the program under test: execution and branch coverage keyed by bytecode site and mapped back to source spans, then semantic failure-path coverage over the compiler's own catalogue of failure sites, and a deterministic single-fault matrix driven by the existing `SimulationDriver` | G-020, G-021, G-027 | none yet | Coverage on and off produce identical test selection, output, failure behavior and scheduling; reported statements and branches come from bytecode sites and spans, never from line visitation; `--json` is structured data; the failure catalogue covers `try` propagation, panic and assertion, host `Err`, cleanup, cleanup failure, cancellation points, resource-limit failure and child-task failure, and the report names unexercised sites; `--fault-matrix` injects one failure at one reachable host occurrence at a time under a recorded seed, replays identically, and surfaces uncovered host failures, skipped cleanup, nondeterministic failure behavior and state published after an operation that should have failed; any backend without coverage is stated, never silently reported as zero |
 | G-080 | held | Prior security fixes are regression gates: root and symlink confinement, secure versus deterministic randomness, trace redaction, bounded protocol input, formatter bounds, authority laundering, allocator invariants | none | none yet | Every F-01 to F-17 finding in the [audit ledger](docs/research/security-audit-ledger-2026-09-04.md) maps to a commit and test or stays an open ledger item pointing at its row: every row is Fixed with a regression gate, Recorded with its governing boundary, or Open pointing at its row ([declaration](docs/research/milestone-declarations-2026-09-06.md)) |
@@ -241,6 +241,40 @@ owner-recorded contract digest outside its candidate. Separate worktrees, branch
 build directories preserve one writer for AST, semantic types, bytecode and runtime values.
 Producer changes integrate before dependent consumers. Source, semantics and execution
 rotate independent reviews; quiet-host measurements run apart from concurrent builds.
+
+#### M1 completion order
+
+Finish and record the owner-approved `read` parameter mode, the WZA-010 and WZA-011
+collection-copy repairs, and the remaining G-055 refusal diagnostics before qualifying
+the combined candidate. Their tests must cover ordinary results, aliasing and the
+applicable panic, cancellation and resource-limit exits. Reconcile the Core, specification,
+study keys and current status in the same changes. Superseded handoffs are removed after
+their live obligations reach these owners.
+
+The candidate then receives independent cumulative review and one merge-tier run. On a
+quiet host, retain the G-028 Tier A matrix at 100K lines, the `green_fanout` remeasurement
+required by ADR-0163, and G-031's paired latency measurements on regular 10K, regular 100K
+and the compiler rehearsal. Nightly jobs remain unattended: consume the completed
+compiler-memory, fuzz, sanitizer, soak, coverage and Miri manifests at the exact candidate.
+A historical passing manifest does not qualify later code.
+
+The owner approved moving the laptop to a repository-level GitHub Actions runner so that
+`.github/workflows/ci.yml` owns the job definitions. Preserve the existing unattended run
+until the replacement is registered and its execution and evidence collection are ready.
+
+Declaration proceeds in two batches, with each row's full acceptance checked before it
+enters a batch:
+
+1. G-023, G-024, G-026, G-028, G-046, G-040 to G-045, G-047 to G-055, G-057, G-058 and
+   G-135. Include the M1-stage evidence for the standing rows separately; their complete
+   rows remain open. Missing original contracts or qualification evidence remain explicit
+   review gaps, never reconstructed approvals.
+2. G-030 after G-055 holds and the six independent readers complete the study and its
+   required repairs and follow-up; G-031 and the refreshed G-056 at their qualified
+   candidate; then M1-S8 and the M1 declaration after every M1 stage has passed.
+
+The owner supplies the readers and approves the completed batch records. Preparing
+materials, implementing a row, or passing tests does not supply either approval.
 
 #### Later stages of M1 obligations
 
@@ -334,7 +368,7 @@ implementation; the [M2 delivery stages](#m2-delivery-stages) order the shared f
 The [Foundation acceptance mapping](docs/research/consumer-foundation-acceptance.md)
 indexes every Courier WC and Conclave WZ identifier under existing rows and preserves the
 trusted-core and ordinary-library split. Charter's linked plan owns its requirements;
-the dated mapping is not a Charter acceptance record. These projects add no fifth
+the consumer reference is not a Charter acceptance record. These projects add no fifth
 crucible and no application-specific builtins. Ink owns bounded standalone language
 fixtures; the owner will write the applications. No external corpus-green result,
 project delivery, or notification is an Ink prerequisite or assignment. Consumer
@@ -727,395 +761,3 @@ Determinism is a *scoped goal*: reproducible builds remain an M4 gate, while the
 scheduler is reproducible under controlled inputs. Runtime behavior may vary through
 declared host effects (including I/O, filesystem, environment, time, randomness, network,
 and host behavior) and through concurrency.
-
-## Historical implementation phases
-
-The v0.1 and v0.2 sections and the 2026-08-24 schedule below preserve the original
-implementation sequence and checkpoint evidence. Later decisions and the
-[program map](#program-map) govern current work; [STATUS.md](STATUS.md) owns current
-implementation limits.
-
-## v0.1: Core language + tree-walking interpreter
-
-**Step 1 (initial checkpoint held):** minimal spec ([docs/spec/](docs/spec/)) + example
-corpus ([examples/v0.1/](examples/v0.1/)). Later accepted records reopened chapter and
-corpus reconciliation; the [foundation matrix](docs/research/foundation-law-matrix.md)
-indexes their current status, and the
-[foundation audit](docs/research/archive/audit-2026-08-26-foundations.md) remains the historical
-evidence for the recovery checkpoint.
-
-**Step 2:** a Rust **tree-walking interpreter** over the typed AST that runs every program
-in `examples/v0.1/`. (Interpreter first, VM later, see
-[ADR-0011](docs/decisions/0011-interpreter-before-vm.md).) Built in phases, each gated
-on the corpus:
-
-- **Phase 0 (done)**: workspace (`crates/wizc` library + `crates/wzi` CLI), Salsa query
-  spine, lossless mode-stack lexer (full lexical spec incl. interpolation, format specs,
-  reserved-token fix-its), structured diagnostics + `--json`, `wzi check` (lexical),
-  `wzi new`. Gate held: both example corpora lex clean under test.
-  *The normal batch CLI and shared serve/LSP/MCP session now route through the
-  persistent query spine. A no-op edit reuses every query; a stable-graph source edit
-  re-runs lexing, parsing, lowering, and analysis only for that module, then re-runs
-  the current whole-program checker once. Import-graph changes rebuild the affected
-  session. The checker boundary is one whole-program query, and finer checker
-  invalidation is G-028's funded work, measured 2026-09-06.*
-- **Phase 1 (done)**: resilient event-based recursive-descent + Pratt parser (newline
-  significance, leading-dot continuation, whitespace-sensitive prefix ops) → lossless
-  syntax tree + arena AST; `wzi check` reports syntax diagnostics. Gate held: every
-  v0.1 example parses clean and the tree reconstructs its source byte-for-byte.
-- **Phase 2 (behavior and safe-Rust representation gates held)**: name resolution + type inference (generics, closures with escape
-  analysis, UFCS, labels/defaults, inout exclusivity), match exhaustiveness with
-  witnesses, and the tree-walking interpreter (COW values, insertion-ordered maps,
-  trapping Int arithmetic, Wizzy stack traces); project-local + `std.*` modules;
-  `wzi run` and `wzi test`. Gate held: every v0.1 example runs against golden output
-  and every corpus test block passes. The safe-Rust placeholder drains acyclic recursive
-  values iteratively and represents List slices as O(1) shared windows with copy-on-write
-  mutation. The final VM memory engine remains v0.2 work.
-- **Phase 3 (done)**: `wzi fmt`, a Wadler/Lindig pretty-printer over the lossless
-  syntax tree, one canonical style at 90 columns, comments and blank lines carried
-  across, `--check` for CI. Gate held: the whole corpus is already canonical, formatting
-  is idempotent, and formatting never changes a program's syntax tree.
-
-Language surface at the original v0.1 checkpoint (the accepted ADR-0043 to ADR-0068
-tranche and its exact current implementation status are indexed by the syntax-lock
-handoff):
-
-- `let` / `var` bindings, value semantics, `inout` parameters + **inout paths**
-  (`&xs[i]`, `&p.x`) and O(1) shared-window, value-semantic List slices (`xs[a..b]`)
-- `Int` (64-bit, overflow traps), finite `Float` (f64; non-finite results trap), `Bool`,
-  `String`
-- Structs (call-syntax construction, ADR-0017), enums, **restricted generics** with derived
-  operation-trait bounds and type-erased execution, all-or-none explicit
-  `callee<T...>(...)` application, `Option`, `Result`
-- Exact `snake_case`/`UpperCamel` naming, semantic cross-file/LSP rename, module filename
-  migration, and struct construction shorthand, all shared through compiler queries
-- Bare local/prelude enum variants with qualification-stable ambiguity and nullary
-  value semantics; imported variants remain explicitly module-bound
-- Control flow: `if`/`else` and `match` as expressions; `for`, `while`, and `loop` are one
-  lowered mechanism with one spelling per intent and plain `break`/`continue` (ADR-0117)
-- **UFCS**: an ordinary `a.f(b)` is `f(a, b)` when that is its sole viable interpretation;
-  callable fields add ADR-0049's explicit ambiguity rule. There is no separate method
-  concept; string `+` is removed (`+` is numeric only).
-- `??` or-else, `?.` optional chaining, tuple assignment (ADR-0022); no `++`
-- Optional argument labels, constant default values, top-level `let` constants; no
-  operator overloading, and one name per first-parameter type
-  ([ADR-0021](docs/decisions/0021-calls-and-constants.md),
-  [ADR-0037](docs/decisions/0037-surface-forks.md) §2)
-- Pattern matching with exhaustiveness checking
-- `try` propagation, panics, `assert`
-- Always-on `{}` string interpolation with format specs
-- Modules: mandatory `import path as binding` for `std.*` and project-local modules,
-  with `pub` exports; load paths and local bindings are distinct, and the old bare form
-  carries a machine-applicable migration. The alias becomes optional in M1 (G-041)
-- `uses` effect clauses parsed (enforcement landed with v0.2)
-- Test blocks (`test "name" { ... }`) + `wzi test`
-- CLI: `wzi run`, `wzi check`, `wzi test`, `wzi fmt`
-- Diagnostics that are structured data first, rendered text second
-
-Memory in v0.1 remains a safe-Rust `Rc` placeholder behind the internal `Value`/`Heap`
-boundary (see [docs/design/memory.md](docs/design/memory.md)). Recursive payloads use eager,
-explicit-worklist destruction, and `WzList` slices share storage in O(1) before copy-on-write
-mutation. Raw refcount headers, dead-object pointer reversal, deferred frees, RC
-insertion/elision, and reuse remain v0.2 VM-engine work.
-
-**Exit gate:** every `examples/v0.1/` program runs; `wzi fmt` is idempotent on the corpus.
-
-## v0.2: Engine + honesty
-
-- **Bytecode VM (done)**: register-based, one dispatch loop over an explicit frame
-  stack (guest frames are data, which is what green threads will need), opcodes
-  specialised by static type at compile time (`AddInt` vs `AddFloat`), the same
-  `Value`/`Heap` underneath, and one shared builtin implementation. It is the default
-  backend for `wzi run` and `wzi test`; `--tree-walk` selects the reference one.
-  It was measured at roughly 2.1x the tree-walker on call- and arithmetic-heavy code
-  before any memory-engine work; that reading has no retained record, so it is a
-  historical note rather than a claim anyone can reproduce. The retained performance
-  evidence is the native tier's, in
-  [benchmarks/memory/RESULTS.md](benchmarks/memory/RESULTS.md).
-  Gate held by a **differential test**: every corpus program and
-  test block in the shared non-concurrent subset, plus eighteen semantics probes, must
-  produce byte-identical output on both backends, including the text and stack trace of
-  every panic. VM-only structured concurrency is outside that overlap; the tree walker
-  refuses it explicitly.
-- **Memory engine and native performance tier (performance and conformance gates held)**:
-  WIR-M owns
-  explicit duplicate, borrow, transfer, and CFG-edge release operations; raw non-atomic
-  headers, immortal literal strings, COW uniqueness, exact-type same-frame reuse, and
-  budgeted per-green-thread deferred destruction on scheduler ticks are implemented and
-  counter-tested. Task finalization used to drain its remaining queue in one synchronous
-  step, outside the accepted per-turn bound; it now hands that queue to the scheduler,
-  which retires it at the same budget on each park and each retirement. VM teardown had
-  been the one place that drained whole, because no turn remains to charge; it now takes
-  synthetic teardown turns under that same bound until the queue is empty
-  ([ADR-0140](docs/decisions/0140-teardown-retires-through-bounded-synthetic-turns.md)),
-  and it is still skipped while any task is registered, so a machine leaving early cannot
-  pay another program's bill mid-run. No drain is unbudgeted, so no counter records one.
-  The benchmark gate does not measure this: none of its seven workloads retires a thread
-  that still holds deferred work while others run, so its deferred counters are unchanged
-  by the repair. The evidence is `a_retiring_task_hands_its_drops_to_the_scheduler` and
-  `teardown_retires_wide_and_deep_structures_through_bounded_turns` in
-  `crates/wizc/tests/memory.rs`. Targeted nightly
-  Miri tests hold the raw allocator, reuse, and deferred paths. Representation-specialized
-  slots, borrowed
-  projections, typed loop/immediate operations, reusable payload storage, active-frame
-  pooling, and heap-object-only deferred budgets materially reduce the first measurements,
-  while the historical allocation-free bytecode baseline still missed native Go by
-  hundreds of times. ADR-0086 kept optimized RC and brought the general Cranelift tier
-  forward. General native loops and direct recursive calls now preserve scheduler turns,
-  traps, fallback, and exact tracked-memory behavior. A five-sample seven-workload
-  schema-3 source-bound comparison holds every row within 1.5× Go, and the runner
-  mechanically refuses
-  any reachable loop or recursive hot path that would cross the generic VM boundary. The
-  retained record carries all raw samples, executable and toolchain identities, and source
-  hashes. Native aggregate arenas remain VM-state-local while one ownership-released
-  high-water buffer is reused by the compiled program
-  ([ADR-0107](docs/decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md),
-  [performance record](benchmarks/memory/RESULTS.md)).
-- **Dial-3 authority and full capture model (done)**: rank-1 inference over the call graph
-  (transitive, fixpointed through recursion, implicitly polymorphic in `fn`-typed
-  parameters); private `uses` clauses checked in both directions and public clauses held
-  as canonical authority ceilings, with machine-applicable fixes;
-  `effect <path>` declarations, so the compiler hard-codes no effect list; canonical
-  sorted-and-rolled-up rendering shared by `wzi fmt` and `wzi fix`; `wzi effects`;
-  `std.time` and `std.random` added with their namespaces. The `uses`-line **merge
-  driver** ships too (`wzi merge`): it resolves a conflict only when the two sides differ
-  nowhere but their clauses. Its base-aware set merge preserves removals, combines
-  private additions, and refuses to invent divergent public compatibility headroom
-  ([ADR-0103](docs/decisions/0103-uses-merge-is-base-aware.md)). Nominal
-  module-owned identities, visibility, provenance, forwarding positions, cleanup type
-  positions, behavior facets, and unknown/top now form one summary spine. Stored
-  structural callables deliberately lose authority precision; effect rows in stored
-  function types are M1 work (G-047) and capability values below the root are M2 work
-  (G-070).
-- **Six operation traits and ordering keys (done)** ([ADR-0024](docs/decisions/0024-derived-traits.md),
-  [ADR-0071](docs/decisions/0071-identity-payloads-require-data.md),
-  [ADR-0069](docs/decisions/0069-float-order-agrees-with-equality.md),
-  [spec/10](docs/spec/10-traits.md)): `Show`, `Eq`, `Ord`, `Hash`, `Data`, and `Copy` are derived
-  structurally and never written by hand; bounds (`<T: Ord>`, `<K: Hash, V>`,
-  `<T: Show + Eq>`) are the only trait syntax, checked wherever a generic is used;
-  interpolation is `Show`-checked; map keys widen to any `Hash` type; `sort` joins the
-  `List` surface with finite numeric order on `Float`; `Desc` and stable `sort_by_key`
-  implement ADR-0077's reversed-key and exactly-once callback law. `Copy` supplies the
-  structural move/capture boundary from ADR-0082. User-declared abstraction arrives in M1
-  as explicit interfaces under
-  [ADR-0133](docs/decisions/0133-an-interface-is-conformed-to-explicitly.md), not as
-  `trait`/`impl` blocks.
-- **Structured concurrency and runtime law (done on the VM)** ([ADR-0005](docs/decisions/0005-colorless-concurrency.md),
-  [spec/11](docs/spec/11-concurrency.md)): green threads on the VM with **fuel-based
-  preemption** counted at call entries and loop back-edges; `spawn` + `scope` where a
-  scope waits for every task it started on every exit path: end of block, `return`,
-  `break`, `continue`, panic; `Task<T>.join()`; `Channel<T>` with rendezvous (capacity 0)
-  and buffered sends, `close`, and `receive` reading `None` once drained; Trio failure
-  semantics (the first child failure cancels its siblings and propagates outward) with
-  **level-triggered** cancellation that reaches a thread which never blocks. Scheduling
-  is single-threaded and *schedule*-deterministic, so concurrent programs have golden
-  output, a property of this scheduler, not a language guarantee, and not the stronger
-  schedule-*independence* a `deterministic` scope buys
-  ([spec/11](docs/spec/11-concurrency.md)).
-  The host-stack edge is **closed**: `map` and `filter` are Wizzy source in the prelude,
-  on `List` and on `Option` alike, so a callback that blocks parks like anything else and
-  their effect rows fall out of ordinary inference. No builtin calls back into Wizzy.
-  Identity-owned messages and task results require `Data`, so the shared `Channel<T>`
-  surface cannot close an RC cycle
-  ([ADR-0071](docs/decisions/0071-identity-payloads-require-data.md)); M1 widens that
-  crossing to `Transfer`-eligible resources by move (G-051). Observable
-  cancellation, structural shielded cleanup, suspension/termination facets,
-  `scope deterministic`, and production/simulation/replay driver strategies are held.
-  Tree-walker concurrency remains deliberately absent: concurrency is a VM facility,
-  while both backends share the driver and sequential host-effect mapping. Deadlock is a
-  runtime all-blocked error; the language offers no static liveness guarantee.
-- **Structural resource ownership and one unwind (done)**
-  ([ADR-0015](docs/decisions/0015-object-model.md) §resources,
-  [ADR-0082](docs/decisions/0082-linearity-is-structural.md),
-  [spec/12](docs/spec/12-resources.md)): structural moves, use-after-move diagnostics,
-  branch agreement, `inout` borrowing, partial moves/reassembly, consuming iteration,
-  derived reverse-order cleanup, normal-end cleanup, and the shared
-  panic/cancellation/termination unwind machine ship. Cleanup failures are suppressed
-  without skipping later cleanup. `Task` and `Channel` payloads require `Data` until
-  G-051 lands; no `Option`/`Result` checker exceptions exist in the language law.
-- **Mutating List iteration (done)**
-  ([ADR-0106](docs/decisions/0106-mutating-iteration-is-an-exclusive-element-projection.md),
-  [spec/04](docs/spec/04-expressions-and-control-flow.md)): `for inout x in &place`
-  evaluates one mutable List place and length, takes each element into a nonescaping
-  mutable binder, and writes it back on normal loop/function control. Resolved-storage
-  exclusivity keeps the internal hole unobservable while allowing disjoint sibling
-  fields; structural unwind owns a taken resource element on panic, cancellation, or
-  termination. Tree-walker/VM differential fixtures cover nested paths and loops, COW
-  snapshots, every normal exit, `try` propagation, and abnormal resource cleanup.
-- **Compiler query API (done)** ([design/compiler-architecture.md](docs/design/compiler-architecture.md),
-  [design/tooling.md](docs/design/tooling.md)): `wizc::api::Session` answers
-  `diagnostics`, `typeAt`, `expectedType`, `allowedEffects`, `symbols`, `hover`,
-  `definition`, `effects`, `format` and `explain`. Three frontends use that query engine:
-  `wzi serve` is a JSON object per line; `wzi mcp` exposes the same catalogue through a
-  tool list generated from their shared dispatch table; and `wzi lsp` maps diagnostics,
-  hover, go-to-definition, completion, formatting, and its other supported editor
-  operations into the engine. `wzi explain <code>` carries the long-form answer for the
-  codes a
-  newcomer trips over, gated by a test that every explained code is one the compiler
-  still emits, and `wzi check --format sarif` emits SARIF 2.1.0 for code scanning.
-  `expectedType` answers **between tokens** on recovered expression paths too: the
-  question is what a value written here would have to be, which is what a `???` written
-  here would be, so that is what is asked: the cursor is a hole. `fits` answers at those
-  positions on the same footing. A bare missing right-hand side still recovers as `Unit`
-  before the query layer and cannot offer `fits`; the retained unfinished-program
-  fixture records that general parser-recovery work.
-  Decided and not taken: `possible_tokens` and the rest of the decoding-side queries pay
-  off only inside an inference server's loop, which Wizzy does not own
-  ([ADR-0029](docs/decisions/0029-marked-core.md)).
-
-**Exit gate:** memory benchmarks within ~1.5x of Go on the churn suite; all v0.1 examples
-plus the concurrency/resource examples from `examples/future/` promoted and passing.
-
-The promotion half is **done**: the concurrency and resource sketches left
-`examples/future/` for [examples/v0.2/concurrency.wzi](examples/v0.2/concurrency.wzi)
-and [examples/v0.2/resources.wzi](examples/v0.2/resources.wzi), which run, format,
-check, pass their test blocks, and match golden output.
-
-The churn half is where the engine's first piece landed. What
-[memory.md](docs/design/memory.md) predicted was exactly what happened: with no borrow
-inference, reading a collection out of its place to pass it `inout` bumped its refcount,
-so every `xs.push(x)` copied and accumulation was quadratic. `inout` now compiles as the
-**ownership threading** that document specifies: `f(&x)` is `x = f(x_owned)`, the value
-moves out of its place and the writeback fills the hole, and writing through a place
-(`xs[i] = v`, `rows[0].push(i)`, `m[k] = v`) threads the same way through the design's
-uniquify-chain. Accumulation is linear:
-
-| Workload (release, 40k iterations) | Before | After |
-| --- | --- | --- |
-| `xs.push(i)` | 4393 ms | 39 ms |
-| `xs[i] = v` | 7628 ms | 48 ms |
-| map insert + struct `inout` + nested list | 17910 ms | 58 ms |
-
-The tree-walker moves too, now. What [memory.md](docs/design/memory.md) rules out there
-is *reuse analysis and borrow inference* (IR-level optimizations that belong in the VM
-compiler) and this is neither: `f(&x)` is a move by
-[ADR-0003](docs/decisions/0003-value-semantics-inout.md), so the evaluator takes the
-value out of its place rather than reading a copy beside it. Reading it out was the bug.
-It left the slot holding a second reference, so `Rc::make_mut` copied every time and the
-copy-on-write behaviour memory.md asks this placeholder to make real from day one was
-not real at all. 200k pushes went from 3m0.6s to 0.26s, and the differential gate, which
-runs every shared non-concurrent corpus program on both backends and separately checks
-explicit tree-walker refusal plus VM execution for concurrency, is no longer the slowest
-thing in the suite.
-
-The first comparison failed honestly: the published VM medians were 26× to 790× Go even
-where counters proved no hot-loop allocation or near-total reuse. That evidence moved
-the already-designed Cranelift backend before packaging in ADR-0086. The resulting native
-tier was reported at 0.288× to 1.450× Go across seven rows, with matching checksums,
-balanced counters, and a general control-flow/call-graph verifier rejecting generic VM
-operations inside reachable loops or recursive cycles. That historical record was not
-reproducible. The source-bound reruns retain every sample, executable and source
-identity, and toolchain version in schema 3. The current record is
-[gate-2026-09-02.json](benchmarks/memory/gate-2026-09-02.json); all seven rows hold, which
-closed the v0.2 churn half before packaging. Its rows, samples, machine, and source
-identity are stated once, in [RESULTS.md](benchmarks/memory/RESULTS.md), and summarized
-in [STATUS.md](STATUS.md#performance-evidence).
-
-`wzi explain-memory` is **shipped**, and reports what the engine decides today rather
-than what it will decide: every place that is ownership-threaded instead of copied, what
-it was handed to, and how many hops of a path a write uniquifies. Its engine footer names
-the emitted last-use releases, raw headers, same-frame reuse, and green-thread deferred
-drain; dynamic totals are exposed by `wizc::memory::runtime_counters`.
-
-## What the 2026-08-24 decisions schedule
-
-Sixteen open forks were decided at once ([ADRs 0026 to 0037](docs/decisions/README.md)).
-Most were about *what Wizzy is*; these are the ones that add work, in the order they
-become expensive to delay.
-
-**Landed already**: first-parameter overloading ([ADR-0037](docs/decisions/0037-surface-forks.md) §2),
-which closed the last host-stack edge and let a module hold more than one resource; `pub`
-clause headroom ([ADR-0034](docs/decisions/0034-effect-versioning.md)); the grammar
-reservations for `query`, `where`, `requires`, `ensures`, `spec`, `fip` and `component`;
-**effect marks**, so a wrong `uses` clause no longer stops `wzi effects` or the manifest
-([ADR-0029](docs/decisions/0029-marked-core.md)); and **`context_for(hole)`**, which
-answers with the expected type, the scope, and the semantically related definitions.
-
-**Pre-package foundation (held)**
-
-- `scope deterministic`, full capture/role checking, and one production/simulation/replay
-  runtime driver ([ADR-0083](docs/decisions/0083-one-runtime-driver.md))
-- `Copy`, structural linearity, and one re-entrant unwind protocol
-  ([ADR-0082](docs/decisions/0082-linearity-is-structural.md))
-- Exact standard-library determinism requirements and a generated prelude inventory
-- A closed executable Core relation and rule/surface/property index
-
-**Pre-package performance implementation and measured gate (held)**
-
-- General Cranelift lowering over the same WIR-M, VM/native differential coverage, and
-  the 1.5× Go churn gate. The retained five-sample schema-3 record
-  [gate-2026-09-02.json](benchmarks/memory/gate-2026-09-02.json) holds all seven rows
-  ([ADR-0086](docs/decisions/0086-native-execution-holds-the-performance-gate.md),
-  [results](benchmarks/memory/RESULTS.md)).
-
-**Pre-package engine tranche (held: cleanup-slot unification)**
-
-- VM and interpreter cleanup now consume each slot through one ownership discipline,
-  so a second cleanup cannot silently re-close the same value. Statement-boundary traps
-  unwind before host control returns, and differential and counter fixtures hold.
-
-The held cursor-as-hole query routing remains a tooling optimization, not language foundation.
-Per-value information-flow inference waits for its normative chapter and for capability
-sources/sinks; ADR-0084 explicitly forbids treating authority as flow evidence.
-
-**What the 2026-08-24 corpus review added** ([docs/review-2026-08-24.md](docs/research/archive/review-2026-08-24.md))
-
-A review of the decision corpus against the code implementing it opened five forks. All
-five were decided the same day; what follows is the work they schedule, not the questions.
-
-- **The generated corpus harness** ([ADR-0041](docs/decisions/0041-evidence-source.md)):
-  agents write Wizzy against the spec and the compiler's own queries with no examples in
-  context, every case in the backends' shared supported subset runs on both, and what fails
-  is triaged into a compiler bug, a diagnostic that did not teach, or *the language made
-  this hard to say*. Only the third reopens a decision. It was v0.2 work because the exit
-  gate was the first interpretation of
-  [ADR-0016](docs/decisions/0016-corpus-split-and-gates.md) with real weight, and the
-  first one made needed evidence behind it; it now feeds the algorithm crucible of G-110
-- `wzi fix` stops writing inferred clauses, and hover, `wzi effects` and the doc renderer
-  become the normative place to read them
-  ([ADR-0038](docs/decisions/0038-signature-disclosure.md))
-
-**M1**
-
-- `Json` as an additional derived trait ([ADR-0027](docs/decisions/0027-serialization.md)),
-  beside the interfaces batch, because the G-046 serializer crucible needs both
-
-**M2**
-
-- Effect-aware semver and `diff_certificate` ([ADR-0034](docs/decisions/0034-effect-versioning.md)):
-  weeks of tooling, and the cheapest of the candidate contributions G-123 keeps as
-  candidates. The manifest, the
-  registry listing and the install diff carry **declared beside inferred**, the way
-  `wzi effects` already does: a `pub` clause is a promise, and headroom nobody can see is
-  headroom every author takes. ADR-0034 waits for the ecosystem to show that habit before
-  reacting; showing both sets costs nothing and does not need a registry to exist first
-- The component boundary ([ADR-0026](docs/decisions/0026-interop-components.md)), which
-  is also the Wasm backend, now beside the native C-ABI boundary
-  ([ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md)): a Wizzy program
-  *is* a component, and a native library is a contract-checked binding
-- The standard library's outer ring ([ADR-0028](docs/decisions/0028-stdlib-scope.md)),
-  each minting capability shipping with its simulated twin, with `std.secrets` and its
-  `Secret` holder (G-134,
-  [ADR-0139](docs/decisions/0139-secrets-are-minted-under-their-own-effect.md)) landing
-  before `net` (the paragraph under M2 above is the canonical statement)
-- `fip` inferred and displayed, checked identically on every backend
-  ([ADR-0040](docs/decisions/0040-fip-compatibility.md)), and
-  `interface_diff` widened from effect-breaking to clause-breaking so every public clause
-  carries the compatibility rule
-- `error[ambient-across-boundary]`: a `pub` item in an imported package may not reach
-  ambient authority ([ADR-0039](docs/decisions/0039-ambient-boundary.md)), with a
-  capability-passing program promoted out of `examples/future/` into the running corpus
-  the day attenuation lands
-
-**M6**
-
-- `Shared<T>`, acyclic by type, inside the expert shared-memory module of
-  [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)
-
-**Deferred from active scope, decided and kept**: `query fn` and `Source<T>`
-([ADR-0035](docs/decisions/0035-query-fn.md)); the verification dial's e-graph notch
-([ADR-0036](docs/decisions/0036-verification-dial.md)); flow-label inference and
-`declassify` as a capability, inferred and displayed, written into source only when
-asserted ([ADR-0038](docs/decisions/0038-signature-disclosure.md)), which is the full
-information-flow language the subtraction below defers; and the tagged-string protocol
-([ADR-0064](docs/decisions/0064-tag-protocol-deferred.md)), listed with its ground below.
