@@ -928,6 +928,32 @@ fn a_struct_update_starts_with_its_base() {
     );
 }
 
+/// A base whose linear field was moved out is partially moved, so no update
+/// may use it, even one replacing exactly the moved field; that replacement
+/// is also refused on its own as a linear field. Restoring the field by
+/// assignment first makes the base whole again (`vm.rs` runs that twin).
+#[test]
+fn a_partially_moved_base_cannot_be_updated() {
+    let moved = "this part of the value was already moved";
+    let replaced = "this update would replace a linear field of its base, which is still live";
+    let source = include_str!(
+        "fixtures/embedded/programs/check/a_partially_moved_base_cannot_be_updated-01.wzi"
+    );
+    assert_eq!(
+        check_codes(source),
+        ["use-after-move", "resource-overwritten"]
+    );
+    assert_eq!(check_messages(source), [moved, replaced]);
+    let source = include_str!(
+        "fixtures/embedded/programs/check/a_partially_moved_base_cannot_be_updated-02.wzi"
+    );
+    assert_eq!(check_codes(source), ["use-after-move"]);
+    assert_eq!(check_messages(source), [moved]);
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/vm/struct_updates_agree-04.wzi"
+    ));
+}
+
 /// Struct fields have no defaults, so every label in an update names a
 /// replacement: a repeated field, shorthand included, is `duplicate-arg`; a
 /// name that is no field, an external name among them, is `unknown-field` or,

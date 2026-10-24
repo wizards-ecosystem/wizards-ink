@@ -42,13 +42,14 @@ fn compare(session: &mut Session, before: &str, after: &str) -> Box<AuthorityTra
 #[test]
 fn actual_transitions_preserve_the_published_session_and_match_batch_facts() {
     let unchanged = BEFORE.replace("    1", "    2");
-    for (before, after, exercise, ceiling, compatibility) in [
+    for (before, after, exercise, ceiling, compatibility, overall) in [
         (
             BEFORE,
             unchanged.as_str(),
             AuthorityChange::Unchanged,
             CeilingChange::Unchanged,
             PublicCompatibility::Compatible,
+            TransitionOverall::NoChange,
         ),
         (
             BEFORE,
@@ -56,6 +57,7 @@ fn actual_transitions_preserve_the_published_session_and_match_batch_facts() {
             AuthorityChange::Increased,
             CeilingChange::Unchanged,
             PublicCompatibility::Compatible,
+            TransitionOverall::Audit,
         ),
         (
             GROWTH,
@@ -63,6 +65,7 @@ fn actual_transitions_preserve_the_published_session_and_match_batch_facts() {
             AuthorityChange::Decreased,
             CeilingChange::Unchanged,
             PublicCompatibility::Compatible,
+            TransitionOverall::Changed,
         ),
         (
             BEFORE,
@@ -70,6 +73,7 @@ fn actual_transitions_preserve_the_published_session_and_match_batch_facts() {
             AuthorityChange::Unchanged,
             CeilingChange::Widened,
             PublicCompatibility::EffectBreaking,
+            TransitionOverall::Changed,
         ),
     ] {
         let mut current = session(before);
@@ -84,6 +88,7 @@ fn actual_transitions_preserve_the_published_session_and_match_batch_facts() {
         assert_eq!(transition.exercise.change, exercise);
         assert_eq!(transition.ceiling.change, ceiling);
         assert_eq!(transition.public_compatibility, compatibility);
+        assert_eq!(transition.overall, overall);
         assert_eq!(current.revision("main.wzi").unwrap(), revision);
         assert_eq!(current.modules[0].source, before);
         let retained = current.retained();

@@ -1484,6 +1484,13 @@ fn struct_updates_agree() {
         "Point(x: 0, y: 0) Point(x: 1, y: 0)\n\
          Point(x: 2, y: 2) Point(x: 6, y: 2) Point(x: 1, y: 0)\n"
     );
+    // A moved linear field restored by assignment makes the base whole again;
+    // the update carries the restored value, closed once by its consumer.
+    let out = agree(
+        "struct update of a restored base",
+        include_str!("fixtures/embedded/programs/vm/struct_updates_agree-04.wzi"),
+    );
+    assert_eq!(out, "closed old\nretired bob\nclosed new\n");
 }
 
 #[test]

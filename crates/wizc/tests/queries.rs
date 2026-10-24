@@ -2117,3 +2117,46 @@ fn refused_bit_assignment_keeps_operand_query_types_and_known_effects() {
     assert_eq!(row.inferred, ["io"]);
     assert!(row.unknown);
 }
+
+#[test]
+fn a_two_phase_call_answers_queries_at_the_argument_that_reads_the_place() {
+    let source = include_str!(
+        "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-01.wzi"
+    );
+    let checked = session(source);
+    assert!(checked.diagnostics().unwrap().is_empty());
+    for (needle, ty) in [("xs.push(", "List<Int>"), ("xs.len())", "List<Int>")] {
+        assert_eq!(
+            checked
+                .type_at("main.wzi", nth(source, needle, 0))
+                .unwrap()
+                .as_deref(),
+            Some(ty),
+            "{needle}"
+        );
+    }
+    let indexed = nth(source, "counts[index] + 1", 0);
+    let hover = checked
+        .hover("main.wzi", indexed)
+        .unwrap()
+        .expect("a hover");
+    assert_eq!(hover.ty.as_deref(), Some("List<Int>"));
+    assert_eq!(run_both(&checked), "[3, 2, 3, 1] [0, 1, 2]\n");
+
+    let overlapping = session(include_str!(
+        "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-11.wzi"
+    ));
+    let refused: Vec<_> = overlapping
+        .diagnostics()
+        .unwrap()
+        .into_iter()
+        .map(|entry| (entry.diagnostic.code, entry.diagnostic.message))
+        .collect();
+    assert_eq!(
+        refused,
+        [(
+            "exclusivity",
+            "`xs` is passed inout twice with overlapping paths: two inout paths must be statically disjoint fields".to_string()
+        )]
+    );
+}

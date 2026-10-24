@@ -2758,6 +2758,62 @@ mod tests {
     }
 
     #[test]
+    fn authority_transition_distinguishes_growth_decrease_and_widening() {
+        const BEFORE: &str = include_str!(
+            "../../wizc/tests/fixtures/embedded/programs/queries/g053_authority_transition_before.wzi"
+        );
+        const GROWTH: &str = include_str!(
+            "../../wizc/tests/fixtures/embedded/programs/queries/g053_authority_transition_growth.wzi"
+        );
+        const CEILING: &str = include_str!(
+            "../../wizc/tests/fixtures/embedded/programs/queries/g053_authority_transition_ceiling.wzi"
+        );
+        for (name, before, after, expected) in [
+            (
+                "mcp_growth.wzi",
+                BEFORE,
+                GROWTH,
+                ["audit", "compatible", "increased", "unchanged"],
+            ),
+            (
+                "mcp_decrease.wzi",
+                GROWTH,
+                BEFORE,
+                ["changed", "compatible", "decreased", "unchanged"],
+            ),
+            (
+                "mcp_widening.wzi",
+                BEFORE,
+                CEILING,
+                ["changed", "effectBreaking", "unchanged", "widened"],
+            ),
+        ] {
+            let file = scratch(name, before);
+            let arguments = json!({"file":file,"source":after,"expectedRevision":0,"beforeLine":2,"beforeColumn":7,"afterLine":2,"afterColumn":7});
+            let replies = talk(&[
+                initialize(1, super::LEGACY_PROTOCOL),
+                initialized(),
+                json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open","arguments":{"file":file}}}),
+                json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"authorityTransition","arguments":arguments}}),
+            ]);
+            let transition = &replies[2]["result"]["structuredContent"];
+            assert_eq!(transition["assessed"], true, "{transition}");
+            assert_eq!(
+                [
+                    &transition["overall"],
+                    &transition["public_compatibility"],
+                    &transition["exercise"]["change"],
+                    &transition["ceiling"]["change"],
+                ]
+                .map(Value::clone),
+                expected.map(|value| json!(value)),
+                "{name}"
+            );
+            assert_eq!(std::fs::read_to_string(file).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn a_tool_call_answers_in_both_shapes() {
         let file = scratch("mcp.wzi", PROGRAM);
         let out = talk(&[
