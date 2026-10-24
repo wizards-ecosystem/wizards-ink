@@ -15882,7 +15882,10 @@ mod tests {
     }
 
     fn compile_file(path: &std::path::Path) -> Program {
-        let source = std::fs::read_to_string(path).expect("program source");
+        compile_source(path, std::fs::read_to_string(path).expect("program source"))
+    }
+
+    fn compile_source(path: &std::path::Path, source: String) -> Program {
         let module =
             crate::project::analyze_source("main", "main.wzi", source).expect("program analyzes");
         let session = crate::api::Session::from_modules(vec![module], 0).expect("program session");
@@ -15899,7 +15902,13 @@ mod tests {
     fn retained_linear_caller(dictionary: bool) -> (Program, BodyId, usize) {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/embedded/programs/guest_depth_vm/native-limit-handback-01.wzi");
-        let mut program = compile_file(&path);
+        let mut program = compile_source(
+            &path,
+            include_str!(
+                "../tests/fixtures/embedded/programs/guest_depth_vm/native-limit-handback-01.wzi"
+            )
+            .to_owned(),
+        );
         let root = BodyId(
             program
                 .bodies
