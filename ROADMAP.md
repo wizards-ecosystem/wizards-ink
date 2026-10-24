@@ -740,11 +740,9 @@ implementation limits.
 **Step 1 (initial checkpoint held):** minimal spec ([docs/spec/](docs/spec/)) + example
 corpus ([examples/v0.1/](examples/v0.1/)). Later accepted records reopened chapter and
 corpus reconciliation; the [foundation matrix](docs/research/foundation-law-matrix.md)
-indexes their current status, the
-[syntax-lock handoff](docs/research/archive/syntax-lock-handoff-2026-08-26.md) records the
-historical consolidation checkpoint, and the
+indexes their current status, and the
 [foundation audit](docs/research/archive/audit-2026-08-26-foundations.md) remains the historical
-evidence for the recovery checkpoint that preceded it.
+evidence for the recovery checkpoint.
 
 **Step 2:** a Rust **tree-walking interpreter** over the typed AST that runs every program
 in `examples/v0.1/`. (Interpreter first, VM later, see
@@ -1054,8 +1052,7 @@ answers with the expected type, the scope, and the semantically related definiti
 
 - VM and interpreter cleanup now consume each slot through one ownership discipline,
   so a second cleanup cannot silently re-close the same value. Statement-boundary traps
-  unwind before host control returns, and differential and counter fixtures hold
-  ([readiness record](docs/research/archive/pre-bootstrap-readiness-2026-08-29.md)).
+  unwind before host control returns, and differential and counter fixtures hold.
 
 The held cursor-as-hole query routing remains a tooling optimization, not language foundation.
 Per-value information-flow inference waits for its normative chapter and for capability
