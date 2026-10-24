@@ -1,5 +1,4 @@
 use crate::api::{BindingOwnership, CleanupKind, FactState, Session, SuspensionState};
-use crate::check::linear::{self, ObservedOwnership};
 use crate::check::types::FnId;
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
@@ -206,17 +205,25 @@ fn enclosing_function(session: &Session, index: usize, offset: u32) -> FnId {
     FnId(id as u32)
 }
 
+/// What `contextFor` must report at a position, written from the program text:
+/// each linear binding in scope with its ownership, and each cleanup obligation.
+/// `None` expects ownership left unknown by a mark the program has.
+type Expected<'a> = Option<(
+    &'a [(&'a str, BindingOwnership)],
+    &'a [(&'a str, CleanupKind)],
+)>;
+
 /// `contextFor` at `offset` against the program it describes, which has a
-/// `???` there (written, or inserted the way the query probes): the enclosing
-/// function's row of the summary spine, and the linear checker's observation
-/// of the hole, or a mark that leaves that observation incomplete. Returns
-/// whether ownership was known.
+/// `???` there (written, or inserted the way the query probes): authority from
+/// the enclosing function's row of the summary spine, and ownership and cleanup
+/// as `expected` states them.
 fn assert_context_agrees(
     session: &Session,
     file: &str,
     offset: u32,
     reopen: impl Fn(String) -> Session,
-) -> FactState {
+    expected: Expected<'_>,
+) {
     let at = format!("{file}@{offset}");
     let context = session
         .context_for(file, offset)
@@ -255,7 +262,8 @@ fn assert_context_agrees(
         "{at}: a hole leaves its function's summary a lower bound"
     );
     assert_eq!(context.authority.state, FactState::Unknown, "{at}");
-    if context.ownership.state == FactState::Unknown {
+    let Some((bindings, obligations)) = expected else {
+        assert_eq!(context.ownership.state, FactState::Unknown, "{at}");
         assert_eq!(
             context.ownership.reason,
             Some(super::PROGRAM_ERRORS),
@@ -272,62 +280,51 @@ fn assert_context_agrees(
             marked,
             "{at}: unknown ownership names a mark the program has"
         );
-        return FactState::Unknown;
-    }
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let observed = linear::observe(
-        request.control(),
-        &described.checked,
-        described
-            .modules
-            .iter()
-            .map(|module| (module.name.as_str(), module.ast())),
-        linear::Definition::Function(function),
-        hole,
-    )
-    .unwrap()
-    .expect("the body reaches the hole");
-    let written = &described.modules[index].source;
-    let checked: Vec<_> = observed
-        .iter()
-        .map(|binding| {
-            let ownership = match binding.ownership {
-                ObservedOwnership::Live => BindingOwnership::Live,
-                ObservedOwnership::PartiallyMoved => BindingOwnership::PartiallyMoved,
-                ObservedOwnership::Moved => BindingOwnership::Moved,
-                ObservedOwnership::MaybeMoved => BindingOwnership::MaybeMoved,
-                ObservedOwnership::Borrowed => BindingOwnership::Borrowed,
-            };
-            let name = &written[binding.name.start as usize..binding.name.end as usize];
-            (name.to_string(), ownership)
-        })
-        .collect();
-    linear::retire_observation(request.control(), observed).unwrap();
+        return;
+    };
+    assert_eq!(context.ownership.state, FactState::Known, "{at}");
     let projected: Vec<_> = context
         .ownership
         .bindings
         .iter()
-        .map(|binding| (binding.name.clone(), binding.ownership))
+        .map(|binding| (binding.name.as_str(), binding.ownership))
         .collect();
-    assert_eq!(projected, checked, "{at}");
+    assert_eq!(projected, bindings, "{at}");
+    assert_eq!(context.cleanup.state, FactState::Known, "{at}");
     let obliged: Vec<_> = context
         .cleanup
         .obligations
         .iter()
-        .map(|obligation| obligation.name.clone())
+        .map(|obligation| (obligation.name.as_str(), obligation.cleanup))
         .collect();
-    let owned: Vec<_> = checked
-        .into_iter()
-        .filter(|(_, ownership)| {
-            !matches!(
-                ownership,
-                BindingOwnership::Moved | BindingOwnership::Borrowed
-            )
-        })
-        .map(|(name, _)| name)
-        .collect();
-    assert_eq!(obliged, owned, "{at}");
-    FactState::Known
+    assert_eq!(obliged, obligations, "{at}");
+}
+
+#[test]
+fn context_agrees_with_the_summary_spine_and_the_program_text_on_moved_resources() {
+    let session = session(LEDGERS);
+    assert_context_agrees(
+        &session,
+        "main.wzi",
+        LEDGERS.find("???").unwrap() as u32,
+        |source| self::session(&source),
+        Some((
+            &[
+                ("kept", BindingOwnership::Borrowed),
+                ("first", BindingOwnership::Moved),
+                ("second", BindingOwnership::Live),
+            ],
+            &[("second", CleanupKind::Close)],
+        )),
+    );
+    let closed = "    close(kept)\n";
+    assert_context_agrees(
+        &session,
+        "main.wzi",
+        (LEDGERS.find(closed).unwrap() + closed.len()) as u32,
+        |source| self::session(&source),
+        Some((&[("kept", BindingOwnership::Moved)], &[])),
+    );
 }
 
 #[test]
@@ -338,10 +335,13 @@ fn context_agrees_with_the_summary_spine_and_the_linear_checker_on_the_typed_hol
         TYPED_HOLE_SITE.find("???").unwrap(),
         TYPED_HOLE_SITE.find(tail).unwrap() + tail.len(),
     ] {
-        let ownership = assert_context_agrees(&session, "main.wzi", at as u32, |source| {
-            self::session(&source)
-        });
-        assert_eq!(ownership, FactState::Known);
+        assert_context_agrees(
+            &session,
+            "main.wzi",
+            at as u32,
+            |source| self::session(&source),
+            Some((&[], &[])),
+        );
     }
 }
 
@@ -368,18 +368,12 @@ fn context_agrees_with_the_summary_spine_and_the_linear_checker_on_the_truncated
         "lines.push(\"   {text}\")\n",
     ] {
         let at = (source.find(needle).unwrap() + needle.len()) as u32;
-        assert_eq!(
-            assert_context_agrees(&project, &file, at, reopen),
-            FactState::Known
-        );
+        assert_context_agrees(&project, &file, at, reopen, Some((&[], &[])));
     }
-    for (needle, past, cut_ownership) in [
-        ("lines = [\"== {name}\"]", 1, FactState::Known),
-        (
-            "for text in diag.render_all(problems) {",
-            1,
-            FactState::Unknown,
-        ),
+    let none: Expected<'_> = Some((&[], &[]));
+    for (needle, past, cut_expected) in [
+        ("lines = [\"== {name}\"]", 1, none),
+        ("for text in diag.render_all(problems) {", 1, None),
     ] {
         let at = source.find(needle).unwrap() + needle.len() + past;
         let offset = at as u32;
@@ -390,20 +384,12 @@ fn context_agrees_with_the_summary_spine_and_the_linear_checker_on_the_truncated
             .unwrap();
         request.try_publish().unwrap();
         let cut = reopen(source[..at].to_string());
-        assert_eq!(
-            assert_context_agrees(&cut, &file, offset, reopen),
-            cut_ownership,
-            "{needle:?}"
-        );
+        assert_context_agrees(&cut, &file, offset, reopen, cut_expected);
         let witness = answer
             .witness
             .expect("a possible answer carries its witness");
         let witnessed = reopen(format!("{}{witness}", &source[..at]));
         assert!(witnessed.diagnostics().unwrap().is_empty(), "{needle:?}");
-        assert_eq!(
-            assert_context_agrees(&witnessed, &file, offset, reopen),
-            FactState::Known,
-            "{needle:?}"
-        );
+        assert_context_agrees(&witnessed, &file, offset, reopen, none);
     }
 }
