@@ -33,19 +33,27 @@ pub fn checked(source: &str) -> (Vec<project::ModuleData>, wizc::check::Checked)
 }
 
 pub fn launch_everywhere(source: &str) -> Vec<(&'static str, Launched)> {
+    launch_everywhere_with(source, wizc::execution::ExecutionProfile::default())
+}
+
+pub fn launch_everywhere_with(
+    source: &str,
+    profile: wizc::execution::ExecutionProfile,
+) -> Vec<(&'static str, Launched)> {
     let source = source.to_owned();
     std::thread::spawn(move || {
         let (modules, checked) = checked(&source);
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
         let launch = wizc::authority::Launch::unflagged(&checked);
         let driver = || {
-            let mut driver = wizc::runtime::SimulationDriver::new(interp::eval::TEST_SEED);
+            let mut driver =
+                wizc::runtime::SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
             driver.strategy = wizc::runtime::ScheduleStrategy::Fifo;
             driver
         };
         let mut runs = Vec::new();
         let mut tree = driver();
-        let outcome = interp::run_main_with_driver(&checked, &units, &launch, &mut tree);
+        let outcome = interp::run_main_with_profile(&checked, &units, &launch, &mut tree, profile);
         runs.push((
             "tree",
             Launched {
@@ -54,7 +62,7 @@ pub fn launch_everywhere(source: &str) -> Vec<(&'static str, Launched)> {
             },
         ));
         let mut bytecode = driver();
-        let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut bytecode);
+        let outcome = vm::run_main_with_profile(&checked, &units, &launch, &mut bytecode, profile);
         runs.push((
             "VM",
             Launched {
@@ -72,7 +80,7 @@ pub fn launch_everywhere(source: &str) -> Vec<(&'static str, Launched)> {
                 &units,
                 &launch,
                 &mut machine,
-                wizc::execution::ExecutionProfile::default(),
+                profile,
                 Some(vm::NativeTier {
                     program: &program,
                     native: &native,

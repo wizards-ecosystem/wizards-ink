@@ -753,6 +753,19 @@ impl Program {
         &self.bodies[id.0 as usize]
     }
 
+    /// Whether `op` ends its path through the body: neither the next
+    /// instruction nor any target follows it.
+    pub(crate) fn halts(&self, op: Op) -> bool {
+        match op {
+            Op::Return(_) | Op::Panic(_) => true,
+            Op::Call(_, Callee::Builtin(id), ..) => matches!(
+                self.builtins[id.0 as usize].kind,
+                Builtin::Exit | Builtin::Panic
+            ),
+            _ => false,
+        }
+    }
+
     pub(crate) fn intern_string(&mut self, text: &str) -> u32 {
         if let Some(index) = self.strings.iter().position(|s| s == text) {
             return index as u32;

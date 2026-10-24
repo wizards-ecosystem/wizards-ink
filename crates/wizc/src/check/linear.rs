@@ -54,6 +54,7 @@ enum Flow {
     Normal,
     Continue,
     Break,
+    /// Leaves the function: a `return`, or a `Never` expression such as a panic or an exit.
     Return,
 }
 

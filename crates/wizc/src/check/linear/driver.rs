@@ -214,6 +214,12 @@ impl<'a> Walk<'a> {
                     if own {
                         self.own_result(expr, work.flow)?;
                     }
+                    self.budget.lookup(4)?;
+                    if !work.flow.diverges()
+                        && matches!(self.tables.expr_tys.get(&expr), Some(Ty::Never))
+                    {
+                        work.flow = Flow::Return;
+                    }
                 }
                 Frame::Flow(flow) => work.flow = flow,
                 Frame::Consume(expr) => self.consume_result(expr)?,

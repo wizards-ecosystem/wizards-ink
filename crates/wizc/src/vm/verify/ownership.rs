@@ -513,15 +513,7 @@ fn successors(program: &Program, op: Op, next: usize) -> [Option<usize>; 2] {
         Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
             [Some(next), Some(target as usize)]
         }
-        Op::Return(_) | Op::Panic(_) => [None, None],
-        Op::Call(_, Callee::Builtin(id), _, _, _)
-            if matches!(
-                program.builtins[id.0 as usize].kind,
-                crate::check::world::Builtin::Exit | crate::check::world::Builtin::Panic
-            ) =>
-        {
-            [None, None]
-        }
+        _ if program.halts(op) => [None, None],
         _ => [Some(next), None],
     }
 }
@@ -594,11 +586,7 @@ fn verify_body(program: &Program, body: &Body, site: Site) -> Result<(), Executi
                 | Op::JumpIfFalse(..)
                 | Op::JumpIfTrue(..)
                 | Op::JumpIfIntGe(..)
-                | Op::Return(_)
-                | Op::Panic(_)
-        ) || matches!(op, Op::Call(_, Callee::Builtin(id), _, _, _)
-            if matches!(program.builtins[id.0 as usize].kind,
-                crate::check::world::Builtin::Exit | crate::check::world::Builtin::Panic))
+        ) || program.halts(op)
         {
             starts.push(pc + 1);
             starts.extend(successors(program, op, pc + 1).into_iter().flatten());

@@ -1,0 +1,15 @@
+fn descend(n: Int) uses io {
+    let kept = Ledger(name: "kept {n}")
+    match n {
+        0 => close(kept)
+        _ => {
+            descend(n + 1)
+            panic("returned {n}")
+        }
+    }
+}
+
+fn main() uses io {
+    descend(0)
+    descend(1)
+}

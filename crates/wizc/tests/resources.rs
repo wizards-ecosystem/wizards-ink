@@ -4,6 +4,10 @@ use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::vm;
 
+#[allow(dead_code)]
+#[path = "support/backends.rs"]
+mod backends;
+
 const LEDGER: &str = include_str!("fixtures/embedded/programs/resources/module-01.wzi");
 
 #[test]
@@ -249,23 +253,164 @@ fn a_resource_moves_on_use() {
 
 #[test]
 fn a_diverging_arm_leaves_the_bound_resource_linear() {
-    assert_eq!(
-        output(include_str!(
+    let normal = wizc::execution::ExecutionProfile::default();
+    ends_everywhere(
+        include_str!(
             "fixtures/embedded/programs/resources/a_diverging_arm_leaves_the_bound_resource_linear-01.wzi"
-        )),
-        "consume b\nclosed b\nconsume a\nclosed a\n"
+        ),
+        normal,
+        "consume b
+closed b
+consume a
+closed a
+",
+        None,
+    );
+    ends_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_diverging_arm_leaves_the_bound_resource_linear-02.wzi"
+        ),
+        normal,
+        "consume a
+closed a
+taken
+not ready
+",
+        None,
+    );
+    ends_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_diverging_arm_leaves_the_bound_resource_linear-03.wzi"
+        ),
+        normal,
+        "consume a
+closed a
+",
+        Some(
+            "panic: not ready
+",
+        ),
+    );
+}
+
+/// A `Never`-typed arm, a panic, an exit, or a block ending in one, never
+/// reaches the join: the arms that do decide what stays live, and the panic,
+/// exit and call-depth paths close what the arm left, newest first, once.
+#[test]
+fn a_never_typed_arm_never_reaches_the_join() {
+    let normal = wizc::execution::ExecutionProfile::default();
+    let both = "closed kept 0
+closed older 0
+closed kept 1
+closed older 1
+";
+    ends_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_never_typed_arm_never_reaches_the_join-01.wzi"
+        ),
+        normal,
+        both,
+        Some(
+            "panic: inner 1
+",
+        ),
+    );
+    ends_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_never_typed_arm_never_reaches_the_join-02.wzi"
+        ),
+        normal,
+        both,
+        Some(
+            "panic: inner 1
+",
+        ),
+    );
+    ends_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_never_typed_arm_never_reaches_the_join-03.wzi"
+        ),
+        normal,
+        both,
+        None,
+    );
+    ends_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_never_typed_arm_never_reaches_the_join-04.wzi"
+        ),
+        normal,
+        "closed kept 0
+closed older 0
+noting 1
+closed kept 1
+closed older 1
+",
+        Some(
+            "panic: inner 1
+",
+        ),
+    );
+    ends_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_never_typed_arm_never_reaches_the_join-05.wzi"
+        ),
+        normal,
+        "closed held 0
+after 0
+closed held 1
+",
+        Some(
+            "panic: spun 1
+",
+        ),
+    );
+    let shallow = wizc::execution::ExecutionOptions { max_call_depth: 4 }
+        .validate()
+        .expect("a supported call-depth budget");
+    ends_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_never_typed_arm_never_reaches_the_join-06.wzi"
+        ),
+        shallow,
+        "closed kept 0
+closed kept 3
+closed kept 2
+closed kept 1
+",
+        Some(
+            "resource limit reached: guest-call-depth (limit 4, attempted 5)
+",
+        ),
     );
     assert_eq!(
-        output(include_str!(
-            "fixtures/embedded/programs/resources/a_diverging_arm_leaves_the_bound_resource_linear-02.wzi"
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/a_never_typed_arm_never_reaches_the_join-07.wzi"
         )),
-        "consume a\nclosed a\ntaken\nnot ready\n"
+        ["resource-not-consumed"]
     );
-    let (out, panic) = run_both(include_str!(
-        "fixtures/embedded/programs/resources/a_diverging_arm_leaves_the_bound_resource_linear-03.wzi"
-    ));
-    assert_eq!(out, "consume a\nclosed a\n");
-    assert!(panic.contains("not ready"), "{panic}");
+}
+
+/// The tree walker, the VM and the native tier print `expected` and end with a
+/// failure that starts with `failure`, or with none.
+fn ends_everywhere(
+    body: &str,
+    profile: wizc::execution::ExecutionProfile,
+    expected: &str,
+    failure: Option<&str>,
+) {
+    for (backend, launched) in backends::launch_everywhere_with(&format!("{LEDGER}{body}"), profile)
+    {
+        assert_eq!(
+            launched.stdout, expected,
+            "{backend}: {:?}",
+            launched.failure
+        );
+        match (failure, launched.failure) {
+            (None, None) => {}
+            (Some(wanted), Some(found)) => assert!(found.starts_with(wanted), "{backend}: {found}"),
+            (wanted, found) => panic!("{backend}: wanted {wanted:?}, found {found:?}"),
+        }
+    }
 }
 
 #[test]

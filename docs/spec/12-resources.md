@@ -105,6 +105,9 @@ Using the value never silently copies it. The following are rejected:
 
 Branches must agree on which places remain live. Using a value that may have been moved is
 an error at the use; each branch's remaining leaves are cleaned up when that branch exits.
+A branch of type `Never`, such as a `return`, a `panic` or an `exit`, never reaches the
+join, so it takes no part in that agreement: what it leaves live is closed by the exit it
+takes.
 
 ## Every exit cleans up
 
