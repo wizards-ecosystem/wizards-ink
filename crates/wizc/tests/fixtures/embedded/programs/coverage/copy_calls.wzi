@@ -2,11 +2,7 @@ fn pick<T>(xs: List<T>, i: Int) -> Int {
     if i < 0 {
         panic("negative")
     }
-    if i > 0 {
-        xs.len()
-    } else {
-        0
-    }
+    if i > 0 { xs.len() } else { 0 }
 }
 
 test "both branches" {
