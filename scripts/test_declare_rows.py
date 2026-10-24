@@ -22,6 +22,12 @@ A row is `held` or `open`.
 | G-002 | open | A ready row | G-001 | none yet | Passes [the check](docs/decisions/0001-x.md) and [stage one](#stages) |
 | G-003 | open | A row behind it | G-002 | none yet | A condensed test |
 | G-004 | open | A row started on its design | G-001, G-002 (hold) | none yet | A condensed test |
+
+### M2: Later
+
+| ID | Status | Decision | Depends on | Record | Acceptance |
+| --- | --- | --- | --- | --- | --- |
+| G-005 | open | A later row | G-001 | none yet | A later test |
 """
 
 INDEX = """# Research
@@ -114,7 +120,23 @@ class DeclareTests(unittest.TestCase):
         text = record.read_text(encoding="utf-8")
         self.assertIn("The release delegate named under", text)
         self.assertIn("0167-the-integrator-declares-m1-rows-as-release-delegate.md", text)
+        self.assertIn("The delegate accepts responsibility for it", text)
         self.assertNotIn("The owner declared", text)
+        self.fill(record)
+        self.assertEqual(declare_rows.apply(self.root, record), ["G-002"])
+        index = (self.root / "docs" / "research" / "README.md").read_text(encoding="utf-8")
+        self.assertIn("| declaration | The release delegate's declaration of G-002 |", index)
+
+    def test_the_release_delegate_declares_only_m1_rows(self):
+        before = self.research()
+        with self.assertRaises(declare_rows.DeclareError) as refused:
+            declare_rows.draft(
+                self.root, ["G-002", "G-005"], "HEAD", [self.evidence], DAY, "release-delegate"
+            )
+        self.assertIn("G-005 is not an M1 row", str(refused.exception))
+        self.assertNotIn("G-002", str(refused.exception))
+        self.assertEqual(self.research(), before)
+        self.assertTrue(self.draft("G-005").is_file())
 
     def test_a_row_may_depend_on_another_in_the_batch(self):
         self.assertTrue(self.draft("G-002", "G-003").is_file())
