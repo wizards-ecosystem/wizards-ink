@@ -347,6 +347,32 @@ fn a_hole_takes_the_type_its_use_requires() {
             ),
         ]
     );
+    // A hole inside a value that runs leaves the call around it reached.
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-12.wzi"
+        )),
+        vec![
+            ("hole", UNPINNED.to_string()),
+            (
+                "cannot-infer",
+                "the type here isn't known yet, so `total` can't be resolved: annotate it"
+                    .to_string()
+            ),
+        ]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-13.wzi"
+        )),
+        vec![
+            ("hole", "`???` here is List<_>".to_string()),
+            (
+                "cannot-infer",
+                "the type here isn't known yet: add an annotation".to_string()
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -376,6 +402,20 @@ fn ordinary_code_keeps_its_diagnostics() {
             "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-03.wzi"
         )),
         vec!["cannot-infer", "cannot-infer"]
+    );
+    let unknown: Vec<_> = reported(include_str!(
+        "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-04.wzi"
+    ))
+    .into_iter()
+    .filter(|(code, _)| *code == "pattern-type")
+    .map(|(_, message)| message)
+    .collect();
+    assert_eq!(
+        unknown,
+        [
+            "`Nope` names no variant or struct in scope",
+            "`Nada` names no variant or struct in scope"
+        ]
     );
 }
 

@@ -403,7 +403,7 @@ pub(crate) fn never_yields(tables: &ModuleTables, ast: &ast::Module, expr: ast::
         || matches!(tables.expr_tys.get(&expr), Some(Ty::Never))
 }
 
-/// The operands `expr` evaluates, up to and including the first that never yields.
+/// The operands `expr` evaluates, up to and including the first that diverges at any depth.
 pub(crate) fn diverging_operands(
     tables: &ModuleTables,
     ast: &ast::Module,

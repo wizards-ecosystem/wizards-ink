@@ -577,9 +577,14 @@ impl<'a> Walk<'a> {
 
     fn method_commit(&mut self, checker: &mut Checker<'a>, state: Method) -> CheckResult<()> {
         self.commit(checker, state.scope)?;
-        if state.candidates.len() > 1 && checker.hole_open(&state.recv_ty)? {
-            let unreached = checker.unreached(&state.recv_ty, state.input.call.span)?;
-            self.result(unreached)?;
+        if state.candidates.len() > 1
+            && let Some(never) = checker.unreached_call(
+                state.input.call.expr,
+                &state.recv_ty,
+                state.input.call.span,
+            )?
+        {
+            self.result(never)?;
             self.unreached_arguments(materialize::copy_args(
                 checker.budget,
                 &state.input.call.args,

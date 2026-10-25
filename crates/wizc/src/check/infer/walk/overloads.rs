@@ -156,9 +156,13 @@ Ok(())
         Ok(())
     }
 
-    /// With `open`, only a hole typed the first argument and the call is never reached.
-    fn overload_error_arguments(&mut self, state: Overload, open: Option<Ty>) -> CheckResult<()> {
-        let unreached = open.is_some();
+    /// With `unreached`, the call is never reached and that is its type.
+    fn overload_error_arguments(
+        &mut self,
+        state: Overload,
+        unreached: Option<Ty>,
+    ) -> CheckResult<()> {
+        let never = unreached.is_some();
         let done = state.first.map(|index| state.call.args[index].value);
         let mut args = Vec::new();
         let mut capacity = 0;
@@ -180,15 +184,15 @@ Ok(())
         }
         self.next(move |checker, walk| {
             walk.commit(checker, state.scope)?;
-            let result = match open {
-                Some(first_ty) => checker.unreached(&first_ty, state.call.span)?,
+            let result = match unreached {
+                Some(ty) => ty,
                 None => materialize::error_type(walk.budget)?,
             };
             walk.result(result)?;
 
             Ok(())
         })?;
-        if unreached {
+        if never {
             self.unreached_arguments(args)?;
         } else {
             self.ignored_arguments(args)?;
@@ -225,9 +229,9 @@ Ok(())
             if matches!(
                 selected,
                 UfcsSelection::MultipleFunctions | UfcsSelection::MultipleBuiltins
-            ) && checker.hole_open(&first_ty)?
+            ) && let Some(never) = checker.unreached_call(expr, &first_ty, span)?
             {
-                self.overload_error_arguments(state, Some(first_ty))?;
+                self.overload_error_arguments(state, Some(never))?;
                 return Ok(());
             }
             if selected == UfcsSelection::MultipleFunctions {
@@ -485,8 +489,8 @@ Ok(())
                 walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }
-            if checker.hole_open(&first_ty)? {
-                walk.result(checker.unreached(&first_ty, span)?)?;
+            if let Some(never) = checker.unreached_call(expr, &first_ty, span)? {
+                walk.result(never)?;
                 walk.unreached_arguments(materialize::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }

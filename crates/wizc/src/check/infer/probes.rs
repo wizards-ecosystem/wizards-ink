@@ -71,6 +71,7 @@ struct ProbeStart {
     diagnostics: usize,
     audit: usize,
     holes_found: usize,
+    hole_roots: usize,
     obligations: usize,
     expr_tys: usize,
 }
@@ -338,6 +339,7 @@ pub(super) struct Inputs<'a> {
     pub(super) diagnostics: &'a [Diagnostic],
     pub(super) audit: &'a [(Span, Ty)],
     pub(super) holes_found: &'a [(ExprId, Ty)],
+    pub(super) hole_roots: &'a [(ExprId, Ty)],
     pub(super) obligations: &'a Obligations,
     pub(super) expr_tys: &'a [(ExprId, Ty)],
 }
@@ -583,6 +585,7 @@ impl Probes {
                 diagnostics: inputs.diagnostics.len(),
                 audit: inputs.audit.len(),
                 holes_found: inputs.holes_found.len(),
+                hole_roots: inputs.hole_roots.len(),
                 obligations: inputs.obligations.len(),
                 expr_tys: inputs.expr_tys.len(),
             },
@@ -685,7 +688,8 @@ impl CandidateProbe {
                 return Ok(false);
             }
         }
-        for (_, ty) in &inputs.holes_found[start.holes_found..] {
+        let roots = &inputs.hole_roots[start.hole_roots..];
+        for (_, ty) in inputs.holes_found[start.holes_found..].iter().chain(roots) {
             checking.budget.work(1)?;
             checking
                 .unifier

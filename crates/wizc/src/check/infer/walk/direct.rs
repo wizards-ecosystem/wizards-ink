@@ -10,15 +10,11 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// The arguments of a call only a hole reaches: still checked, and what they
-    /// leave open is open through the hole.
+    /// The arguments of a call that is never reached are still checked; a
+    /// closure among them takes parameters that settle with the hole.
     pub(super) fn unreached_arguments(&mut self, args: Vec<ast::Arg>) -> CheckResult<()> {
         for arg in args.into_iter().rev() {
-            let value = arg.value;
-            self.next(move |checker, walk| {
-                let ty = walk.take()?;
-                checker.push_hole_root(value, ty)
-            })?;
+            self.discard()?;
             self.next(move |checker, walk| {
                 let (ast, budget) = (checker.ast, checker.budget);
                 let expected = match &ast.expr(arg.value).kind {

@@ -185,6 +185,7 @@ impl Fixture {
             diagnostics: &self.diagnostics,
             audit: &self.audit,
             holes_found: &self.holes,
+            hole_roots: &[],
             obligations: &self.obligations,
             expr_tys: &self.expressions,
         }
@@ -199,6 +200,7 @@ impl Fixture {
                     diagnostics: &self.diagnostics,
                     audit: &self.audit,
                     holes_found: &self.holes,
+                    hole_roots: &[],
                     obligations: &self.obligations,
                     expr_tys: &self.expressions,
                 },
@@ -426,6 +428,7 @@ fn candidate_finish_includes_typed_pair_admission_and_retains_on_refusal() {
             diagnostics: &[],
             audit: &[],
             holes_found: &[],
+            hole_roots: &[],
             obligations: &obligations,
             expr_tys: &[],
         };

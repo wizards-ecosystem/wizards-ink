@@ -568,9 +568,7 @@ impl Context<'_> {
                 }
             }
             Requirement::Unreached(message) => {
-                if !matches!(ty, Ty::Never | Ty::Error)
-                    && self.unifier.is_resolved_in(&obligation.ty, self.budget)?
-                {
+                if !matches!(ty, Ty::Never | Ty::Error) {
                     let diagnostic =
                         self.error("cannot-infer", span, copy_text(self.budget, message)?)?;
                     self.append(&mut diagnostics, diagnostic)?;

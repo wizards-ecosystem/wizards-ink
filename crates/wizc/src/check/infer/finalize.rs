@@ -441,16 +441,12 @@ impl Checker<'_> {
         Ok(false)
     }
 
-    /// Whether a type is still open only where a hole's type is: nothing but
-    /// a hole could produce a value of it yet.
+    /// Whether a type is a variable a hole's type or a hole root holds, so
+    /// nothing but a hole could produce a value of it yet.
     pub(super) fn hole_open(&self, ty: &Ty) -> CheckResult<bool> {
-        self.u
-            .open_only_where_in(ty, self.budget, |var| self.traces_to_hole(var))
-    }
-
-    /// A variable a hole's type holds, or one a use only a hole reaches gave
-    /// its operands.
-    fn traces_to_hole(&self, var: u32) -> CheckResult<bool> {
+        let Ty::Var(var) = self.shallow(ty)? else {
+            return Ok(false);
+        };
         for (_, root) in self.holes_found.iter().chain(self.hole_roots.iter()) {
             self.budget.work(1)?;
             if self.u.occurs_in(var, root, self.budget)? {
@@ -458,6 +454,23 @@ impl Checker<'_> {
             }
         }
         Ok(false)
+    }
+
+    /// Whether a call is never reached: it needs a value only a hole could give
+    /// first, or one of its operands never yields.
+    pub(super) fn unreached_call(
+        &mut self,
+        call: ExprId,
+        first: &Ty,
+        span: Span,
+    ) -> CheckResult<Option<Ty>> {
+        if self.hole_open(first)? {
+            return self.unreached(first, span).map(Some);
+        }
+        if crate::check::diverging_operands(&self.tables, self.ast, call).is_some() {
+            return materialize::never_type(self.budget).map(Some);
+        }
+        Ok(None)
     }
 
     /// Works out how a call to a function with interface bounds meets each of
