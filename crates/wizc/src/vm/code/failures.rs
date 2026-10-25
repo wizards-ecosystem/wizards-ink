@@ -161,7 +161,7 @@ pub(crate) fn resource_limit(program: &Program, op: Op) -> bool {
 pub(crate) fn cleanup_boundaries(program: &Program, body: &Body) -> Vec<bool> {
     let nonempty = |index: u32| {
         let plan = &program.cleanups[index as usize];
-        !plan.entries.is_empty() || !plan.vacancies.is_empty()
+        !plan.entries.is_empty() || !plan.vacancies.is_empty() || plan.retiring.is_some()
     };
     let mut boundaries = body
         .code

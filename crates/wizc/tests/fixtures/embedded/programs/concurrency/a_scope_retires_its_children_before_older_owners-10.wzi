@@ -1,0 +1,69 @@
+resource Vault {
+    name: String
+}
+
+resource Slow {
+    name: String
+}
+
+resource Waiter {
+    ch: Channel<Int>
+}
+
+resource Sender {
+    ch: Channel<Int>
+}
+
+fn close(v: Vault) uses io {
+    match v {
+        Vault(name: n) => print("closed {n}")
+    }
+}
+
+fn close(s: Slow) uses io {
+    match s {
+        Slow(name: n) => {
+            for i in 0..50000 {
+                let _ = i
+            }
+            print("closed {n}")
+        }
+    }
+}
+
+fn close(w: Waiter) uses io {
+    match w {
+        Waiter(ch: ch) => {
+            print("waiting")
+            let _ = ch.receive()
+            print("received")
+        }
+    }
+}
+
+fn close(s: Sender) uses io {
+    match s {
+        Sender(ch: ch) => {
+            print("sending")
+            ch.send(1)
+        }
+    }
+}
+
+fn hold(ch: Channel<Int>) -> Vault uses io {
+    let _w = Waiter(ch: ch)
+    Vault(name: "late")
+}
+
+fn main() uses io {
+    let ch: Channel<Int> = channel(1)
+    let s = Sender(ch: ch)
+    scope {
+        let _h = spawn hold(ch)
+        let local = Slow(name: "local")
+        for i in 0..50000 {
+            let _ = i
+        }
+        panic("parent")
+    }
+}
