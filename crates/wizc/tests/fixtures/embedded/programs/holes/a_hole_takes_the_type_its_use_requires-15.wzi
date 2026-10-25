@@ -1,0 +1,6 @@
+import stats
+
+fn main() uses io {
+    let s: String = stats.total([1, 2], ???)
+    print(s)
+}

@@ -11,6 +11,7 @@ struct Fixture {
     diagnostics: Vec<Diagnostic>,
     audit: Vec<(Span, Ty)>,
     holes: Vec<(ExprId, Ty)>,
+    roots: Vec<(ExprId, Ty)>,
     obligations: Obligations,
     expressions: Vec<(ExprId, Ty)>,
 }
@@ -28,6 +29,7 @@ impl Default for Fixture {
             diagnostics: Vec::new(),
             audit: Vec::new(),
             holes: Vec::new(),
+            roots: Vec::new(),
             obligations: Obligations::default(),
             expressions: Vec::new(),
         }
@@ -185,7 +187,7 @@ impl Fixture {
             diagnostics: &self.diagnostics,
             audit: &self.audit,
             holes_found: &self.holes,
-            hole_roots: &[],
+            hole_roots: &self.roots,
             obligations: &self.obligations,
             expr_tys: &self.expressions,
         }
@@ -200,7 +202,7 @@ impl Fixture {
                     diagnostics: &self.diagnostics,
                     audit: &self.audit,
                     holes_found: &self.holes,
-                    hole_roots: &[],
+                    hole_roots: &self.roots,
                     obligations: &self.obligations,
                     expr_tys: &self.expressions,
                 },
@@ -261,6 +263,22 @@ fn prefixes_are_outside_the_probe_and_only_existing_local_uses_escape() {
         }
     );
     assert!(!fixture.unifier.is_resolved(&fixture.holes[0].1));
+}
+
+#[test]
+fn a_probe_marks_the_hole_roots_it_added() {
+    let mut fixture = Fixture::default();
+    let before = fixture.fresh();
+    fixture.roots.push((ExprId(0), before.clone()));
+    let mut probes = Harness::for_fixture(&fixture);
+    probes.enter_candidate();
+    let context = probes.begin(fixture.inputs(), Vec::new());
+    let added = fixture.fresh();
+    fixture.roots.push((ExprId(1), added.clone()));
+    let outcome = fixture.finish(&mut probes, context);
+    assert_eq!(outcome.viability, ProbeViability::Viable);
+    assert!(fixture.unifier.is_resolved(&added));
+    assert!(!fixture.unifier.is_resolved(&before));
 }
 
 #[test]

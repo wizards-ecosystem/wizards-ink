@@ -1715,6 +1715,16 @@ impl World {
             .map(|index| EnumId(index as u32))
     }
 
+    /// The compiler-owned structs a type name means in every module.
+    pub fn prelude_struct(&self, name: &str) -> Option<StructId> {
+        match name {
+            "Range" => Some(self.range),
+            "Caps" => Some(self.caps),
+            "Utf8Error" => Some(self.utf8_error),
+            _ => None,
+        }
+    }
+
     pub fn field_type_qualifier(&self, module: ModuleId, name: &str) -> Option<TypeDef> {
         let module = self.module(module);
         if let Some(def) = module.types.get(name) {

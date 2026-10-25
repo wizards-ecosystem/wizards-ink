@@ -47,6 +47,11 @@ impl<'a> Cx<'a> {
                     }
                     Ok(())
                 }
+                // A path the checker could not resolve was reported where it is written.
+                PatKind::Path { .. } if !self.pat_res.contains_key(pat.as_ref()) => {
+                    found = true;
+                    Ok(())
+                }
                 PatKind::Path { args, .. } => {
                     if let Some(args) = args {
                         for argument in args.args.iter().rev() {

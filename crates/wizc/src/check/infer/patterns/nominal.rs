@@ -171,16 +171,35 @@ impl Patterns<'_, '_> {
             Vec::new()
         };
         self.checker.budget.lookup(name.text.len() as u64)?;
-        let structure = self
+        let local = self
             .checker
             .world
             .module(self.checker.module_id)
             .types
             .get(&name.text)
-            .and_then(|definition| match definition {
-                TypeDef::Struct(id) => Some(*id),
-                TypeDef::Enum(_) => None,
-            });
+            .copied();
+        let named = match (local, self.checker.world.prelude_module) {
+            (None, Some(prelude)) => {
+                self.checker.budget.lookup(name.text.len() as u64)?;
+                self.checker.world.declared_type(prelude, &name.text)
+            }
+            (local, _) => local,
+        };
+        let named = match named {
+            None => {
+                self.checker.budget.lookup(name.text.len() as u64)?;
+                let world = self.checker.world;
+                world
+                    .prelude_struct(&name.text)
+                    .map(TypeDef::Struct)
+                    .or_else(|| world.prelude_enum(&name.text).map(TypeDef::Enum))
+            }
+            named => named,
+        };
+        let structure = match named {
+            Some(TypeDef::Struct(id)) => Some(id),
+            _ => None,
+        };
         if variants.len() > 1 {
             self.checker
                 .ambiguous_variant(&name.text, &variants, name.span)?;
@@ -212,16 +231,6 @@ impl Patterns<'_, '_> {
                 return Ok(());
             }
         }
-        let prelude_type = match self.checker.world.prelude_module {
-            Some(prelude) => {
-                self.checker.budget.lookup(name.text.len() as u64)?;
-                self.checker
-                    .world
-                    .declared_type(prelude, &name.text)
-                    .is_some()
-            }
-            None => false,
-        };
         let names_scrutinee = match &scrut {
             Ty::Struct(id, _) => text_eq(
                 self.checker.budget,
@@ -231,8 +240,7 @@ impl Patterns<'_, '_> {
             _ => false,
         };
         let unknown = variants.is_empty()
-            && structure.is_none()
-            && !prelude_type
+            && named.is_none()
             && !names_scrutinee
             && (uppercase || args.is_some());
         match (&scrut, args, uppercase) {
@@ -267,6 +275,21 @@ impl Patterns<'_, '_> {
                 )?;
             }
             (Ty::Error, _, _) => {
+                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            }
+            _ if uppercase && matches!(named, Some(TypeDef::Enum(_))) => {
+                let call = if args.is_some() { "(...)" } else { "" };
+                self.checker.error(
+                    "pattern-type",
+                    name.span,
+                    format_text(
+                        self.checker.budget,
+                        format_args!(
+                            "`{0}` is a type: match one of its variants, `{0}.Variant{call}`",
+                            name.text
+                        ),
+                    )?,
+                )?;
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             }
             _ if unknown => {

@@ -456,18 +456,18 @@ impl Checker<'_> {
         Ok(false)
     }
 
-    /// Whether a call is never reached: it needs a value only a hole could give
-    /// first, or one of its operands never yields.
+    /// Whether a call is never reached before it is resolved: the operand that
+    /// selects its candidate has a type only a hole could give, or diverges.
     pub(super) fn unreached_call(
         &mut self,
-        call: ExprId,
+        selecting: ExprId,
         first: &Ty,
         span: Span,
     ) -> CheckResult<Option<Ty>> {
         if self.hole_open(first)? {
             return self.unreached(first, span).map(Some);
         }
-        if crate::check::diverging_operands(&self.tables, self.ast, call).is_some() {
+        if crate::check::diverges(&self.tables, self.ast, selecting) {
             return materialize::never_type(self.budget).map(Some);
         }
         Ok(None)
