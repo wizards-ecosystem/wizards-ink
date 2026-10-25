@@ -179,6 +179,7 @@ decision instead.
 | [0166](0166-the-reader-study-gates-the-public-preview.md) | The six-reader predictability study moves to G-136 at the public preview; M1's G-030 holds on its executable keys |
 | [0167](0167-the-integrator-declares-m1-rows-as-release-delegate.md) | The integrator is the named release delegate for M1 row, stage and milestone declarations, on the owner's evidence bar |
 | [0168](0168-a-value-whose-linear-parts-moved-may-be-replaced.md) | An assignment may replace a value once every linear part of it moved; its non-linear residue is discarded |
+| [0169](0169-an-inout-function-parameter-has-a-fixed-row.md) | A bare function type on an `inout` parameter has the empty row, like a field: the callee's writes are held to it and a call through the slot exercises it |
 
 ## Researched and not taken
 

@@ -338,6 +338,7 @@ fn nested_closures_and_blocks_keep_effects_on_an_ordinary_stack() {
             &module,
             &analysis,
             &tables,
+            std::slice::from_ref(&tables),
             SlotEffects::new_in(&budget).unwrap(),
         )
         .unwrap();
@@ -423,6 +424,7 @@ fn a_closure_summary_returns_to_its_binding_before_a_later_call() {
         &module,
         &analysis,
         &tables,
+        std::slice::from_ref(&tables),
         SlotEffects::new_in(&budget).unwrap(),
     )
     .unwrap();
@@ -1031,6 +1033,7 @@ fn receiver_given_and_default_arguments_keep_original_execution_order() {
         &module,
         &analysis,
         &tables,
+        std::slice::from_ref(&tables),
         SlotEffects::new_in(&budget).unwrap(),
     )
     .unwrap();
@@ -1059,7 +1062,7 @@ fn receiver_given_and_default_arguments_keep_original_execution_order() {
     let step = pending.next().unwrap();
     budget.work(1).unwrap();
     budget.poll().unwrap();
-    assert!(matches!(step, Some(Step::FnValue(ExprId(3)))));
+    assert!(matches!(step, Some(Step::Default(FnId(0), ExprId(3)))));
     let step = pending.next().unwrap();
     budget.work(1).unwrap();
     budget.poll().unwrap();

@@ -155,7 +155,8 @@ written:
 | An `inout` parameter, a struct field, an enum payload, a result, a type argument, a constant's annotation, anywhere nested | The empty row: authority-free |
 | An annotation inside a body | A row the compiler infers from the function values that reach it |
 
-An `inout` parameter is a place its caller keeps, not a forwarded position: the caller's
+An `inout` parameter is a place its caller keeps, not a forwarded position
+([ADR-0169](../decisions/0169-an-inout-function-parameter-has-a-fixed-row.md)): the caller's
 place and the parameter share one fixed row, a function written into the slot is held to
 it, and a call through the slot exercises it. A constant is stored data whose type is
 settled before any body reads it. Written with an annotation, the constant has that type;

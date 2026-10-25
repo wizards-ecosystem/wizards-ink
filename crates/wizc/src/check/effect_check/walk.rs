@@ -1,6 +1,7 @@
 use super::walker::{Position, Walker};
 use super::*;
 use crate::ast::{ExprId, ExprKind, StmtKind};
+use crate::check::types::FnId;
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::{CallRes, CallTarget, NameRes, PatRes};
 use crate::compiler_control::{
@@ -15,7 +16,7 @@ enum Step<'a> {
     Pattern(ast::PatId),
     Abandon(Span),
     Structural(ExprId, Position),
-    FnValue(ExprId),
+    Default(FnId, ExprId),
     CallTarget(ExprId, Option<ExprId>, Option<CallTarget>),
     Closure {
         expr: ExprId,
@@ -150,28 +151,10 @@ impl<'a> Walker<'a> {
                 Step::Pattern(pat) => self.schedule_pattern(pat, &mut pending)?,
                 Step::Abandon(span) => self.abandon(span)?,
                 Step::Structural(expr, position) => self.place_structural_fn(expr, position)?,
-                Step::FnValue(expr) => {
-                    self.budget.work(1)?;
-                    match &self.ast().expr(expr).kind {
-                        ExprKind::Closure { body, .. } => {
-                            self.schedule_closure(expr, *body, None, &mut pending)?
-                        }
-                        ExprKind::Name(_) => {
-                            let found = self.name_effects(expr)?;
-                            self.effects.absorb_in(self.budget, &found)?;
-                            self.retire_effects(found)?;
-                        }
-                        _ => {
-                            self.budget.lookup(4)?;
-                            if let Some(crate::check::types::Ty::Fn(_, _, row)) =
-                                self.tables.expr_tys.get(&expr)
-                            {
-                                let found = self.row_summary(&row.clone())?;
-                                self.effects.absorb_in(self.budget, &found)?;
-                                self.retire_effects(found)?;
-                            }
-                        }
-                    }
+                Step::Default(callee, default) => {
+                    let found = self.default_effects(callee, default)?;
+                    self.effects.absorb_in(self.budget, &found)?;
+                    self.retire_effects(found)?;
                 }
                 Step::CallTarget(expr, callee, target) => {
                     self.call_target(expr, callee, target, &mut pending)?
@@ -530,13 +513,15 @@ impl<'a> Walker<'a> {
             _ => None,
         };
         pending.push(|| Step::CallTarget(expr, callee, resolved.map(|res| res.target)))?;
-        if let (Some(res), Some(poly)) = (resolved, poly) {
+        if let (Some(res), Some(poly)) = (resolved, poly)
+            && let CallTarget::Fn(callee) = res.target
+        {
             for &param in poly.iter().rev() {
                 self.budget.work(2)?;
                 if let Some(crate::check::ArgSource::Default(default)) =
                     res.args.get(param as usize)
                 {
-                    pending.push(|| Step::FnValue(*default))?;
+                    pending.push(|| Step::Default(callee, *default))?;
                 }
             }
         }

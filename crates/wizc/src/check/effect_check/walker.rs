@@ -1,7 +1,7 @@
 use crate::ast::{self, ExprId};
 use crate::check::transaction::retire::{Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Producer};
-use crate::check::types::{EffectRow, FnId, InterfaceId, Row, Ty};
+use crate::check::types::{BuiltinId, EffectRow, FnId, InterfaceId, Row, Ty};
 use crate::check::world::{self, World};
 use crate::check::{CaptureSource, ModuleTables, NameRes};
 use crate::compiler_control::{
@@ -59,6 +59,7 @@ pub(super) struct Walker<'a> {
     pub(super) module: &'a ast::Module,
     pub(super) analysis: &'a EffectAnalysis,
     pub(super) tables: &'a ModuleTables,
+    program: &'a [ModuleTables],
     pub(super) scopes: Vec<Scope<'a>>,
     scopes_capacity: u64,
     pub(super) effects: FnEffects,
@@ -70,6 +71,7 @@ pub(super) struct Walker<'a> {
 }
 
 impl<'a> Walker<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         budget: &'a dyn Budget,
         report: bool,
@@ -77,6 +79,7 @@ impl<'a> Walker<'a> {
         module: &'a ast::Module,
         analysis: &'a EffectAnalysis,
         tables: &'a ModuleTables,
+        program: &'a [ModuleTables],
         slots: SlotEffects,
     ) -> Result<Self, CompilerError> {
         budget.work(1)?;
@@ -93,6 +96,7 @@ impl<'a> Walker<'a> {
             module,
             analysis,
             tables,
+            program,
             scopes: Vec::new(),
             scopes_capacity: 0,
             effects,
@@ -212,11 +216,9 @@ impl<'a> Walker<'a> {
         };
         match res {
             NameRes::Fn(id) => {
-                self.calls.insert_in(self.budget, id)?;
-                self.budget.work(1)?;
-                let found = &self.analysis.fns[id.0 as usize];
                 if self.report {
                     self.budget.work(1)?;
+                    let found = &self.analysis.fns[id.0 as usize];
                     let polymorphic = if !found.params.is_empty() {
                         true
                     } else {
@@ -228,39 +230,72 @@ impl<'a> Walker<'a> {
                         self.report_polymorphic(expr, &self.world.fn_info(id).name, false)?;
                     }
                 }
-                let mut result = FnEffects::new_in(self.budget)?;
-                result.absorb_direct_in(self.budget, found)?;
-                Ok(result)
+                self.fn_value_effects(id)
             }
             NameRes::Builtin(id) => {
-                self.budget.work(1)?;
-                let builtin = self.world.builtin(id);
-                let mut found = self.primitive_summary(builtin.kind)?;
-                for &param in world::builtin_value_cleanup_params(builtin.kind) {
-                    self.budget.work(1)?;
-                    found.cleanup_params.insert_in(self.budget, param)?;
-                }
+                let found = self.builtin_value_effects(id)?;
                 if self.report {
                     self.budget.work(1)?;
                     if !found.cleanup_params.is_empty() {
-                        self.report_polymorphic(expr, builtin.name, true)?;
+                        self.report_polymorphic(expr, self.world.builtin(id).name, true)?;
                     }
                 }
                 Ok(found)
             }
-            NameRes::Const(_) => {
-                let tables = self.tables;
-                self.budget.lookup(4)?;
-                match tables.expr_tys.get(&expr) {
-                    Some(Ty::Fn(_, _, row)) => self.row_summary(row),
-                    _ => FnEffects::new_in(self.budget),
-                }
-            }
+            NameRes::Const(_) => self.typed_value_effects(self.tables, expr),
             NameRes::Local(slot) => self.slot_effects(self.scopes.len() - 1, slot, false),
             NameRes::Capture(index) => match self.resolve_capture(self.scopes.len() - 1, index)? {
                 Some((scope, slot)) => self.slot_effects(scope, slot, true),
                 None => FnEffects::new_in(self.budget),
             },
+            _ => FnEffects::new_in(self.budget),
+        }
+    }
+
+    /// What a default argument of `callee` may do when called, resolved in
+    /// the module that declares the default.
+    pub(super) fn default_effects(
+        &mut self,
+        callee: FnId,
+        default: ExprId,
+    ) -> Result<FnEffects, CompilerError> {
+        self.budget.work(1)?;
+        let tables = super::tables_of(self.program, self.world.fn_info(callee).module);
+        self.budget.lookup(4)?;
+        match tables.name_res.get(&default).copied() {
+            Some(NameRes::Fn(id)) => self.fn_value_effects(id),
+            Some(NameRes::Builtin(id)) => self.builtin_value_effects(id),
+            _ => self.typed_value_effects(tables, default),
+        }
+    }
+
+    fn fn_value_effects(&mut self, id: FnId) -> Result<FnEffects, CompilerError> {
+        self.calls.insert_in(self.budget, id)?;
+        self.budget.work(1)?;
+        let mut result = FnEffects::new_in(self.budget)?;
+        result.absorb_direct_in(self.budget, &self.analysis.fns[id.0 as usize])?;
+        Ok(result)
+    }
+
+    fn builtin_value_effects(&self, id: BuiltinId) -> Result<FnEffects, CompilerError> {
+        self.budget.work(1)?;
+        let builtin = self.world.builtin(id);
+        let mut found = self.primitive_summary(builtin.kind)?;
+        for &param in world::builtin_value_cleanup_params(builtin.kind) {
+            self.budget.work(1)?;
+            found.cleanup_params.insert_in(self.budget, param)?;
+        }
+        Ok(found)
+    }
+
+    fn typed_value_effects(
+        &self,
+        tables: &ModuleTables,
+        expr: ExprId,
+    ) -> Result<FnEffects, CompilerError> {
+        self.budget.lookup(4)?;
+        match tables.expr_tys.get(&expr) {
+            Some(Ty::Fn(_, _, row)) => self.row_summary(row),
             _ => FnEffects::new_in(self.budget),
         }
     }

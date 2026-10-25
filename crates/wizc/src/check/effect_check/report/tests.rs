@@ -71,6 +71,7 @@ impl Fixture {
             &self.module,
             &self.analysis,
             &self.tables,
+            std::slice::from_ref(&self.tables),
             SlotEffects::new_in(budget)?,
         )
     }

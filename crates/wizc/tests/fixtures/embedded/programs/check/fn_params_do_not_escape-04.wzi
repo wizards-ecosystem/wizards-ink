@@ -1,4 +1,5 @@
-// A parameter bound to a local that is only called stays a parameter the callee only calls.
+// A parameter bound to a local that is only called forwards its argument's authority,
+// though closure capture still counts the binding as an escape.
 fn run(f: fn()) {
     let g = f
     g()

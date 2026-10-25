@@ -594,12 +594,14 @@ impl Unifier {
         self.resolve_with(ty, &Controlled(budget))
     }
 
-    pub(in crate::check) fn resolve_prepaid_in(
+    /// Fully resolves a type whose rows are settled: unresolved type variables
+    /// become `Error`, and a row nothing reached is authority-free.
+    pub(in crate::check) fn resolve_settled_prepaid_in(
         &self,
         ty: &Ty,
         budget: &dyn Budget,
     ) -> Result<PrepaidTy, CompilerError> {
-        self.resolve_prepaid_with(ty, &Controlled(budget))
+        self.resolve_settled_prepaid_with(ty, &Controlled(budget))
     }
 
     /// Binds every variable still free in a type to `Error`.
