@@ -737,7 +737,10 @@ impl<'a> Compiler<'a> {
                         | Op::StructCtorRef(..)
                         | Op::Closure(..)
                         | Op::Concat(..)
-                        | Op::Format(..),
+                        | Op::Format(..)
+                        | Op::Number(..)
+                        | Op::Numeric(..)
+                        | Op::NumericUnary(..),
                         _,
                     ) => OwnershipClass::Counted,
                     (_, Some(OwnershipClass::Linear)) => OwnershipClass::Linear,
