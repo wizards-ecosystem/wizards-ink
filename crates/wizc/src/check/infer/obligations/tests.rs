@@ -741,7 +741,6 @@ fn finalization_keeps_phase_order_and_order_within_each_phase() {
             .collect::<Vec<_>>(),
         [
             ("hole", 1),
-            ("cannot-infer", 6),
             ("unused-result", 13),
             ("unused-result", 23),
             ("bad-format-for-type", 12),
@@ -750,6 +749,7 @@ fn finalization_keeps_phase_order_and_order_within_each_phase() {
             ("map-key-type", 21),
             ("missing-bound", 10),
             ("missing-bound", 20),
+            ("cannot-infer", 6),
         ]
     );
 }
