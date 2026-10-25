@@ -13,7 +13,7 @@ the release delegate's under
 Two tiers, decided by the owner on 2026-09-06. Tier A is G-028's own acceptance and opens
 the M1 surface batch; Tier B gates the Foundation Baseline and funds finer checker
 invalidation and the type interning ADR-0121 names. Every number is a bound on one sample
-on the reference machine of the retained record, and a threshold is met only by a
+on the reference machine of the retained record (the laptop runner since [ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)), and a threshold is met only by a
 retained `gate-<date>.json`.
 
 | Tier | Size | Cold open | No-op edit | One-token edit | Hover | Completion | Rename | Cancellation |
