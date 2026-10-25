@@ -350,6 +350,22 @@ fn parks_have_static_suspension(source: &str, collector: &Collector) -> Vec<Stri
     parked
 }
 
+/// A cancelled child that reaches its last return records the delivery there.
+#[test]
+fn a_cancelled_child_records_its_cancellation_at_its_last_return() {
+    let source = include_str!(
+        "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-10.wzi"
+    );
+    let collector = twin(source, false, Limits::default());
+    assert!(collector.events.iter().any(|event| {
+        event.observation.kind
+            == Kind::CancellationCheckpoint {
+                outcome: Checkpoint::Delivered,
+            }
+            && event.observation.task.is_some_and(|task| task.slot != 0)
+    }));
+}
+
 #[test]
 fn every_observed_park_has_a_static_suspend_fact_on_success_and_failure() {
     let source =

@@ -2339,16 +2339,15 @@ impl<'a> Vm<'a> {
             .rposition(|open| *open == scope)
             .expect("an unwound scope is open");
         self.leave_unwound_scope(at);
-        let results = self.scope_mut(scope).exit_results();
-        self.free_scope(scope);
-        self.close_unwound_results(results);
+        self.free_left_scope(scope);
         true
     }
 
     /// Before a task's last frame goes, waits again for a scope a deadlock
-    /// detached and closes what its children delivered since. A scope whose
-    /// children still cannot run leaves the task unfreed, its deadlock already
-    /// reported. `None` means there is no such scope, `Some(false)` that the
+    /// detached while any task can run. Children that still cannot run pass
+    /// to the scope whose child this task is, so its owner waits for them and
+    /// takes their failures; the root has no such scope, and the machine
+    /// ends. `None` means there is no detached scope, `Some(false)` that the
     /// thread parked.
     fn retire_detached_scope(&mut self, site: Site) -> Option<bool> {
         let current = self.current;
@@ -2371,12 +2370,41 @@ impl<'a> Vm<'a> {
             return Some(false);
         }
         self.leave_unwound_scope(at);
-        if self.scope(scope).live == 0 {
-            let results = self.scope_mut(scope).exit_results();
-            self.free_scope(scope);
-            self.close_unwound_results(results);
+        if self.scope(scope).live > 0
+            && let Some(parent) = self.task(current).scope
+        {
+            self.hand_over_children(scope, parent);
         }
+        self.free_left_scope(scope);
         Some(true)
+    }
+
+    /// Moves the living children of scope `from`, and the results it keeps
+    /// for them, to scope `to`.
+    fn hand_over_children(&mut self, from: usize, to: usize) {
+        for child in self.scope(from).living_children() {
+            let target = self.scope_mut(to);
+            let slot = target.children.len();
+            target.children.push(Some(child));
+            target.live += 1;
+            let task = self.task_by_key_mut(child).expect("a living child");
+            task.scope = Some(to);
+            task.child_slot = slot;
+        }
+        let source = self.scope_mut(from);
+        source.children.clear();
+        source.live = 0;
+        for result in std::mem::take(&mut source.results) {
+            self.scope_mut(to).keep_result(result);
+        }
+    }
+
+    /// Frees a scope its task has left, closing the results no join took
+    /// before the frame's next owner.
+    fn free_left_scope(&mut self, scope: usize) {
+        let results = self.scope_mut(scope).exit_results();
+        self.free_scope(scope);
+        self.close_unwound_results(results);
     }
 
     /// Takes the open scope at `at` off the unwinding task, suppressing the
@@ -3329,8 +3357,10 @@ impl<'a> Vm<'a> {
                     && self.task(self.current).cancelling
                     && !self.cleanup_shielded()
                 {
+                    let (anchor, site) = (frame.observed_anchor, Site { module, span });
+                    self.cancellation_checkpoint(site, anchor);
                     // A cancelled child delivers no result, so its frame closes it.
-                    return Err(self.cancellation(Site { module, span }));
+                    return Err(self.cancellation(site));
                 }
                 let is_writeback = self
                     .program
@@ -5929,42 +5959,18 @@ impl<'a> Vm<'a> {
             if cancelling && !shielded && self.parked_in_handoff() {
                 return Ok(());
             }
-            self.observe_transition(
-                key,
-                crate::runtime::observations::Kind::CancellationCheckpoint {
-                    outcome: if !cancelling {
-                        crate::runtime::observations::Checkpoint::Clear
-                    } else if shielded {
-                        crate::runtime::observations::Checkpoint::Deferred
-                    } else {
-                        crate::runtime::observations::Checkpoint::Delivered
-                    },
-                },
-                Some(self.current_site(site)),
-            );
-            if let (Some(collector), Some(frame)) = (&mut self.coverage, self.frames.last_mut())
+            let mut anchor = None;
+            if let (Some(_), Some(frame)) = (&self.coverage, self.frames.last_mut())
                 && frame.pc < self.program.body(frame.body).code.len()
             {
-                let anchor = super::coverage::CodeAnchor {
+                frame.observed_anchor = Some(super::coverage::CodeAnchor {
                     body: frame.body.0,
                     pc: Some(frame.pc as u32),
-                };
-                frame.observed_anchor = Some(anchor);
-                collector.observe(
-                    anchor,
-                    super::code::FailureSiteKind::Cancellation,
-                    "boundary",
-                    if !cancelling {
-                        "clear"
-                    } else if shielded {
-                        "deferred"
-                    } else {
-                        "failed"
-                    },
-                );
+                });
+                anchor = frame.observed_anchor;
             }
-            if cancelling && !shielded {
-                let site = self.current_site(site);
+            let site = self.current_site(site);
+            if self.cancellation_checkpoint(site, anchor) {
                 self.begin_unwind(self.cancellation(site));
             }
             return Ok(());
@@ -5972,7 +5978,56 @@ impl<'a> Vm<'a> {
         if self.root_failure.is_some() {
             return Ok(());
         }
+        // The root receives the deadlock wherever it waits ([R-DEADLOCK]).
+        if let Some(root) = self
+            .tasks
+            .first()
+            .and_then(Option::as_ref)
+            .map(|task| task.key)
+            && self.abandon_wait(root)
+        {
+            return self.schedule(site);
+        }
         Err(self.raise_boxed(site.module, site.span, DEADLOCK.to_string()))
+    }
+
+    /// Records one cancellation checkpoint of the current task; `true` when
+    /// it delivers the cancellation.
+    fn cancellation_checkpoint(
+        &mut self,
+        site: Site,
+        anchor: Option<super::coverage::CodeAnchor>,
+    ) -> bool {
+        let cancelling = self.task(self.current).cancelling;
+        let shielded = cancelling && self.cleanup_shielded();
+        self.observe_transition(
+            self.current_key(),
+            crate::runtime::observations::Kind::CancellationCheckpoint {
+                outcome: if !cancelling {
+                    crate::runtime::observations::Checkpoint::Clear
+                } else if shielded {
+                    crate::runtime::observations::Checkpoint::Deferred
+                } else {
+                    crate::runtime::observations::Checkpoint::Delivered
+                },
+            },
+            Some(site),
+        );
+        if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
+            collector.observe(
+                anchor,
+                super::code::FailureSiteKind::Cancellation,
+                "boundary",
+                if !cancelling {
+                    "clear"
+                } else if shielded {
+                    "deferred"
+                } else {
+                    "failed"
+                },
+            );
+        }
+        cancelling && !shielded
     }
 
     fn parked_in_handoff(&self) -> bool {
@@ -6523,37 +6578,8 @@ impl<'a> Vm<'a> {
     /// its owner at the owner's *next* checkpoint, not only at scope exit, so
     /// a thread parked somewhere else still learns about it.
     fn pending_failure(&mut self, site: Site) -> Option<Box<Panic>> {
-        let cancelling = self.task(self.current).cancelling;
-        let shielded = cancelling && self.cleanup_shielded();
-        self.observe_transition(
-            self.current_key(),
-            crate::runtime::observations::Kind::CancellationCheckpoint {
-                outcome: if !cancelling {
-                    crate::runtime::observations::Checkpoint::Clear
-                } else if shielded {
-                    crate::runtime::observations::Checkpoint::Deferred
-                } else {
-                    crate::runtime::observations::Checkpoint::Delivered
-                },
-            },
-            Some(site),
-        );
         let anchor = self.frames.last().and_then(|frame| frame.observed_anchor);
-        if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
-            collector.observe(
-                anchor,
-                super::code::FailureSiteKind::Cancellation,
-                "boundary",
-                if !cancelling {
-                    "clear"
-                } else if shielded {
-                    "deferred"
-                } else {
-                    "failed"
-                },
-            );
-        }
-        if cancelling && !shielded {
+        if self.cancellation_checkpoint(site, anchor) {
             return Some(self.cancellation(site));
         }
         let open = self.task(self.current).open.clone();
@@ -6779,41 +6805,47 @@ impl<'a> Vm<'a> {
             self.task_by_key_mut(key)
                 .expect("the task stays live")
                 .cancelling = true;
-            let state = {
-                let task = self.task_by_key_mut(key).expect("the task stays live");
-                std::mem::replace(&mut task.state, TaskState::Running)
-            };
-            let (state, old_wait, woke) = match state {
-                TaskState::Blocked(saved, reason) | TaskState::Waiting(saved, reason) => {
-                    (TaskState::Ready(saved), Some(reason), true)
-                }
-                state => (state, None, false),
-            };
-            self.task_by_key_mut(key)
-                .expect("the task stays live")
-                .state = state;
-            if let Some(reason) = old_wait {
-                self.unlink_wait(key, &reason);
-                self.observe_transition(
-                    key,
-                    crate::runtime::observations::Kind::WaitAbandoned {
-                        wait: reason.token().observation(),
-                        instance: self
-                            .task_by_key(key)
-                            .expect("the task stays live")
-                            .observation_wait,
-                    },
-                    None,
-                );
-            }
-            if woke {
-                self.enqueue_ready(key.slot as usize);
-            }
+            self.abandon_wait(key);
             for scope in scopes.into_iter().rev() {
                 let children = self.scope(scope).living_children();
                 pending.extend(children.into_iter().rev());
             }
         }
+    }
+
+    /// Makes a parked task ready without what it waits for; `false` when it
+    /// was not parked.
+    fn abandon_wait(&mut self, key: TaskKey) -> bool {
+        let state = {
+            let task = self.task_by_key_mut(key).expect("the task stays live");
+            std::mem::replace(&mut task.state, TaskState::Running)
+        };
+        let (state, old_wait) = match state {
+            TaskState::Blocked(saved, reason) | TaskState::Waiting(saved, reason) => {
+                (TaskState::Ready(saved), Some(reason))
+            }
+            state => (state, None),
+        };
+        self.task_by_key_mut(key)
+            .expect("the task stays live")
+            .state = state;
+        let Some(reason) = old_wait else {
+            return false;
+        };
+        self.unlink_wait(key, &reason);
+        self.observe_transition(
+            key,
+            crate::runtime::observations::Kind::WaitAbandoned {
+                wait: reason.token().observation(),
+                instance: self
+                    .task_by_key(key)
+                    .expect("the task stays live")
+                    .observation_wait,
+            },
+            None,
+        );
+        self.enqueue_ready(key.slot as usize);
+        true
     }
 
     fn cancel_machine(&mut self, initiator: usize) {

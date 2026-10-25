@@ -349,13 +349,9 @@ fn cleanup_reports_actual_normal_unwind_and_delivery_lifecycle() {
     }
 }
 
-/// A `close` that fails before taking its argument apart queues the
-/// argument's field closes at a declared cleanup boundary of its own body.
-#[test]
-fn a_failing_close_cleans_its_argument_fields_at_a_declared_boundary() {
-    let source = include_str!(
-        "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-07.wzi"
-    );
+/// Runs `fn main` under coverage: the program, its failure message, the
+/// report and the printed output.
+fn covered_main(source: &str) -> (vm::Program, Option<String>, vm::coverage::Report, String) {
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
     ])
@@ -373,11 +369,24 @@ fn a_failing_close_cleans_its_argument_fields_at_a_declared_boundary() {
         (failure, machine.take_coverage(&units).unwrap().unwrap())
     };
     driver.finish();
-    assert_eq!(driver.stdout, "closing o\nclosed inner 1\n");
-    assert_eq!(
+    let stdout = driver.stdout.clone();
+    (
+        program,
         failure.map(|failure| failure.message),
-        Some("before".into())
-    );
+        report,
+        stdout,
+    )
+}
+
+/// A `close` that fails before taking its argument apart queues the
+/// argument's field closes at a declared cleanup boundary of its own body.
+#[test]
+fn a_failing_close_cleans_its_argument_fields_at_a_declared_boundary() {
+    let (_, failure, report, stdout) = covered_main(include_str!(
+        "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-07.wzi"
+    ));
+    assert_eq!(stdout, "closing o\nclosed inner 1\n");
+    assert_eq!(failure.as_deref(), Some("before"));
     assert!(
         report.origin_errors.is_empty(),
         "{:?}",
@@ -396,6 +405,35 @@ fn a_failing_close_cleans_its_argument_fields_at_a_declared_boundary() {
             && site.bindings.contains(&field.anchor.pc)),
         "{:?}",
         field.anchor
+    );
+}
+
+/// A cancelled child that reaches its last return takes the cancellation
+/// there, at a cancellation boundary that counts the failure.
+#[test]
+fn a_cancelled_child_fails_its_cancellation_boundary_at_its_last_return() {
+    let (program, failure, report, stdout) = covered_main(include_str!(
+        "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-10.wzi"
+    ));
+    assert!(stdout.ends_with("received\nclosed late\n"), "{stdout}");
+    assert_eq!(failure.as_deref(), Some("parent"));
+    let at_return = |site: &vm::coverage::SemanticSite| {
+        site.bindings.iter().flatten().any(|pc| {
+            matches!(
+                program.bodies()[site.body as usize].code[*pc as usize],
+                vm::code::Op::Return(_)
+            )
+        })
+    };
+    assert!(
+        report
+            .failures
+            .iter()
+            .any(|site| site.kind == "cancellation"
+                && site.counts.failed_boundaries > 0
+                && at_return(site)),
+        "{:?}",
+        report.failures
     );
 }
 
