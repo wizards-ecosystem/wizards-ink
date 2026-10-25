@@ -369,17 +369,23 @@ impl<'a> Compiler<'a> {
                 });
             }
             ExprKind::Scope { body, .. } => {
+                let entry = self
+                    .ownership()
+                    .pre_call_drops(expr)
+                    .into_iter()
+                    .flatten()
+                    .map(|drop| drop.slot)
+                    .collect();
                 self.emit(Op::ScopeEnter, span);
-                self.frame().scopes += 1;
+                self.frame().scopes.push(entry);
                 self.after_expr(body, dst, move |this| {
-                    this.frame().scopes -= 1;
+                    this.frame().scopes.pop();
                     this.emit(Op::ScopeExit, span);
                 });
             }
             ExprKind::Break | ExprKind::Continue => {
-                self.abandon(span);
                 let depth = self.frame().loops.last().expect("a loop").scopes;
-                self.exit_scopes(depth, span);
+                self.leave_scopes(span, depth);
                 let at = self.emit(Op::Jump(0), span);
                 let loop_ = self.frame().loops.last_mut().expect("a loop");
                 if matches!(kind, ExprKind::Break) {
@@ -391,8 +397,7 @@ impl<'a> Compiler<'a> {
             ExprKind::Return(value) => {
                 let finish = move |this: &mut Self, reg| {
                     this.commit_active_inout(span);
-                    this.abandon(span);
-                    this.exit_scopes(0, span);
+                    this.leave_scopes(span, 0);
                     this.emit(Op::Return(reg), span);
                 };
                 match value {
@@ -425,8 +430,7 @@ impl<'a> Compiler<'a> {
                         value
                     };
                     this.commit_active_inout(span);
-                    this.abandon(span);
-                    this.exit_scopes(0, span);
+                    this.leave_scopes(span, 0);
                     let signal = this.emit(Op::Return(returned), span);
                     this.failure_probe(signal, site, FailureProbePhase::Signal);
                     let ok_at = this.here();

@@ -1284,7 +1284,7 @@ fn a_resource_needs_a_close_that_takes_it() {
         .map(|d| d.message.clone())
         .expect("a diagnostic");
     // Two resources in one module is fine now: each needs its own `close`,
-    // and this module wrote only one ([ADR-0037] Â§2).
+    // and this module wrote only one ([ADR-0037] §2).
     assert!(
         about.contains("no `close` in this module takes a `B`"),
         "{about}"
@@ -1977,4 +1977,58 @@ fn the_tree_walker_refuses_a_scope_with_what_was_live_before_it() {
             assert_eq!(launched.stdout, compiled, "{backend}");
         }
     }
+}
+
+/// Leaving a scope on any exit retires its children, closing what an
+/// unstarted task captured, after the scope's own locals and before the
+/// owners that were live when it opened (spec 11).
+#[test]
+fn a_scope_retires_its_children_before_older_owners() {
+    let order = "closed local\nclosed captured\nclosed a\n";
+    ended_as(
+        vm_and_native(backends::launch_everywhere(include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-01.wzi"
+        ))),
+        order,
+        1,
+        "panic: parent\n",
+    );
+    ended_as(
+        vm_and_native(backends::launch_everywhere(include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-02.wzi"
+        ))),
+        order,
+        4,
+        "",
+    );
+    for (source, expected) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-03.wzi"
+            ),
+            "closed local\nclosed captured\nclosed a\n5\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-04.wzi"
+            ),
+            "closed local\nclosed captured\nclosed b\nafter\nclosed a\n",
+        ),
+    ] {
+        for (backend, launched) in vm_and_native(backends::launch_everywhere(source)) {
+            assert_eq!(launched.failure, None, "{backend}");
+            assert_eq!(launched.stdout, expected, "{backend}");
+        }
+    }
+    ended_as(
+        vm_and_native(backends::launch_everywhere_with(
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-05.wzi"
+            ),
+            depth(16),
+        )),
+        order,
+        1,
+        "resource limit reached: guest-call-depth (limit 16, attempted 17)\n",
+    );
 }

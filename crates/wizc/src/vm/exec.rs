@@ -464,16 +464,6 @@ impl SchedulerTaskHandle {
         }
     }
 
-    fn is_running(&self) -> bool {
-        match self {
-            Self::Heap(handle) => matches!(&*handle.borrow(), TaskResult::Running(_)),
-            #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => {
-                matches!(handle.status(), crate::native::NativeTaskStatus::Running)
-            }
-        }
-    }
-
     fn is_done(&self) -> bool {
         match self {
             Self::Heap(handle) => matches!(&*handle.borrow(), TaskResult::Done(_)),
@@ -514,6 +504,10 @@ impl ScopeResult {
 /// which keeps both the order cancellation walks and the memory bounded.
 struct Scope {
     owner: TaskKey,
+    /// The frame whose unwinding retires this scope, until a deadlock leaves it to task exit.
+    frame: Option<usize>,
+    /// The owners that frame held on entry, which it closes only after the scope.
+    entry: Vec<Reg>,
     children: Vec<Option<TaskKey>>,
     retired: usize,
     live: usize,
@@ -534,24 +528,6 @@ impl Scope {
             self.results.retain(|result| !result.settled());
             self.settled_at = self.results.len();
         }
-    }
-
-    /// Whether a linear result may still arrive from a live child.
-    fn awaits_linear_result(&self) -> bool {
-        self.live > 0
-            && self
-                .results
-                .iter()
-                .any(|result| result.linear && result.handle.is_running())
-    }
-
-    /// Takes every linear result no join took, in spawn order.
-    fn take_linear_results(&mut self) -> Vec<Value> {
-        self.results
-            .iter()
-            .filter(|result| result.linear && result.handle.is_done())
-            .filter_map(|result| result.handle.exit())
-            .collect()
     }
 
     /// Takes every result no join took, in spawn order; a join after this fails.
@@ -2028,6 +2004,28 @@ impl<'a> Vm<'a> {
                 }
             }
 
+            if let Some(scope) = self.unwinding_scope() {
+                let cursor = &self
+                    .unwind
+                    .as_ref()
+                    .expect("active unwind")
+                    .contexts
+                    .last()
+                    .expect("unwind context")
+                    .cursor;
+                let site = cursor.site;
+                if cursor
+                    .drops
+                    .get(cursor.next)
+                    .is_none_or(|drop| self.scope(scope).entry.contains(&drop.slot))
+                {
+                    if !self.retire_unwound_scope(scope, site) {
+                        return Ok(None);
+                    }
+                    continue;
+                }
+            }
+
             let drop = {
                 let cursor = &mut self
                     .unwind
@@ -2132,20 +2130,6 @@ impl<'a> Vm<'a> {
                         .push(*failure);
                 }
             }
-            let escaping = self.frames.len() == 1
-                && matches!(
-                    self.unwind
-                        .as_ref()
-                        .expect("active unwind")
-                        .contexts
-                        .last()
-                        .expect("unwind context")
-                        .resume,
-                    UnwindResume::Escape
-                );
-            if escaping && self.await_open_results(site)? {
-                return Ok(None);
-            }
             let base = self.frames.last().expect("frame being unwound").base;
             if self
                 .frames
@@ -2248,35 +2232,76 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// Before a task's last frame unwinds, its open scopes wait for every
-    /// linear result a child can still deliver, then hand the ones no join
-    /// took to this frame, innermost scope first and each in spawn order.
-    /// `true` means the task parked.
-    fn await_open_results(&mut self, site: Site) -> Trap<bool> {
-        let open = self.task(self.current).open.clone();
-        if let Some(&scope) = open
+    /// The innermost scope the unwinding frame opened and has not left.
+    fn unwinding_scope(&self) -> Option<usize> {
+        let frame = self.frames.len().checked_sub(1)?;
+        self.task(self.current)
+            .open
             .iter()
             .rev()
-            .find(|scope| self.scope(**scope).awaits_linear_result())
-        {
+            .copied()
+            .find(|scope| self.scope(*scope).frame == Some(frame))
+    }
+
+    /// Leaves a scope its frame is unwinding out of: waits for every child to
+    /// retire, then closes the results no join took before the frame's older
+    /// owners. `false` means the thread parked.
+    fn retire_unwound_scope(&mut self, scope: usize, site: Site) -> bool {
+        if self.scope(scope).live > 0 {
             match self.park(Some(WaitReason::Scope(scope)), site) {
-                Ok(()) => return Ok(true),
-                // Every task is blocked, so no child delivers a result.
-                Err(failure) => self
-                    .unwind
-                    .as_mut()
-                    .expect("active unwind")
-                    .primary
-                    .suppressed
-                    .push(*failure),
+                Ok(()) => return false,
+                // Every task is blocked, so no child retires.
+                Err(failure) => {
+                    self.unwind
+                        .as_mut()
+                        .expect("active unwind")
+                        .primary
+                        .suppressed
+                        .push(*failure);
+                    self.scope_mut(scope).frame = None;
+                    return true;
+                }
             }
         }
-        let mut results = Vec::new();
-        for scope in open.iter().rev() {
-            results.extend(self.scope_mut(*scope).take_linear_results());
-        }
+        let current = self.current;
+        let open = &mut self.task_mut(current).open;
+        let at = open
+            .iter()
+            .rposition(|open| *open == scope)
+            .expect("an unwound scope is open");
+        open.remove(at);
+        let results = self.scope_mut(scope).exit_results();
         retire_results(results);
-        Ok(false)
+        self.free_scope(scope);
+        let leaves = self.retired_leaves();
+        if !leaves.is_empty() {
+            let base = self.frames.last().expect("frame being unwound").base;
+            let arg = (self.regs.len() - base) as u32;
+            self.regs.push(Slot::Uninit);
+            let anchor = self
+                .unwind
+                .as_ref()
+                .expect("unwind")
+                .contexts
+                .last()
+                .expect("cursor")
+                .cursor
+                .anchor;
+            let observations =
+                self.cleanup_observations(anchor, super::coverage::CleanupMode::Unwind, &leaves);
+            let cursor = &mut self
+                .unwind
+                .as_mut()
+                .expect("active unwind")
+                .contexts
+                .last_mut()
+                .expect("unwind context")
+                .cursor;
+            cursor.observations = observations;
+            cursor.leaves = leaves;
+            cursor.arg = arg;
+        }
+        true
     }
 
     fn drive_frame_cleanup(&mut self, index: usize) -> Trap<Option<Value>> {
@@ -6259,8 +6284,15 @@ impl<'a> Vm<'a> {
     }
 
     fn open_scope(&mut self) {
+        let frame = self.frames.len() - 1;
         let scope = Scope {
             owner: self.current_key(),
+            frame: Some(frame),
+            entry: self.program.cleanups[self.frames[frame].plan as usize]
+                .entries
+                .iter()
+                .map(|drop| drop.slot)
+                .collect(),
             children: Vec::new(),
             retired: 0,
             live: 0,
@@ -8818,6 +8850,8 @@ mod tests {
             };
             vm.scopes.push(Some(Scope {
                 owner: owner_key,
+                frame: None,
+                entry: Vec::new(),
                 children: vec![Some(child_key)],
                 retired: 0,
                 live: 1,

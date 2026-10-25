@@ -165,9 +165,12 @@ host-result mapping, and unwind machine.
   scope exits normally, after its children retire, it marks every handle exited and hands
   the results no join took to the machine, which closes them in the scope's task before
   its next instruction. A scope left by a child's failure does the same at the checkpoint
-  that delivers the failure. A task that unwinds out of open scopes waits, before its last
-  frame goes, for any child that could still deliver a linear result, and that frame
-  closes the results. A join on an exited handle panics instead of closing anything.
+  that delivers the failure. Every exit leaves a scope in ownership order: a `return`,
+  `break`, `continue` or failing `try` closes what the scope's body acquired, exits the
+  scope, then closes what was live when it opened. A frame that unwinds out of a scope it
+  opened does the same: once the body's owners are closed it waits for every child to
+  retire and closes the results no join took, before the owners it held on entry. A join
+  on an exited handle panics instead of closing anything.
 - Constant initializers use VM data frames and remain scheduler-atomic. The tree-walker
   evaluates their checked dependency plan iteratively.
 - Driver effects, scheduler choices, and host faults share indexed traces. Simulation is
