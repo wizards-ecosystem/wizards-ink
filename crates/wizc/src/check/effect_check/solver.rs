@@ -356,6 +356,7 @@ pub(in crate::check) fn check_reusing(
         };
         effects_erased |= publish_body(budget, body, info.module, tables, storage)?;
     }
+    effects_erased |= check_initializers(budget, world, modules, tables, storage, &analysis)?;
     verify::clauses(budget, world, &analysis, tables, storage, effects_erased)?;
     verify::ceilings(budget, world, &analysis, tables, storage)?;
     retire::finish(budget, progress, Ok(()))?;
@@ -389,6 +390,89 @@ fn walk_function(
     walker.enter_fn(function_id(budget, index)?)?;
     walker.expr(info.body, Position::Value)?;
     walker.finish()
+}
+
+/// Holds the function values each constant and default argument builds to
+/// the rows of the positions they flow into. Neither exercises authority: a
+/// call through what it built is charged where the call is written.
+fn check_initializers(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &mut [ModuleTables],
+    storage: &[TableStorage],
+    analysis: &EffectAnalysis,
+) -> Result<bool, CompilerError> {
+    let mut erased = false;
+    for info in &world.consts {
+        budget.work(1)?;
+        erased |= check_initializer(
+            budget,
+            world,
+            modules,
+            tables,
+            storage,
+            analysis,
+            (info.module, info.value),
+            Position::Constant,
+        )?;
+    }
+    for info in &world.fns {
+        for param in &info.params {
+            budget.work(1)?;
+            if let Some(default) = param.default {
+                erased |= check_initializer(
+                    budget,
+                    world,
+                    modules,
+                    tables,
+                    storage,
+                    analysis,
+                    (info.module, default),
+                    Position::Value,
+                )?;
+            }
+        }
+    }
+    Ok(erased)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_initializer(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &mut [ModuleTables],
+    storage: &[TableStorage],
+    analysis: &EffectAnalysis,
+    (module, value): (ModuleId, ast::ExprId),
+    position: Position,
+) -> Result<bool, CompilerError> {
+    use crate::check::transaction::retire;
+    let mut walker = Walker::new(
+        budget,
+        true,
+        world,
+        module_ast(modules, module),
+        analysis,
+        tables_of(tables, module),
+        SlotEffects::new_in(budget)?,
+    )?;
+    walker.enter_test()?;
+    walker.expr(value, position)?;
+    let Outcome {
+        effects,
+        slots,
+        calls,
+        diagnostics,
+        erased,
+        slots_grew: _,
+    } = walker.finish()?;
+    retire::finish(budget, effects, Ok(()))?;
+    retire::finish(budget, slots, Ok(()))?;
+    retire::finish(budget, calls, Ok(()))?;
+    append_diagnostics(budget, diagnostics, module, tables, storage)?;
+    Ok(erased)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -753,6 +837,7 @@ fn validate(
         .iter()
         .map(|info| info.module)
         .chain(world.tests.iter().map(|info| info.module))
+        .chain(world.consts.iter().map(|info| info.module))
     {
         budget.work(1)?;
         let module = usize::try_from(module.0).map_err(|_| budget.overflow_error())?;

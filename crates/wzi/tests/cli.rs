@@ -1751,3 +1751,71 @@ fn an_incomplete_manifest_answers_in_json_and_fails() {
     );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
+
+/// A constant holding a function value, and a local lent to an `inout`
+/// slot, carry their rows into every authority report: `wzi effects` and
+/// `wzi capabilities` name the authority, and `--deny-all` refuses the run
+/// and the test on both backends before the guest prints.
+#[test]
+fn constant_callables_and_inout_slots_report_their_rows() {
+    const CONSTANTS: &str = include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/effects/a_constant_callable_exercises_its_row-01.wzi"
+    );
+    const SLOTS: &str = include_str!(
+        "../../wizc/tests/fixtures/embedded/programs/effects/an_inout_function_slot_keeps_its_row-03.wzi"
+    );
+    let root = project("constant-callables");
+    for (source, functions, test) in [
+        (
+            CONSTANTS,
+            &["through_list", "through_field", "through_default", "main"][..],
+            true,
+        ),
+        (SLOTS, &["by_ref", "by_receiver", "main"][..], false),
+    ] {
+        std::fs::write(root.join("src/main.wzi"), source).unwrap();
+        let output = wzi(&root, &["effects", "--json"]);
+        assert!(output.status.success(), "{}", out(&output));
+        let shown: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let rows = shown["effects"].as_array().unwrap();
+        for function in functions {
+            let row = rows
+                .iter()
+                .find(|row| row["function"] == *function)
+                .unwrap();
+            assert_eq!(row["inferred"], serde_json::json!(["io"]), "{function}");
+            assert_eq!(row["forwards"], serde_json::json!([]), "{function}");
+        }
+
+        let output = wzi(&root, &["capabilities", "--json"]);
+        assert!(output.status.success(), "{}", out(&output));
+        let manifest: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(manifest["program"]["inferred"][0]["effect"], "io");
+        assert_eq!(manifest["full_authority"], false);
+
+        for flags in [
+            vec!["run", "--deny-all"],
+            vec!["run", "--tree-walk", "--deny-all"],
+        ] {
+            let refused = wzi(&root, &flags);
+            assert!(!refused.status.success(), "{flags:?}: {}", out(&refused));
+            assert!(refused.stdout.is_empty(), "{flags:?}: {}", out(&refused));
+            assert!(
+                out(&refused).contains("which you did not allow"),
+                "{flags:?}: {}",
+                out(&refused)
+            );
+        }
+        if test {
+            let refused = wzi(&root, &["test", "--deny-all"]);
+            assert_eq!(refused.status.code(), Some(1), "{}", out(&refused));
+            assert!(!out(&refused).contains("passed"), "{}", out(&refused));
+            assert!(
+                out(&refused).contains("these tests use io, which you did not allow"),
+                "{}",
+                out(&refused)
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}

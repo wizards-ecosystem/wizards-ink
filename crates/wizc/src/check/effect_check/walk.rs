@@ -249,6 +249,7 @@ impl<'a> Walker<'a> {
             ExprKind::Closure { body, .. } => {
                 self.schedule_closure(expr, *body, Some(position), pending)?
             }
+            ExprKind::Name(_) if position == Position::Inout => self.lend_slot(expr)?,
             ExprKind::Name(_) => {
                 let found = self.name_effects(expr)?;
                 self.place_fn_value(expr, position, found)?;
@@ -550,7 +551,9 @@ impl<'a> Walker<'a> {
                     break;
                 }
             }
-            let position = if is_poly {
+            let position = if arg.is_ref {
+                Position::Inout
+            } else if is_poly {
                 Position::PolyArg
             } else {
                 Position::Value
@@ -571,7 +574,9 @@ impl<'a> Walker<'a> {
                     }
                 }
             }
-            let position = if is_poly {
+            let position = if self.receiver_is_inout(resolved)? {
+                Position::Inout
+            } else if is_poly {
                 Position::PolyArg
             } else {
                 Position::Value
@@ -635,6 +640,23 @@ impl<'a> Walker<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whether a call passes its receiver to an `inout` parameter.
+    fn receiver_is_inout(&self, resolved: Option<&CallRes>) -> Result<bool, CompilerError> {
+        let Some(res) = resolved else {
+            return Ok(false);
+        };
+        for source in &res.inout_sources {
+            self.budget.work(1)?;
+            if matches!(
+                res.args.get(source.param as usize),
+                Some(crate::check::ArgSource::Receiver)
+            ) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The row of the field a call by dot calls, `base.field(...)`.

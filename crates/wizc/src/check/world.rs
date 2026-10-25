@@ -2757,6 +2757,7 @@ impl World {
                             meter,
                             scope,
                             param.ty,
+                            param.inout,
                             diagnostics,
                             &mut checks,
                             &mut check_capacity,
@@ -3468,6 +3469,7 @@ impl World {
                     &meter,
                     scope,
                     param.ty,
+                    param.inout,
                     &mut diagnostics,
                     &mut checks,
                     &mut check_capacity,
@@ -3577,7 +3579,9 @@ impl World {
     }
 
     /// A declared parameter's type: a bare function type at its top
-    /// forwards whatever the argument does.
+    /// forwards whatever the argument does. An `inout` parameter's is a
+    /// place the caller keeps, so its row is fixed like any stored one.
+    #[allow(clippy::too_many_arguments)]
     fn lower_parameter_type<
         M: bootstrap::materialize::BootstrapProducer,
         D: TypeLoweringDiagnostics<M>,
@@ -3586,6 +3590,7 @@ impl World {
         meter: &M,
         scope: TypeLoweringScope<'_>,
         ty: ast::TypeId,
+        inout: bool,
         diagnostics: &mut D,
         checks: &mut Vec<SignatureTypeCheck>,
         check_capacity: &mut u64,
@@ -3593,8 +3598,8 @@ impl World {
         let mut lowered =
             self.lower_signature_type(meter, scope, ty, diagnostics, checks, check_capacity)?;
         meter.work(1)?;
-        if let (ast::TypeRefKind::Fn { uses: None, .. }, Ty::Fn(_, _, row)) =
-            (&scope.module.ty(ty).kind, &mut lowered)
+        if let (false, ast::TypeRefKind::Fn { uses: None, .. }, Ty::Fn(_, _, row)) =
+            (inout, &scope.module.ty(ty).kind, &mut lowered)
         {
             *row = Row::Forwarded;
         }

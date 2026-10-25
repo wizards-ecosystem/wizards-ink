@@ -1,0 +1,33 @@
+fn shout(m: String) uses io {
+    print(m)
+}
+
+fn quiet(m: String) {}
+
+fn set(slot: inout fn(String) uses io) {
+    slot = shout
+}
+
+fn set_and_call(slot: inout fn(String) uses io) uses io {
+    slot = shout
+    slot("set and called")
+}
+
+fn by_ref() uses io {
+    var f = quiet
+    set(&f)
+    f("by reference")
+}
+
+fn by_receiver() uses io {
+    var g = quiet
+    g.set()
+    g("by receiver")
+}
+
+fn main() uses io {
+    by_ref()
+    by_receiver()
+    var h = quiet
+    set_and_call(&h)
+}

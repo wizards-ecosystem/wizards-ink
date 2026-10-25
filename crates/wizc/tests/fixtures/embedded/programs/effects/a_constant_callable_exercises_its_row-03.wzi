@@ -1,0 +1,9 @@
+fn shout(m: String) uses io {
+    print(m)
+}
+
+let h: fn(String) = shout
+
+fn main() uses io {
+    h("x")
+}

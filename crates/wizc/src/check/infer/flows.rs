@@ -11,11 +11,13 @@
 use super::*;
 use crate::check::transaction::copy::{BeforeImage, record};
 
-/// The row of the position a function value flows into.
+/// The row of the position a function value flows into, beside the value's
+/// own row.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PendingFlow {
     expr: ExprId,
     row: Row,
+    own: Row,
 }
 
 /// A row nested in a flowing function's type, beside the row it was copied
@@ -30,7 +32,7 @@ pub(super) struct PendingRowCheck {
 
 impl retire::Retirement for PendingFlow {
     fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
-        retire::record(budget, [&self.row as &dyn retire::Retirement])
+        retire::record(budget, [&self.row as &dyn retire::Retirement, &self.own])
     }
 }
 
@@ -206,7 +208,7 @@ impl Checker<'_> {
                     let params = values.split_off(values.len() - count);
                     let copied = self.fresh_row()?;
                     if pending.is_empty() {
-                        top = Some(copied.clone());
+                        top = Some((copied.clone(), own));
                     } else {
                         self.push_row_check(PendingRowCheck {
                             span,
@@ -223,8 +225,8 @@ impl Checker<'_> {
             }
         }
         let ty = values.pop().expect("a flowing function type");
-        let row = top.expect("a flowing function's own row");
-        self.push_flow(PendingFlow { expr, row })?;
+        let (row, own) = top.expect("a flowing function's own row");
+        self.push_flow(PendingFlow { expr, row, own })?;
         let ty = self.share_type(ty)?;
         Ok(Some(ty))
     }
@@ -318,6 +320,56 @@ impl Checker<'_> {
                 retire::finish(self.budget, names, result)
             }
         }
+    }
+
+    /// Settles a constant's rows before its type leaves this unifier: each is
+    /// the union of the rows of the function values that reach it, and a
+    /// constant holds no closure, so every one of those is known.
+    pub(super) fn settle_constant_rows(&mut self) -> CheckResult<()> {
+        for check in std::mem::take(&mut self.row_checks) {
+            self.settle_row_check(check)?;
+        }
+        for index in 0..self.flows.len() {
+            self.budget.work(1)?;
+            let own = self.u.row_in(&self.flows[index].own, self.budget)?;
+            if matches!(own, Row::Var(_)) {
+                let row = self.u.row_in(&self.flows[index].row, self.budget)?;
+                self.u
+                    .unify_rows_in(&own, &row, self.budget, &self.resources.unifier)?;
+            }
+        }
+        let mut reached: Vec<(u32, crate::check::effects::EffectSet)> = Vec::new();
+        let mut capacity = 0;
+        for index in 0..self.flows.len() {
+            self.budget.work(1)?;
+            let Row::Var(var) = self.u.row_in(&self.flows[index].row, self.budget)? else {
+                continue;
+            };
+            self.budget.work(reached.len() as u64)?;
+            let at = match reached.iter().position(|(known, _)| *known == var) {
+                Some(at) => at,
+                None => {
+                    let required = reached.len() + 1;
+                    reserve_vec(self.budget, &mut reached, &mut capacity, required)?;
+                    let effects = crate::check::effects::EffectSet::new_in(self.budget)?;
+                    reached.push((var, effects));
+                    reached.len() - 1
+                }
+            };
+            if let Row::Uses(own) = self.u.row_in(&self.flows[index].own, self.budget)? {
+                for &effect in own.effects() {
+                    self.budget.work(1)?;
+                    reached[at].1.insert_in(self.budget, effect)?;
+                }
+            }
+        }
+        for (var, effects) in reached {
+            let row = Row::Uses(self.world.declared_row_in(self.budget, &effects)?);
+            effects.retire_in(self.budget)?;
+            self.u
+                .unify_rows_in(&Row::Var(var), &row, self.budget, &self.resources.unifier)?;
+        }
+        Ok(())
     }
 
     /// Records the row each function value flowed into, as inference left it.

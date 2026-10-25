@@ -94,11 +94,13 @@ finite octet sequences; it is not `List(Fixed(u8))` and carries no text encoding
 
 A function type is structural except for its row `phi`, the authority a call through a
 value of that type may exercise. `forwarded` occurs only at the top of a declared
-function's or requirement's parameter type and makes that parameter a forwarded position
-of `[G-SUMMARY]`. Every other function type has `row(A)` for a finite set `A` of nominal
-authority ids: a bare type in a field, payload, result or type argument has `row({})`,
-and a row the checker infers for a body annotation is settled to the join of the
-authority of every function value that reaches it before Core. Exact capture summaries
+function's or requirement's by-value or `read` parameter type and makes that parameter a
+forwarded position of `[G-SUMMARY]`. Every other function type has `row(A)` for a finite
+set `A` of nominal authority ids: a bare type in a field, payload, result, type argument,
+`inout` parameter or constant annotation has `row({})`, and a row the checker infers for
+a body annotation or an unannotated constant is settled to the join of the authority of
+every function value that reaches it before Core; a constant's is settled before any
+body reads its type. Exact capture summaries
 remain attached to concrete function values and resolved call targets; a stored `Fn`
 type carries only its row.
 
