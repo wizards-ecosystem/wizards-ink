@@ -835,6 +835,13 @@ fn an_operand_that_never_yields_ends_its_expression() {
             "start\nclosed r\n",
             (1, Some("panic: made\n")),
         ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/an_operand_that_never_yields_ends_its_expression-13.wzi"
+            ),
+            "start\nclosed r\n",
+            (1, Some("panic: x\n")),
+        ),
     ] {
         runs_everywhere(source, normal, expected, ending);
     }

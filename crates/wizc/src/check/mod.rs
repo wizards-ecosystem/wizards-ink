@@ -429,7 +429,8 @@ pub(crate) fn diverging_operands(
             .chain(args.iter().map(|arg| arg.value))
             .collect(),
         ExprKind::Call { callee, args, .. } => {
-            (!matches!(ast.expr(*callee).kind, ExprKind::Name(_)))
+            (!matches!(ast.expr(*callee).kind, ExprKind::Name(_))
+                || never_yields(tables, ast, *callee))
                 .then_some(*callee)
                 .into_iter()
                 .chain(args.iter().map(|arg| arg.value))
