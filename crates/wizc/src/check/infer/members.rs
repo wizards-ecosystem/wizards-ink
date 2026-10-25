@@ -614,6 +614,32 @@ impl Checker<'_> {
             }
         }
     }
+    pub(super) fn names_module_callable(&mut self, expr: ExprId) -> CheckResult<bool> {
+        let ast = self.ast;
+        let ExprKind::Field {
+            base,
+            name,
+            optional: false,
+        } = &ast.expr(expr).kind
+        else {
+            return Ok(false);
+        };
+        let ExprKind::Name(base_name) = &ast.expr(*base).kind else {
+            return Ok(false);
+        };
+        let Resolved::Module(module) = self.resolve_field_base_name(base_name, &name.text)? else {
+            return Ok(false);
+        };
+        if declared_type(self.budget, self.world, module, &name.text)?.is_some() {
+            return Ok(false);
+        }
+        self.budget.lookup(name.text.len() as u64)?;
+        Ok(matches!(
+            self.world.module(module).values.get(&name.text),
+            Some(ValueDef::Fns(_) | ValueDef::Const(_) | ValueDef::Builtins(_))
+        ))
+    }
+
     pub(super) fn variant_value(
         &mut self,
         expr: ExprId,
