@@ -394,9 +394,8 @@ fn walk_function(
 }
 
 /// Holds the function values each constant and default argument builds to
-/// the rows of the positions they flow into, and refuses one whose own
-/// evaluation would exercise authority: a call through what it built is
-/// charged where the call is written.
+/// the rows of the positions they flow into. Neither exercises authority: a
+/// call through what it built is charged where the call is written.
 fn check_initializers(
     budget: &dyn Budget,
     world: &World,
@@ -429,7 +428,6 @@ fn check_initializers(
         )?;
         walker.enter_test()?;
         walker.expr(value, position)?;
-        walker.refuse_initializer_authority(value, position == Position::Constant)?;
         let Outcome {
             effects,
             slots,

@@ -284,50 +284,6 @@ impl Walker<'_> {
         )
     }
 
-    pub(super) fn refuse_initializer_authority(
-        &mut self,
-        expr: ExprId,
-        constant: bool,
-    ) -> Result<(), CompilerError> {
-        self.budget.work(1)?;
-        if self.effects.ground.is_empty() {
-            return self.budget.poll();
-        }
-        let span = self.ast().expr(expr).span;
-        emit_with(
-            self.budget,
-            self.report,
-            &mut self.diagnostics,
-            "const-expr",
-            span,
-            || {
-                let clause = self
-                    .world
-                    .effects
-                    .render_in(self.budget, &self.effects.ground)?;
-                let message = if constant {
-                    format_text(
-                        self.budget,
-                        format_args!(
-                            "a constant is evaluated before anything runs, so it cannot use \
-                             {clause}"
-                        ),
-                    )?
-                } else {
-                    format_text(
-                        self.budget,
-                        format_args!(
-                            "a default argument is evaluated before the call, so it cannot use \
-                             {clause}"
-                        ),
-                    )?
-                };
-                retire_text(self.budget, clause)?;
-                Ok(message)
-            },
-        )
-    }
-
     pub(super) fn check_deterministic_scope(
         &mut self,
         expr: ExprId,
