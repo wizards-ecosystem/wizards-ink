@@ -1,0 +1,20 @@
+fn take(l: Ledger) uses io {
+    close(l)
+}
+
+struct Holder {
+    r: Range
+}
+
+fn main() uses io {
+    let h = Holder(r: 0..3)
+    take(Ledger(name: "a"))
+    for i in h.r {
+        print("{i}")
+    }
+    let r = 1..=2
+    take(Ledger(name: "b"))
+    for i in r {
+        print("{i}")
+    }
+}

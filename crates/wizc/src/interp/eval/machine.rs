@@ -754,8 +754,7 @@ impl Machine<'_, '_> {
         Action::Value(Value::str(state.text))
     }
 
-    /// A call the checker could not resolve, because an operand never yields a
-    /// value: its operands run up to that one, and the call never does.
+    /// A call left unresolved because an operand never yields.
     fn unresolved_call(&mut self, expr: ExprId) -> Action {
         let module = self.module();
         let operands = crate::check::diverging_operands(

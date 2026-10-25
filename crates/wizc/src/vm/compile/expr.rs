@@ -532,8 +532,6 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    /// Evaluates the operands up to the one that never yields a value and ends
-    /// the path there: the operation needing their values never runs.
     fn diverging_operands(&mut self, expr: ExprId, operands: Vec<ExprId>, dst: Reg) {
         let span = self.ast(self.module()).expr(expr).span;
         self.end_diverging(dst, span, true);

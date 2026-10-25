@@ -273,6 +273,7 @@ impl<'a> Walk<'a> {
                 let block_slots = owned_vec(self.budget)?;
                 let loop_floors = owned_vec(self.budget)?;
                 let loop_exits = owned_vec(self.budget)?;
+                let restores = owned_vec(self.budget)?;
                 let comparison_loans = owned_vec(self.budget)?;
                 let read_loans = owned_vec(self.budget)?;
                 let outer = ClosureState {
@@ -295,6 +296,9 @@ impl<'a> Walk<'a> {
                     loop_floor_capacity: std::mem::replace(&mut self.loop_floor_capacity, 0),
                     loop_exits: std::mem::replace(&mut self.loop_exits, loop_exits),
                     loop_exit_capacity: std::mem::replace(&mut self.loop_exit_capacity, 0),
+                    open_loops: std::mem::replace(&mut self.open_loops, 0),
+                    restores: std::mem::replace(&mut self.restores, restores),
+                    restore_capacity: std::mem::replace(&mut self.restore_capacity, 0),
                     closing: self.closing.take(),
                     spawned: std::mem::replace(&mut self.spawned, spawned.then_some((expr, base))),
                     body: std::mem::replace(&mut self.body, self.ast.expr(*body).span),
@@ -315,7 +319,12 @@ impl<'a> Walk<'a> {
                         }
                     }
                 }
-                work.push(|| Frame::Closure { body: *body, outer })?;
+                let flow = std::mem::replace(&mut work.flow, Flow::Normal);
+                work.push(|| Frame::Closure {
+                    body: *body,
+                    outer,
+                    flow,
+                })?;
                 work.push(|| Frame::Expr(*body, Use::Value))?;
             }
             kind @ (ExprKind::Break | ExprKind::Continue) => {

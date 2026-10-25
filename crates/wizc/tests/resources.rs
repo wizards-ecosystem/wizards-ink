@@ -115,6 +115,26 @@ fn a_dictionary_reuses_a_resource_argument_register() {
     assert_eq!(out, DICTIONARY_AFTER_RESOURCE);
 }
 
+/// Range bounds read from a value, and a branch that diverges into a register a
+/// resource temporary used, declare their own class.
+#[test]
+fn a_reused_register_declares_its_own_class() {
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_reused_register_declares_its_own_class-01.wzi"
+        ),
+        "closed a\n0\n1\n2\nclosed b\n1\n2\n",
+        None,
+    );
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_reused_register_declares_its_own_class-02.wzi"
+        ),
+        "closed a\nclosed b\nclosed c\n1\n",
+        None,
+    );
+}
+
 /// A `read` loan of one field holds only that field, so a later argument may
 /// move or `inout` a sibling, in a call, a nested field and a dot-call
 /// (ADR-0164).
@@ -229,6 +249,28 @@ fn diagnostics(body: &str) -> Vec<String> {
         .diagnostics
         .iter()
         .map(|d| format!("{}: {}", d.code, d.message))
+        .collect()
+}
+
+/// Each diagnostic's code and the trimmed source line it starts on.
+fn sites(body: &str) -> Vec<(&'static str, String)> {
+    let source = format!("{LEDGER}{body}");
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.clone()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    checked.module_tables()[0]
+        .diagnostics
+        .iter()
+        .map(|d| {
+            let start = d.span.start as usize;
+            let line = source[..start].rfind('\n').map_or(0, |at| at + 1);
+            let end = source[start..]
+                .find('\n')
+                .map_or(source.len(), |at| start + at);
+            (d.code, source[line..end].trim().to_string())
+        })
         .collect()
 }
 
@@ -434,10 +476,7 @@ fn a_diverging_arm_leaves_the_bound_resource_linear() {
     );
 }
 
-/// An arm that leaves the function, through a panic, an exit, or a block that
-/// panics part way, never reaches the join: the arms that do decide what stays
-/// live, and the panic, exit and call-depth paths close what the arm left,
-/// newest first, once.
+/// The arms that reach the join decide what stays live; a leaving arm closes what it left once.
 #[test]
 fn a_never_typed_arm_never_reaches_the_join() {
     let normal = wizc::execution::ExecutionProfile::default();
@@ -504,9 +543,6 @@ fn a_never_typed_arm_never_reaches_the_join() {
     );
 }
 
-/// A `Never`-typed arm in a value position, as a `match` or an `if`, a `let`
-/// bound scalar after it, and a `Never` call through a value, run alike on
-/// every backend and close what the arm left.
 #[test]
 fn a_never_typed_value_arm_runs_on_every_backend() {
     let normal = wizc::execution::ExecutionProfile::default();
@@ -545,10 +581,6 @@ fn a_never_typed_value_arm_runs_on_every_backend() {
     );
 }
 
-/// A `continue` takes its state to the loop's back-edge, so a loop-outer
-/// resource it moves is moved again by the next pass however the `continue`
-/// is reached: plainly, under `return` or a panic, or inside a value. A
-/// resource made inside the pass may still be moved before its `continue`.
 #[test]
 fn a_continue_path_carries_its_moves_to_the_back_edge() {
     for source in [
@@ -583,10 +615,7 @@ fn a_continue_path_carries_its_moves_to_the_back_edge() {
     );
 }
 
-/// Every pass of a loop, its `while` condition included, must leave each place
-/// declared before the loop as it found it: a move is moved again by the next
-/// pass, and a value given back to a place moved before the loop is
-/// overwritten by it.
+/// A loop pass leaves each place declared before the loop as it found it.
 #[test]
 fn loop_back_edges_restore_the_entry_ownership() {
     for (source, code) in [
@@ -641,11 +670,40 @@ fn loop_back_edges_restore_the_entry_ownership() {
     ] {
         assert_eq!(codes(source), [code], "{source}");
     }
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/resources/loop_back_edges_restore_the_entry_ownership-09.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/loop_back_edges_restore_the_entry_ownership-10.wzi"
+        ),
+    ] {
+        assert_eq!(
+            sites(source),
+            [(
+                "resource-overwritten",
+                "r = Ledger(name: \"r{i}\")".to_string()
+            )],
+            "{source}"
+        );
+    }
+    assert_eq!(
+        sites(include_str!(
+            "fixtures/embedded/programs/resources/loop_back_edges_restore_the_entry_ownership-11.wzi"
+        )),
+        [
+            (
+                "resource-overwritten",
+                "a = Ledger(name: \"a{j}\")".to_string()
+            ),
+            (
+                "resource-overwritten",
+                "b = Ledger(name: \"b{i}\")".to_string()
+            ),
+        ]
+    );
 }
 
-/// A path that diverges, inside an argument, a tuple or a branch, reaches
-/// neither the rest of its expression nor a join, and a `loop` ends only where
-/// it breaks; each runs alike on every backend.
 #[test]
 fn divergence_reaches_no_join() {
     let normal = wizc::execution::ExecutionProfile::default();
@@ -670,6 +728,14 @@ fn divergence_reaches_no_join() {
             include_str!("fixtures/embedded/programs/resources/divergence_reaches_no_join-05.wzi"),
             "closed r\nend\n",
         ),
+        (
+            include_str!("fixtures/embedded/programs/resources/divergence_reaches_no_join-07.wzi"),
+            "closed r\n5\nclosed r\n0\n",
+        ),
+        (
+            include_str!("fixtures/embedded/programs/resources/divergence_reaches_no_join-08.wzi"),
+            "closed r\n5\nclosed r\n0\n",
+        ),
     ] {
         ends_everywhere(source, normal, expected, (0, None));
     }
@@ -681,10 +747,6 @@ fn divergence_reaches_no_join() {
     );
 }
 
-/// An operand that never yields a value, a `Never` expression or a reached
-/// hole, ends the expression around it: the operation that needs its value is
-/// neither compiled nor run, in dead code too, and scalar values joined with a
-/// panic keep their ownership on every backend.
 #[test]
 fn an_operand_that_never_yields_ends_its_expression() {
     let normal = wizc::execution::ExecutionProfile::default();
@@ -759,12 +821,25 @@ fn an_operand_that_never_yields_ends_its_expression() {
             "closed p\nclosed q\n",
             (1, Some("panic: no\n")),
         ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/an_operand_that_never_yields_ends_its_expression-11.wzi"
+            ),
+            "start\nclosed r\n",
+            (1, Some("panic: callee\n")),
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/an_operand_that_never_yields_ends_its_expression-12.wzi"
+            ),
+            "start\nclosed r\n",
+            (1, Some("panic: made\n")),
+        ),
     ] {
         runs_everywhere(source, normal, expected, ending);
     }
 }
 
-/// [`runs_everywhere`] for a program that checks without a diagnostic.
 fn ends_everywhere(
     body: &str,
     profile: wizc::execution::ExecutionProfile,
@@ -776,8 +851,6 @@ fn ends_everywhere(
     runs_everywhere(body, profile, expected, ending);
 }
 
-/// The tree walker, the VM and the native tier print `expected` and end with
-/// `status` and a failure that starts with the one given, or with none.
 fn runs_everywhere(
     body: &str,
     profile: wizc::execution::ExecutionProfile,

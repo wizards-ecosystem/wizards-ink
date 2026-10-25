@@ -225,8 +225,9 @@ function, so what was live above the loop is still live afterwards.
 
 Every turn must end with each place declared outside the loop as the turn found it, at the
 end of the body and at every `continue`, and a `while` condition belongs to the turn it
-starts. Giving a value back to a place moved before the loop is `resource-overwritten`,
-because the next turn would overwrite it; give it back after the loop instead. A `loop`
+starts. Giving a value back to a place moved before the loop, on any path through the
+turn, is `resource-overwritten` at the first such assignment, because the next turn would
+overwrite it; give it back after the loop instead. A `loop`
 ends only at a `break`, so what follows it sees the state of its breaks alone.
 
 ## Unwind implementation

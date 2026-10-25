@@ -388,16 +388,12 @@ pub enum IndexKind {
     MapKey,
 }
 
-/// Whether evaluating `expr` never yields a value: its type is `Never`, or it
-/// is a hole, which panics when reached.
 pub(crate) fn never_yields(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
     matches!(ast.expr(expr).kind, ast::ExprKind::Hole)
         || matches!(tables.expr_tys.get(&expr), Some(Ty::Never))
 }
 
-/// The operands `expr` evaluates, in order, before its own operation runs, up to
-/// and including the first that never yields a value, when one does. The
-/// operation is then unreachable, and the checker records nothing for it.
+/// The operands `expr` evaluates, up to and including the first that never yields.
 pub(crate) fn diverging_operands(
     tables: &ModuleTables,
     ast: &ast::Module,
@@ -422,7 +418,13 @@ pub(crate) fn diverging_operands(
         ExprKind::MethodCall { base, args, .. } => std::iter::once(*base)
             .chain(args.iter().map(|arg| arg.value))
             .collect(),
-        ExprKind::Call { args, .. } => args.iter().map(|arg| arg.value).collect(),
+        ExprKind::Call { callee, args, .. } => {
+            (!matches!(ast.expr(*callee).kind, ExprKind::Name(_)))
+                .then_some(*callee)
+                .into_iter()
+                .chain(args.iter().map(|arg| arg.value))
+                .collect()
+        }
         _ => return None,
     };
     let last = operands

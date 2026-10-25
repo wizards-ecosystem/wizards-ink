@@ -1,0 +1,20 @@
+fn take(l: Ledger) uses io {
+    close(l)
+}
+
+fn pick(c: Bool) -> Int uses io {
+    take(Ledger(name: "a"))
+    let n: Int = if c { 1 } else { panic("stop") }
+    take(Ledger(name: "b"))
+    let l: Ledger = if c {
+        Ledger(name: "c")
+    } else {
+        return 0
+    }
+    take(l)
+    n
+}
+
+fn main() uses io {
+    print("{pick(true)}")
+}
