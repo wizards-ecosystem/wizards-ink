@@ -1,5 +1,5 @@
 use super::*;
-use crate::check::transaction::retire::{Transferred, finish};
+use crate::check::transaction::retire::{Transferred, finish, reject_owner};
 
 impl Checker<'_> {
     pub(super) fn fresh(&mut self) -> CheckResult<Ty> {
@@ -154,6 +154,34 @@ impl Checker<'_> {
             Err(error) => return finish(self.budget, ty, Err(error)),
         };
         producer.publish(|| (expr, ty))
+    }
+    /// A fresh type for what a use only a hole reaches is handed: it is open
+    /// through the hole, and settles with it.
+    pub(super) fn hole_root(&mut self, expr: ExprId) -> CheckResult<Ty> {
+        let ty = self.fresh()?;
+        let root = match self.copy_ty(&ty) {
+            Ok(root) => root,
+            Err(error) => return Err(reject_owner(self.budget, ty, error)),
+        };
+        match self.push_hole_root(expr, root) {
+            Ok(()) => Ok(ty),
+            Err(error) => Err(reject_owner(self.budget, ty, error)),
+        }
+    }
+    pub(super) fn push_hole_root(&mut self, expr: ExprId, root: Ty) -> CheckResult<()> {
+        let prepared = match self
+            .hole_roots
+            .prepare_push_in(self.budget, &mut self.resources.hole_roots)
+        {
+            Ok(prepared) => prepared,
+            Err(error) => return finish(self.budget, root, Err(error)),
+        };
+        let producer = match prepared.producer() {
+            Ok(producer) => producer,
+            Err(error) => return finish(self.budget, root, Err(error)),
+        };
+        producer.publish(|| (expr, root))?;
+        Ok(())
     }
     pub(super) fn push_hole(&mut self, expr: ExprId, ty: Ty) -> CheckResult<()> {
         let prepared = match self

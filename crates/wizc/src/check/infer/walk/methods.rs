@@ -580,7 +580,7 @@ impl<'a> Walk<'a> {
         if state.candidates.len() > 1 && checker.hole_open(&state.recv_ty)? {
             let unreached = checker.unreached(&state.recv_ty, state.input.call.span)?;
             self.result(unreached)?;
-            self.ignored_arguments(materialize::copy_args(
+            self.unreached_arguments(materialize::copy_args(
                 checker.budget,
                 &state.input.call.args,
             )?)?;

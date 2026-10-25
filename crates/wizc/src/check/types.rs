@@ -643,6 +643,16 @@ impl Unifier {
         self.occurs_with(var, ty, &Controlled(budget))
     }
 
+    /// Whether a variable is still free in `ty` and every free one is `open`.
+    pub(crate) fn open_only_where_in(
+        &self,
+        ty: &Ty,
+        budget: &dyn Budget,
+        open: impl FnMut(u32) -> Result<bool, CompilerError>,
+    ) -> Result<bool, CompilerError> {
+        self.open_only_where_with(ty, &Controlled(budget), open)
+    }
+
     /// Fully resolves, leaving what is still unknown as a variable.
     ///
     /// `resolve` answers "what is this type" and has to give an answer;

@@ -1,0 +1,19 @@
+struct Circle {
+    r: Int
+}
+
+struct Square {
+    side: Int
+}
+
+fn apply(c: Circle, f: fn(Int) -> Int) -> Int {
+    f(c.r)
+}
+
+fn apply(s: Square, f: fn(Int) -> Int) -> Int {
+    f(s.side)
+}
+
+fn main() uses io {
+    print("{apply(???, nope)}")
+}

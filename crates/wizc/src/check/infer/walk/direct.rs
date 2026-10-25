@@ -10,6 +10,35 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    /// The arguments of a call only a hole reaches: still checked, and what they
+    /// leave open is open through the hole.
+    pub(super) fn unreached_arguments(&mut self, args: Vec<ast::Arg>) -> CheckResult<()> {
+        for arg in args.into_iter().rev() {
+            let value = arg.value;
+            self.next(move |checker, walk| {
+                let ty = walk.take()?;
+                checker.push_hole_root(value, ty)
+            })?;
+            self.next(move |checker, walk| {
+                let (ast, budget) = (checker.ast, checker.budget);
+                let expected = match &ast.expr(arg.value).kind {
+                    ExprKind::Closure { params, .. } => {
+                        let params = materialize::sequence(budget, params, |_| {
+                            checker.hole_root(arg.value)
+                        })?;
+                        let ret = checker.hole_root(arg.value)?;
+                        let row = checker.fresh_row()?;
+                        Some(checker.function_type(params, ret, row)?)
+                    }
+                    _ => None,
+                };
+                walk.argument(arg.value, expected, false)
+            })?;
+        }
+
+        Ok(())
+    }
+
     pub(super) fn call(
         &mut self,
         expr: ExprId,
@@ -198,7 +227,9 @@ impl<'a> Walk<'a> {
             if !checker.call_type_args(expr)?.is_empty() {
                 checker.error("type-application-value", span, "explicit type arguments apply to a directly resolved generic callable, not a stored function value")?;
             }
-            let callee = if checker.hole_open(&callee)? {
+            let callee = if matches!(checker.shallow(&callee)?, Ty::Var(_))
+                && checker.hole_open(&callee)?
+            {
                 let params = checker.fresh_many(args.len())?;
                 let ret = checker.fresh()?;
                 let row = checker.fresh_row()?;

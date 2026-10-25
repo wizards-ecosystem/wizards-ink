@@ -442,14 +442,18 @@ impl Checker<'_> {
     }
 
     /// Whether a type is still open only where a hole's type is: nothing but
-    /// that hole could produce a value of it yet.
+    /// a hole could produce a value of it yet.
     pub(super) fn hole_open(&self, ty: &Ty) -> CheckResult<bool> {
-        let Ty::Var(var) = self.shallow(ty)? else {
-            return Ok(false);
-        };
-        for (_, hole) in self.holes_found.iter() {
+        self.u
+            .open_only_where_in(ty, self.budget, |var| self.traces_to_hole(var))
+    }
+
+    /// A variable a hole's type holds, or one a use only a hole reaches gave
+    /// its operands.
+    fn traces_to_hole(&self, var: u32) -> CheckResult<bool> {
+        for (_, root) in self.holes_found.iter().chain(self.hole_roots.iter()) {
             self.budget.work(1)?;
-            if self.u.occurs_in(var, hole, self.budget)? {
+            if self.u.occurs_in(var, root, self.budget)? {
                 return Ok(true);
             }
         }
@@ -691,6 +695,12 @@ impl Checker<'_> {
         for index in 0..self.holes_found.len() {
             self.budget.work(1)?;
             let ty = self.copy_ty(&self.holes_found[index].1)?;
+            self.settle_uninhabited(&ty)?;
+            retire_ty(self.budget, &ty)?;
+        }
+        for index in 0..self.hole_roots.len() {
+            self.budget.work(1)?;
+            let ty = self.copy_ty(&self.hole_roots[index].1)?;
             self.settle_uninhabited(&ty)?;
             retire_ty(self.budget, &ty)?;
         }

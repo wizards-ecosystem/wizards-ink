@@ -409,8 +409,34 @@ pub(crate) fn diverging_operands(
     ast: &ast::Module,
     expr: ast::ExprId,
 ) -> Option<Vec<ast::ExprId>> {
+    let mut operands = operands(tables, ast, expr)?;
+    let last = operands
+        .iter()
+        .position(|&operand| diverges(tables, ast, operand))?;
+    operands.truncate(last + 1);
+    Some(operands)
+}
+
+/// Whether evaluating `expr` reaches, through operands at any depth, one that never yields.
+fn diverges(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
+    let mut pending = vec![expr];
+    while let Some(expr) = pending.pop() {
+        if never_yields(tables, ast, expr) {
+            return true;
+        }
+        pending.extend(operands(tables, ast, expr).into_iter().flatten());
+    }
+    false
+}
+
+/// The operands `expr` always evaluates before it uses their values, in order.
+fn operands(
+    tables: &ModuleTables,
+    ast: &ast::Module,
+    expr: ast::ExprId,
+) -> Option<Vec<ast::ExprId>> {
     use ast::{BinOp, ExprKind};
-    let mut operands = match &ast.expr(expr).kind {
+    Some(match &ast.expr(expr).kind {
         ExprKind::Field { base, .. } if !tables.name_res.contains_key(&expr) => vec![*base],
         ExprKind::Index { base, index } => vec![*base, *index],
         ExprKind::Unary { operand, .. } => vec![*operand],
@@ -436,13 +462,9 @@ pub(crate) fn diverging_operands(
             .chain(args.iter().map(|arg| arg.value))
             .collect()
         }
+        ExprKind::List(elems) | ExprKind::Tuple(elems) => elems.clone(),
         _ => return None,
-    };
-    let last = operands
-        .iter()
-        .position(|&operand| never_yields(tables, ast, operand))?;
-    operands.truncate(last + 1);
-    Some(operands)
+    })
 }
 
 /// What an index projection names as a place, and whether it went through a map
