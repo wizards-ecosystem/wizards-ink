@@ -668,7 +668,6 @@ fn an_accepted_hole_program_runs_to_its_hole() {
             include_str!(
                 "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-14.wzi"
             ),
-",
             "reached a hole: `???` here has to be Int",
             2,
         ),
