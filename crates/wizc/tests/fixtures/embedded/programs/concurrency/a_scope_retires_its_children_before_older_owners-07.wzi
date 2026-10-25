@@ -1,0 +1,31 @@
+resource Vault {
+    name: String
+}
+
+fn boom() -> Int {
+    panic("child of close")
+}
+
+fn quiet() -> Int {
+    1
+}
+
+fn close(v: Vault) uses io {
+    match v {
+        Vault(name: n) => {
+            print("closing {n}")
+            scope {
+                let _f = spawn boom()
+            }
+            print("closed {n}")
+        }
+    }
+}
+
+fn main() uses io {
+    let a = Vault(name: "a")
+    scope {
+        let _t = spawn quiet()
+        panic("parent")
+    }
+}

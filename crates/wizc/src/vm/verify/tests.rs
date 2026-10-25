@@ -190,6 +190,7 @@ fn constant_and_test_entries_cannot_assume_unsupplied_parameters() {
 
 fn scope_plan(slot: Reg) -> CleanupPlan {
     CleanupPlan {
+        retiring: None,
         vacancies: Vec::new(),
         entries: vec![CleanupDrop {
             slot,
@@ -201,6 +202,7 @@ fn scope_plan(slot: Reg) -> CleanupPlan {
 
 fn pending_plan(resume: u32) -> CleanupPlan {
     CleanupPlan {
+        retiring: None,
         vacancies: Vec::new(),
         entries: Vec::new(),
         kind: PlanKind::PendingCall { resume },

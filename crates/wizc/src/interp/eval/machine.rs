@@ -2076,11 +2076,18 @@ impl Machine<'_, '_> {
             }
             let drop = &state.drops[state.next];
             state.next += 1;
-            let value = {
+            let (value, argument) = {
                 let frame = self.frames.last_mut().expect("owner frame");
-                self.interp.take_slot(frame, drop.slot)
+                (
+                    self.interp.take_slot(frame, drop.slot),
+                    frame.closing && drop.slot == 0,
+                )
             };
-            state.leaves = cleanup_plan(value, self.interp.world(), &drop.moved);
+            state.leaves = if argument {
+                argument_plan(value, self.interp.world())
+            } else {
+                cleanup_plan(value, self.interp.world(), &drop.moved)
+            };
         }
     }
 
@@ -2822,6 +2829,7 @@ impl Machine<'_, '_> {
             let mut drops = OwnedDrop::parameters(params as u32);
             drops.retain(|drop| !read.get(drop.slot as usize).copied().unwrap_or(false));
             frame.entry_drops = Some(drops);
+            frame.closing = false;
         } else {
             for (index, pattern) in patterns.into_iter().enumerate() {
                 let value = self.interp.read_slot(&frame, index as u32);

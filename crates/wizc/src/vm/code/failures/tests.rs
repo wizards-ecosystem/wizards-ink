@@ -110,6 +110,7 @@ fn every_linear_producer_fact_prevents_the_no_linear_fast_path() {
 fn no_linear_capability_scan_still_preserves_nonempty_plans_and_map_cleanup() {
     let mut program = Program::default();
     program.cleanups.push(CleanupPlan {
+        retiring: None,
         entries: vec![CleanupDrop {
             slot: 0,
             moved: Vec::new(),
@@ -118,6 +119,7 @@ fn no_linear_capability_scan_still_preserves_nonempty_plans_and_map_cleanup() {
         kind: PlanKind::Scope,
     });
     program.cleanups.push(CleanupPlan {
+        retiring: None,
         entries: Vec::new(),
         vacancies: vec![Place {
             root: Root::Local(0),

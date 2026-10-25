@@ -468,6 +468,7 @@ fn an_inout_writeback_cannot_hand_a_hole_to_its_callee() {
         return_plan: 0,
     }]);
     program.cleanups.push(CleanupPlan {
+        retiring: None,
         vacancies: Vec::new(),
         entries: Vec::new(),
         kind: PlanKind::PendingCall { resume: 0 },
@@ -776,6 +777,7 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
         vec![field(0)],
     );
     disposed.cleanups.push(CleanupPlan {
+        retiring: None,
         vacancies: Vec::new(),
         entries: vec![CleanupDrop {
             slot: 0,
@@ -820,6 +822,7 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
     );
     closes.bodies[0].cells = vec![0];
     closes.cleanups.push(CleanupPlan {
+        retiring: None,
         vacancies: Vec::new(),
         entries: vec![CleanupDrop {
             slot: 1,

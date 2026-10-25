@@ -742,8 +742,6 @@ struct Walk<'a> {
     block_slots: Vec<u32>,
     block_slot_capacity: u64,
     closing: Option<StructId>,
-    /// The next take is a `close` argument destructured by its own constructor.
-    destructuring: bool,
     loop_floors: Vec<(usize, usize)>,
     loop_floor_capacity: u64,
     loop_exits: Vec<loops::LoopExits<'a>>,
@@ -802,7 +800,6 @@ impl<'a> Walk<'a> {
             block_slots: owned_vec(budget)?,
             block_slot_capacity: 0,
             closing: None,
-            destructuring: false,
             loop_floors: owned_vec(budget)?,
             loop_floor_capacity: 0,
             loop_exits: owned_vec(budget)?,
@@ -1130,19 +1127,8 @@ impl<'a> Walk<'a> {
         self.open_block()?;
         self.budget.work(1)?;
         let info = self.world.fn_info(id);
-        for param in &info.params {
-            self.budget.work(1)?;
-            if let Ty::Struct(owner, _) = &param.ty
-                && !param.inout
-                && !param.read
-                && self.world.struct_info(*owner).is_resource
-            {
-                self.budget.work(1)?;
-                if self.world.struct_info(*owner).close == Some(id) {
-                    self.closing = Some(*owner);
-                }
-                break;
-            }
+        if self.world.is_own_close(id) {
+            self.closing = self.world.resource_of(&info.params[0].ty);
         }
         for (slot, param) in info.params.iter().enumerate() {
             self.budget.work(1)?;
@@ -1242,7 +1228,7 @@ impl<'a> Walk<'a> {
                 .map(|status| &status.ownership),
             Some(Ownership::Live { .. })
         ) {
-            self.take_path(slot, Path::new(self.budget)?, self.expr_span(expr)?, false)?;
+            self.take_path(slot, Path::new(self.budget)?, self.expr_span(expr)?, false, false)?;
         }
         Ok(())
     }
@@ -1411,7 +1397,7 @@ impl<'a> Walk<'a> {
         let mut live = empty_drop_list(self.budget)?;
         for slot in &self.block_slots {
             self.budget.work(1)?;
-            if excluded.binary_search(slot).is_ok() || (*slot == 0 && self.closing.is_some()) {
+            if excluded.binary_search(slot).is_ok() {
                 continue;
             }
             let Some(status) = self.state.get(self.budget, *slot)? else {
@@ -1500,28 +1486,48 @@ impl<'a> Walk<'a> {
         budgeted_truncate(self.budget, &mut self.block_starts, last, 1)
     }
 
-    fn destructures_close_argument(
+    /// How `value` is used when `pats` take it apart: a `close`'s argument
+    /// that only its own constructor takes apart retires instead of moving.
+    fn destructuring_use(
         &self,
         value: ExprId,
-        mut pats: impl Iterator<Item = ast::PatId>,
-    ) -> Result<bool> {
+        pats: impl Iterator<Item = ast::PatId>,
+    ) -> Result<driver::Use> {
         let Some(closing) = self.closing else {
-            return Ok(false);
+            return Ok(driver::Use::Value);
         };
         self.budget.lookup(4)?;
         if !matches!(self.expr_kind(value)?, ExprKind::Name(_))
             || self.tables.name_res.get(&value) != Some(&NameRes::Local(0))
         {
-            return Ok(false);
+            return Ok(driver::Use::Value);
         }
-        pats.try_fold(true, |all, pat| {
-            self.budget.lookup(4)?;
-            Ok(all
-                && matches!(
+        let mut pending = owned_vec(self.budget)?;
+        let mut capacity = 0;
+        for pat in pats {
+            push_scalar(self.budget, &mut pending, &mut capacity, || pat)?;
+        }
+        let mut constructor = true;
+        while constructor && let Some(pat) = pending.pop() {
+            self.budget.work(1)?;
+            if let ast::PatKind::Or(alternatives) = &self.ast.pat(pat).kind {
+                for alternative in alternatives {
+                    push_scalar(self.budget, &mut pending, &mut capacity, || *alternative)?;
+                }
+            } else {
+                self.budget.lookup(4)?;
+                constructor = matches!(
                     self.tables.pat_res.get(&pat),
                     Some(PatRes::Struct { id, .. }) if *id == closing
-                ))
-        })
+                );
+            }
+        }
+        let usage = if constructor {
+            driver::Use::Retire
+        } else {
+            driver::Use::Value
+        };
+        retire::finish(self.budget, pending, Ok(usage))
     }
 
     fn has_resource_ancestor(&self, mut expr: ExprId) -> Result<bool> {
@@ -1547,8 +1553,8 @@ impl<'a> Walk<'a> {
         path: Path,
         span: Span,
         resource_ancestor: bool,
+        retires: bool,
     ) -> Result<()> {
-        let destructured = std::mem::take(&mut self.destructuring);
         self.check_comparison_path(slot, path.as_slice(), span)?;
         let Some(status) = self.state.get(self.budget, slot)? else {
             return path.finish(self.budget);
@@ -1556,7 +1562,7 @@ impl<'a> Walk<'a> {
         if slot == 0
             && path.is_empty()
             && self.closing.is_some()
-            && !destructured
+            && !retires
             && matches!(status.ownership, Ownership::Live { .. })
         {
             self.report_fixit(
@@ -2287,7 +2293,7 @@ impl<'a> Walk<'a> {
             return Ok(());
         };
         match self.linear_temp(value)? {
-            Some(slot) => self.take_path(slot, path, span, false),
+            Some(slot) => self.take_path(slot, path, span, false, false),
             None => path.finish(self.budget),
         }
     }

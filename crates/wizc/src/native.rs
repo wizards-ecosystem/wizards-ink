@@ -15676,6 +15676,7 @@ mod tests {
             Proj::Index(2),
         ]);
         program.cleanups.push(CleanupPlan {
+            retiring: None,
             vacancies: vec![Place {
                 root: Root::Local(4),
                 path: 1,

@@ -56,14 +56,19 @@ impl<'a> Compiler<'a> {
         false
     }
 
-    fn pattern_has_bindings(&self, pat: PatId) -> bool {
+    /// Whether binding this pattern does anything: it names a binding or
+    /// takes a resource apart.
+    fn pattern_binds(&self, pat: PatId) -> bool {
         let mut pending = vec![pat];
         while let Some(pat) = pending.pop() {
-            if matches!(
-                self.tables(self.module()).pat_res.get(&pat),
-                Some(PatRes::Binding(_))
-            ) {
-                return true;
+            match self.tables(self.module()).pat_res.get(&pat) {
+                Some(PatRes::Binding(_)) => return true,
+                Some(PatRes::Struct { id, .. })
+                    if self.checked.world.struct_info(*id).is_resource =>
+                {
+                    return true;
+                }
+                _ => {}
             }
             match &self.ast(self.module()).pat(pat).kind {
                 ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
@@ -124,7 +129,7 @@ impl<'a> Compiler<'a> {
         while let Some(pat) = pending.pop() {
             match &self.ast(self.module()).pat(pat).kind {
                 ast::PatKind::Or(parts) => {
-                    if self.pattern_has_bindings(pat) {
+                    if self.pattern_binds(pat) {
                         let selector = self.temp();
                         self.frame().pattern_alternatives.insert(pat, selector);
                         self.emit(Op::Int(selector, 0), span);
@@ -421,7 +426,7 @@ impl<'a> Compiler<'a> {
                     _ => {}
                 },
                 ast::PatKind::Or(alternatives) if matches!(mode, Mode::Bind) => {
-                    if !self.pattern_has_bindings(pat) {
+                    if !self.pattern_binds(pat) {
                         continue;
                     }
                     if let Some(&first) = alternatives.first() {

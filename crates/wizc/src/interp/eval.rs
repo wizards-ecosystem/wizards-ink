@@ -17,9 +17,10 @@ use crate::execution::{
 };
 use crate::interp::value::{
     Capture, ClosureValue, Heap, MapKey, Value, ValueProjection, WzBytes, WzList, WzMap,
-    checked_float, cleanup_plan, cleanup_values, compare_values, float_binary, format_value,
-    iter_advance, iter_element, iter_len, numeric_binary, numeric_unary, range_slice_bounds,
-    render_display, slice_list, take_iter_element, take_list_slice, values_equal,
+    argument_plan, checked_float, cleanup_plan, cleanup_values, compare_values, float_binary,
+    format_value, iter_advance, iter_element, iter_len, numeric_binary, numeric_unary,
+    range_slice_bounds, render_display, slice_list, take_iter_element, take_list_slice,
+    values_equal,
 };
 use crate::interp::{CallAdmission, ModuleUnit, Panic, StackEntry};
 use crate::numeric::NumOp;
@@ -265,6 +266,7 @@ impl<'a> Interp<'a> {
             }
             Err(refusal) => {
                 frame.entry_drops = Some(machine::OwnedDrop::parameters(patterns.len() as u32));
+                frame.closing = false;
                 let body_span = self.ast(frame.module).expr(body).span;
                 let panic = Panic::resource_limit(
                     refusal.at(TaskKey::ROOT, FailureSite::HostEntry, callee),

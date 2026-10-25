@@ -376,6 +376,7 @@ impl<'a> Compiler<'a> {
                         }];
                         entries.extend(this.program.cleanups[resume as usize].entries.clone());
                         let plan = this.intern_plan(CleanupPlan {
+                            retiring: None,
                             vacancies: Vec::new(),
                             entries,
                             kind: PlanKind::PendingCall { resume },
@@ -468,6 +469,7 @@ impl<'a> Compiler<'a> {
                     );
                     if this.ownership().linear_expr(inner) {
                         let plan = this.intern_plan(CleanupPlan {
+                            retiring: None,
                             vacancies: Vec::new(),
                             entries: vec![CleanupDrop {
                                 slot: value,

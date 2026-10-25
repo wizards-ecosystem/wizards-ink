@@ -293,6 +293,7 @@ fn kills_cover_every_written_register_of_every_instruction() {
     program.cleanups = vec![
         CleanupPlan::EMPTY_SCOPE,
         CleanupPlan {
+            retiring: None,
             vacancies: Vec::new(),
             entries: vec![
                 CleanupDrop {
@@ -833,6 +834,7 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
         fixture.cleanups = vec![
             CleanupPlan::EMPTY_SCOPE,
             CleanupPlan {
+                retiring: None,
                 vacancies: Vec::new(),
                 entries: vec![CleanupDrop {
                     slot: 0,

@@ -1,0 +1,22 @@
+resource Box<T> {
+    item: T
+}
+
+resource Inner {
+    n: Int
+}
+
+fn close(i: Inner) uses io {
+    let Inner(n: n) = i
+    print("closed inner {n}")
+}
+
+fn close<T>(b: Box<T>) uses io {
+    print("closing box")
+    panic("box failed")
+    let Box(item: _) = b
+}
+
+fn main() uses io {
+    let b = Box(item: Inner(n: 2))
+}
