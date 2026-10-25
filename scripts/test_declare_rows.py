@@ -64,22 +64,24 @@ class DeclareTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def make_evidence(self, revision, status, tamper=False):
-        files = {"fuzz/execution.json": b"{}\n", "logs/fuzz-0.log": b"ok\n"}
+    def make_evidence(self, revision, status, tamper=False, jobs=("fuzz",), directory=None):
+        directory = directory or self.evidence
+        report = jobs[-1]
+        files = {f"{report}/execution.json": b"{}\n", f"logs/{report}-0.log": b"ok\n"}
         for name, data in files.items():
-            (self.evidence / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.evidence / name).write_bytes(data)
+            (directory / name).parent.mkdir(parents=True, exist_ok=True)
+            (directory / name).write_bytes(data)
         manifest = {
             "kind": "nightly",
             "revision": revision,
             "status": status,
             "host": "Linux",
-            "jobs": [{"name": "fuzz"}],
+            "jobs": [{"name": job} for job in jobs],
             "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
         }
-        (self.evidence / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         if tamper:
-            (self.evidence / "fuzz" / "execution.json").write_bytes(b"changed\n")
+            (directory / report / "execution.json").write_bytes(b"changed\n")
 
     def draft(self, *rows):
         return declare_rows.draft(self.root, list(rows), "HEAD", [self.evidence], DAY)
@@ -104,10 +106,27 @@ class DeclareTests(unittest.TestCase):
         self.assertIn("](../../docs/decisions/0001-x.md)", text)
         self.assertIn("](../../ROADMAP.md#stages)", text)
         self.assertIn("FILL", text)
-        artifacts = self.root / "docs" / "research" / "artifacts" / f"nightly-{self.head[:7]}"
+        artifacts = self.root / "docs" / "research" / "artifacts" / f"nightly-fuzz-{self.head[:7]}"
         self.assertTrue((artifacts / "fuzz" / "execution.json").is_file())
         self.assertTrue((artifacts / "manifest.json").is_file())
         self.assertFalse((artifacts / "logs").exists())
+
+    def test_nightly_runs_of_one_revision_are_retained_under_their_job_sets(self):
+        five = ("compiler-memory", "asan", "soak", "coverage", "fuzz")
+        nightly = self.evidence.parent / "nightly"
+        miri = self.evidence.parent / "miri"
+        self.make_evidence(self.head, "pass", jobs=five, directory=nightly)
+        self.make_evidence(self.head, "pass", jobs=("miri",), directory=miri)
+        record = declare_rows.draft(self.root, ["G-002"], "HEAD", [nightly, miri], DAY)
+        text = record.read_text(encoding="utf-8")
+        short = self.head[:7]
+        for name, report in (
+            (f"nightly-{'+'.join(five)}-{short}", "fuzz"),
+            (f"nightly-miri-{short}", "miri"),
+        ):
+            artifacts = self.root / "docs" / "research" / "artifacts" / name
+            self.assertTrue((artifacts / report / "execution.json").is_file())
+            self.assertIn(f"[{name}](artifacts/{name}/manifest.json)", text)
 
     def test_the_record_names_its_declarer(self):
         text = self.draft("G-002").read_text(encoding="utf-8")
