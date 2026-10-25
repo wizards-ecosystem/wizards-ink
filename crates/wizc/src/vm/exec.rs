@@ -3633,6 +3633,7 @@ impl<'a> Vm<'a> {
             | Op::ReadPath(..)
             | Op::Some(..)
             | Op::IterElem(..) => unreachable!("verified operand domain"),
+            Op::Unreachable => unreachable!("a call typed `Never` never returns"),
         }
         Ok(None)
     }

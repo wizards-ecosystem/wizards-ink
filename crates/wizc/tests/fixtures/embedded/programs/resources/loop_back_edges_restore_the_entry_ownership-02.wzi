@@ -1,0 +1,15 @@
+fn main() uses io {
+    let r = Ledger(name: "r")
+    var i = 0
+    while i < 2 && i >= 0 {
+        i += 1
+    }
+    while consume_and(r, i) {
+        i += 1
+    }
+}
+
+fn consume_and(l: Ledger, n: Int) -> Bool uses io {
+    close(l)
+    n < 4
+}

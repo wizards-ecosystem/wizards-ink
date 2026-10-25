@@ -24,16 +24,11 @@ impl<'a> Walk<'a> {
             if matches!(usage, Use::Value) {
                 self.own_result(expr, Flow::Normal)?;
             }
-            work.flow = Flow::Normal;
             return Ok(());
         }
         work.push(|| Frame::AfterExpr(expr, !matches!(usage, Use::Walk)))?;
         match self.expr_kind(expr)? {
             ExprKind::Missing(children) => {
-                work.flow = Flow::Normal;
-                if !children.is_empty() {
-                    work.push(|| Frame::Flow(Flow::Normal))?;
-                }
                 for &child in children.iter().rev() {
                     self.budget.work(1)?;
                     work.push(|| Frame::Expr(child, Use::Walk))?;
@@ -43,9 +38,8 @@ impl<'a> Walk<'a> {
             | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
-            | ExprKind::Name(_) => work.flow = Flow::Normal,
+            | ExprKind::Name(_) => {}
             ExprKind::Str(parts) => {
-                work.push(|| Frame::Flow(Flow::Normal))?;
                 for part in parts.iter().rev() {
                     self.budget.work(1)?;
                     if let ast::StrPart::Hole { expr, .. } = part {
@@ -57,7 +51,6 @@ impl<'a> Walk<'a> {
             ExprKind::Field { base, .. } => {
                 let place = self.place(expr)?;
                 let linear = self.linear_ty(expr)?.is_some();
-                work.push(|| Frame::Flow(Flow::Normal))?;
                 work.push(|| Frame::Discard(*base, span))?;
                 match place {
                     Some((PlaceRoot::Local(slot), path)) => {
@@ -117,7 +110,6 @@ impl<'a> Walk<'a> {
             }
             ExprKind::Call { callee, args, .. } => {
                 self.lint_send(expr)?;
-                work.push(|| Frame::Flow(Flow::Normal))?;
                 work.push(|| Frame::Writebacks(expr))?;
                 work.push(|| Frame::Discard(*callee, span))?;
                 work.push(|| Frame::Arguments(expr, args))?;
@@ -139,7 +131,6 @@ impl<'a> Walk<'a> {
                         "consume it with `pop`, `remove`, or linear iteration",
                     )?;
                 }
-                work.push(|| Frame::Flow(Flow::Normal))?;
                 if !consuming {
                     work.push(|| Frame::Discard(*base, span))?;
                 }
@@ -159,7 +150,6 @@ impl<'a> Walk<'a> {
             }
             ExprKind::Binary { op, lhs, rhs } => {
                 if op.is_comparison() {
-                    work.push(|| Frame::Flow(Flow::Normal))?;
                     work.push(|| Frame::Discard(*rhs, span))?;
                     work.push(|| Frame::Discard(*lhs, span))?;
                     work.push(|| Frame::EndComparisonLoan)?;
@@ -167,7 +157,6 @@ impl<'a> Walk<'a> {
                     work.push(|| Frame::ComparisonLoan(*lhs))?;
                     work.push(|| Frame::Expr(*lhs, Use::Borrow))?;
                 } else {
-                    work.push(|| Frame::Flow(Flow::Normal))?;
                     work.push(|| Frame::Consume(*rhs))?;
                     work.push(|| Frame::Consume(*lhs))?;
                     if matches!(op, ast::BinOp::And | ast::BinOp::Or | ast::BinOp::OrElse) {
@@ -179,7 +168,6 @@ impl<'a> Walk<'a> {
                 }
             }
             ExprKind::Chain { operands, .. } => {
-                work.push(|| Frame::Flow(Flow::Normal))?;
                 for operand in operands.iter().rev() {
                     self.budget.work(1)?;
                     work.push(|| Frame::Discard(*operand, span))?;
@@ -216,7 +204,6 @@ impl<'a> Walk<'a> {
             }
             ExprKind::Block(block) => {
                 self.open_block()?;
-                work.flow = Flow::Normal;
                 work.push(|| {
                     Frame::BlockNext(BlockState {
                         span,
@@ -228,7 +215,6 @@ impl<'a> Walk<'a> {
             }
             ExprKind::Closure { params, body, .. } => {
                 if !published_closure_body(self.budget, self.tables, expr)? {
-                    work.flow = Flow::Normal;
                     return Ok(());
                 }
                 let spawned = std::mem::replace(&mut self.in_spawn, false);
@@ -285,7 +271,7 @@ impl<'a> Walk<'a> {
                 let block_starts = owned_vec(self.budget)?;
                 let block_slots = owned_vec(self.budget)?;
                 let loop_floors = owned_vec(self.budget)?;
-                let break_states = owned_vec(self.budget)?;
+                let loop_exits = owned_vec(self.budget)?;
                 let comparison_loans = owned_vec(self.budget)?;
                 let read_loans = owned_vec(self.budget)?;
                 let outer = ClosureState {
@@ -306,8 +292,8 @@ impl<'a> Walk<'a> {
                     block_slot_capacity: std::mem::replace(&mut self.block_slot_capacity, 0),
                     loop_floors: std::mem::replace(&mut self.loop_floors, loop_floors),
                     loop_floor_capacity: std::mem::replace(&mut self.loop_floor_capacity, 0),
-                    break_states: std::mem::replace(&mut self.break_states, break_states),
-                    break_state_capacity: std::mem::replace(&mut self.break_state_capacity, 0),
+                    loop_exits: std::mem::replace(&mut self.loop_exits, loop_exits),
+                    loop_exit_capacity: std::mem::replace(&mut self.loop_exit_capacity, 0),
                     closing: self.closing.take(),
                     spawned: std::mem::replace(&mut self.spawned, spawned.then_some((expr, base))),
                     body: std::mem::replace(&mut self.body, self.ast.expr(*body).span),
@@ -333,20 +319,22 @@ impl<'a> Walk<'a> {
             }
             kind @ (ExprKind::Break | ExprKind::Continue) => {
                 let floors = self.loop_floors.last().copied().unwrap_or((0, 0));
-                if matches!(kind, ExprKind::Break) {
-                    self.record_drops(span, floors.0)?;
+                let breaks = matches!(kind, ExprKind::Break);
+                self.record_drops(span, if breaks { floors.0 } else { floors.1 })?;
+                if !self.loop_exits.is_empty() {
                     let state = self.state.copy_in(self.budget)?;
-                    if let Some(states) = self.break_states.last_mut() {
-                        states.push(self.budget, state)?;
-                    }
-                    work.flow = Flow::Break;
-                } else {
-                    self.record_drops(span, floors.1)?;
-                    work.flow = Flow::Continue;
+                    let exits = self.loop_exits.last_mut().expect("an enclosing loop");
+                    let states = if breaks {
+                        &mut exits.breaks
+                    } else {
+                        &mut exits.continues
+                    };
+                    states.push(self.budget, state)?;
                 }
+                work.flow = Flow::Diverged;
             }
             ExprKind::Return(value) => {
-                work.push(|| Frame::Flow(Flow::Return))?;
+                work.push(|| Frame::Flow(Flow::Diverged))?;
                 work.push(|| Frame::Drops(span))?;
                 if let Some(value) = value {
                     work.push(|| Frame::Consume(*value))?;
@@ -354,7 +342,6 @@ impl<'a> Walk<'a> {
                 }
             }
             ExprKind::Try(inner) => {
-                work.push(|| Frame::Flow(Flow::Normal))?;
                 work.push(|| Frame::Drops(span))?;
                 work.push(|| Frame::Consume(*inner))?;
                 work.push(|| Frame::Expr(*inner, Use::Value))?;
@@ -370,7 +357,6 @@ impl<'a> Walk<'a> {
             }
             ExprKind::List(items) | ExprKind::Tuple(items) => work.aggregate(items)?,
             ExprKind::MapLit(pairs) => {
-                work.push(|| Frame::Flow(Flow::Normal))?;
                 for (key, value) in pairs.iter().rev() {
                     self.budget.work(1)?;
                     work.push(|| Frame::Consume(*value))?;

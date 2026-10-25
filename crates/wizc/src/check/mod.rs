@@ -387,6 +387,50 @@ pub enum IndexKind {
     MapKey,
 }
 
+/// Whether evaluating `expr` never yields a value: its type is `Never`, or it
+/// is a hole, which panics when reached.
+pub(crate) fn never_yields(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
+    matches!(ast.expr(expr).kind, ast::ExprKind::Hole)
+        || matches!(tables.expr_tys.get(&expr), Some(Ty::Never))
+}
+
+/// The operands `expr` evaluates, in order, before its own operation runs, up to
+/// and including the first that never yields a value, when one does. The
+/// operation is then unreachable, and the checker records nothing for it.
+pub(crate) fn diverging_operands(
+    tables: &ModuleTables,
+    ast: &ast::Module,
+    expr: ast::ExprId,
+) -> Option<Vec<ast::ExprId>> {
+    use ast::{BinOp, ExprKind};
+    let mut operands = match &ast.expr(expr).kind {
+        ExprKind::Field { base, .. } if !tables.name_res.contains_key(&expr) => vec![*base],
+        ExprKind::Index { base, index } => vec![*base, *index],
+        ExprKind::Unary { operand, .. } => vec![*operand],
+        ExprKind::Binary {
+            op: BinOp::And | BinOp::Or | BinOp::OrElse,
+            lhs,
+            ..
+        } => vec![*lhs],
+        ExprKind::Binary { lhs, rhs, .. } => vec![*lhs, *rhs],
+        ExprKind::MethodCall {
+            base,
+            optional: true,
+            ..
+        } => vec![*base],
+        ExprKind::MethodCall { base, args, .. } => std::iter::once(*base)
+            .chain(args.iter().map(|arg| arg.value))
+            .collect(),
+        ExprKind::Call { args, .. } => args.iter().map(|arg| arg.value).collect(),
+        _ => return None,
+    };
+    let last = operands
+        .iter()
+        .position(|&operand| never_yields(tables, ast, operand))?;
+    operands.truncate(last + 1);
+    Some(operands)
+}
+
 /// What an index projection names as a place, and whether it went through a map
 /// entry. Read by the checker and the query API, so the two cannot disagree.
 /// An index the checker never classified is not a place.

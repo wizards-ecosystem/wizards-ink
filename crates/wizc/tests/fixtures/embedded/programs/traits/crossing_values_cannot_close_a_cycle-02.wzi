@@ -1,4 +1,0 @@
-fn main() {
-    let ch: Channel<Int> = channel(1)
-    ch.send(ch)
-}

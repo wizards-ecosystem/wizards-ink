@@ -2392,7 +2392,7 @@ fn empty_generic_variant_branches_keep_the_same_conservative_owner() {
 }
 
 #[test]
-fn a_direct_exit_has_no_normal_result_but_returning_calls_stay_strict() {
+fn a_never_call_has_no_normal_result_but_returning_calls_stay_strict() {
     let mut program = fixture(
         vec![
             Op::Int(2, 0),
@@ -2403,10 +2403,17 @@ fn a_direct_exit_has_no_normal_result_but_returning_calls_stay_strict() {
                 1,
                 0,
             ),
+            Op::Unreachable,
             Op::Call(0, Callee::Fn(crate::check::types::FnId(0)), 1, 1, 0),
             Op::Return(0),
         ],
-        vec![Class::None, Class::Counted, Class::None, Class::None],
+        vec![
+            Class::None,
+            Class::Counted,
+            Class::None,
+            Class::None,
+            Class::None,
+        ],
         Vec::new(),
         3,
     );
@@ -2417,7 +2424,7 @@ fn a_direct_exit_has_no_normal_result_but_returning_calls_stay_strict() {
     });
     let pending = pending_plan(&mut program, 0, 0);
     program.bodies[0].unwind[1] = pending;
-    program.bodies[0].unwind[2] = pending;
+    program.bodies[0].unwind[3] = pending;
     let mut called = fixture(
         vec![Op::Return(0)],
         vec![Class::None],
@@ -2433,16 +2440,16 @@ fn a_direct_exit_has_no_normal_result_but_returning_calls_stay_strict() {
     program.bodies.push(called);
     program.fns[0] = BodyId(1);
     assert_eq!(ownership::verify(&program), Ok(()));
-    program.builtins[0].kind = crate::check::world::Builtin::Print;
+    program.bodies[0].code[2] = Op::Jump(3);
     refusal(
         &program,
-        2,
+        3,
         "ownership declarations agree with transferred payloads",
     );
 }
 
 #[test]
-fn panic_and_exit_stop_normal_flow_without_losing_active_linear_owners() {
+fn a_never_call_stops_normal_flow_without_losing_active_linear_owners() {
     for kind in [
         crate::check::world::Builtin::Exit,
         crate::check::world::Builtin::Panic,
@@ -2462,10 +2469,17 @@ fn panic_and_exit_stop_normal_flow_without_losing_active_linear_owners() {
                     1,
                     0,
                 ),
+                Op::Unreachable,
                 Op::Call(3, Callee::Fn(crate::check::types::FnId(0)), 1, 1, 0),
                 Op::Return(3),
             ],
-            vec![argument_class, Class::Counted, Class::None, Class::None],
+            vec![
+                argument_class,
+                Class::Counted,
+                Class::None,
+                Class::None,
+                Class::None,
+            ],
             linear_parameter(),
             4,
         );
@@ -2476,7 +2490,7 @@ fn panic_and_exit_stop_normal_flow_without_losing_active_linear_owners() {
         });
         let owner = owner_plan(&mut program, &[(0, Vec::new())]);
         let pending = pending_plan(&mut program, owner, owner);
-        program.bodies[0].unwind = vec![owner, pending, pending, owner];
+        program.bodies[0].unwind = vec![owner, pending, owner, pending, owner];
         let called = fixture(
             vec![Op::Return(0)],
             vec![Class::None],
@@ -2498,10 +2512,10 @@ fn panic_and_exit_stop_normal_flow_without_losing_active_linear_owners() {
             "cleanup claims equal independently derived linear ownership",
         );
         program.bodies[0].unwind[1] = pending;
-        program.builtins[0].kind = crate::check::world::Builtin::Print;
+        program.bodies[0].code[2] = Op::Jump(3);
         refusal(
             &program,
-            2,
+            3,
             "ownership declarations agree with transferred payloads",
         );
     }

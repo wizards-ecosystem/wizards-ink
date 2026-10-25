@@ -253,7 +253,8 @@ impl Checker<'_> {
                     }
                 }
             }
-            Ty::Error | Ty::Never => materialize::error_type(self.budget)?,
+            Ty::Never => materialize::never_type(self.budget)?,
+            Ty::Error => materialize::error_type(self.budget)?,
             Ty::Var(_) => {
                 self.error(
                     "cannot-infer",

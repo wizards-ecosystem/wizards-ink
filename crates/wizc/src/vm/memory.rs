@@ -30,6 +30,7 @@ fn block_starts(body: &Body) -> Vec<usize> {
                 | Op::IncrementInt(..)
                 | Op::Return(..)
                 | Op::Panic(..)
+                | Op::Unreachable
         ) {
             starts.extend(
                 successors(&body.code, pc)
@@ -1472,6 +1473,7 @@ fn borrow_call_arguments(
                     | Op::IncrementInt(..)
                     | Op::Return(_)
                     | Op::Panic(_)
+                    | Op::Unreachable
                     | Op::Call(..)
                     | Op::CallDefault(..)
                     | Op::ConstRef(..)
@@ -1693,6 +1695,7 @@ fn insert_releases(
             | Op::IncrementInt(_, _)
             | Op::Return(_)
             | Op::Panic(_)
+            | Op::Unreachable
             | Op::Release(_)
             | Op::Cleanup(..) => {}
             _ => {
@@ -1991,7 +1994,7 @@ fn successors(code: &[Op], pc: usize) -> Vec<usize> {
         Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
             vec![pc + 1, target as usize]
         }
-        Op::Return(_) | Op::Panic(_) => Vec::new(),
+        Op::Return(_) | Op::Panic(_) | Op::Unreachable => Vec::new(),
         _ => vec![pc + 1],
     }
 }
@@ -2165,7 +2168,7 @@ fn flow(
             def_reg(dst);
         }
 
-        Op::Jump(_) | Op::ScopeEnter | Op::ScopeExit => {}
+        Op::Jump(_) | Op::ScopeEnter | Op::ScopeExit | Op::Unreachable => {}
         Op::IncrementInt(reg, _) => {
             use_reg(reg);
             def_reg(reg);

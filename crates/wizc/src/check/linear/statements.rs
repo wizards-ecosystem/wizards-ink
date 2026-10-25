@@ -42,7 +42,6 @@ impl<'a> Walk<'a> {
                 span: stmt.span,
             })?,
             StmtKind::Assert { cond, message } => {
-                work.push(|| Frame::Flow(Flow::Normal))?;
                 work.push(|| Frame::Unwind(stmt.span))?;
                 if let Some(message) = message {
                     work.push(|| Frame::Maybe(*message, Use::Value))?;

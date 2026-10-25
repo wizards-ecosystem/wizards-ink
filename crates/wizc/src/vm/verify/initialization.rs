@@ -801,7 +801,7 @@ impl State {
                     self.invalidate_cells();
                 }
             }
-            Op::ScopeEnter => {}
+            Op::ScopeEnter | Op::Unreachable => {}
             Op::Assign(..)
             | Op::Load(..)
             | Op::Store(..)
@@ -842,7 +842,7 @@ fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
         Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
             [Some(next), Some(target as usize)]
         }
-        Op::Return(_) | Op::Panic(_) => [None, None],
+        Op::Return(_) | Op::Panic(_) | Op::Unreachable => [None, None],
         _ => [Some(next), None],
     }
 }
@@ -907,6 +907,7 @@ fn verify_body(
                 | Op::JumpIfIntGe(..)
                 | Op::Return(_)
                 | Op::Panic(_)
+                | Op::Unreachable
         ) {
             starts.push(pc + 1);
             starts.extend(successors(op, pc + 1).into_iter().flatten());

@@ -1,0 +1,15 @@
+fn pick(n: Int) uses io {
+    let fail = panic
+    let older = Ledger(name: "older {n}")
+    let kept = Ledger(name: "kept {n}")
+    match n {
+        0 => close(kept)
+        _ => fail("inner {n}")
+    }
+    close(older)
+}
+
+fn main() uses io {
+    pick(0)
+    pick(1)
+}

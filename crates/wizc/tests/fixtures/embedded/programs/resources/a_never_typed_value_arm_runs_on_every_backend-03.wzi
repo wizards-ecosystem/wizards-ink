@@ -1,0 +1,15 @@
+fn go(n: Int) -> Int uses io {
+    let mine = Ledger(name: "mine {n}")
+    let r = if n == 0 {
+        close(mine)
+        n
+    } else {
+        panic("outer {n}")
+    }
+    r
+}
+
+fn main() uses io {
+    print("{go(0)}")
+    print("{go(1)}")
+}

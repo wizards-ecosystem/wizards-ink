@@ -1258,9 +1258,10 @@ fn a_conditional_generic_conformance_needs_its_bound() {
     );
 }
 
-/// Which backend ran each interface crucible's clean program: the native
-/// regions the tier entered and the chunks it handed back to the VM. A count
-/// of zero regions means the program ran on the VM alone.
+/// Where each interface crucible's clean program runs: the native regions the
+/// tier entered and the chunks that ended in a VM fallback. Every crucible
+/// enters the native tier and nearly every region falls back, so a moved pin
+/// means the tier now enters or stops somewhere else.
 #[test]
 fn interface_crucibles_attribute_their_backends() {
     let counts = |source: &str, modules: &[(&str, &str)]| {
@@ -1976,9 +1977,10 @@ fn transfer_is_derived_structurally() {
 }
 
 /// A channel or task handle never crosses, so no crossing can close a cycle
-/// of identities: a channel of channels, a channel sent on itself bare or
-/// inside a resource, a channel of tasks, and a task whose result is its
-/// spawner's channel are each refused, naming the handle.
+/// of identities: a channel of channels, a channel sent on itself inside a
+/// resource, a channel of tasks, and a task whose result is its spawner's
+/// channel are each refused, naming the handle. A bare self-send never types:
+/// its element would be its own channel type.
 #[test]
 fn crossing_values_cannot_close_a_cycle() {
     for (source, expected) in [
@@ -1990,12 +1992,6 @@ fn crossing_values_cannot_close_a_cycle() {
                 "missing-bound: `Channel<Int>` must cross between tasks here: `Channel` needs it, but it does not",
                 "missing-bound: `Channel<Int>` must cross between tasks here: `channel` needs it, but `Channel<Int>` does not",
             ][..],
-        ),
-        (
-            include_str!(
-                "fixtures/embedded/programs/traits/crossing_values_cannot_close_a_cycle-02.wzi"
-            ),
-            &["type-mismatch: this expression has type Channel<Int>, but Int is required here"],
         ),
         (
             include_str!(

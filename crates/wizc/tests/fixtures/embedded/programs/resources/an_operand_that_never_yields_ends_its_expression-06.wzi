@@ -1,0 +1,7 @@
+fn main() uses io {
+    let c = false
+    if c {
+        let _ = ???.len()
+    }
+    print("fine")
+}

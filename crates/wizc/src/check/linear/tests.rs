@@ -2026,7 +2026,7 @@ fn deep_branch_loop_and_closure_contexts_use_the_default_stack() {
         walk.leave_block(flow, ast.expr(body).span, None).unwrap();
         assert!(walk.block_starts.is_empty());
         assert!(walk.loop_floors.is_empty());
-        assert!(walk.break_states.is_empty());
+        assert!(walk.loop_exits.is_empty());
         walk.finish().unwrap();
         assert!(output.diagnostics.as_slice().is_empty());
         assert!(output.drops.values.is_empty());

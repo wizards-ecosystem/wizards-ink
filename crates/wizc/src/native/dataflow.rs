@@ -11,7 +11,7 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
         Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
             vec![pc + 1, target as usize]
         }
-        Op::Return(_) | Op::Panic(_) => Vec::new(),
+        Op::Return(_) | Op::Panic(_) | Op::Unreachable => Vec::new(),
         Op::Int(..)
         | Op::Float(..)
         | Op::Number(..)
@@ -368,7 +368,8 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
         | Op::JumpIfIntGe(_, _, _)
         | Op::CheckPlace(_, _)
         | Op::ScopeEnter
-        | Op::ScopeExit => {}
+        | Op::ScopeExit
+        | Op::Unreachable => {}
         Op::Assign(..)
         | Op::Load(..)
         | Op::Store(..)

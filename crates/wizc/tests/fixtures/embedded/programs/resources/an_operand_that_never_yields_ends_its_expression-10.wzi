@@ -1,0 +1,8 @@
+fn pick<T>(c: Bool, x: T) -> T {
+    if c { x } else { panic("no") }
+}
+
+fn main() uses io {
+    close(pick(true, Ledger(name: "p")))
+    close(pick(false, Ledger(name: "q")))
+}

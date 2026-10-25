@@ -1,0 +1,9 @@
+fn main() uses io {
+    var r = Ledger(name: "r0")
+    close(r)
+    for i in 1..3 {
+        r = Ledger(name: "r{i}")
+    }
+    r = Ledger(name: "after")
+    print("end")
+}

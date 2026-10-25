@@ -1,0 +1,5 @@
+fn main() uses io {
+    print("start")
+    let x: Int = ~panic("p")
+    print("{x}")
+}

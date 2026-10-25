@@ -1,0 +1,22 @@
+fn note(n: Int) uses io {
+    print("noting {n}")
+}
+
+fn pick(n: Int) uses io {
+    let older = Ledger(name: "older {n}")
+    let kept = Ledger(name: "kept {n}")
+    match n {
+        0 => close(kept)
+        _ => {
+            note(n)
+            panic("inner {n}")
+            close(kept)
+        }
+    }
+    close(older)
+}
+
+fn main() uses io {
+    pick(0)
+    pick(1)
+}

@@ -17,7 +17,7 @@ fn edges(op: Op, pc: usize) -> Vec<usize> {
         Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
             vec![pc + 1, target as usize]
         }
-        Op::Return(_) | Op::Panic(_) => Vec::new(),
+        Op::Return(_) | Op::Panic(_) | Op::Unreachable => Vec::new(),
         _ => vec![pc + 1],
     }
 }

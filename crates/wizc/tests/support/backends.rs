@@ -3,10 +3,12 @@
 
 use wizc::{interp, project, vm};
 
-/// What one launch of `main` printed and the panic it ended with, if any.
+/// What one launch of `main` printed, its exit status, and the panic it ended
+/// with, if any.
 #[derive(Debug, PartialEq)]
 pub struct Launched {
     pub stdout: String,
+    pub code: u8,
     pub failure: Option<String>,
 }
 
@@ -33,32 +35,42 @@ pub fn checked(source: &str) -> (Vec<project::ModuleData>, wizc::check::Checked)
 }
 
 pub fn launch_everywhere(source: &str) -> Vec<(&'static str, Launched)> {
+    launch_everywhere_with(source, wizc::execution::ExecutionProfile::default())
+}
+
+pub fn launch_everywhere_with(
+    source: &str,
+    profile: wizc::execution::ExecutionProfile,
+) -> Vec<(&'static str, Launched)> {
     let source = source.to_owned();
     std::thread::spawn(move || {
         let (modules, checked) = checked(&source);
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
         let launch = wizc::authority::Launch::unflagged(&checked);
         let driver = || {
-            let mut driver = wizc::runtime::SimulationDriver::new(interp::eval::TEST_SEED);
+            let mut driver =
+                wizc::runtime::SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
             driver.strategy = wizc::runtime::ScheduleStrategy::Fifo;
             driver
         };
         let mut runs = Vec::new();
         let mut tree = driver();
-        let outcome = interp::run_main_with_driver(&checked, &units, &launch, &mut tree);
+        let outcome = interp::run_main_with_profile(&checked, &units, &launch, &mut tree, profile);
         runs.push((
             "tree",
             Launched {
                 stdout: tree.stdout,
+                code: outcome.code,
                 failure: outcome.failure,
             },
         ));
         let mut bytecode = driver();
-        let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut bytecode);
+        let outcome = vm::run_main_with_profile(&checked, &units, &launch, &mut bytecode, profile);
         runs.push((
             "VM",
             Launched {
                 stdout: bytecode.stdout,
+                code: outcome.code,
                 failure: outcome.failure,
             },
         ));
@@ -72,7 +84,7 @@ pub fn launch_everywhere(source: &str) -> Vec<(&'static str, Launched)> {
                 &units,
                 &launch,
                 &mut machine,
-                wizc::execution::ExecutionProfile::default(),
+                profile,
                 Some(vm::NativeTier {
                     program: &program,
                     native: &native,
@@ -82,6 +94,7 @@ pub fn launch_everywhere(source: &str) -> Vec<(&'static str, Launched)> {
                 "native",
                 Launched {
                     stdout: machine.stdout,
+                    code: outcome.code,
                     failure: outcome.failure,
                 },
             ));
@@ -92,9 +105,13 @@ pub fn launch_everywhere(source: &str) -> Vec<(&'static str, Launched)> {
     .expect("the backends finish")
 }
 
-/// Every backend prints `expected`, line for line, and ends as `failure` says.
+/// Every backend prints `expected`, line for line, and ends as `failure` says,
+/// with the status the tree walker ends with.
 pub fn assert_everywhere(source: &str, expected: &str, failure: Option<&str>) {
-    for (backend, launched) in launch_everywhere(source) {
+    let launched = launch_everywhere(source);
+    let status = launched[0].1.code;
+    for (backend, launched) in launched {
+        assert_eq!(launched.code, status, "{backend}");
         assert_eq!(launched.failure.as_deref(), failure, "{backend}");
         let lines: Vec<_> = launched.stdout.lines().collect();
         let wanted: Vec<_> = expected.lines().collect();
