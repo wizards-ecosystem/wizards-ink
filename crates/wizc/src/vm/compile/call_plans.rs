@@ -18,16 +18,19 @@ impl Compiler<'_> {
     }
 
     pub(super) fn writeback_plan(&mut self, expr: ExprId, ordinal: u32) -> u32 {
-        let entries = self
-            .ownership()
-            .writeback_drops(expr, ordinal)
-            .expect("checked writeback delivery state")
-            .iter()
-            .map(|drop| CleanupDrop {
-                slot: drop.slot,
-                moved: drop.moved.clone(),
-            })
-            .collect();
+        let ownership = self.ownership();
+        let entries = match ownership.writeback_drops(expr, ordinal) {
+            Some(drops) => drops
+                .iter()
+                .map(|drop| CleanupDrop {
+                    slot: drop.slot,
+                    moved: drop.moved.clone(),
+                })
+                .collect(),
+            // A call after a statement that diverged is compiled but never reached.
+            None if ownership.pre_call_drops(expr).is_none() => Vec::new(),
+            None => panic!("checked writeback delivery state"),
+        };
         self.intern_plan(CleanupPlan {
             retiring: None,
             vacancies: Vec::new(),
