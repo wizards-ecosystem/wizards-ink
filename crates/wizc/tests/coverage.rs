@@ -437,6 +437,67 @@ fn a_cancelled_child_fails_its_cancellation_boundary_at_its_last_return() {
     );
 }
 
+/// A Copy body leaves a scope with its general body's instructions, so the
+/// close of an owner older than the scope counts at that owner's own cleanup.
+#[test]
+fn a_copy_body_credits_a_scope_exit_cleanup_to_its_own_instruction() {
+    let (program, failure, report, stdout) = covered_main(include_str!(
+        "fixtures/embedded/programs/coverage/copy_scope_exit.wzi"
+    ));
+    assert_eq!(failure, None);
+    assert_eq!(stdout, "closed 1
+1
+");
+    let general = (0..program.bodies().len())
+        .find(|index| {
+            let body = vm::code::BodyId(*index as u32);
+            program.bodies()[*index].name == "f" && program.general_body(body) == body
+        })
+        .expect("the general body");
+    let copy = (0..program.bodies().len())
+        .map(|index| vm::code::BodyId(index as u32))
+        .find(|body| {
+            body.0 as usize != general
+                && program.general_body(*body) == vm::code::BodyId(general as u32)
+        })
+        .expect("the Copy body");
+    let shape = |body: &vm::code::Body| {
+        body.code
+            .iter()
+            .map(std::mem::discriminant)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        shape(program.body(copy)),
+        shape(&program.bodies()[general])
+    );
+    let cleanup = report
+        .cleanups
+        .iter()
+        .find(|cleanup| cleanup.mode == vm::coverage::CleanupMode::Normal)
+        .expect("the close of `r`");
+    assert!(cleanup.entered && cleanup.completed && cleanup.failed.is_none());
+    assert_eq!(cleanup.anchor.body, general as u32);
+    let pc = cleanup.anchor.pc.expect("an instruction anchor") as usize;
+    let code = &program.bodies()[general].code;
+    assert!(
+        matches!(code[pc], vm::code::Op::Cleanup(..))
+            && matches!(code[pc - 1], vm::code::Op::ScopeExit),
+        "{:?}",
+        &code[..=pc]
+    );
+    assert!(
+        report
+            .sites
+            .iter()
+            .any(|site| site.body == general as u32
+                && site.pc == pc as u32
+                && site.counts.executions == 1),
+        "{:?}",
+        report.sites
+    );
+}
+
 #[test]
 fn scheduler_child_cancellation_and_depth_checkpoints_keep_actual_origins() {
     for source in [
