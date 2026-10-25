@@ -283,7 +283,7 @@ impl<'a> Walk<'a> {
                     walk.take()?;
                     checker.error("empty-match", span, "match needs at least one arm")?;
                     walk.result(materialize::error_type(walk.budget)?)?;
-                } else if !matches!(resolved, Ty::Error) {
+                } else if !matches!(resolved, Ty::Error | Ty::Never) {
                     let diagnostics = exhaust::check_match(
                         checker.world,
                         checker.module_id,
