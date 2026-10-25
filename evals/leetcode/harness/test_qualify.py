@@ -285,8 +285,7 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual(result["all150Dispositions"][0]["currentVerification"], "timeout")
 
     def test_premium_exclusion_leaves_the_local_outcome_to_the_catalogue(self):
-        codec = self.write(self.suite / "problems/lc0271_encode_and_decode_strings.wzi", "fn main() {}
-")
+        codec = self.write(self.suite / "problems/lc0271_encode_and_decode_strings.wzi", "fn main() {}\n")
         self.json(self.suite / "problems/catalog.json", {"problems": [
             dict(id=1, title="Two Sum", category="arrays", wizzy_scope="in"),
             dict(id=271, title="Encode and Decode Strings", category="strings", wizzy_scope="in")]})

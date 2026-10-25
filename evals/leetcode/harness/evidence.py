@@ -13,6 +13,8 @@ import uuid
 
 SUITE = Path(__file__).resolve().parent.parent
 REPO = SUITE.parent.parent
+
+
 def cargo_binary(target, name):
     return target / "release" / (name + ".exe" if sys.platform == "win32" else name)
 
