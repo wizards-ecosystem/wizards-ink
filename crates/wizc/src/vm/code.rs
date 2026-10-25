@@ -738,14 +738,18 @@ impl Program {
     }
 
     /// The body a closure value runs: its site's Copy body when the frame that
-    /// created it ran a Copy plan.
+    /// created it ran a Copy plan. A REPL entry is refused before it runs unless
+    /// every retained closure's body, of either plan, is still there.
     pub(crate) fn closure_target(&self, closure: &crate::interp::value::ClosureValue) -> BodyId {
         let key = (closure.module.0, closure.site);
-        if closure.copy {
-            self.copy_closure_bodies[&key]
+        let bodies = if closure.copy {
+            &self.copy_closure_bodies
         } else {
-            self.closure_bodies[&key]
-        }
+            &self.closure_bodies
+        };
+        *bodies
+            .get(&key)
+            .expect("a closure value's site has a body of its plan")
     }
 
     /// The body the call at `pc` of `caller` enters, for a named or dictionary callee.
