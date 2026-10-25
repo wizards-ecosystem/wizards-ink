@@ -1935,14 +1935,17 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    /// A root that a later argument moved was already refused by
+    /// `check_access`, so only a live root takes part in writeback.
     fn owned_writeback_place(&self, expr: ExprId) -> Result<Option<(u32, Path)>> {
         let Some((root, path)) = self.place(expr)? else {
             return Ok(None);
         };
         if let PlaceRoot::Local(slot) = root
-            && self.state.get(self.budget, slot)?.is_some_and(|status| {
-                !matches!(status.ownership, Ownership::Borrowed | Ownership::Read)
-            })
+            && self
+                .state
+                .get(self.budget, slot)?
+                .is_some_and(|status| matches!(status.ownership, Ownership::Live { .. }))
         {
             return Ok(Some((slot, path)));
         }

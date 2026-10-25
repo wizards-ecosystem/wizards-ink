@@ -1,0 +1,18 @@
+struct Pair {
+    a: Ledger
+    b: Ledger
+}
+
+fn absorb(l: inout Ledger, other: Pair) uses io {
+    match other {
+        Pair(a: x, b: y) => {
+            close(y)
+            close(x)
+        }
+    }
+}
+
+fn main() uses io {
+    var p = Pair(a: Ledger(name: "a"), b: Ledger(name: "b"))
+    absorb(&p.a, p)
+}

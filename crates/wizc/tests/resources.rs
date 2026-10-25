@@ -116,6 +116,25 @@ fn a_read_loan_leaves_its_sibling_free() {
     );
 }
 
+/// A call takes its `inout` places after every argument, so a later argument
+/// that moves the place's root, outright or on one branch, is a use after
+/// the move (spec 02).
+#[test]
+fn an_inout_field_whose_root_a_later_argument_moves_is_refused() {
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/an_inout_field_whose_root_a_later_argument_moves_is_refused-01.wzi"
+        )),
+        ["use-after-move"]
+    );
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/an_inout_field_whose_root_a_later_argument_moves_is_refused-02.wzi"
+        )),
+        ["use-after-move", "use-after-move", "resource-not-consumed"]
+    );
+}
+
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }
