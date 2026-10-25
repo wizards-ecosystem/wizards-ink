@@ -53,24 +53,21 @@ fn a_wildcard_abandons_what_it_discards_when_it_binds() {
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
-/// A dictionary built into a register that a resource argument used earlier
-/// declares its own class instead of keeping the resource's.
+const DICTIONARY_AFTER_RESOURCE: &str = "a 2\nb 3\na 1003\nb 12\na 4\nb 6\nclosed o\na 1\n\
+     b Err(Wrapped(\"w\"))\nclosed p\na 1\nb 3\nclosed q\na 1\nb    8\na 1\nb 5 7\na held\nb 3\n\
+     closed held\na 3\nb 3\na 1\nb <Pair(a: 1, b: 2)> 3 [9]\n";
+
+/// A dictionary built into a register that a consumed resource temporary used
+/// earlier declares its own class instead of keeping the resource's: each
+/// trigger pair (a consumption in a hole, then a dictionary call) and each
+/// non-trigger pair runs in its own function.
 #[test]
 fn a_dictionary_reuses_a_resource_argument_register() {
     let (out, panic) = run_both(include_str!(
         "fixtures/embedded/programs/resources/a_dictionary_reuses_a_resource_argument_register-01.wzi"
     ));
     assert!(panic.is_empty(), "{panic}");
-    assert_eq!(
-        out,
-        "closed p
-l 1
-z 3
-closed q
-g 1
-y 4
-"
-    );
+    assert_eq!(out, DICTIONARY_AFTER_RESOURCE);
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {

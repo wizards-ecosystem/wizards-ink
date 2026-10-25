@@ -373,7 +373,9 @@ fn read_default_ownership_survives_native_calls_and_abnormal_exits() {
             include_str!(
                 "fixtures/embedded/programs/resources/a_dictionary_reuses_a_resource_argument_register-01.wzi"
             ),
-            "closed p\nl 1\nz 3\nclosed q\ng 1\ny 4\n",
+            "a 2\nb 3\na 1003\nb 12\na 4\nb 6\nclosed o\na 1\nb Err(Wrapped(\"w\"))\nclosed p\na 1\n\
+             b 3\nclosed q\na 1\nb    8\na 1\nb 5 7\na held\nb 3\nclosed held\na 3\nb 3\na 1\n\
+             b <Pair(a: 1, b: 2)> 3 [9]\n",
             None,
         ),
     ] {
