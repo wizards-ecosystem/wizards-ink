@@ -403,6 +403,31 @@ pub(crate) fn never_yields(tables: &ModuleTables, ast: &ast::Module, expr: ast::
         || matches!(tables.expr_tys.get(&expr), Some(Ty::Never))
 }
 
+/// Whether `expr` never yields only because a hole's value reaches it, not by control flow.
+pub(crate) fn unreached_by_hole(
+    tables: &ModuleTables,
+    ast: &ast::Module,
+    mut expr: ast::ExprId,
+) -> bool {
+    loop {
+        if matches!(
+            ast.expr(expr).kind,
+            ast::ExprKind::Hole | ast::ExprKind::Name(_)
+        ) {
+            return true;
+        }
+        if tables.call_res.contains_key(&expr)
+            && matches!(tables.expr_tys.get(&expr), Some(Ty::Never))
+        {
+            return false;
+        }
+        match diverging_operands(tables, ast, expr) {
+            Some(operands) => expr = *operands.last().expect("a diverging operand"),
+            None => return false,
+        }
+    }
+}
+
 /// The operands `expr` evaluates, up to and including the first that diverges at any depth.
 pub(crate) fn diverging_operands(
     tables: &ModuleTables,

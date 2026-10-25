@@ -520,6 +520,55 @@ fn ordinary_code_keeps_its_diagnostics() {
 }
 
 #[test]
+fn everything_around_a_hole_is_still_checked() {
+    let moved = (
+        "use-after-move",
+        "this linear value was already moved".to_string(),
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-01.wzi"
+        )),
+        vec![
+            (
+                "unused-binding",
+                "`n` is never used: write `_` if that is deliberate".to_string()
+            ),
+            ("hole", "`???` here is Int".to_string()),
+            moved.clone(),
+        ]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-02.wzi"
+        )),
+        vec![
+            ("hole", UNPINNED.to_string()),
+            (
+                "unused-binding",
+                "`x` is never used: write `_` if that is deliberate".to_string()
+            ),
+            moved,
+        ]
+    );
+    let compound = include_str!(
+        "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-03.wzi"
+    );
+    let refused = (
+        "numeric-op",
+        "compound assignment is numeric: this target is String".to_string(),
+    );
+    assert_eq!(
+        reported(compound),
+        vec![
+            ("hole", "`???` here is String".to_string()),
+            refused.clone()
+        ]
+    );
+    assert_eq!(reported(&compound.replace("???", "\"\"")), vec![refused]);
+}
+
+#[test]
 fn a_hole_nothing_pins_down_says_so() {
     let unpinned = session(include_str!(
         "fixtures/embedded/programs/holes/a_hole_nothing_pins_down_says_so-01.wzi"
