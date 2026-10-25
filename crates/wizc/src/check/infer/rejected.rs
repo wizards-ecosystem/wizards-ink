@@ -34,7 +34,7 @@ impl Checker<'_> {
                 self.error(
                     "cannot-infer",
                     span,
-                    "the type here can't be inferred: add an annotation",
+                    "the type here can't be inferred: annotate it",
                 )?;
                 self.mark(&ty)?;
             }

@@ -1004,6 +1004,19 @@ impl<'a> Walk<'a> {
         Ok(&self.ast.expr(expr).kind)
     }
 
+    /// Whether `expr` leaves by control flow: compound forms merge their own paths, and a read never leaves.
+    fn exits(&self, expr: ExprId) -> Result<bool> {
+        if matches!(
+            self.expr_kind(expr)?,
+            ExprKind::Name(_) | ExprKind::Block(_) | ExprKind::If { .. } | ExprKind::Match { .. }
+        ) || !matches!(self.tables.expr_tys.get(&expr), Some(Ty::Never))
+        {
+            return Ok(false);
+        }
+        self.budget.lookup(4)?;
+        Ok(!self.tables.hole_owed.contains(&expr))
+    }
+
     fn linear_temp(&self, expr: ExprId) -> Result<Option<u32>> {
         if self.assumed.is_some() && self.linear_ty(expr)?.is_none() {
             return Ok(None);

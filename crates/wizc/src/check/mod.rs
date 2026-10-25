@@ -256,6 +256,8 @@ pub struct ModuleTables {
     /// Expressions of type `Float`. Arithmetic opcodes are chosen by static
     /// type, so a backend that compiles rather than walks needs to know.
     pub float_exprs: HashSet<ast::ExprId>,
+    /// Expressions typed `Never` only because settling a hole's type made them so.
+    pub hole_owed: HashSet<ast::ExprId>,
     /// Expressions whose type lacks `Copy`.
     pub linear_exprs: HashMap<ast::ExprId, types::Ty>,
     /// Frame slots that own linear expression results while an enclosing

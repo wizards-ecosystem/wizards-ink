@@ -1,0 +1,16 @@
+struct Point {
+    x: Int
+}
+
+fn main() uses io {
+    var rows = []
+    if false {
+        rows.push(???)
+    }
+    for i in 1..=2 {
+        if i == 2 {
+            print("{rows[0].x}")
+        }
+        rows.push(Point(x: 1))
+    }
+}

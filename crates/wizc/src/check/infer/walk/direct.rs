@@ -19,10 +19,9 @@ impl<'a> Walk<'a> {
                 let (ast, budget) = (checker.ast, checker.budget);
                 let expected = match &ast.expr(arg.value).kind {
                     ExprKind::Closure { params, .. } => {
-                        let params = materialize::sequence(budget, params, |_| {
-                            checker.hole_root(arg.value)
-                        })?;
-                        let ret = checker.hole_root(arg.value)?;
+                        let params =
+                            materialize::sequence(budget, params, |_| checker.hole_root())?;
+                        let ret = checker.hole_root()?;
                         let row = checker.fresh_row()?;
                         Some(checker.function_type(params, ret, row)?)
                     }

@@ -11,7 +11,7 @@ struct Fixture {
     diagnostics: Vec<Diagnostic>,
     audit: Vec<(Span, Ty)>,
     holes: Vec<(ExprId, Ty)>,
-    roots: Vec<(ExprId, Ty)>,
+    roots: Vec<Ty>,
     obligations: Obligations,
     expressions: Vec<(ExprId, Ty)>,
 }
@@ -174,7 +174,7 @@ impl Fixture {
             Requirement::Unreached(message) => self.obligations.push_unreached(
                 ty,
                 span,
-                message,
+                &message,
                 &self.control,
                 &mut self.obligation_capacity,
             ),
@@ -269,12 +269,12 @@ fn prefixes_are_outside_the_probe_and_only_existing_local_uses_escape() {
 fn a_probe_marks_the_hole_roots_it_added() {
     let mut fixture = Fixture::default();
     let before = fixture.fresh();
-    fixture.roots.push((ExprId(0), before.clone()));
+    fixture.roots.push(before.clone());
     let mut probes = Harness::for_fixture(&fixture);
     probes.enter_candidate();
     let context = probes.begin(fixture.inputs(), Vec::new());
     let added = fixture.fresh();
-    fixture.roots.push((ExprId(1), added.clone()));
+    fixture.roots.push(added.clone());
     let outcome = fixture.finish(&mut probes, context);
     assert_eq!(outcome.viability, ProbeViability::Viable);
     assert!(fixture.unifier.is_resolved(&added));

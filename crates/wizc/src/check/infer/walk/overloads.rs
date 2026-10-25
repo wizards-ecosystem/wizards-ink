@@ -234,7 +234,12 @@ Ok(())
                 selected,
                 UfcsSelection::MultipleFunctions | UfcsSelection::MultipleBuiltins
             ) && let Some(selecting) = selecting
-                && let Some(never) = checker.unreached_call(selecting, &first_ty, span)?
+                && let Some(never) = checker.unreached_call(
+                    selecting,
+                    &first_ty,
+                    UnresolvedCall::Function(&state.name),
+                    span,
+                )?
             {
                 self.overload_error_arguments(state, Some(never))?;
                 return Ok(());
@@ -243,14 +248,9 @@ Ok(())
                 let shown = checker.show(&first_ty)?;
                 shown.retire_in(checker.budget, |shown| {
                     if unresolved {
-                        checker.error(
-                            "cannot-infer",
-                            span,
-                            format_args!(
-                                "the type here isn't known yet, so `{}` can't be resolved: annotate it",
-                                state.name
-                            ),
-                        )
+                        let message =
+                            checker.unresolved_call(UnresolvedCall::Function(&state.name))?;
+                        checker.error("cannot-infer", span, message)
                     } else {
                         checker.error(
                             "ambiguous-call",
@@ -305,14 +305,9 @@ Ok(())
                 }
                 UfcsSelection::MultipleBuiltins => {
                     if unresolved {
-                        checker.error(
-                            "cannot-infer",
-                            span,
-                            format_args!(
-                                "the type here isn't known yet, so `{}` can't be resolved: annotate it",
-                                state.name
-                            ),
-                        )?;
+                        let message =
+                            checker.unresolved_call(UnresolvedCall::Function(&state.name))?;
+                        checker.error("cannot-infer", span, message)?;
                     } else {
                         checker.error(
                             "ambiguous-call",
@@ -492,19 +487,19 @@ Ok(())
                 walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }
-            if let Some(never) = checker.unreached_call(args[first].value, &first_ty, span)? {
+            if let Some(never) = checker.unreached_call(
+                args[first].value,
+                &first_ty,
+                UnresolvedCall::Function(&name),
+                span,
+            )? {
                 walk.result(never)?;
                 walk.unreached_arguments(materialize::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }
             if !checker.is_resolved(&first_ty)? {
-                checker.error(
-                    "cannot-infer",
-                    span,
-                    format_args!(
-                        "the type here isn't known yet, so `{name}` can't be resolved: annotate it"
-                    ),
-                )?;
+                let message = checker.unresolved_call(UnresolvedCall::Function(&name))?;
+                checker.error("cannot-infer", span, message)?;
                 walk.result(materialize::error_type(walk.budget)?)?;
                 walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
                 return Ok(());

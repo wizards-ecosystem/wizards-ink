@@ -197,7 +197,7 @@ fn assemble(
             expr_tys,
             pat_tys
         ),
-        sets(float_exprs),
+        sets(float_exprs, hole_owed),
         vectors(diagnostics, bindings, holes)
     );
     budget.poll()

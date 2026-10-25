@@ -240,13 +240,9 @@ impl Checker<'_> {
             }
             Ty::Never => materialize::never_type(self.budget)?,
             Ty::Error => materialize::error_type(self.budget)?,
-            Ty::Var(_) if open => self.unreached(&inner, span)?,
+            Ty::Var(_) if open => self.unreached(&inner, span, UNKNOWN_HERE)?,
             Ty::Var(_) => {
-                self.error(
-                    "cannot-infer",
-                    span,
-                    "the type here isn't known yet: add an annotation",
-                )?;
+                self.error("cannot-infer", span, UNKNOWN_HERE)?;
                 materialize::error_type(self.budget)?
             }
             other => {

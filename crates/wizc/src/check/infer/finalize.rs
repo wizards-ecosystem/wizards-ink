@@ -7,6 +7,15 @@ use crate::compiler_control::materialize::{
 };
 use std::hash::Hash;
 
+pub(super) const UNKNOWN_HERE: &str = "the type here isn't known yet: annotate it";
+pub(super) const UNKNOWN_ITERABLE: &str = "what this loop iterates isn't known yet: annotate it";
+
+#[derive(Clone, Copy)]
+pub(super) enum UnresolvedCall<'a> {
+    Function(&'a str),
+    Method(&'a str),
+}
+
 #[derive(Clone, Copy)]
 enum UfcsSuggestionSource<'a> {
     Local(&'a ValueDef),
@@ -447,7 +456,12 @@ impl Checker<'_> {
         let Ty::Var(var) = self.shallow(ty)? else {
             return Ok(false);
         };
-        for (_, root) in self.holes_found.iter().chain(self.hole_roots.iter()) {
+        for root in self
+            .holes_found
+            .iter()
+            .map(|(_, ty)| ty)
+            .chain(self.hole_roots.iter())
+        {
             self.budget.work(1)?;
             if self.u.occurs_in(var, root, self.budget)? {
                 return Ok(true);
@@ -456,21 +470,35 @@ impl Checker<'_> {
         Ok(false)
     }
 
-    /// Whether a call is never reached before it is resolved: the operand that
-    /// selects its candidate has a type only a hole could give, or diverges.
+    /// An overloaded call is unreached if its selecting operand has a hole's type, is `Never`, or diverges.
     pub(super) fn unreached_call(
         &mut self,
         selecting: ExprId,
         first: &Ty,
+        call: UnresolvedCall<'_>,
         span: Span,
     ) -> CheckResult<Option<Ty>> {
         if self.hole_open(first)? {
-            return self.unreached(first, span).map(Some);
+            let message = self.unresolved_call(call)?;
+            return self.unreached(first, span, &message).map(Some);
         }
-        if crate::check::diverges(&self.tables, self.ast, selecting) {
+        if matches!(self.shallow(first)?, Ty::Never)
+            || crate::check::diverges(&self.tables, self.ast, selecting)
+        {
             return materialize::never_type(self.budget).map(Some);
         }
         Ok(None)
+    }
+
+    pub(super) fn unresolved_call(&self, call: UnresolvedCall<'_>) -> CheckResult<String> {
+        let (subject, name) = match call {
+            UnresolvedCall::Function(name) => ("the type here", name),
+            UnresolvedCall::Method(name) => ("the receiver's type", name),
+        };
+        format_text(
+            self.budget,
+            format_args!("{subject} isn't known yet, so `{name}` can't be resolved: annotate it"),
+        )
     }
 
     /// Works out how a call to a function with interface bounds meets each of
@@ -541,7 +569,7 @@ impl Checker<'_> {
                                 self.budget,
                                 format_args!(
                                     "the type here can't be inferred, and `{}` needs it to \
-                                     choose a conformance to `{interface}`: add an annotation",
+                                     choose a conformance to `{interface}`: annotate it",
                                     info.name
                                 ),
                             )?,
@@ -705,17 +733,43 @@ impl Checker<'_> {
             let diagnostics = obligations.diagnostics(self.obligation_context(), 0, phase)?;
             self.extend_diagnostics(diagnostics)?;
         }
-        for index in 0..self.holes_found.len() {
+        let mut open = Vec::new();
+        let mut capacity = 0;
+        for index in 0..self.expr_tys.len() {
             self.budget.work(1)?;
-            let ty = self.copy_ty(&self.holes_found[index].1)?;
+            if matches!(self.shallow(&self.expr_tys[index].1)?, Ty::Var(_)) {
+                push(self.budget, &mut open, &mut capacity, index)?;
+            }
+        }
+        for index in 0..self.holes_found.len() + self.hole_roots.len() {
+            self.budget.work(1)?;
+            let ty = match index.checked_sub(self.holes_found.len()) {
+                None => self.copy_ty(&self.holes_found[index].1)?,
+                Some(root) => self.copy_ty(&self.hole_roots[root])?,
+            };
             self.settle_uninhabited(&ty)?;
             retire_ty(self.budget, &ty)?;
         }
-        for index in 0..self.hole_roots.len() {
+        for index in open {
             self.budget.work(1)?;
-            let ty = self.copy_ty(&self.hole_roots[index].1)?;
-            self.settle_uninhabited(&ty)?;
-            retire_ty(self.budget, &ty)?;
+            if matches!(self.shallow(&self.expr_tys[index].1)?, Ty::Never) {
+                let expr = self.expr_tys[index].0;
+                self.budget.lookup(0)?;
+                let new = !self.tables.hole_owed.contains(&expr);
+                if new {
+                    self.budget.nodes(1)?;
+                }
+                resources::capacity(&self.table_storage.hole_owed, |capacity| {
+                    let values = &mut self.tables.finalized().hole_owed;
+                    let required = values
+                        .len()
+                        .checked_add(usize::from(new))
+                        .ok_or_else(|| self.budget.overflow_error())?;
+                    reserve_set(self.budget, values, capacity, required)
+                })?;
+                self.budget.lookup(0)?;
+                self.tables.finalized().hole_owed.insert(expr);
+            }
         }
 
         let mut reported: Vec<Span> = Vec::new();
@@ -736,7 +790,7 @@ impl Checker<'_> {
                     self.error(
                         "cannot-infer",
                         span,
-                        "the type here can't be inferred: add an annotation",
+                        "the type here can't be inferred: annotate it",
                     )?;
                 }
                 // Reported once: every later use of the same value is settled.

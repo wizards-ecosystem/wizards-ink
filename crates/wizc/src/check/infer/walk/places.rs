@@ -201,13 +201,11 @@ Ok(())
             }
             Ty::Never => self.result(materialize::never_type(self.budget)?)?,
             Ty::Error => self.result(materialize::error_type(self.budget)?)?,
-            Ty::Var(_) if open => self.result(checker.unreached(&base_ty, span)?)?,
+            Ty::Var(_) if open => {
+                self.result(checker.unreached(&base_ty, span, UNKNOWN_HERE)?)?
+            }
             Ty::Var(_) => {
-                checker.error(
-                    "cannot-infer",
-                    span,
-                    "the type here isn't known yet: add an annotation",
-                )?;
+                checker.error("cannot-infer", span, UNKNOWN_HERE)?;
                 self.result(materialize::error_type(self.budget)?)?;
             }
             other => {

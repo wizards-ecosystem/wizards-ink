@@ -254,7 +254,7 @@ impl Checker<'_> {
             self.error(
                 "cannot-infer",
                 span,
-                "the operand types aren't known yet: add an annotation",
+                "the operand types aren't known yet: annotate it",
             )?;
             return materialize::error_type(self.budget);
         }
@@ -263,14 +263,10 @@ impl Checker<'_> {
     }
 
     /// A use that needs a type only a hole has given so far: it is never
-    /// reached, unless something later gives the type after all.
-    pub(super) fn unreached(&mut self, ty: &Ty, span: Span) -> CheckResult<Ty> {
-        self.push_unreached_obligation(
-            self.copy_ty(ty)?,
-            span,
-            "the type here isn't known yet: add an annotation",
-        )?;
-        materialize::never_type(self.budget)
+    /// reached, and its value settles with the hole.
+    pub(super) fn unreached(&mut self, ty: &Ty, span: Span, message: &str) -> CheckResult<Ty> {
+        self.push_unreached_obligation(self.copy_ty(ty)?, span, message)?;
+        self.hole_root()
     }
 
     pub(super) fn refuse_unary(
@@ -333,14 +329,15 @@ impl Checker<'_> {
         let span = self.ast.expr(iterable).span;
         let open = self.hole_open(&ty)?;
         let elem_ty = match (inout, &mut self.shallow(&ty)?) {
-            // A loop over what only a hole produces never runs a pass.
+            // A loop over what only a hole produces never runs a pass; the
+            // element settles with the hole, so uses of it are hole-owed.
             (_, Ty::Var(_)) if open => {
-                self.push_unreached_obligation(
-                    self.copy_ty(&ty)?,
-                    span,
-                    "what this loop iterates isn't known yet: add an annotation",
-                )?;
-                materialize::never_type(self.budget)?
+                self.push_unreached_obligation(self.copy_ty(&ty)?, span, UNKNOWN_ITERABLE)?;
+                self.hole_root()?
+            }
+            (_, Ty::Var(_)) => {
+                self.error("cannot-infer", span, UNKNOWN_ITERABLE)?;
+                materialize::error_type(self.budget)?
             }
             (true, Ty::List(elem)) => elem.take(),
             (_, Ty::Never) => materialize::never_type(self.budget)?,

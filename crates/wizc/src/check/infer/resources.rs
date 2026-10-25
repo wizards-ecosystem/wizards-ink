@@ -27,6 +27,7 @@ pub(crate) struct TableStorage {
     pub(in crate::check) closures: MapStorage,
     pub(in crate::check) opt_flatten: MapStorage,
     pub(in crate::check) float_exprs: Cell<u64>,
+    pub(in crate::check) hole_owed: Cell<u64>,
     pub(in crate::check) linear_exprs: MapStorage,
     pub(in crate::check) linear_temps: MapStorage,
     pub(in crate::check) linear_pats: MapStorage,

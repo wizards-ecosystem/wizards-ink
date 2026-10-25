@@ -1,0 +1,26 @@
+enum Void {}
+
+enum Day {
+    Mon
+    Tue
+    Wed
+    Thu
+    Fri
+    Sat
+}
+
+fn none(v: Void) -> Int {
+    match v {
+        Void => 0
+    }
+}
+
+fn day(d: Day) -> Int {
+    match d {
+        Day => 0
+    }
+}
+
+fn main() uses io {
+    print("{day(Day.Mon)}")
+}

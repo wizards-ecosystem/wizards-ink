@@ -1,0 +1,14 @@
+fn main() uses io {
+    var rows = []
+    if false {
+        rows.push(???)
+    }
+    for i in 1..=2 {
+        if i == 2 {
+            for x in rows[0] {
+                print("{x}")
+            }
+        }
+        rows.push([1])
+    }
+}

@@ -578,8 +578,12 @@ impl<'a> Walk<'a> {
     fn method_commit(&mut self, checker: &mut Checker<'a>, state: Method) -> CheckResult<()> {
         self.commit(checker, state.scope)?;
         if state.candidates.len() > 1
-            && let Some(never) =
-                checker.unreached_call(state.input.base, &state.recv_ty, state.input.call.span)?
+            && let Some(never) = checker.unreached_call(
+                state.input.base,
+                &state.recv_ty,
+                UnresolvedCall::Method(&state.input.name.text),
+                state.input.call.span,
+            )?
         {
             self.result(never)?;
             self.unreached_arguments(materialize::copy_args(
@@ -589,14 +593,9 @@ impl<'a> Walk<'a> {
             return Ok(());
         }
         if state.candidates.len() > 1 && !checker.is_resolved(&state.recv_ty)? {
-            checker.error(
-                "cannot-infer",
-                state.input.call.span,
-                format_args!(
-                    "the receiver's type isn't known yet, so `{}` can't be resolved: annotate it",
-                    state.input.name.text
-                ),
-            )?;
+            let message =
+                checker.unresolved_call(UnresolvedCall::Method(&state.input.name.text))?;
+            checker.error("cannot-infer", state.input.call.span, message)?;
             self.result(materialize::error_type(self.budget)?)?;
             self.ignored_arguments(materialize::copy_args(
                 checker.budget,

@@ -203,8 +203,7 @@ fn fits_answers_for_the_hole_under_a_cursor() {
 
 #[test]
 fn one_hole_does_not_cascade() {
-    // A hole takes the expected type rather than producing one, so the code
-    // around it still checks.
+    // A hole takes the type its use requires, so the code around it still checks.
     let found = session(include_str!(
         "fixtures/embedded/programs/holes/one_hole_does_not_cascade-01.wzi"
     ))
@@ -234,6 +233,26 @@ const UNPINNED: &str = "nothing here says what `???` should be: annotate it, or 
 
 fn reported(source: &str) -> Vec<(&'static str, String)> {
     session(source)
+        .diagnostics()
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.diagnostic.code, e.diagnostic.message))
+        .collect()
+}
+
+fn no_variant(name: &str) -> String {
+    format!(
+        "`{name}` names no variant or struct in scope: write a binding in lowercase, or a variant as `Type.Variant`"
+    )
+}
+
+fn reported_beside(name: &str, module: &str, main: &str) -> Vec<(&'static str, String)> {
+    let modules = vec![
+        project::analyze_source(name, &format!("{name}.wzi"), module.to_string()).unwrap(),
+        project::analyze_source("main", "main.wzi", main.to_string()).unwrap(),
+    ];
+    Session::from_modules(modules, 1)
+        .unwrap()
         .diagnostics()
         .unwrap()
         .into_iter()
@@ -341,10 +360,7 @@ fn a_hole_takes_the_type_its_use_requires() {
         )),
         vec![
             ("hole", UNPINNED.to_string()),
-            (
-                "pattern-type",
-                "`Nope` names no variant or struct in scope".to_string()
-            ),
+            ("pattern-type", no_variant("Nope")),
         ]
     );
     // A value whose type mentions a hole's type does not make the call around it unreached.
@@ -369,12 +385,12 @@ fn a_hole_takes_the_type_its_use_requires() {
             ("hole", "`???` here is List<_>".to_string()),
             (
                 "cannot-infer",
-                "the type here isn't known yet: add an annotation".to_string()
+                "the type here isn't known yet, so `total` can't be resolved: annotate it"
+                    .to_string()
             ),
         ]
     );
-    // A hole after the argument that selects the overload is checked against
-    // the overload it selects.
+    // A hole after the selecting argument is checked against the overload it selects.
     let pinned = vec![
         (
             "type-mismatch",
@@ -382,44 +398,28 @@ fn a_hole_takes_the_type_its_use_requires() {
         ),
         ("hole", "`???` here is Int".to_string()),
     ];
-    let modules = vec![
-        project::analyze_source(
+    assert_eq!(
+        reported_beside(
             "stats",
-            "stats.wzi",
             include_str!(
                 "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-14.wzi"
-            )
-            .to_string(),
-        )
-        .unwrap(),
-        project::analyze_source(
-            "main",
-            "main.wzi",
+            ),
             include_str!(
                 "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-15.wzi"
-            )
-            .to_string(),
-        )
-        .unwrap(),
-    ];
-    let qualified: Vec<_> = Session::from_modules(modules, 1)
-        .unwrap()
-        .diagnostics()
-        .unwrap()
-        .into_iter()
-        .map(|e| (e.diagnostic.code, e.diagnostic.message))
-        .collect();
-    assert_eq!(qualified, pinned);
+            ),
+        ),
+        pinned
+    );
     assert_eq!(
         reported(include_str!(
             "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-16.wzi"
         )),
         pinned
     );
-    let receiver = include_str!(
+    let unknown_first = include_str!(
         "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-17.wzi"
     );
-    let with_hole = reported(receiver);
+    let with_hole = reported(unknown_first);
     assert_eq!(
         with_hole.iter().filter(|(code, _)| *code == "hole").count(),
         1,
@@ -429,10 +429,54 @@ fn a_hole_takes_the_type_its_use_requires() {
         .into_iter()
         .filter(|(code, _)| *code != "hole")
         .collect();
-    assert_eq!(ordinary, reported(&receiver.replace("???", "2")));
+    assert_eq!(ordinary, reported(&unknown_first.replace("???", "2")));
     assert!(
         ordinary.iter().any(|(code, _)| *code == "cannot-infer"),
         "{ordinary:?}"
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-19.wzi"
+        )),
+        vec![("hole", UNPINNED.to_string())]
+    );
+    // A type that comes after a use only a hole reached is reported in the use's own words.
+    let late = |hole: &str, message: &str| {
+        vec![
+            ("hole", format!("`???` here is {hole}")),
+            ("cannot-infer", message.to_string()),
+        ]
+    };
+    let unknown = "the type here isn't known yet: annotate it";
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-20.wzi"
+        )),
+        late("Point", unknown)
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-21.wzi"
+        )),
+        late("List<Int>", unknown)
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-22.wzi"
+        )),
+        late(
+            "List<Int>",
+            "what this loop iterates isn't known yet: annotate it"
+        )
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-23.wzi"
+        )),
+        late(
+            "Circle",
+            "the receiver's type isn't known yet, so `area` can't be resolved: annotate it"
+        )
     );
     // A type name is not a pattern: its variants are.
     assert_eq!(
@@ -443,11 +487,13 @@ fn a_hole_takes_the_type_its_use_requires() {
             ("hole", UNPINNED.to_string()),
             (
                 "pattern-type",
-                "`Option` is a type: match one of its variants, `Option.Variant`".to_string()
+                "`Option` is a type: match one of its variants, `Option.Some(...)` or `Option.None`"
+                    .to_string()
             ),
             (
                 "pattern-type",
-                "`Shape` is a type: match one of its variants, `Shape.Variant(...)`".to_string()
+                "`Shape` is a type: match one of its variants, `Shape.Circle(...)` or `Shape.Dot`"
+                    .to_string()
             ),
         ]
     );
@@ -486,15 +532,211 @@ fn ordinary_code_keeps_its_diagnostics() {
             "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-04.wzi"
         )),
         vec![
+            ("pattern-type", no_variant("Nope")),
+            ("pattern-type", no_variant("Nada")),
+        ]
+    );
+    let diverging = reported(include_str!(
+        "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-07.wzi"
+    ));
+    assert!(diverging.is_empty(), "{diverging:?}");
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-08.wzi"
+        )),
+        vec![
             (
                 "pattern-type",
-                "`Nope` names no variant or struct in scope".to_string()
+                "`Void` is a type with no variants: match it with `_`".to_string()
             ),
             (
                 "pattern-type",
-                "`Nada` names no variant or struct in scope".to_string()
+                "`Day` is a type: match one of its variants, `Day.Mon`, `Day.Tue`, `Day.Wed`, `Day.Thu` and 2 more"
+                    .to_string()
             ),
         ]
+    );
+    assert_eq!(
+        reported_beside(
+            "geo",
+            include_str!(
+                "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-05.wzi"
+            ),
+            include_str!(
+                "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-06.wzi"
+            ),
+        ),
+        vec![(
+            "sealed-representation",
+            "`geo.Token` has a sealed representation outside module `geo`: use its public operations; public operations that return it: `geo.end`".to_string()
+        )]
+    );
+}
+
+#[test]
+fn everything_around_a_hole_is_still_checked() {
+    let moved = (
+        "use-after-move",
+        "this linear value was already moved".to_string(),
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-01.wzi"
+        )),
+        vec![
+            (
+                "unused-binding",
+                "`n` is never used: write `_` if that is deliberate".to_string()
+            ),
+            ("hole", "`???` here is Int".to_string()),
+            moved.clone(),
+        ]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-02.wzi"
+        )),
+        vec![
+            ("hole", UNPINNED.to_string()),
+            (
+                "unused-binding",
+                "`x` is never used: write `_` if that is deliberate".to_string()
+            ),
+            moved.clone(),
+        ]
+    );
+    let unused = |name: &str| {
+        (
+            "unused-binding",
+            format!("`{name}` is never used: write `_` if that is deliberate"),
+        )
+    };
+    let unpinned = ("hole", UNPINNED.to_string());
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-04.wzi"
+        )),
+        vec![
+            unused("v"),
+            unpinned.clone(),
+            unpinned.clone(),
+            moved.clone()
+        ]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-05.wzi"
+        )),
+        vec![unused("n"), unpinned.clone(), moved.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-06.wzi"
+        )),
+        vec![unused("v"), unpinned.clone(), moved.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-07.wzi"
+        )),
+        vec![unused("v"), unused("n"), unpinned.clone(), moved.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-08.wzi"
+        )),
+        vec![unused("v"), unpinned.clone(), moved.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-09.wzi"
+        )),
+        vec![
+            ("hole", "`???` here is fn(Int) -> _".to_string()),
+            moved.clone()
+        ]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-10.wzi"
+        )),
+        vec![unpinned.clone(), moved.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-11.wzi"
+        )),
+        vec![unpinned.clone(), moved.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-12.wzi"
+        )),
+        vec![
+            ("hole", "`???` here is Result<_, String>".to_string()),
+            moved.clone(),
+            unused("r"),
+        ]
+    );
+    // A builtin that never returns, alone or as an operand, still ends the walk.
+    let panicked = reported(include_str!(
+        "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-13.wzi"
+    ));
+    assert!(panicked.is_empty(), "{panicked:?}");
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-14.wzi"
+        )),
+        vec![unused("v")]
+    );
+    // A resource still live where the function ends after a hole is closed there.
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-15.wzi"
+        )),
+        vec![unused("n"), ("hole", "`???` here is Int".to_string())]
+    );
+    // A `for` over a hole makes the element settle with the hole, so a use of
+    // it is not an exit and the doubled close after it is still reported.
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-16.wzi"
+        )),
+        vec![unpinned.clone(), moved.clone()]
+    );
+    let (_, checked) = backends::checked(include_str!(
+        "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-15.wzi"
+    ));
+    assert!(
+        checked.module_tables()[0]
+            .drops
+            .values()
+            .flatten()
+            .any(|drop| wizc::check::types::display(&drop.ty, checked.world()) == "Ledger")
+    );
+    let compound = include_str!(
+        "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-03.wzi"
+    );
+    let refused = (
+        "numeric-op",
+        "compound assignment is numeric: this target is String".to_string(),
+    );
+    assert_eq!(
+        reported(compound),
+        vec![
+            ("hole", "`???` here is String".to_string()),
+            refused.clone()
+        ]
+    );
+    assert_eq!(
+        reported(&compound.replace("???", "\"\"")),
+        vec![refused.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-24.wzi"
+        )),
+        vec![("hole", "`???` here is String".to_string()), refused]
     );
 }
 
@@ -654,12 +896,7 @@ fn context_answers_where_no_hole_is_written() {
     );
 }
 
-/// A hole nothing pins down is reported once, where it is written.
-///
-/// It used to leave a free type variable behind, so every later reader of the
-/// binding was told its type could not be inferred: a second complaint about
-/// a `???` the compiler had already answered, at a place the reader cannot
-/// fix. What the hole leaves open is marked as soon as it has been described.
+// A hole nothing pins down is reported once, where it is written.
 #[test]
 fn an_unpinned_hole_is_the_only_thing_reported() {
     let found = session(include_str!(
@@ -675,8 +912,7 @@ fn an_unpinned_hole_is_the_only_thing_reported() {
 
 #[test]
 fn a_partly_known_hole_still_shows_what_is_known() {
-    // Marking has to happen after the answer, or `fn(Int) -> _` (which says
-    // exactly what is and is not settled) becomes `fn(Int) -> {error}`.
+    // What is settled shows, and what is not shows as `_`.
     let found = session(include_str!(
         "fixtures/embedded/programs/holes/a_partly_known_hole_still_shows_what_is_known-01.wzi"
     ))
@@ -906,6 +1142,13 @@ fn an_accepted_hole_program_runs_to_its_hole() {
             ),
             unpinned,
             2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-28.wzi"
+            ),
+            unpinned,
+            18,
         ),
         (
             include_str!(

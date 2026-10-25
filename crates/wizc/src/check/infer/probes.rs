@@ -339,7 +339,7 @@ pub(super) struct Inputs<'a> {
     pub(super) diagnostics: &'a [Diagnostic],
     pub(super) audit: &'a [(Span, Ty)],
     pub(super) holes_found: &'a [(ExprId, Ty)],
-    pub(super) hole_roots: &'a [(ExprId, Ty)],
+    pub(super) hole_roots: &'a [Ty],
     pub(super) obligations: &'a Obligations,
     pub(super) expr_tys: &'a [(ExprId, Ty)],
 }
@@ -689,7 +689,11 @@ impl CandidateProbe {
             }
         }
         let roots = &inputs.hole_roots[start.hole_roots..];
-        for (_, ty) in inputs.holes_found[start.holes_found..].iter().chain(roots) {
+        for ty in inputs.holes_found[start.holes_found..]
+            .iter()
+            .map(|(_, ty)| ty)
+            .chain(roots)
+        {
             checking.budget.work(1)?;
             checking
                 .unifier
