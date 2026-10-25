@@ -1121,8 +1121,12 @@ fn a_default_is_received_by_a_call_of_its_function_under_its_plan() {
     let mut lost = compile_source(COPY_PLANS);
     lost.bodies[main.0 as usize].result_ownership[main_pc] = crate::vm::code::OwnershipClass::None;
     assert_eq!(
-        refused(&lost),
-        "ownership declarations agree with transferred payloads"
+        verify_program(&lost),
+        Err(ExecutionError::InvalidBytecode {
+            body: Some(main.0),
+            pc: Some(main_pc as u32),
+            invariant: "ownership declarations agree with transferred payloads",
+        })
     );
 }
 

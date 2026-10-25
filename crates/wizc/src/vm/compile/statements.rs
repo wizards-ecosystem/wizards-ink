@@ -122,7 +122,7 @@ impl<'a> Compiler<'a> {
                 };
                 if let Some(op) = op {
                     let current = this.temp();
-                    this.note_ownership(current, OwnershipClass::None);
+                    this.note_ownership(current, OwnershipClass::Counted);
                     if direct {
                         this.emit(
                             Op::Load(

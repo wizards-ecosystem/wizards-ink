@@ -742,11 +742,7 @@ impl<'a> Compiler<'a> {
                     (_, Some(OwnershipClass::Linear)) => OwnershipClass::Linear,
                     (_, Some(_)) => OwnershipClass::Counted,
                     (op, None) => {
-                        debug_assert!(
-                            false,
-                            "{op:?} writes a register with no declared class at {span:?}"
-                        );
-                        OwnershipClass::Counted
+                        panic!("{op:?} writes a register with no declared class at {span:?}")
                     }
                 }
             };
@@ -924,15 +920,14 @@ impl<'a> Compiler<'a> {
     }
 
     fn copy_ownership(&mut self, dst: Reg, src: Reg) {
-        if let Some(ownership) = self
+        let ownership = self
             .frames
             .last()
             .and_then(|frame| frame.ownership.get(src as usize))
             .copied()
             .flatten()
-        {
-            self.note_ownership(dst, ownership);
-        }
+            .unwrap_or_else(|| panic!("register {src} is copied before it declares a class"));
+        self.note_ownership(dst, ownership);
     }
 
     // ---- bodies ----
@@ -2569,5 +2564,73 @@ fn main() {
                 )
             );
         }
+    }
+
+    #[test]
+    fn dictionary_and_compound_assignment_loads_declare_counted() {
+        let source = include_str!(
+            "../../tests/fixtures/embedded/programs/vm/register_classes_are_declared_at_each_write-01.wzi"
+        );
+        let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
+        let modules = project::with_prelude(vec![module]).unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.has_errors());
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let program = lower(&checked, &units).unwrap();
+        assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+        let load = |op: &Op| match *op {
+            Op::Load(dst, Operand { place, .. }) => Some((dst, place)),
+            _ => None,
+        };
+        let mut dictionary_reads = 0;
+        for body in program.bodies.iter().filter(|body| body.name == "show") {
+            for (pc, op) in body.code.iter().enumerate() {
+                let Some((dictionary, Place { path: 0, .. })) = load(op) else {
+                    continue;
+                };
+                let Some((_, Place { root, path })) = body.code.get(pc + 1).and_then(load) else {
+                    continue;
+                };
+                if root != Root::Local(dictionary) || program.paths[path as usize] != [Proj::Field(0)] {
+                    continue;
+                }
+                assert_eq!(body.result_ownership[pc], OwnershipClass::Counted);
+                for (field_pc, field) in body.code.iter().enumerate().skip(pc + 1) {
+                    if let Some((_, Place { root, path })) = load(field)
+                        && root == Root::Local(dictionary)
+                        && path != 0
+                    {
+                        assert_eq!(body.result_ownership[field_pc], OwnershipClass::Counted);
+                        dictionary_reads += 1;
+                    }
+                }
+            }
+        }
+        assert!(dictionary_reads >= 2, "an index and a nested dictionary");
+        let main = program
+            .bodies
+            .iter()
+            .find(|body| body.name == "main")
+            .unwrap();
+        let mut currents = 0;
+        for (pc, op) in main.code.iter().enumerate() {
+            if let Op::AddInt(_, current, _)
+            | Op::MulInt(_, current, _)
+            | Op::AddIntImm(_, current, _)
+            | Op::MulIntImm(_, current, _) = *op
+            {
+                let (load_pc, _) = main.code[..pc]
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find(|(_, earlier)| load(earlier).is_some_and(|(dst, _)| dst == current))
+                    .expect("the current value is loaded");
+                let (_, place) = load(&main.code[load_pc]).unwrap();
+                assert!(!program.paths[place.path as usize].is_empty());
+                assert_eq!(main.result_ownership[load_pc], OwnershipClass::Counted);
+                currents += 1;
+            }
+        }
+        assert_eq!(currents, 2);
     }
 }
