@@ -410,7 +410,7 @@ fine).
 
 ### The rank-1 boundary
 
-Higher-order functions are effect-polymorphic with nothing written: a bare `fn` type in
+Higher-order functions are effect-polymorphic with nothing written: a bare `fn` type in a by-value or `read`
 **parameter** position forwards whatever its argument does, so `map`'s bare-looking
 signature is *polymorphic*, not a claim of authority freedom. Anywhere else (a struct
 field, a return type, a list element, an `inout` parameter, which is a place the caller

@@ -67,7 +67,7 @@ parameters keep ADR-0018's forwarding unchanged.
 
 ## Migration status
 
-Experimental stage ([ADR-0126](0126-stability-is-earned-in-stages.md)). A program that
+M1, pre-baseline under [ADR-0126](0126-stability-is-earned-in-stages.md). A program that
 wrote an effectful function into a bare `inout` slot is now refused with
 `escaping-effectful-fn` and is fixed by writing the row on the parameter.
 

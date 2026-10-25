@@ -1021,8 +1021,11 @@ leaves them too. A scope that a cleanup plan's `close` opens delivers its childr
 failures to that `close` like any scope, and `[R-UNWIND]` suppresses the resulting
 failure on the primary; a failure stored by a scope the unwind retires before delivering
 it is appended to the primary's suppressed list. If `[R-DEADLOCK]` fires while an
-unwinding owner waits for its children, the results already delivered are still
-abandoned at this point before the older owners are cleaned. A lexical task cannot
+unwinding owner waits for its children, its panic is appended to the primary's suppressed
+list, and the results already delivered are still abandoned at this point before the
+older owners are cleaned. Before the owner's last frame finishes unwinding it waits for
+those children again while any task can run; children that still cannot run are left
+behind, and the deadlock is not reported again. A lexical task cannot
 outlive either transition, and no result is closed by any task but its scope's owner.
 
 `[R-CHILD-FAIL]` The first child panic or resource-limit is stored as the scope failure,
@@ -1033,7 +1036,9 @@ After every child retires, the owner unwinds with the stored failure. A child re
 `Err` is an ordinary value and does not trigger this rule.
 
 `[R-CANCEL]` A cancelled task receives `cancel` at its next suspension or fuel checkpoint.
-It begins `[R-UNWIND]`. A checkpoint inside cleanup observes `cleanup-shield > 0` and
+It begins `[R-UNWIND]`. A cancelled task that reaches its last return before a checkpoint
+receives `cancel` there, and its own unwind cleans the result it never delivered. A
+checkpoint inside cleanup observes `cleanup-shield > 0` and
 continues the cleanup; cancellation is delivered again after the shield falls until the
 task retires. Cancellation alone is swallowed by the scope that requested it; its
 non-cancellation suppressed cleanup failures are attached to the scope's primary failure.

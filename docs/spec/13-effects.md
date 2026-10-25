@@ -162,7 +162,9 @@ it, and a call through the slot exercises it. A constant is stored data whose ty
 settled before any body reads it. Written with an annotation, the constant has that type;
 written without one, each row in its type is the union of the rows of the function values
 its initializer holds. Its initializer, like a default argument's, holds each function
-value to the row of the position it flows into.
+value to the row of the position it flows into. The rows of constants are this reading
+of [ADR-0018](../decisions/0018-research-pass-refinements.md)'s rule for stored function
+values, not a separate decision.
 
 Rows are ordered by inclusion, and that is the only subtyping in the language
 ([ADR-0037](../decisions/0037-surface-forks.md) section 4). A function value whose

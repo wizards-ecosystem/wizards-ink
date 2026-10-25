@@ -233,8 +233,9 @@ otherwise what the use itself says: `match ??? { Some(v) => v + 1, None => 0 }` 
 `Option<Int>`, `???(1)` in a function returning `Int` makes it `fn(Int) -> Int`, and
 `-???` returned from that function makes it `Int`. An operator keeps its rule:
 `let s: String = -???` is an error, because nothing negates to a `String`. What nothing
-pins down stays unpinned, and so does everything only the hole could have produced: a
-loop over `???` never runs a pass, and `???.len()` never returns. A use that needed the
+pins down stays unpinned, and the warning says so. What only the hole could have produced
+never arrives, so it fits any use: a loop over `???` never runs a pass, and `???.len()`
+never returns. A use that needed the
 type before anything gave it one still says that its type is not known yet when a later
 line gives it after all, as it would without a hole. `wzi check --deny-warnings` is how CI
 says that a `???` left in the code is not done. A `uses` clause on a function that still has a hole is not

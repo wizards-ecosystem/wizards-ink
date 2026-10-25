@@ -14,7 +14,9 @@ Two tiers, decided by the owner on 2026-09-06. Tier A is G-028's own acceptance 
 the M1 surface batch; Tier B gates the Foundation Baseline and funds finer checker
 invalidation and the type interning ADR-0121 names. Every number is a bound on one sample
 on the reference machine of the retained record (the laptop runner since [ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)), and a threshold is met only by a
-retained `gate-<date>.json`.
+retained `gate-<date>.json`. A bound the laptop misses only because it is slower than the
+desktop is re-based by a measured host ratio in a superseding record, never by estimate
+([ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)).
 
 | Tier | Size | Cold open | No-op edit | One-token edit | Hover | Completion | Rename | Cancellation |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -129,6 +131,7 @@ type and candidates; the known rename target must return actual edits.
 ```powershell
 ./benchmarks/scale/run.ps1
 ./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out C:/scratch/scale-qualified.json
+pwsh ./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out benchmarks/scale/gate-2026-10-26.json
 ./benchmarks/scale/run.ps1 -Lines 1000 -Shapes regular,irregular,holes,selfhost -Repeats 2 -Clients 2 -Out C:/scratch/scale-smoke.json
 ```
 

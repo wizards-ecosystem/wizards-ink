@@ -63,13 +63,13 @@ linear leaf, a borrowed target, and a `read` root remain refused as before
 
 ## Migration status
 
-Experimental stage ([ADR-0126](0126-stability-is-earned-in-stages.md)). The change only
+M1, pre-baseline under [ADR-0126](0126-stability-is-earned-in-stages.md). The change only
 accepts programs that were refused; no accepted program changes meaning.
 
 ## Acceptance
 
 `a_value_whose_linear_parts_moved_can_be_replaced` in `crates/wizc/tests/resources.rs`, on
-all three backends, including its refused `-03` case.
+all three backends, including its abnormal exit `-02` and its refused `-03` case.
 
 ## Rationale
 

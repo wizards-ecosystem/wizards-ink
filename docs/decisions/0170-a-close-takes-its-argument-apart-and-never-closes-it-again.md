@@ -48,17 +48,18 @@ tier.
 
 [`a_failing_close_never_closes_its_own_argument_again-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-01.wzi)
 fails a `close` before it takes its argument apart, at normal scope end; `-02`, `-03` and
-`-04` do the same under a panic, `exit` and the call-depth limit, and `-05` inside a
-cancelled child. [`-07`](../../crates/wizc/tests/fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-07.wzi)
+`-04` do the same under a panic, `exit` and the call-depth limit, `-05` inside a
+cancelled child, and `-06` where the failing `close` traps. [`-07`](../../crates/wizc/tests/fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-07.wzi)
 and [`-08`](../../crates/wizc/tests/fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-08.wzi)
 fail a `close` whose argument holds another resource, directly and through a type
 parameter, and show that field closed once.
 
 [`a_scope_retires_its_children_before_older_owners-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-01.wzi)
-through [`-09`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-09.wzi)
+through [`-10`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-10.wzi)
 leave a scope by panic, `exit`, `return`, `break`, the call-depth limit, a child's
-failure, a child failure inside a `close`, and a deadlock, each with an owner older than
-the scope and one its body made.
+failure, a child failure inside a `close`, a deadlock met during the unwind, and a
+cancelled child's late result, each with an owner older than the scope and one its body
+made.
 
 The rule sits under [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md)'s
 evidence-bound stance: ADR-0025's sentence stood without a program that showed what
@@ -80,8 +81,8 @@ owners older than the scope, on every exit: normal end, `return`, `break`, `cont
 failing `try`, a panic, a resource limit, cancellation, `exit` and a child's failure. The
 body's owners close first, then the scope waits for its children and closes what they
 left and the results no `join` took, then the older owners close. A deadlock met while a
-scope waits for its children is reported as a failure, and the results already delivered
-are still closed on the way out.
+scope waits for its children is suppressed on the failure that started the unwind and
+reported once, and the results already delivered are still closed on the way out.
 
 ## Rejected
 
@@ -117,8 +118,8 @@ are still closed on the way out.
 - Tooling: none. The diagnostic code is unchanged; its messages say which move handed the
   argument back.
 - Native and component boundaries: the native tier and the VM agree on every program
-  above. The tree walker agrees on the `close` programs and refuses `scope`, so the scope programs
-  run on the VM and the native tier only.
+  above. The tree walker agrees on the `close` programs except `-05`, which spawns; it
+  refuses `scope`, so `-05` and the scope programs run on the VM and the native tier only.
 - Self-hosting: none.
 
 ## Migration status

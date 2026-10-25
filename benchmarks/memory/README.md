@@ -21,7 +21,8 @@ list/map churn. Every pair must print the same checksum. `cow_clones`, balanced
 allocation/free totals, deferred queue peaks and drain batches are evidence from the
 untimed run, not benchmark decoration.
 
-Run on Windows PowerShell with Go on `PATH`, or name a portable compiler directly:
+Run under PowerShell 7 on either host, with Go on `PATH` or named by `-GoExe`, or name a
+portable compiler directly:
 
 ```powershell
 ./benchmarks/memory/run.ps1 -Samples 3

@@ -38,8 +38,9 @@ took are closed. Only after that are the owners that were live when the scope op
 closed, newest first, when the exit leaves them too. A child's failure is no exception:
 the checkpoint that delivers it starts the owner's unwind, and the results are closed in
 this same position, after the body's owners. If every task blocks while a scope waits for
-its children on the way out, the deadlock is reported as a failure, and the results the
-children already delivered are still closed before the older owners.
+its children on the way out, the deadlock is suppressed on the failure that started the
+unwind and reported once, and the results the children already delivered are still
+closed before the older owners.
 
 ## `spawn`
 
