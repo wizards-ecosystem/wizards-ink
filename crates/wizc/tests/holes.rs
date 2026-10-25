@@ -346,6 +346,12 @@ fn ordinary_code_keeps_its_diagnostics() {
         )),
         vec!["pattern-type", "pattern-type"]
     );
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-03.wzi"
+        )),
+        vec!["cannot-infer", "cannot-infer"]
+    );
 }
 
 #[test]
@@ -561,6 +567,14 @@ fn a_reached_hole_says_what_its_warning_says() {
         reported(source),
         vec![("hole", "`???` here is Result<Int, _>".to_string())]
     );
+    let queried = session(source);
+    let at = source.find("???").expect("a hole") as u32;
+    let hole = queried.hole_at("main.wzi", at).unwrap().expect("a hole");
+    assert_eq!(hole.expected, "Result<Int, _>");
+    assert_eq!(
+        queried.expected_type("main.wzi", at).unwrap().as_deref(),
+        Some("Result<Int, _>")
+    );
     backends::traps_everywhere(
         source,
         "reached a hole: `???` here has to be Result<Int, _>",
@@ -674,6 +688,55 @@ fn an_accepted_hole_program_runs_to_its_hole() {
         ),
         (
             include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-16.wzi"
+            ),
+            unpinned,
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-17.wzi"
+            ),
+            unpinned,
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-18.wzi"
+            ),
+            unpinned,
+            7,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-19.wzi"
+            ),
+            unpinned,
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-20.wzi"
+            ),
+            unpinned,
+            18,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-21.wzi"
+            ),
+            unpinned,
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-22.wzi"
+            ),
+            "reached a hole: `???` here has to be Int",
+            2,
+        ),
+        (
+            include_str!(
                 "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-01.wzi"
             ),
             "reached a hole: `???` here has to be Option<Int>",
@@ -721,18 +784,36 @@ fn an_accepted_hole_program_runs_to_its_hole() {
         ),
     ];
     for (source, message, line) in programs {
+        assert!(
+            reported(source).iter().all(|(code, _)| *code == "hole"),
+            "{source}"
+        );
         assert_no_marked_types(source);
         backends::traps_everywhere(source, message, line);
+    }
+    // A call after the hole is compiled but never reached.
+    let after = include_str!(
+        "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-23.wzi"
+    );
+    assert_eq!(
+        reported(after),
+        vec![("hole", "`???` here is List<_>".to_string())]
+    );
+    for (backend, launched) in backends::launch_everywhere(after) {
+        assert_eq!(launched.stdout, "start\n", "{backend}");
+        let failure = launched.failure.unwrap_or_default();
+        assert!(
+            failure.starts_with("panic: reached a hole: `???` here has to be List<_>\n")
+                && failure.contains("--> main.wzi:3:"),
+            "{backend}: {failure}"
+        );
     }
     // A hole the run never reaches leaves the program's own result.
     let unreached = include_str!(
         "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-15.wzi"
     );
     assert_no_marked_types(unreached);
-    backends::assert_everywhere(
-        unreached, "done
-", None,
-    );
+    backends::assert_everywhere(unreached, "done\n", None);
 }
 
 fn assert_no_marked_types(source: &str) {
@@ -753,8 +834,7 @@ fn assert_no_marked_types(source: &str) {
             let shown = wizc::check::types::display(ty, checked.world());
             assert!(
                 !shown.contains("{error}"),
-                "`{}` is {shown}
-{source}",
+                "`{}` is {shown}\n{source}",
                 &module.source[span.start as usize..span.end as usize]
             );
         }

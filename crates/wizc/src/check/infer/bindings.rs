@@ -184,7 +184,7 @@ impl Checker<'_> {
         span: Span,
         message: impl FnOnce(&dyn Budget) -> CheckResult<String>,
     ) -> CheckResult<()> {
-        if code == "cannot-infer" && (self.hole_inside(span)? || self.already_failed(span)?) {
+        if code == "cannot-infer" && self.already_failed(span)? {
             return Ok(());
         }
         let budget = self.budget;

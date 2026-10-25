@@ -456,17 +456,6 @@ impl Checker<'_> {
         Ok(false)
     }
 
-    pub(super) fn hole_inside(&self, span: Span) -> CheckResult<bool> {
-        for (expr, _) in self.holes_found.iter() {
-            self.budget.work(1)?;
-            let hole = self.ast.expr(*expr).span;
-            if span.start <= hole.start && hole.end <= span.end {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     /// Works out how a call to a function with interface bounds meets each of
     /// them, now that the call's types are final.
     /// `written` are the call's type arguments as inference left them, and
@@ -693,7 +682,6 @@ impl Checker<'_> {
             retire_ty(self.budget, &shown)?;
             retire_ty(self.budget, &ty)?;
         }
-        // Obligations read what the holes leave open as unknown, not as Never.
         let obligations = std::mem::take(&mut self.obligations);
         for phase in Phase::FINALIZATION {
             self.budget.work(1)?;

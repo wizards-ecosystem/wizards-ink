@@ -1,0 +1,7 @@
+fn main() uses io {
+    let n = match ???.x {
+        Some(v) => ~v
+        None => 0
+    }
+    print("{n}")
+}

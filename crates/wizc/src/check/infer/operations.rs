@@ -186,14 +186,6 @@ impl Checker<'_> {
                     Ty::Float => materialize::float_type,
                     Ty::Fixed(kind) => return materialize::integer_type(self.budget, kind),
                     Ty::Raw(kind) => return materialize::raw_type(self.budget, kind),
-                    Ty::Str if op == Add => {
-                        self.error(
-                            "no-string-plus",
-                            span,
-                            "`+` is numeric: combine strings with interpolation: \"{a}{b}\"",
-                        )?;
-                        materialize::error_type
-                    }
                     Ty::Never => materialize::never_type,
                     Ty::Error => materialize::error_type,
                     Ty::Var(_) => return self.open_operand(lhs_ty, span, operator),
