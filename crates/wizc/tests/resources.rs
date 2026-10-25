@@ -2521,11 +2521,19 @@ fn a_close_takes_its_argument_apart_only_with_its_constructor() {
          closed token 1\n",
         None,
     );
+    backends::assert_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-13.wzi"
+        ),
+        "special\nclosed c\nspecial\n",
+        None,
+    );
 }
 
 /// A `close` that fails before taking its argument apart does not close that
-/// argument again: its entry was the guaranteed part, and the rest of cleanup
-/// still runs under the primary or suppressed cause (spec 12).
+/// argument again: its entry was the guaranteed part, its fields close
+/// instead, and the rest of cleanup still runs under the primary or
+/// suppressed cause (spec 12).
 #[test]
 fn a_failing_close_never_closes_its_own_argument_again() {
     let closed = "closing fragile\nclosed log a\n";
@@ -2582,6 +2590,24 @@ fn a_failing_close_never_closes_its_own_argument_again() {
         "close failed",
         6,
     );
+    for (source, expected, failure) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-07.wzi"
+            ),
+            "closing o\nclosed inner 1\n",
+            "panic: before\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-08.wzi"
+            ),
+            "closing box\nclosed inner 2\n",
+            "panic: box failed\n",
+        ),
+    ] {
+        ended_as(backends::launch_everywhere(source), expected, 1, failure);
+    }
 }
 
 /// The tree walker's refusal at a `scope` unwinds what was live when it was
@@ -2620,9 +2646,10 @@ fn the_tree_walker_refuses_a_scope_with_what_was_live_before_it() {
     }
 }
 
-/// Leaving a scope on any exit retires its children, closing what an
-/// unstarted task captured, after the scope's own locals and before the
-/// owners that were live when it opened (spec 11).
+/// Leaving a scope on any exit, a child's failure included, retires its
+/// children, closing what an unstarted task captured and the results no join
+/// took, after the scope's own locals and before the owners that were live
+/// when it opened (spec 11).
 #[test]
 fn a_scope_retires_its_children_before_older_owners() {
     let order = "closed local\nclosed captured\nclosed a\n";
@@ -2671,5 +2698,44 @@ fn a_scope_retires_its_children_before_older_owners() {
         order,
         1,
         "resource limit reached: guest-call-depth (limit 16, attempted 17)\n",
+    );
+    ended_as(
+        vm_and_native(backends::launch_everywhere(include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-06.wzi"
+        ))),
+        "closed local\nclosed result\nclosed a\n",
+        1,
+        "panic: sibling\n",
+    );
+    for (source, expected, suppressed) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-07.wzi"
+            ),
+            "closing a\n",
+            "suppressed panic: child of close\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-08.wzi"
+            ),
+            "waiting\nclosed result\n",
+            "suppressed panic: every task is blocked",
+        ),
+    ] {
+        let runs = vm_and_native(backends::launch_everywhere(source));
+        for (backend, launched) in &runs {
+            let failure = launched.failure.as_deref().unwrap_or_default();
+            assert!(failure.contains(suppressed), "{backend}: {failure}");
+        }
+        ended_as(runs, expected, 1, "panic: parent\n");
+    }
+    ended_as(
+        vm_and_native(backends::launch_everywhere(include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-09.wzi"
+        ))),
+        "waiting\nclosed local\nclosed result\nclosed a\n",
+        1,
+        "panic: every task is blocked",
     );
 }

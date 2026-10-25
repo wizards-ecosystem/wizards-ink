@@ -450,6 +450,7 @@ impl<'a> Compiler<'a> {
                 }
             }
             self.intern_plan(CleanupPlan {
+                retiring: None,
                 vacancies: Vec::new(),
                 entries,
                 kind: PlanKind::PendingCall { resume },
@@ -1191,6 +1192,7 @@ impl<'a> Compiler<'a> {
         let mut moved_in = Vec::new();
         for (capture, slot) in self.frame().entry_captures.clone() {
             let plan = self.intern_plan(CleanupPlan {
+                retiring: None,
                 vacancies: Vec::new(),
                 entries: moved_in.iter().rev().cloned().collect(),
                 kind: PlanKind::Scope,
@@ -1442,6 +1444,7 @@ impl<'a> Compiler<'a> {
 
     fn dispose_residue(&mut self, slot: Reg, moved: Vec<Vec<u32>>, span: Span) {
         let plan = self.intern_plan(CleanupPlan {
+            retiring: None,
             vacancies: Vec::new(),
             entries: vec![CleanupDrop { slot, moved }],
             kind: PlanKind::Scope,
@@ -1558,6 +1561,7 @@ impl<'a> Compiler<'a> {
 
     fn emit_cleanup(&mut self, entries: Vec<CleanupDrop>, at: Span) {
         let cleanup = self.intern_plan(CleanupPlan {
+            retiring: None,
             vacancies: Vec::new(),
             entries,
             kind: PlanKind::Scope,
@@ -1597,6 +1601,7 @@ impl<'a> Compiler<'a> {
             return;
         }
         let cleanup = self.intern_plan(CleanupPlan {
+            retiring: None,
             vacancies: Vec::new(),
             entries,
             kind: PlanKind::Scope,
@@ -1616,6 +1621,7 @@ impl<'a> Compiler<'a> {
                 );
             }
             let resume = self.intern_plan(CleanupPlan {
+                retiring: None,
                 vacancies: Vec::new(),
                 entries: remaining.clone(),
                 kind: PlanKind::Scope,
@@ -1636,6 +1642,7 @@ impl<'a> Compiler<'a> {
                 }
             }
             let pending = self.intern_plan(CleanupPlan {
+                retiring: None,
                 vacancies: Vec::new(),
                 entries: active,
                 kind: PlanKind::PendingCall { resume },

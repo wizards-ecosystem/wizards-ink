@@ -44,7 +44,7 @@ struct Hole {
 struct Payload {
     class: Class,
     borrowed: bool,
-    /// The argument a `close` retires, which no cleanup may claim.
+    /// The argument a `close` retires, which only a plan's `retiring` claims.
     retiring: bool,
     holes: Vec<Hole>,
     cursor: Option<Cursor>,
@@ -450,13 +450,20 @@ impl State {
             claimed.sort();
             site.require(fields == claimed, CLAIM)?;
         }
+        if let Some(reg) = plan.retiring {
+            site.require(!named.contains(&reg), CLAIM)?;
+            named.push(reg);
+            site.require(
+                self.locals[reg as usize]
+                    .as_ref()
+                    .is_some_and(|value| value.retiring && value.holes.is_empty()),
+                CLAIM,
+            )?;
+        }
         if exact {
             for (reg, payload) in self.locals.iter().enumerate() {
                 site.require(
-                    !payload
-                        .as_ref()
-                        .is_some_and(|payload| payload.linear() && !payload.retiring)
-                        || named.contains(&(reg as Reg)),
+                    !payload.as_ref().is_some_and(Payload::linear) || named.contains(&(reg as Reg)),
                     CLAIM,
                 )?;
             }
@@ -471,6 +478,9 @@ impl State {
 
     fn cleanup(&mut self, program: &Program, plan: u32, site: Site) -> Result<(), ExecutionError> {
         self.claims(program, plan, false, site)?;
+        if let Some(reg) = program.cleanups[plan as usize].retiring {
+            self.locals[reg as usize] = None;
+        }
         for drop in &program.cleanups[plan as usize].entries {
             self.locals[drop.slot as usize] = None;
             self.vacancies

@@ -11,6 +11,8 @@ pub(super) enum Use {
     /// after every argument, so evaluation only walks its operands.
     Place,
     Walk,
+    /// A `close`'s argument that its own constructor pattern takes apart.
+    Retire,
 }
 
 pub(super) struct ClosureState<'a> {

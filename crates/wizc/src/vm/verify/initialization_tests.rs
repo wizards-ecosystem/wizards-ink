@@ -485,6 +485,7 @@ fn inout_program(code: Vec<Op>) -> Program {
         }
     }
     program.cleanups.push(CleanupPlan {
+        retiring: None,
         vacancies: Vec::new(),
         entries: Vec::new(),
         kind: PlanKind::PendingCall { resume: 0 },
@@ -606,6 +607,7 @@ fn a_writeback_parameter_cannot_name_multiple_destinations() {
 fn cleanup_program(params: u32, code: Vec<Op>) -> Program {
     let mut program = program(2, params, code);
     program.cleanups.push(CleanupPlan {
+        retiring: None,
         vacancies: Vec::new(),
         entries: vec![CleanupDrop {
             slot: 0,

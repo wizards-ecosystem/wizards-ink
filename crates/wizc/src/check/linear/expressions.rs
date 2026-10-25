@@ -12,8 +12,14 @@ impl<'a> Walk<'a> {
         let span = self.expr_span(expr)?;
         let as_place = matches!(usage, Use::Place);
         if let Some((slot, path)) = self.linear_place(expr)? {
-            if matches!(usage, Use::Value) {
-                self.take_path(slot, path, span, self.has_resource_ancestor(expr)?)?;
+            if matches!(usage, Use::Value | Use::Retire) {
+                self.take_path(
+                    slot,
+                    path,
+                    span,
+                    self.has_resource_ancestor(expr)?,
+                    matches!(usage, Use::Retire),
+                )?;
             } else {
                 if !as_place {
                     self.read_path(slot, path.as_slice(), span)?;
@@ -21,12 +27,14 @@ impl<'a> Walk<'a> {
                 path.finish(self.budget)?;
             }
             self.record_unwind(span)?;
-            if matches!(usage, Use::Value) {
+            if matches!(usage, Use::Value | Use::Retire) {
                 self.own_result(expr, Flow::Normal)?;
             }
             return Ok(());
         }
-        work.push(|| Frame::AfterExpr(expr, matches!(usage, Use::Value | Use::Borrow)))?;
+        work.push(|| {
+            Frame::AfterExpr(expr, matches!(usage, Use::Value | Use::Borrow | Use::Retire))
+        })?;
         match self.expr_kind(expr)? {
             ExprKind::Missing(children) => {
                 for &child in children.iter().rev() {
@@ -198,10 +206,10 @@ impl<'a> Walk<'a> {
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {
-                self.destructuring =
-                    self.destructures_close_argument(*scrutinee, arms.iter().map(|arm| arm.pat))?;
+                let usage =
+                    self.destructuring_use(*scrutinee, arms.iter().map(|arm| arm.pat))?;
                 work.push(|| Frame::Match(*scrutinee, arms))?;
-                work.push(|| Frame::Expr(*scrutinee, Use::Value))?;
+                work.push(|| Frame::Expr(*scrutinee, usage))?;
             }
             ExprKind::Block(block) => {
                 self.open_block()?;
@@ -263,7 +271,7 @@ impl<'a> Walk<'a> {
                         crate::check::traits::Trait::Transfer,
                         &self.tables.bodies[&expr].param_bounds,
                     )? {
-                        self.take_path(slot, Path::new(self.budget)?, span, false)?;
+                        self.take_path(slot, Path::new(self.budget)?, span, false, false)?;
                     } else {
                         self.report_task_bound(expr, span, ty)?;
                     }

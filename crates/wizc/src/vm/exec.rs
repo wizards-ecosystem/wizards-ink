@@ -25,7 +25,8 @@ use crate::interp::builtins::{Host, RetainMask};
 use crate::interp::heap::{self, FrameContext, TaskContext};
 use crate::interp::value::{
     Capture, ChanSender, ChanState, ClosureValue, Heap, MapKey, TaskKey, TaskResult, Value,
-    WzBytes, WzList, WzMap, WzSet, checked_float, cleanup_plan, cleanup_values, compare_values,
+    WzBytes, WzList, WzMap, WzSet, argument_plan, checked_float, cleanup_plan, cleanup_values,
+    compare_values,
     drain_deferred, float_binary, format_value, iter_advance, iter_element, iter_len,
     range_slice_bounds, render_display, slice_list, take_iter_element, values_equal,
 };
@@ -267,6 +268,7 @@ struct FrameUnwind {
     vacancies: Vec<Place>,
     drops: Vec<CleanupDrop>,
     next: usize,
+    retiring: Option<Reg>,
     leaves: VecDeque<(FnId, Value)>,
     observations: VecDeque<Option<u64>>,
     arg: u32,
@@ -528,6 +530,20 @@ impl Scope {
             self.results.retain(|result| !result.settled());
             self.settled_at = self.results.len();
         }
+    }
+
+    /// Takes the delivered results no join took, in spawn order.
+    fn finished_results(&mut self) -> Vec<Value> {
+        let mut finished = Vec::new();
+        self.results.retain(|result| {
+            if result.handle.is_done() {
+                finished.extend(result.handle.exit());
+                false
+            } else {
+                true
+            }
+        });
+        finished
     }
 
     /// Takes every result no join took, in spawn order; a join after this fails.
@@ -1786,6 +1802,7 @@ impl<'a> Vm<'a> {
             vacancies: self.program.cleanups[frame.plan as usize].vacancies.clone(),
             drops,
             next: 0,
+            retiring: self.program.cleanups[frame.plan as usize].retiring,
             leaves: VecDeque::new(),
             arg: 0,
         }
@@ -1827,6 +1844,7 @@ impl<'a> Vm<'a> {
                     vacancies: Vec::new(),
                     drops: parameter_drops(&self.regs[base..base + count]),
                     next: 0,
+                    retiring: None,
                     leaves,
                     arg: 0,
                 }
@@ -2109,6 +2127,45 @@ impl<'a> Vm<'a> {
                 continue;
             }
 
+            let retiring = self
+                .unwind
+                .as_mut()
+                .expect("active unwind")
+                .contexts
+                .last_mut()
+                .expect("unwind context")
+                .cursor
+                .retiring
+                .take();
+            if let Some(reg) = retiring {
+                let base = self.frames.last().expect("frame being unwound").base;
+                let value = self.take_cleanup_reg(base, reg);
+                let leaves = argument_plan(value, &self.checked.world);
+                let anchor = self
+                    .unwind
+                    .as_ref()
+                    .expect("unwind")
+                    .contexts
+                    .last()
+                    .expect("cursor")
+                    .cursor
+                    .anchor;
+                let observations =
+                    self.cleanup_observations(anchor, super::coverage::CleanupMode::Unwind, &leaves);
+                let cursor = &mut self
+                    .unwind
+                    .as_mut()
+                    .expect("active unwind")
+                    .contexts
+                    .last_mut()
+                    .expect("unwind context")
+                    .cursor;
+                cursor.observations = observations;
+                cursor.leaves = leaves;
+                cursor.arg = reg;
+                continue;
+            }
+
             let (vacancies, site) = {
                 let cursor = &mut self
                     .unwind
@@ -2259,6 +2316,8 @@ impl<'a> Vm<'a> {
                         .suppressed
                         .push(*failure);
                     self.scope_mut(scope).frame = None;
+                    let results = self.scope_mut(scope).finished_results();
+                    self.close_unwound_results(results);
                     return true;
                 }
             }
@@ -2270,9 +2329,24 @@ impl<'a> Vm<'a> {
             .rposition(|open| *open == scope)
             .expect("an unwound scope is open");
         open.remove(at);
+        let failure = self.scope_mut(scope).failure.take();
+        let unwind = self.unwind.as_mut().expect("active unwind");
+        // The shield counts the scopes open when the unwind began.
+        if at < unwind.shield_depth {
+            unwind.shield_depth -= 1;
+        }
+        if let Some(failure) = failure {
+            unwind.primary.suppressed.push(*failure);
+        }
         let results = self.scope_mut(scope).exit_results();
-        retire_results(results);
         self.free_scope(scope);
+        self.close_unwound_results(results);
+        true
+    }
+
+    /// Closes the results an unwound scope left before the frame's next owner.
+    fn close_unwound_results(&mut self, results: Vec<Value>) {
+        retire_results(results);
         let leaves = self.retired_leaves();
         if !leaves.is_empty() {
             let base = self.frames.last().expect("frame being unwound").base;
@@ -2301,7 +2375,6 @@ impl<'a> Vm<'a> {
             cursor.leaves = leaves;
             cursor.arg = arg;
         }
-        true
     }
 
     fn drive_frame_cleanup(&mut self, index: usize) -> Trap<Option<Value>> {
@@ -6475,19 +6548,12 @@ impl<'a> Vm<'a> {
         if deferred {
             return None;
         }
-        let current = self.current;
-        self.task_mut(current).open.truncate(hit);
-        let panic = self.scope_mut(open[hit]).failure.take().map(|mut failure| {
+        // The unwind leaves these scopes as their frames go, like any other exit.
+        self.scope_mut(open[hit]).failure.take().map(|mut failure| {
             failure.unwind_module = site.module;
             failure.unwind_span = site.span;
             failure
-        });
-        for scope in open[hit..].iter().rev() {
-            let results = self.scope_mut(*scope).exit_results();
-            retire_results(results);
-            self.free_scope(*scope);
-        }
-        panic
+        })
     }
 
     /// Takes a finished thread out of its scope's ledger and wakes whoever is
@@ -6770,7 +6836,7 @@ impl<'a> Vm<'a> {
                 if let Some(failure) = self.scope_mut(scope).failure.take() {
                     failures.push(failure);
                 }
-                // The unwind closed the linear results; what is left has no cleanup.
+                // Unwinding closed every result delivered while a frame could close it.
                 drop(self.scope_mut(scope).exit_results());
                 self.free_scope(scope);
             }

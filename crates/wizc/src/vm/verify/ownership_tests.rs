@@ -52,6 +52,7 @@ fn independently_rejects_copy_of_a_linear_parameter() {
         2,
     );
     program.cleanups.push(CleanupPlan {
+        retiring: None,
         vacancies: Vec::new(),
         entries: vec![CleanupDrop {
             slot: 0,
@@ -74,6 +75,7 @@ fn independently_rejects_copy_of_a_linear_parameter() {
 fn owner_plan(program: &mut Program, owners: &[(u32, Vec<Vec<u32>>)]) -> u32 {
     let index = program.cleanups.len() as u32;
     program.cleanups.push(CleanupPlan {
+        retiring: None,
         vacancies: Vec::new(),
         entries: owners
             .iter()
@@ -135,6 +137,48 @@ fn whole_transfer_changes_the_independent_unwind_owner() {
         "cleanup claims equal independently derived linear ownership",
     );
     program.bodies[0].unwind[1] = 0;
+    refusal(
+        &program,
+        1,
+        "cleanup claims equal independently derived linear ownership",
+    );
+}
+
+#[test]
+fn a_retiring_argument_is_claimed_only_as_retiring() {
+    let mut program = fixture(
+        vec![
+            Op::Assign(1, Operand::local(0, OperandMode::Move)),
+            Op::Return(1),
+        ],
+        vec![Class::Linear, Class::None],
+        linear_parameter(),
+        2,
+    );
+    program.bodies[0].retires_argument = true;
+    let mut retiring = |reg| {
+        program.cleanups.push(CleanupPlan {
+            retiring: Some(reg),
+            ..CleanupPlan::EMPTY_SCOPE
+        });
+        program.cleanups.len() as u32 - 1
+    };
+    let (before, after) = (retiring(0), retiring(1));
+    program.bodies[0].unwind = vec![before, after];
+    assert_eq!(ownership::verify(&program), Ok(()));
+    program.bodies[0].unwind[1] = owner_plan(&mut program, &[(1, vec![])]);
+    refusal(
+        &program,
+        1,
+        "cleanup claims equal independently derived linear ownership",
+    );
+    program.bodies[0].unwind[1] = 0;
+    refusal(
+        &program,
+        1,
+        "cleanup claims equal independently derived linear ownership",
+    );
+    program.bodies[0].unwind[1] = before;
     refusal(
         &program,
         1,

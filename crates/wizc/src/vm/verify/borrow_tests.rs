@@ -166,6 +166,7 @@ fn drop_slot(slot: Reg) -> CleanupDrop {
 
 fn scope(entries: Vec<CleanupDrop>) -> CleanupPlan {
     CleanupPlan {
+        retiring: None,
         vacancies: Vec::new(),
         entries,
         kind: PlanKind::Scope,
@@ -781,6 +782,7 @@ fn cleanup_and_pending_cleanup_require_owned_slots() {
             ],
         )]);
         program.cleanups.push(CleanupPlan {
+            retiring: None,
             vacancies: Vec::new(),
             entries: vec![drop_slot(1)],
             kind: if pending {
@@ -1548,6 +1550,7 @@ fn normal_writeback_extraction_requires_an_owned_parameter() {
         return_plan: 0,
     }]);
     program.cleanups.push(CleanupPlan {
+        retiring: None,
         vacancies: Vec::new(),
         entries: Vec::new(),
         kind: PlanKind::PendingCall { resume: 0 },

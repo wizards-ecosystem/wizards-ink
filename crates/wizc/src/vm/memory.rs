@@ -570,8 +570,10 @@ pub(crate) fn annotate_disposition(
         plans: &mut std::collections::HashMap<CleanupPlan, u32>,
         entries: Vec<super::code::CleanupDrop>,
         kind: PlanKind,
+        retiring: Option<Reg>,
     ) -> u32 {
         let plan = CleanupPlan {
+            retiring,
             entries,
             kind,
             vacancies: Vec::new(),
@@ -693,6 +695,7 @@ pub(crate) fn annotate_disposition(
                         plans,
                         pending.owners.into_iter().map(|owner| owner.drop).collect(),
                         PlanKind::Scope,
+                        pending.retiring,
                     );
                     PlanKind::PendingCall { resume }
                 }
@@ -706,6 +709,7 @@ pub(crate) fn annotate_disposition(
                             .map(|owner| owner.drop.clone())
                             .collect(),
                         PlanKind::Scope,
+                        state.retiring,
                     );
                     PlanKind::PendingCall { resume }
                 }
@@ -716,16 +720,27 @@ pub(crate) fn annotate_disposition(
                         .filter(|owner| !in_range(owner.drop.slot, window, pairs * 2))
                         .map(|owner| owner.drop.clone())
                         .collect();
-                    let resume = intern(cleanups, plans, entries, PlanKind::Scope);
+                    let resume = intern(cleanups, plans, entries, PlanKind::Scope, before.retiring);
                     PlanKind::PendingCall { resume }
                 }
-                _ => cleanups[original as usize].kind,
+                _ => match cleanups[original as usize].kind {
+                    PlanKind::PendingCall { resume }
+                        if cleanups[resume as usize].retiring != before.retiring =>
+                    {
+                        let entries = cleanups[resume as usize].entries.clone();
+                        let resume =
+                            intern(cleanups, plans, entries, PlanKind::Scope, before.retiring);
+                        PlanKind::PendingCall { resume }
+                    }
+                    kind => kind,
+                },
             };
-            body.unwind[pc] = intern(cleanups, plans, entries, kind);
+            body.unwind[pc] = intern(cleanups, plans, entries, kind, before.retiring);
             if let Op::Call(dst, callee, window, count, table) = op {
                 let mut updated = writebacks[table as usize].clone();
                 for (writeback, entries) in updated.iter_mut().zip(return_entries) {
-                    writeback.return_plan = intern(cleanups, plans, entries, PlanKind::Scope);
+                    writeback.return_plan =
+                        intern(cleanups, plans, entries, PlanKind::Scope, before.retiring);
                 }
                 let index = if let Some(index) =
                     writebacks.iter().position(|existing| *existing == updated)
@@ -1358,10 +1373,10 @@ pub(crate) fn optimize(program: &mut Program) {
     }
 }
 
-/// The registers a body's plans own: the entries of every instruction's plan,
-/// of each pending-call plan's resume plan, and of each writeback's return
-/// plan. A trapping instruction hands them to its plan, so they stay in use
-/// however dead normal flow makes them look.
+/// The registers a body's plans own: the entries and retiring argument of
+/// every instruction's plan, of each pending-call plan's resume plan, and of
+/// each writeback's return plan. A trapping instruction hands them to its
+/// plan, so they stay in use however dead normal flow makes them look.
 fn plan_owned_registers(
     cleanups: &[CleanupPlan],
     writebacks: &[Vec<Writeback>],
@@ -1390,6 +1405,7 @@ fn plan_owned_registers(
         .flat_map(|plan| {
             let plan = &cleanups[plan as usize];
             let mut regs: Vec<_> = plan.entries.iter().map(|drop| drop.slot).collect();
+            regs.extend(plan.retiring);
             for vacancy in &plan.vacancies {
                 use_root(&mut regs, vacancy.root);
                 use_path(&mut regs, &paths[vacancy.path as usize]);
@@ -2613,6 +2629,7 @@ mod tests {
                 ..Program::default()
             };
             program.cleanups.push(CleanupPlan {
+                retiring: None,
                 entries: vec![CleanupDrop {
                     slot: 0,
                     moved: Vec::new(),
@@ -2714,6 +2731,7 @@ mod tests {
             ..Program::default()
         };
         program.cleanups.push(CleanupPlan {
+            retiring: None,
             entries: vec![super::super::code::CleanupDrop {
                 slot: 0,
                 moved: Vec::new(),
@@ -2751,6 +2769,7 @@ mod tests {
             ..Program::default()
         };
         program.cleanups.push(CleanupPlan {
+            retiring: None,
             vacancies: Vec::new(),
             entries: vec![super::super::code::CleanupDrop {
                 slot: 1,

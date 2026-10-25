@@ -6,14 +6,13 @@ impl<'a> Walk<'a> {
         match &stmt.kind {
             StmtKind::RejectedFunction(_) => {}
             StmtKind::Let { target, value, .. } => {
-                self.destructuring =
-                    self.destructures_close_argument(*value, std::iter::once(*target))?;
+                let usage = self.destructuring_use(*value, std::iter::once(*target))?;
                 work.push(|| Frame::Let {
                     target: *target,
                     value: *value,
                     span: stmt.span,
                 })?;
-                work.push(|| Frame::Expr(*value, Use::Value))?;
+                work.push(|| Frame::Expr(*value, usage))?;
             }
             StmtKind::Assign { target, value, .. } => {
                 self.budget.lookup(4)?;

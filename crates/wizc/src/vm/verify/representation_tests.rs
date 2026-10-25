@@ -421,6 +421,7 @@ fn inout_types_follow_taken_places_instead_of_stale_argument_window_values() {
             return_plan: 0,
         }]);
         valid.cleanups.push(CleanupPlan {
+            retiring: None,
             kind: PlanKind::PendingCall { resume: 0 },
             ..CleanupPlan::EMPTY_SCOPE
         });
@@ -495,6 +496,7 @@ fn sequential_inout_seating_checks_later_sources_and_ordinary_arguments() {
                 }
                 valid.writebacks.push(writebacks);
                 valid.cleanups.push(CleanupPlan {
+                    retiring: None,
                     kind: PlanKind::PendingCall { resume: 0 },
                     ..CleanupPlan::EMPTY_SCOPE
                 });

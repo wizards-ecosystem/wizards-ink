@@ -529,6 +529,7 @@ fn cleanup_and_release_kill_their_slots() {
     program.cleanups = vec![
         CleanupPlan::EMPTY_SCOPE,
         CleanupPlan {
+            retiring: None,
             vacancies: Vec::new(),
             entries: vec![CleanupDrop {
                 slot: 0,

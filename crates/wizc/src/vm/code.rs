@@ -161,6 +161,9 @@ pub struct CleanupPlan {
     pub vacancies: Vec<Place>,
     pub entries: Vec<CleanupDrop>,
     pub kind: PlanKind,
+    /// The register holding a `close`'s argument still whole: its fields
+    /// close after the entries, never the argument itself.
+    pub retiring: Option<Reg>,
 }
 
 impl CleanupPlan {
@@ -169,6 +172,7 @@ impl CleanupPlan {
         vacancies: Vec::new(),
         entries: Vec::new(),
         kind: PlanKind::Scope,
+        retiring: None,
     };
 }
 

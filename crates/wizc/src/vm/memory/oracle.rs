@@ -579,6 +579,7 @@ fn cleanup(flag: bool, reverse: bool) -> Case {
     program.bodies[0].result_ownership[0] = crate::vm::code::OwnershipClass::Linear;
     program.bodies[0].result_ownership[1] = crate::vm::code::OwnershipClass::Linear;
     program.cleanups.push(CleanupPlan {
+        retiring: None,
         vacancies: Vec::new(),
         entries: [5, 4]
             .into_iter()
@@ -591,6 +592,7 @@ fn cleanup(flag: bool, reverse: bool) -> Case {
     });
     for slots in [vec![1, 0], vec![4, acquisition[1]]] {
         program.cleanups.push(CleanupPlan {
+            retiring: None,
             vacancies: Vec::new(),
             entries: slots
                 .into_iter()

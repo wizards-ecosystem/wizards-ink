@@ -376,6 +376,7 @@ impl<'a> Compiler<'a> {
         );
         if moved {
             let plan = self.intern_plan(CleanupPlan {
+                retiring: None,
                 vacancies: Vec::new(),
                 entries: vec![CleanupDrop {
                     slot: value,
