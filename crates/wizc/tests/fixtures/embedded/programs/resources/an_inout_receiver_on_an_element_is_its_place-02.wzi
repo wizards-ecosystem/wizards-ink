@@ -1,0 +1,9 @@
+fn mark(l: inout Ledger) uses io {
+    l.name = "{l.name}+"
+    panic("in mark")
+}
+
+fn main() uses io {
+    var ls = [Ledger(name: "a"), Ledger(name: "b")]
+    ls[1].mark()
+}

@@ -27,7 +27,7 @@ impl<'a> Walk<'a> {
             work.flow = Flow::Normal;
             return Ok(());
         }
-        work.push(|| Frame::AfterExpr(expr, !matches!(usage, Use::Walk)))?;
+        work.push(|| Frame::AfterExpr(expr, matches!(usage, Use::Value | Use::Borrow)))?;
         match self.expr_kind(expr)? {
             ExprKind::Missing(children) => {
                 work.flow = Flow::Normal;
@@ -73,7 +73,7 @@ impl<'a> Walk<'a> {
                         })?;
                     }
                     None => {
-                        if linear {
+                        if linear && !as_place {
                             self.report_fixit(
                                 "linear-element-copy",
                                 span,
@@ -131,7 +131,7 @@ impl<'a> Walk<'a> {
                         self.tables.index_kind.get(&expr),
                         Some(crate::check::IndexKind::ListSlice)
                     );
-                if linear && !consuming {
+                if linear && !consuming && !as_place {
                     self.report_fixit(
                         "linear-element-copy",
                         span,

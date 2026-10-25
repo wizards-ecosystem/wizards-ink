@@ -163,6 +163,33 @@ fn a_value_whose_linear_parts_moved_can_be_replaced() {
     );
 }
 
+/// The receiver of a dot-call whose first parameter is `inout` is a place, so
+/// an indexed element is passed in place like `&ls[0]`, while a by-value
+/// receiver would still copy it out (spec 12).
+#[test]
+fn an_inout_receiver_on_an_element_is_its_place() {
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/an_inout_receiver_on_an_element_is_its_place-01.wzi"
+        ),
+        "closed b\nclosed a!\nclosed y!\nclosed x!\n",
+        None,
+    );
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/an_inout_receiver_on_an_element_is_its_place-02.wzi"
+        ),
+        "closed b+\nclosed a\n",
+        Some("panic: in mark\n"),
+    );
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/an_inout_receiver_on_an_element_is_its_place-03.wzi"
+        )),
+        ["linear-element-copy"]
+    );
+}
+
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }
