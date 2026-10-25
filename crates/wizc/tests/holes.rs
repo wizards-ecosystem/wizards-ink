@@ -548,8 +548,27 @@ fn everything_around_a_hole_is_still_checked() {
                 "unused-binding",
                 "`x` is never used: write `_` if that is deliberate".to_string()
             ),
-            moved,
+            moved.clone(),
         ]
+    );
+    let unused = |name: &str| {
+        (
+            "unused-binding",
+            format!("`{name}` is never used: write `_` if that is deliberate"),
+        )
+    };
+    let unpinned = ("hole", UNPINNED.to_string());
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-04.wzi"
+        )),
+        vec![unused("v"), unpinned.clone(), unpinned.clone(), moved.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-05.wzi"
+        )),
+        vec![unused("n"), unpinned, moved]
     );
     let compound = include_str!(
         "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-03.wzi"

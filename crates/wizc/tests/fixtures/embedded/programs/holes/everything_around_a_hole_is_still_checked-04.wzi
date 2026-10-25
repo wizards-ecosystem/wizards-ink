@@ -1,0 +1,21 @@
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) {
+    match l {
+        Ledger(name: _) => {}
+    }
+}
+
+fn main() {
+    let l = Ledger(name: "a")
+    let c = true
+    let v = if c {
+        ???
+    } else {
+        ???
+    }
+    close(l)
+    close(l)
+}
