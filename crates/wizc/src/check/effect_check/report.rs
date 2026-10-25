@@ -301,7 +301,10 @@ impl Walker<'_> {
             "const-expr",
             span,
             || {
-                let clause = self.world.effects.render_in(self.budget, &self.effects.ground)?;
+                let clause = self
+                    .world
+                    .effects
+                    .render_in(self.budget, &self.effects.ground)?;
                 let message = if constant {
                     format_text(
                         self.budget,
