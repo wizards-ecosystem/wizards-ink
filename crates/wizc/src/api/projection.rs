@@ -2053,7 +2053,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         let enclosing = self.fn_at(index, offset)?;
         let fits = self.rank_fits(index, &hole.ty, &in_scope, &allowed_effects, enclosing)?;
         let at = self.locate(index, hole.span)?;
-        let expected = self.show(&hole.ty)?;
+        let expected = self.hole_text(hole)?;
         admit_aggregate_owner(meter)?;
         meter.poll()?;
         Ok(HoleAt {
@@ -2063,6 +2063,10 @@ impl<'session, 'request> Projection<'session, 'request> {
             in_scope,
             fits,
         })
+    }
+
+    fn hole_text(&self, hole: &crate::check::Hole) -> Result<String, CompilerError> {
+        copy_owned_text(self.meter(), hole.expected.as_deref().unwrap_or("_"))
     }
 
     /// The expected type of the hole at `offset`, without ranking its fits.
@@ -2078,7 +2082,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         for hole in &self.session.checked.module_tables[index].holes {
             meter.work(1)?;
             if hole.span.start <= offset && offset <= hole.span.end {
-                return self.show(&hole.ty).map(Some);
+                return self.hole_text(hole).map(Some);
             }
         }
         meter.poll()?;
