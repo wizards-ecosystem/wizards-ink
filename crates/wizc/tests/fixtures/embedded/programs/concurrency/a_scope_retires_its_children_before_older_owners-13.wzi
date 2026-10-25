@@ -1,0 +1,40 @@
+resource Vault {
+    name: String
+}
+
+fn close(v: Vault) uses io {
+    match v {
+        Vault(name: n) => print("closed {n}")
+    }
+}
+
+fn make(n: String) -> Vault {
+    Vault(name: n)
+}
+
+fn victim(ch: Channel<Int>) -> Int uses io {
+    let a = Vault(name: "a")
+    scope {
+        let _r = spawn make("result")
+        let local = Vault(name: "local")
+        ch.send(1)
+        for i in 0..50000 {
+            let _ = i
+        }
+        print("unreachable")
+        0
+    }
+}
+
+fn fail(ch: Channel<Int>) -> Int {
+    let _ = ch.receive()
+    panic("sibling")
+}
+
+fn main() uses io {
+    let ch: Channel<Int> = channel(1)
+    scope {
+        let _v = spawn victim(ch)
+        let _f = spawn fail(ch)
+    }
+}
