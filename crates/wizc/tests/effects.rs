@@ -1525,6 +1525,11 @@ fn a_default_from_another_module_is_charged_to_its_caller() {
     }
 }
 
+const CALL_IN_CONSTANT: (&str, &str) = (
+    "const-expr",
+    "compile-time expressions can construct values but not call functions",
+);
+
 #[test]
 fn an_initializer_cannot_exercise_authority() {
     let main = include_str!(
@@ -1535,16 +1540,7 @@ fn an_initializer_cannot_exercise_authority() {
     );
     assert_eq!(
         refusals(main, &[("lib", lib)]),
-        [
-            (
-                "const-expr",
-                "a constant is evaluated before anything runs, so it cannot use io".to_string()
-            ),
-            (
-                "const-expr",
-                "a default argument is evaluated before the call, so it cannot use io".to_string()
-            ),
-        ]
+        [CALL_IN_CONSTANT; 2].map(|(code, message)| (code, message.to_string()))
     );
 
     let direct = include_str!(
@@ -1552,10 +1548,7 @@ fn an_initializer_cannot_exercise_authority() {
     );
     assert_eq!(
         refusals(direct, &[]),
-        [(
-            "const-expr",
-            "compile-time expressions can construct values but not call functions".to_string()
-        )]
+        [CALL_IN_CONSTANT].map(|(code, message)| (code, message.to_string()))
     );
 
     let held = include_str!(
@@ -1563,6 +1556,17 @@ fn an_initializer_cannot_exercise_authority() {
     );
     assert!(refusals(held, &[]).is_empty());
     assert_eq!(run_everywhere(held, &[]), "x\n");
+}
+
+#[test]
+fn an_initializer_cannot_call_a_held_function() {
+    let pure = include_str!(
+        "fixtures/embedded/programs/effects/an_initializer_cannot_call_a_held_function-01.wzi"
+    );
+    assert_eq!(
+        refusals(pure, &[]),
+        [CALL_IN_CONSTANT; 2].map(|(code, message)| (code, message.to_string()))
+    );
 }
 
 /// An `inout` function parameter has a fixed row (ADR-0169).
