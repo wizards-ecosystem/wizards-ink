@@ -42,6 +42,55 @@ fn a_resolved_dynamic_place_borrow_keeps_its_original_owner() {
     refuses(&candidate, 0, 3, STALE);
 }
 
+#[test]
+fn moving_one_field_keeps_borrows_of_disjoint_fields() {
+    let mut candidate = program(vec![body(
+        4,
+        1,
+        vec![
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 1,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 2,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Assign(3, Operand::local(1, OperandMode::Copy)),
+            Op::Return(3),
+        ],
+    )]);
+    candidate.paths.push(vec![Proj::Field(0), Proj::Field(1)]);
+    candidate.paths.push(vec![Proj::Field(1)]);
+    assert_eq!(check(&candidate), Ok(()));
+    candidate.paths[2] = vec![Proj::Field(0), Proj::Field(1)];
+    refuses(&candidate, 0, 2, STALE);
+    candidate.paths[2] = vec![Proj::Field(0)];
+    refuses(&candidate, 0, 2, STALE);
+    candidate.paths[1] = vec![Proj::Index(3), Proj::Field(0)];
+    candidate.paths[2] = vec![Proj::Field(1)];
+    candidate.bodies[0].code.insert(0, Op::Int(3, 0));
+    candidate.bodies[0].scalar_results.insert(0, Some(super::super::code::ScalarType::Int));
+    candidate.bodies[0]
+        .result_ownership
+        .insert(0, super::super::code::OwnershipClass::None);
+    candidate.bodies[0].unwind.push(0);
+    candidate.bodies[0].spans.push(Span::new(0, 0));
+    refuses(&candidate, 0, 3, STALE);
+}
+
 fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
     Body {
         failure_metadata: None,

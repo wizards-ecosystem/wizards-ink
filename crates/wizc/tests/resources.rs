@@ -98,6 +98,24 @@ fn a_wildcard_abandons_what_it_discards_when_it_binds() {
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
+/// A `read` loan of one field holds only that field, so a later argument may
+/// move or `inout` a sibling, in a call, a nested field and a dot-call
+/// (ADR-0164).
+#[test]
+fn a_read_loan_leaves_its_sibling_free() {
+    everywhere(
+        include_str!("fixtures/embedded/programs/resources/a_read_loan_leaves_its_sibling_free-01.wzi"),
+        "peek a1\nclosed b1\npeek a3\nclosed c3\npeek a4\nclosed b4\nclosed a4\nclosed b3\n\
+         closed a3\nclosed b2+a2\nclosed a2\nclosed a1\n",
+        None,
+    );
+    everywhere(
+        include_str!("fixtures/embedded/programs/resources/a_read_loan_leaves_its_sibling_free-02.wzi"),
+        "holding b\nclosed b\nclosed a\n",
+        Some("panic: stop at a\n"),
+    );
+}
+
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }

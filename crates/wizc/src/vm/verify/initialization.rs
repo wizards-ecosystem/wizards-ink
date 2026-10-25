@@ -181,13 +181,33 @@ impl State {
         site: Site,
     ) -> Result<(), ExecutionError> {
         self.root(root, site)?;
-        if let Root::Local(reg) = root {
-            self.take(reg, site)?;
-        } else {
-            self.invalidate_cells();
+        match root {
+            Root::Local(reg) if !Self::contains(&self.cells, reg) => {
+                let part = &program.paths[path as usize];
+                for provenance in self.provenance.values_mut() {
+                    provenance.invalidate_part(reg, part, &program.paths);
+                }
+                self.provenance.remove(&reg);
+                self.initialized[reg as usize / 64] &= !(1 << (reg % 64));
+                self.path(program, path, site)?;
+                Self::insert(&mut self.initialized, reg);
+                if body.cells.contains(&reg) {
+                    Self::insert(&mut self.cells, reg);
+                    Self::insert(&mut self.may_cells, reg);
+                }
+                self.borrowed[reg as usize / 64] &= !(1 << (reg % 64));
+            }
+            Root::Local(reg) => {
+                self.take(reg, site)?;
+                self.path(program, path, site)?;
+                self.store(root, body);
+            }
+            Root::Capture(_) => {
+                self.invalidate_cells();
+                self.path(program, path, site)?;
+                self.store(root, body);
+            }
         }
-        self.path(program, path, site)?;
-        self.store(root, body);
         Ok(())
     }
 
@@ -344,7 +364,7 @@ impl State {
                     let Root::Local(src) = root else {
                         unreachable!("verified field borrow root")
                     };
-                    let provenance = self.slot(src).borrow(src);
+                    let provenance = self.slot(src).borrow(src, path);
                     self.write_slot(dst, true);
                     if provenance.tracked() {
                         self.provenance.insert(dst, provenance);
@@ -394,7 +414,7 @@ impl State {
                             },
                         ),
                         Root::Local(reg),
-                    ) => self.slot(reg).borrow(reg),
+                    ) => self.slot(reg).borrow(reg, 0),
                     (
                         Op::Load(
                             _,
