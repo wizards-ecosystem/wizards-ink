@@ -2650,7 +2650,8 @@ fn the_tree_walker_refuses_a_scope_with_what_was_live_before_it() {
 /// children, closing what an unstarted task captured and the results no join
 /// took, after the scope's own locals and before the owners that were live
 /// when it opened (spec 11). A deadlock met while it waits is suppressed on the
-/// primary once, and a result a child delivers after it still closes.
+/// primary once, and a cancelled child a later close unblocks closes the result
+/// it never delivered.
 #[test]
 fn a_scope_retires_its_children_before_older_owners() {
     let order = "closed local\nclosed captured\nclosed a\n";

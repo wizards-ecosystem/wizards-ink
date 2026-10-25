@@ -374,7 +374,10 @@ fn a_failing_close_cleans_its_argument_fields_at_a_declared_boundary() {
     };
     driver.finish();
     assert_eq!(driver.stdout, "closing o\nclosed inner 1\n");
-    assert_eq!(failure.map(|failure| failure.message), Some("before".into()));
+    assert_eq!(
+        failure.map(|failure| failure.message),
+        Some("before".into())
+    );
     assert!(
         report.origin_errors.is_empty(),
         "{:?}",

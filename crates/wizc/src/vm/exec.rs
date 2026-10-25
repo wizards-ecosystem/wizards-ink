@@ -3322,6 +3322,16 @@ impl<'a> Vm<'a> {
                 self.frames[index].pc = target as usize;
             }
             Op::Return(src) => {
+                let frame = &self.frames[index];
+                if frame.caller_base == usize::MAX
+                    && frame.persistent_slots.is_none()
+                    && self.current != 0
+                    && self.task(self.current).cancelling
+                    && !self.cleanup_shielded()
+                {
+                    // A cancelled child delivers no result, so its frame closes it.
+                    return Err(self.cancellation(Site { module, span }));
+                }
                 let is_writeback = self
                     .program
                     .body(body)
