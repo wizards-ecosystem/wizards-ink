@@ -165,10 +165,10 @@ impl<'a> Walk<'a> {
                 return walk.refuse_update(checker, args, span);
             }
             if checker.const_mode
-                && !matches!(
+                && (!matches!(
                     checker.ast.expr(callee).kind,
                     ExprKind::Name(_) | ExprKind::Field { .. }
-                )
+                ) || checker.names_module_callable(callee)?)
             {
                 walk.result(checker.const_call_error(span)?)?;
                 return Ok(());
