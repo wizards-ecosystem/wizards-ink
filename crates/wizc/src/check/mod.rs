@@ -431,10 +431,10 @@ pub(crate) fn diverging_operands(
         ExprKind::Call { callee, args, .. } => {
             (!matches!(ast.expr(*callee).kind, ExprKind::Name(_))
                 || never_yields(tables, ast, *callee))
-                .then_some(*callee)
-                .into_iter()
-                .chain(args.iter().map(|arg| arg.value))
-                .collect()
+            .then_some(*callee)
+            .into_iter()
+            .chain(args.iter().map(|arg| arg.value))
+            .collect()
         }
         _ => return None,
     };
