@@ -1942,3 +1942,39 @@ fn a_failing_close_never_closes_its_own_argument_again() {
         6,
     );
 }
+
+/// The tree walker's refusal at a `scope` unwinds what was live when it was
+/// raised, temporaries included, not what the body would have left.
+#[test]
+fn the_tree_walker_refuses_a_scope_with_what_was_live_before_it() {
+    for (source, walked, compiled) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/the_tree_walker_refuses_a_scope_with_what_was_live_before_it-01.wzi"
+            ),
+            "closed a\n",
+            "closed a\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/the_tree_walker_refuses_a_scope_with_what_was_live_before_it-02.wzi"
+            ),
+            "closed t\nclosed a\n",
+            "closed a\nclosed t\n1\n",
+        ),
+    ] {
+        let (tree, others): (Vec<_>, Vec<_>) = backends::launch_everywhere(source)
+            .into_iter()
+            .partition(|(backend, _)| *backend == "tree");
+        ended_as(
+            tree,
+            walked,
+            1,
+            &format!("panic: {}\n", wizc::interp::VM_ONLY),
+        );
+        for (backend, launched) in others {
+            assert_eq!(launched.failure, None, "{backend}");
+            assert_eq!(launched.stdout, compiled, "{backend}");
+        }
+    }
+}

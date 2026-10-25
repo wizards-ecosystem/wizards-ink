@@ -369,6 +369,8 @@ impl<'a> Walk<'a> {
                 work.push(|| Frame::Expr(*thunk, Use::Walk))?;
             }
             ExprKind::Scope { body, .. } => {
+                let drops = self.live_drops(&[])?;
+                self.pre_call_drops.set(self.budget, expr, drops)?;
                 work.push(|| Frame::Consume(*body))?;
                 work.push(|| Frame::Expr(*body, Use::Value))?;
             }
