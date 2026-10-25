@@ -678,14 +678,11 @@ impl Machine<'_, '_> {
                 let frame = self.frames.last().expect("active frame");
                 Action::Value(self.interp.make_closure(frame, expr))
             }
-            ast::ExprKind::Hole => {
-                let expected = self.interp.tables(module).expr_tys.get(&expr).cloned();
-                Action::Signal(*self.interp.panic_at(
-                    module,
-                    span,
-                    hole_message(self.interp.world(), expected.as_ref()),
-                ))
-            }
+            ast::ExprKind::Hole => Action::Signal(*self.interp.panic_at(
+                module,
+                span,
+                hole_message(self.interp.tables(module), expr),
+            )),
             ast::ExprKind::Spawn(_) | ast::ExprKind::Scope { .. } => {
                 Action::Signal(*self.interp.panic_at(module, span, crate::interp::VM_ONLY))
             }

@@ -609,7 +609,12 @@ impl Unifier {
     /// have written, and complains again. Errors are marks, not walls
     /// ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
     pub fn mark(&mut self, ty: &Ty) {
-        ordinary(self.mark_with(ty, &Ordinary, &UnifierStorage::empty()));
+        ordinary(self.mark_with(
+            ty,
+            &Ordinary,
+            &UnifierStorage::empty(),
+            || Ty::Error,
+        ));
     }
 
     pub(crate) fn mark_in(
@@ -618,7 +623,27 @@ impl Unifier {
         budget: &dyn Budget,
         storage: &UnifierStorage,
     ) -> Result<(), CompilerError> {
-        self.mark_with(ty, &Controlled(budget), storage)
+        self.mark_with(ty, &Controlled(budget), storage, || Ty::Error)
+    }
+
+    /// Binds every variable still free in a type to `Never`: what only a hole
+    /// could produce is never produced.
+    pub(crate) fn settle_uninhabited_in(
+        &mut self,
+        ty: &Ty,
+        budget: &dyn Budget,
+        storage: &UnifierStorage,
+    ) -> Result<(), CompilerError> {
+        self.mark_with(ty, &Controlled(budget), storage, || Ty::Never)
+    }
+
+    pub(crate) fn occurs_in(
+        &self,
+        var: u32,
+        ty: &Ty,
+        budget: &dyn Budget,
+    ) -> Result<bool, CompilerError> {
+        self.occurs_with(var, ty, &Controlled(budget))
     }
 
     /// Fully resolves, leaving what is still unknown as a variable.
@@ -760,10 +785,6 @@ pub trait TypeNames {
     }
     /// The dotted path of an effect a function type's row names.
     fn effect_path(&self, id: crate::check::effects::EffectId) -> &str;
-    /// How a part inference settled as an error is written.
-    fn unsettled(&self) -> &str {
-        "{error}"
-    }
 }
 
 /// A world plus the type-parameter names of one definition.
@@ -787,10 +808,6 @@ impl TypeNames for WithParams<'_> {
 
     fn effect_path(&self, id: crate::check::effects::EffectId) -> &str {
         self.names.effect_path(id)
-    }
-
-    fn unsettled(&self) -> &str {
-        self.names.unsettled()
     }
 }
 

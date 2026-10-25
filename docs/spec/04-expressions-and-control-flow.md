@@ -227,9 +227,17 @@ warning[hole]: `???` here is User
 ```
 
 A hole is a **warning**, not an error: the program still checks, and one hole never
-cascades into errors about the code around it, because a hole takes the expected type
-instead of producing one. `wzi check --deny-warnings` is how CI says that a `???` left in
-the code is not done. A `uses` clause on a function that still has a hole is not
+cascades into errors about the code around it, because a hole takes the type its use
+requires instead of producing one. That is the expected type where there is one, and
+otherwise what the use itself says: `match ??? { Some(v) => v + 1, None => 0 }` makes it
+`Option<Int>`, `???(1)` in a function returning `Int` makes it `fn(Int) -> Int`, and
+`-???` returned from that function makes it `Int`. An operator keeps its rule:
+`let s: String = -???` is an error, because nothing negates to a `String`. What nothing
+pins down stays unpinned, and so does everything only the hole could have produced: a
+loop over `???` never runs a pass, and `???.len()` never returns. A use that needed the
+type before anything gave it one still says that its type is not known yet when a later
+line gives it after all, as it would without a hole. `wzi check --deny-warnings` is how CI
+says that a `???` left in the code is not done. A `uses` clause on a function that still has a hole is not
 checked in either direction: a clause is a proof about a body, and this body is not
 written yet.
 

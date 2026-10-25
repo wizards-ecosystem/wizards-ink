@@ -218,6 +218,7 @@ impl Checker<'_> {
             base_ty
         };
 
+        let open = self.hole_open(&inner)?;
         let field_ty = match self.shallow(&inner)? {
             Ty::Struct(id, ref args) => {
                 if self.sealed_struct(id, name.span)? {
@@ -253,7 +254,9 @@ impl Checker<'_> {
                     }
                 }
             }
-            Ty::Error | Ty::Never => materialize::error_type(self.budget)?,
+            Ty::Never => materialize::never_type(self.budget)?,
+            Ty::Error => materialize::error_type(self.budget)?,
+            Ty::Var(_) if open => self.unreached(&inner, span)?,
             Ty::Var(_) => {
                 self.error(
                     "cannot-infer",

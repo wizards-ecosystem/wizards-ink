@@ -3,7 +3,7 @@ use crate::check::transaction::{MapStorage, copy::BeforeImage};
 use crate::check::types::with_display_in;
 use crate::compiler_control::diagnostics as controlled_diagnostics;
 use crate::compiler_control::materialize::{
-    Budget, format_text, reserve_set, reserve_vec, text_eq,
+    Budget, copy_text, format_text, reserve_set, reserve_vec, text_eq,
 };
 use std::hash::Hash;
 
@@ -441,6 +441,21 @@ impl Checker<'_> {
         Ok(false)
     }
 
+    /// Whether a type is still open only where a hole's type is: nothing but
+    /// that hole could produce a value of it yet.
+    pub(super) fn hole_open(&self, ty: &Ty) -> CheckResult<bool> {
+        let Ty::Var(var) = self.shallow(ty)? else {
+            return Ok(false);
+        };
+        for (_, hole) in self.holes_found.iter() {
+            self.budget.work(1)?;
+            if self.u.occurs_in(var, hole, self.budget)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn hole_inside(&self, span: Span) -> CheckResult<bool> {
         for (expr, _) in self.holes_found.iter() {
             self.budget.work(1)?;
@@ -614,8 +629,15 @@ impl Checker<'_> {
             let span = self.ast.expr(expr).span;
             let shown = self.known(&ty)?;
             let resolved = self.resolve(&ty)?;
-            let diagnostic = if matches!(shown, Ty::Var(_) | Ty::Error) {
-                retire::diagnostic(
+            let expected = if matches!(shown, Ty::Var(_) | Ty::Error) {
+                None
+            } else {
+                Some(with_display_in(&shown, self.world, self.budget, |text| {
+                    copy_text(self.budget, text)
+                })?)
+            };
+            let diagnostic = match &expected {
+                None => retire::diagnostic(
                     self.budget,
                     crate::diagnostics::Severity::Warning,
                     "hole",
@@ -624,17 +646,14 @@ impl Checker<'_> {
                         "nothing here says what `???` should be: annotate it, or fill in enough \
                          around it that the compiler can tell"
                     ),
-                )?
-            } else {
-                with_display_in(&shown, self.world, self.budget, |shown| {
-                    retire::diagnostic(
-                        self.budget,
-                        crate::diagnostics::Severity::Warning,
-                        "hole",
-                        span,
-                        format_args!("`???` here is {shown}"),
-                    )
-                })?
+                )?,
+                Some(text) => retire::diagnostic(
+                    self.budget,
+                    crate::diagnostics::Severity::Warning,
+                    "hole",
+                    span,
+                    format_args!("`???` here is {text}"),
+                )?,
             };
             let diagnostic = diagnostic.try_continue(self.budget, |diagnostic| {
                 let edits = controlled_diagnostics::new_edits(self.budget)?;
@@ -658,20 +677,33 @@ impl Checker<'_> {
                     capacity,
                 ) {
                     Ok(prepared) => prepared,
-                    Err(error) => return retire::finish(budget, resolved, Err(error)),
+                    Err(error) => return retire::finish(budget, (resolved, expected), Err(error)),
                 };
                 let producer = match prepared.producer() {
                     Ok(producer) => producer,
-                    Err(error) => return retire::finish(budget, resolved, Err(error)),
+                    Err(error) => return retire::finish(budget, (resolved, expected), Err(error)),
                 };
                 producer.publish(|| crate::check::Hole {
                     expr,
                     span,
                     ty: resolved,
+                    expected,
                 })
             })?;
-            self.mark(&ty)?;
             retire_ty(self.budget, &shown)?;
+            retire_ty(self.budget, &ty)?;
+        }
+        // Obligations read what the holes leave open as unknown, not as Never.
+        let obligations = std::mem::take(&mut self.obligations);
+        for phase in Phase::FINALIZATION {
+            self.budget.work(1)?;
+            let diagnostics = obligations.diagnostics(self.obligation_context(), 0, phase)?;
+            self.extend_diagnostics(diagnostics)?;
+        }
+        for index in 0..self.holes_found.len() {
+            self.budget.work(1)?;
+            let ty = self.copy_ty(&self.holes_found[index].1)?;
+            self.settle_uninhabited(&ty)?;
             retire_ty(self.budget, &ty)?;
         }
 
@@ -700,12 +732,6 @@ impl Checker<'_> {
                 self.mark(&ty)?;
             }
             retire_ty(self.budget, &ty)?;
-        }
-        let obligations = std::mem::take(&mut self.obligations);
-        for phase in Phase::FINALIZATION {
-            self.budget.work(1)?;
-            let diagnostics = obligations.diagnostics(self.obligation_context(), 0, phase)?;
-            self.extend_diagnostics(diagnostics)?;
         }
         for (expr, args) in std::mem::take(&mut self.call_type_args) {
             self.budget.work(1)?;

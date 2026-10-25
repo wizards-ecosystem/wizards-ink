@@ -1,0 +1,7 @@
+fn n() -> Int {
+    (-???).abs()
+}
+
+fn main() uses io {
+    print("{n()}")
+}

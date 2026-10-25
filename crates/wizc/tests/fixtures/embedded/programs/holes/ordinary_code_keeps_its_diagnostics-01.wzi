@@ -1,0 +1,4 @@
+fn main() uses io {
+    let g = fn(h) { h(1) }
+    print("{g(fn(n: Int) -> Int { n + 1 })}")
+}

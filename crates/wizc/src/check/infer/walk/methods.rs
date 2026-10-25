@@ -364,9 +364,14 @@ impl<'a> Walk<'a> {
             } else {
                 base_ty
             };
-            if matches!(checker.shallow(&state.recv_ty)?, Ty::Error) {
+            let recv = checker.shallow(&state.recv_ty)?;
+            if matches!(recv, Ty::Error | Ty::Never) {
                 walk.commit(checker, state.scope)?;
-                walk.result(materialize::error_type(walk.budget)?)?;
+                walk.result(if matches!(recv, Ty::Never) {
+                    materialize::never_type(walk.budget)?
+                } else {
+                    materialize::error_type(walk.budget)?
+                })?;
                 walk.ignored_arguments(materialize::copy_args(
                     checker.budget,
                     &state.input.call.args,
@@ -572,6 +577,15 @@ impl<'a> Walk<'a> {
 
     fn method_commit(&mut self, checker: &mut Checker<'a>, state: Method) -> CheckResult<()> {
         self.commit(checker, state.scope)?;
+        if state.candidates.len() > 1 && checker.hole_open(&state.recv_ty)? {
+            let unreached = checker.unreached(&state.recv_ty, state.input.call.span)?;
+            self.result(unreached)?;
+            self.ignored_arguments(materialize::copy_args(
+                checker.budget,
+                &state.input.call.args,
+            )?)?;
+            return Ok(());
+        }
         if state.candidates.len() > 1 && !checker.is_resolved(&state.recv_ty)? {
             checker.error(
                 "cannot-infer",

@@ -1,0 +1,8 @@
+fn n() -> String {
+    let s: String = -???
+    s
+}
+
+fn main() uses io {
+    print("{n()}")
+}

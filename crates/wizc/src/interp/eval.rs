@@ -3,9 +3,7 @@ use std::collections::{HashSet, VecDeque};
 
 use crate::ast::{self, BinOp, ExprId, PatId, StrPart, UnOp};
 use crate::check::linear::Drop;
-use crate::check::types::{
-    BuiltinId, ConformanceId, ConstId, EnumId, FnId, ModuleId, StructId, Ty, TypeNames,
-};
+use crate::check::types::{BuiltinId, ConformanceId, ConstId, FnId, ModuleId, Ty};
 use crate::check::world::Evidence;
 use crate::check::{
     ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, InoutMode, ModuleTables,
@@ -1348,40 +1346,17 @@ impl<'a> crate::interp::builtins::Host for Interp<'a> {
     }
 }
 
-/// What a hole says when a program actually reaches one. The type is the whole
-/// point: a hole is not "unimplemented", it is "this is what belongs here".
-pub fn hole_message(world: &crate::check::world::World, expected: Option<&Ty>) -> String {
-    match expected {
-        // A marked type is not what belongs here, it is the compiler saying
-        // it already complained. Printing it as `{error}` at run time tells
-        // the reader nothing they were not told at compile time.
-        Some(Ty::Error) => "reached a hole".to_string(),
-        Some(ty) => format!(
-            "reached a hole: `???` here has to be {}",
-            crate::check::types::display(ty, &HoleNames(world))
-        ),
+/// What a hole says when a program actually reaches one: the type its
+/// warning named, which is the whole point of a hole.
+pub fn hole_message(tables: &crate::check::ModuleTables, expr: ExprId) -> String {
+    let hole = tables
+        .holes
+        .iter()
+        .find(|hole| hole.expr == expr)
+        .expect("every checked hole is recorded");
+    match &hole.expected {
+        Some(text) => format!("reached a hole: `???` here has to be {text}"),
         None => "reached a hole".to_string(),
-    }
-}
-
-/// What a hole's warning wrote as `_` is marked in its published type.
-struct HoleNames<'a>(&'a crate::check::world::World);
-
-impl TypeNames for HoleNames<'_> {
-    fn struct_name(&self, id: StructId) -> &str {
-        self.0.struct_name(id)
-    }
-
-    fn enum_name(&self, id: EnumId) -> &str {
-        self.0.enum_name(id)
-    }
-
-    fn effect_path(&self, id: crate::check::effects::EffectId) -> &str {
-        self.0.effect_path(id)
-    }
-
-    fn unsettled(&self) -> &str {
-        "_"
     }
 }
 

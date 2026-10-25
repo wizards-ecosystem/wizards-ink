@@ -1,0 +1,12 @@
+struct Box<T> {
+    item: T
+}
+
+fn n() -> Int {
+    let Box(item: v) = ???
+    v
+}
+
+fn main() uses io {
+    print("{n()}")
+}

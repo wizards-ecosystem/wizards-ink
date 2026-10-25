@@ -2,6 +2,7 @@ use super::*;
 use crate::check::transaction::retire;
 use crate::compiler_control::materialize::{append_text, text_eq};
 use crate::numeric::{Exact, FloatKind, IntKind};
+use super::obligations::Operator;
 
 impl Checker<'_> {
     /// An integer literal takes the integer domain its context names, and is
@@ -179,43 +180,20 @@ impl Checker<'_> {
         self.budget.work(1)?;
         let constructor: fn(&dyn Budget) -> CheckResult<Ty> = match op {
             Add | Sub | Mul | Div | Rem => {
+                let operator = Operator::Arithmetic { plus: op == Add };
                 match self.shallow(lhs_ty)? {
                     Ty::Int => materialize::int_type,
                     Ty::Float => materialize::float_type,
                     Ty::Fixed(kind) => return materialize::integer_type(self.budget, kind),
                     Ty::Raw(kind) => return materialize::raw_type(self.budget, kind),
-                    Ty::Str if op == Add => {
-                        self.error(
-                            "no-string-plus",
-                            span,
-                            "`+` is numeric: combine strings with interpolation: \"{a}{b}\"",
-                        )?;
-                        materialize::error_type
-                    }
-                    Ty::Error | Ty::Never => materialize::error_type,
-                    Ty::Var(_) => return self.unknown_operand(span),
+                    Ty::Never => materialize::never_type,
+                    Ty::Error => materialize::error_type,
+                    Ty::Var(_) => return self.open_operand(lhs_ty, span, operator),
                     other => {
                         let shown =
                             display_prepaid_in(&self.resolve(&other)?, self.world, self.budget)?;
-                        // The mixing clause is only about mixing. On a `Result`
-                        // it sent a reader looking for a numeric conversion,
-                        // which is not the problem they have.
-                        let aside = if matches!(other, Ty::Int | Ty::Float) {
-                            ". Int and Float never mix implicitly"
-                        } else {
-                            ""
-                        };
                         shown.retire_in(self.budget, |shown| {
-                            self.error(
-                                "numeric-op",
-                                span,
-                                format_text(
-                                    self.budget,
-                                    format_args!(
-                                        "arithmetic works on numeric types, not {shown}{aside}"
-                                    ),
-                                )?,
-                            )
+                            self.refuse_operator(operator, &other, shown, span)
                         })?;
                         materialize::error_type
                     }
@@ -224,23 +202,16 @@ impl Checker<'_> {
             BitAnd | BitOr | BitXor | Shl | Shr => match self.shallow(lhs_ty)? {
                 Ty::Int => materialize::int_type,
                 Ty::Fixed(kind) => return materialize::integer_type(self.budget, kind),
-                Ty::Error | Ty::Never => materialize::error_type,
-                Ty::Var(_) => return self.unknown_operand(span),
+                Ty::Never => materialize::never_type,
+                Ty::Error => materialize::error_type,
+                Ty::Var(_) => {
+                    return self.open_operand(lhs_ty, span, Operator::Bitwise(op.spelling()));
+                }
                 other => {
                     let shown =
                         display_prepaid_in(&self.resolve(&other)?, self.world, self.budget)?;
                     shown.retire_in(self.budget, |shown| {
-                        self.error(
-                            "numeric-op",
-                            span,
-                            format_text(
-                                self.budget,
-                                format_args!(
-                                    "`{}` works on integer types, not {shown}",
-                                    op.spelling()
-                                ),
-                            )?,
-                        )
+                        self.refuse_operator(Operator::Bitwise(op.spelling()), &other, shown, span)
                     })?;
                     materialize::error_type
                 }
@@ -269,13 +240,61 @@ impl Checker<'_> {
         constructor(self.budget)
     }
 
-    pub(super) fn unknown_operand(&mut self, span: Span) -> CheckResult<Ty> {
-        self.error(
-            "cannot-infer",
+    /// An operator whose operand type is not known yet. When only a hole has
+    /// given it that type, the result is the operand's own type and the
+    /// operator's domain is checked once the hole settles; otherwise it is
+    /// the ordinary unknown.
+    pub(super) fn open_operand(
+        &mut self,
+        operand: &Ty,
+        span: Span,
+        operator: Operator,
+    ) -> CheckResult<Ty> {
+        if !self.hole_open(operand)? {
+            self.error(
+                "cannot-infer",
+                span,
+                "the operand types aren't known yet: add an annotation",
+            )?;
+            return materialize::error_type(self.budget);
+        }
+        self.push_operator_obligation(self.copy_ty(operand)?, span, operator)?;
+        self.copy_ty(operand)
+    }
+
+    /// A use that needs a type only a hole has given so far: it is never
+    /// reached, unless something later gives the type after all.
+    pub(super) fn unreached(&mut self, ty: &Ty, span: Span) -> CheckResult<Ty> {
+        self.push_unreached_obligation(
+            self.copy_ty(ty)?,
             span,
-            "the operand types aren't known yet: add an annotation",
+            "the type here isn't known yet: add an annotation",
         )?;
+        materialize::never_type(self.budget)
+    }
+
+    pub(super) fn refuse_unary(
+        &mut self,
+        operator: Operator,
+        ty: &Ty,
+        span: Span,
+    ) -> CheckResult<Ty> {
+        let shown = self.show(ty)?;
+        shown.retire_in(self.budget, |shown| {
+            self.refuse_operator(operator, ty, shown, span)
+        })?;
         materialize::error_type(self.budget)
+    }
+
+    pub(super) fn refuse_operator(
+        &mut self,
+        operator: Operator,
+        ty: &Ty,
+        shown: &str,
+        span: Span,
+    ) -> CheckResult<()> {
+        let (code, message) = operator.refusal(self.budget, ty, shown)?;
+        self.error(code, span, message)
     }
 
     /// A name is where an inferred type can double ([ADR-0121]); the refusal is
@@ -312,17 +331,20 @@ impl Checker<'_> {
     ) -> CheckResult<Option<AccessPath>> {
         self.budget.work(1)?;
         let span = self.ast.expr(iterable).span;
+        let open = self.hole_open(&ty)?;
         let elem_ty = match (inout, &mut self.shallow(&ty)?) {
-            (_, Ty::Var(_)) => {
-                self.error(
-                    "cannot-infer",
+            // A loop over what only a hole produces never runs a pass.
+            (_, Ty::Var(_)) if open => {
+                self.push_unreached_obligation(
+                    self.copy_ty(&ty)?,
                     span,
                     "what this loop iterates isn't known yet: add an annotation",
                 )?;
-                materialize::error_type(self.budget)?
+                materialize::never_type(self.budget)?
             }
             (true, Ty::List(elem)) => elem.take(),
-            (true, Ty::Error | Ty::Never) => materialize::error_type(self.budget)?,
+            (_, Ty::Never) => materialize::never_type(self.budget)?,
+            (true, Ty::Error) => materialize::error_type(self.budget)?,
             (true, other) => {
                 let shown = display_prepaid_in(&self.resolve(other)?, self.world, self.budget)?;
                 shown.retire_in(self.budget, |shown| {
@@ -355,7 +377,7 @@ impl Checker<'_> {
             (false, Ty::Struct(id, _)) if *id == self.world.range => {
                 materialize::int_type(self.budget)?
             }
-            (false, Ty::Error | Ty::Never) => materialize::error_type(self.budget)?,
+            (false, Ty::Error) => materialize::error_type(self.budget)?,
             (false, other) => {
                 let shown = display_prepaid_in(&self.resolve(other)?, self.world, self.budget)?;
                 shown.retire_in(self.budget, |shown| {
@@ -553,7 +575,8 @@ impl Checker<'_> {
                     }
                 }
             }
-            Ty::Error | Ty::Never => materialize::error_type(self.budget)?,
+            Ty::Never => materialize::never_type(self.budget)?,
+            Ty::Error => materialize::error_type(self.budget)?,
             other => {
                 let shown = display_prepaid_in(&self.resolve(&other)?, self.world, self.budget)?;
                 shown.retire_in(self.budget, |shown| {

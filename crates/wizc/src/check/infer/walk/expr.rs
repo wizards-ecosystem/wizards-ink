@@ -1,5 +1,6 @@
 use super::*;
 use crate::check::transaction::retire;
+use crate::check::infer::obligations::Operator;
 
 impl<'a> Walk<'a> {
     pub(super) fn expression(
@@ -188,6 +189,25 @@ impl<'a> Walk<'a> {
                 }
             }
             ExprKind::Unary { op, operand } => {
+                let operator = match op {
+                    UnOp::Neg => Some(Operator::Negate),
+                    UnOp::BitNot => Some(Operator::Flip),
+                    UnOp::Not => None,
+                };
+                let hole = matches!(checker.ast.expr(operand).kind, ExprKind::Hole);
+                let mut hint = None;
+                let mut refused = None;
+                if numeric_literal(&checker.ast.expr(operand).kind) {
+                    hint = checker.literal_hint(expected.as_ref())?;
+                } else if let (true, Some(operator), Some(expected)) = (hole, operator, expected)
+                {
+                    let shape = checker.shallow(&expected)?;
+                    if operator.accepts(&shape) {
+                        hint = Some(expected);
+                    } else if !matches!(shape, Ty::Var(_) | Ty::Error | Ty::Never) {
+                        refused = Some(expected);
+                    }
+                }
                 self.next(move |checker, walk| {
                     let ty = walk.take()?;
                     let result = match op {
@@ -209,51 +229,36 @@ impl<'a> Walk<'a> {
                                 materialize::integer_type(checker.budget, kind)?
                             }
                             Ty::Raw(kind) => materialize::raw_type(checker.budget, kind)?,
-                            Ty::Error | Ty::Never => materialize::error_type(checker.budget)?,
-                            Ty::Var(_) => checker.unknown_operand(span)?,
-                            other => {
-                                let shown = checker.show(&other)?;
-                                shown.retire_in(checker.budget, |shown| {
-                                    checker.error(
-                                        "numeric-op",
-                                        span,
-                                        format_args!(
-                                            "`-` negates a signed integer or a float, not {shown}"
-                                        ),
-                                    )
-                                })?;
-                                materialize::error_type(checker.budget)?
+                            Ty::Never => materialize::never_type(checker.budget)?,
+                            Ty::Error => materialize::error_type(checker.budget)?,
+                            Ty::Var(_) if refused.is_none() => {
+                                checker.open_operand(&ty, span, Operator::Negate)?
                             }
+                            other => checker.refuse_unary(
+                                Operator::Negate,
+                                refused.as_ref().unwrap_or(&other),
+                                span,
+                            )?,
                         },
                         UnOp::BitNot => match checker.shallow(&ty)? {
                             Ty::Int => materialize::int_type(checker.budget)?,
                             Ty::Fixed(kind) => materialize::integer_type(checker.budget, kind)?,
-                            Ty::Error | Ty::Never => materialize::error_type(checker.budget)?,
-                            Ty::Var(_) => checker.unknown_operand(span)?,
-                            other => {
-                                let shown = checker.show(&other)?;
-                                shown.retire_in(checker.budget, |shown| {
-                                    checker.error(
-                                        "numeric-op",
-                                        span,
-                                        format_args!(
-                                            "`~` flips the bits of an integer, not {shown}"
-                                        ),
-                                    )
-                                })?;
-                                materialize::error_type(checker.budget)?
+                            Ty::Never => materialize::never_type(checker.budget)?,
+                            Ty::Error => materialize::error_type(checker.budget)?,
+                            Ty::Var(_) if refused.is_none() => {
+                                checker.open_operand(&ty, span, Operator::Flip)?
                             }
+                            other => checker.refuse_unary(
+                                Operator::Flip,
+                                refused.as_ref().unwrap_or(&other),
+                                span,
+                            )?,
                         },
                     };
                     walk.result(result)?;
 
                     Ok(())
                 })?;
-                let hint = match checker.ast.expr(operand).kind {
-                    ref kind if numeric_literal(kind) => checker.literal_hint(expected.as_ref())?,
-                    ExprKind::Hole if op != UnOp::Not => expected,
-                    _ => None,
-                };
                 self.infer(operand, hint)?;
             }
             ExprKind::Binary { op, lhs, rhs } => {

@@ -1,0 +1,10 @@
+fn main() uses io {
+    let g =
+        fn(o) {
+            match o {
+                Some(v) => v
+                None => 0
+            }
+        }
+    print("{g(Some(3))}")
+}

@@ -196,7 +196,7 @@ impl<'a> Walk<'a> {
             if !checker.call_type_args(expr)?.is_empty() {
                 checker.error("type-application-value", span, "explicit type arguments apply to a directly resolved generic callable, not a stored function value")?;
             }
-            let callee = if matches!(checker.shallow(&callee)?, Ty::Var(_)) {
+            let callee = if checker.hole_open(&callee)? {
                 let params = checker.fresh_many(args.len())?;
                 let ret = checker.fresh()?;
                 let row = checker.fresh_row()?;
@@ -237,7 +237,8 @@ Ok(())
 })?;
                     }
                 }
-                Ty::Error | Ty::Never => { walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; }
+                Ty::Never => { walk.result(materialize::never_type(walk.budget)?)?; walk.ignored_arguments(args)?; }
+                Ty::Error => { walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; }
                 other => {
                     let shown = checker.show(other)?;
                     shown.retire_in(checker.budget, |shown| checker.error("not-callable", span, format_args!("this has type {shown}, which is not callable")))?;

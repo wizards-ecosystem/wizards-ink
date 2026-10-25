@@ -3,6 +3,9 @@
 use wizc::api::Session;
 use wizc::project;
 
+#[path = "support/backends.rs"]
+mod backends;
+
 fn session(source: &str) -> Session {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     Session::from_modules(modules, 0).unwrap()
@@ -229,6 +232,15 @@ fn a_hole_never_cascades() {
 
 const UNPINNED: &str = "nothing here says what `???` should be: annotate it, or fill in enough around it that the compiler can tell";
 
+fn reported(source: &str) -> Vec<(&'static str, String)> {
+    session(source)
+        .diagnostics()
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.diagnostic.code, e.diagnostic.message))
+        .collect()
+}
+
 #[test]
 fn a_hole_takes_the_type_its_use_requires() {
     // A pattern, an operator, a call and a loop each say something about the
@@ -238,61 +250,101 @@ fn a_hole_takes_the_type_its_use_requires() {
             include_str!(
                 "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-01.wzi"
             ),
-            "`???` here is Option<Int>",
+            vec!["`???` here is Option<Int>"],
         ),
         (
             include_str!(
                 "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-02.wzi"
             ),
-            "`???` here is Option<Int>",
+            vec!["`???` here is Option<Int>"],
         ),
         (
             include_str!(
                 "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-03.wzi"
             ),
-            UNPINNED,
+            vec!["`???` here is Int"],
         ),
         (
             include_str!(
                 "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-04.wzi"
             ),
-            "`???` here is fn(Int) -> Int",
+            vec!["`???` here is fn(Int) -> Int"],
         ),
         (
             include_str!(
                 "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-05.wzi"
             ),
-            UNPINNED,
+            vec![UNPINNED],
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-07.wzi"
+            ),
+            vec!["`???` here is Option<Int>"],
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-08.wzi"
+            ),
+            vec!["`???` here is Int", "`???` here is Int"],
         ),
     ];
-    for (source, message) in cases {
-        let session = session(source);
-        let found = session.diagnostics().unwrap();
-        let shown: Vec<(&str, &str)> = found
-            .iter()
-            .map(|e| (e.diagnostic.code, e.diagnostic.message.as_str()))
+    for (source, messages) in cases {
+        let wanted: Vec<_> = messages
+            .into_iter()
+            .map(|message| ("hole", message.to_string()))
             .collect();
-        assert_eq!(shown, vec![("hole", message)], "{source}");
-        assert!(!session.checked.has_errors(), "{source}");
+        assert_eq!(reported(source), wanted, "{source}");
     }
-    let mistaken = session(include_str!(
-        "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-06.wzi"
-    ));
-    let found = mistaken.diagnostics().unwrap();
-    let shown: Vec<(&str, &str)> = found
-        .iter()
-        .map(|e| (e.diagnostic.code, e.diagnostic.message.as_str()))
-        .collect();
     // And a hole is no cover for a real mistake beside it.
     assert_eq!(
-        shown,
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-06.wzi"
+        )),
         vec![
-            ("hole", "`???` here is Int"),
+            ("hole", "`???` here is Int".to_string()),
             (
                 "type-mismatch",
-                "this expression has type String, but Int is required here"
+                "this expression has type String, but Int is required here".to_string()
             ),
         ]
+    );
+    // Nor is it taken to be what no filling could make well typed.
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-09.wzi"
+        )),
+        vec![
+            (
+                "numeric-op",
+                "`-` negates a signed integer or a float, not String".to_string()
+            ),
+            ("hole", UNPINNED.to_string()),
+        ]
+    );
+}
+
+#[test]
+fn ordinary_code_keeps_its_diagnostics() {
+    // What a hole's use says about its type is the hole's alone: an unknown
+    // that is not a hole's still reports what it always did.
+    let codes = |source| {
+        reported(source)
+            .into_iter()
+            .map(|(code, _)| code)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-01.wzi"
+        )),
+        vec!["not-callable"]
+    );
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-02.wzi"
+        )),
+        vec!["pattern-type", "pattern-type"]
     );
 }
 
@@ -491,42 +543,215 @@ fn a_partly_known_hole_still_shows_what_is_known() {
 fn a_hole_the_run_reaches_says_what_belonged_there() {
     // And when nothing pinned it down, it does not say `{error}`: a sentinel
     // is the compiler's word for "already complained", not an answer.
-    let session = session(include_str!(
-        "fixtures/embedded/programs/holes/a_hole_the_run_reaches_says_what_belonged_there-01.wzi"
-    ));
-    let world = session.checked.world();
-    assert_eq!(
-        wizc::interp::eval::hole_message(world, Some(&wizc::check::types::Ty::Error)),
-        "reached a hole"
-    );
-    assert_eq!(
-        wizc::interp::eval::hole_message(world, Some(&wizc::check::types::Ty::Int)),
-        "reached a hole: `???` here has to be Int"
+    backends::traps_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/holes/a_hole_the_run_reaches_says_what_belonged_there-01.wzi"
+        ),
+        "reached a hole",
+        2,
     );
 }
 
 #[test]
 fn a_reached_hole_says_what_its_warning_says() {
-    let session = session(include_str!(
-        "fixtures/embedded/programs/holes/a_reached_hole_says_what_its_warning_says-01.wzi"
-    ));
-    let found = session.diagnostics().unwrap();
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].diagnostic.message, "`???` here is Result<Int, _>");
-    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
-    let mut out = Vec::new();
-    let failure = wizc::interp::run_main(
-        &session.checked,
-        &units,
-        Vec::new(),
-        wizc::interp::eval::TEST_SEED,
-        &mut out,
-    )
-    .unwrap_err();
-    assert!(
-        failure.contains("reached a hole: `???` here has to be Result<Int, _>"),
-        "{failure}"
+    let source =
+        include_str!("fixtures/embedded/programs/holes/a_reached_hole_says_what_its_warning_says-01.wzi");
+    assert_eq!(
+        reported(source),
+        vec![("hole", "`???` here is Result<Int, _>".to_string())]
     );
+    backends::traps_everywhere(
+        source,
+        "reached a hole: `???` here has to be Result<Int, _>",
+        10,
+    );
+}
+
+/// A program that checks without errors hands no backend a type the checker
+/// marked as already reported, and runs on every backend until its hole.
+#[test]
+fn an_accepted_hole_program_runs_to_its_hole() {
+    let unpinned = "reached a hole";
+    let programs = [
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-01.wzi"
+            ),
+            unpinned,
+            3,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-02.wzi"
+            ),
+            unpinned,
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-03.wzi"
+            ),
+            unpinned,
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-04.wzi"
+            ),
+            unpinned,
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-05.wzi"
+            ),
+            unpinned,
+            7,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-06.wzi"
+            ),
+            unpinned,
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-07.wzi"
+            ),
+            unpinned,
+            6,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-08.wzi"
+            ),
+            unpinned,
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-09.wzi"
+            ),
+            unpinned,
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-10.wzi"
+            ),
+            "reached a hole: `???` here has to be Int",
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-11.wzi"
+            ),
+            "reached a hole: `???` here has to be Int",
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-12.wzi"
+            ),
+            "reached a hole: `???` here has to be Point",
+            7,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-13.wzi"
+            ),
+            "reached a hole: `???` here has to be Box<Int>",
+            6,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-14.wzi"
+            ),
+",
+            "reached a hole: `???` here has to be Int",
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-01.wzi"
+            ),
+            "reached a hole: `???` here has to be Option<Int>",
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-03.wzi"
+            ),
+            "reached a hole: `???` here has to be Int",
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-04.wzi"
+            ),
+            "reached a hole: `???` here has to be fn(Int) -> Int",
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-05.wzi"
+            ),
+            unpinned,
+            3,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-07.wzi"
+            ),
+            "reached a hole: `???` here has to be Option<Int>",
+            2,
+        ),
+        (
+            include_str!("fixtures/embedded/programs/holes/a_hole_never_cascades-01.wzi"),
+            "reached a hole: `???` here has to be Int",
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_nothing_pins_down_says_so-02.wzi"
+            ),
+            "reached a hole: `???` here has to be fn(Int) -> _",
+            2,
+        ),
+    ];
+    for (source, message, line) in programs {
+        assert_no_marked_types(source);
+        backends::traps_everywhere(source, message, line);
+    }
+    // A hole the run never reaches leaves the program's own result.
+    let unreached = include_str!(
+        "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-15.wzi"
+    );
+    assert_no_marked_types(unreached);
+    backends::assert_everywhere(unreached, "done
+", None);
+}
+
+fn assert_no_marked_types(source: &str) {
+    let (modules, checked) = backends::checked(source);
+    for (module, tables) in modules.iter().zip(checked.module_tables()) {
+        let ast = module.ast();
+        let typed = tables
+            .expr_tys
+            .iter()
+            .map(|(expr, ty)| (ast.expr(*expr).span, ty))
+            .chain(tables.pat_tys.iter().map(|(pat, ty)| (ast.pat(*pat).span, ty)));
+        for (span, ty) in typed {
+            let shown = wizc::check::types::display(ty, checked.world());
+            assert!(
+                !shown.contains("{error}"),
+                "`{}` is {shown}
+{source}",
+                &module.source[span.start as usize..span.end as usize]
+            );
+        }
+    }
 }
 
 #[test]
@@ -846,7 +1071,7 @@ fn a_truncated_rehearsal_module_has_a_witness_that_checks_with_its_project() {
         assert!(checked.holes().unwrap().is_empty());
         assert_eq!(answer.scope.sources.len(), project.files().unwrap().len());
     }
-    let answer = prefix(&project, &file, end_of(&source, "let tokens = ")).unwrap();
+    let answer = prefix(&project, &file, end_of(&source, "if problems.len() > ")).unwrap();
     assert_eq!(answer.verdict, wizc::api::PrefixVerdict::Unknown);
     assert_eq!(
         answer.reason,

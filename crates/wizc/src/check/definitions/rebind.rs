@@ -531,6 +531,11 @@ impl Rebinding<'_> {
                     expr: self.expr(value.expr)?,
                     span: self.span(value.span)?,
                     ty: self.ty(&value.ty)?,
+                    expected: value
+                        .expected
+                        .as_deref()
+                        .map(|text| self.text(text))
+                        .transpose()?,
                 })
             })
         })?;

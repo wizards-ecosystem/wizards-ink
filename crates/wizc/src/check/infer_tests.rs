@@ -272,6 +272,7 @@ pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
                             expr: ExprId(0),
                             span,
                             ty: materialize::int_type(budget)?,
+                            expected: None,
                         })
                     })
             })

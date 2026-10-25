@@ -1,0 +1,14 @@
+struct Point {
+    x: Int
+    y: Int
+}
+
+fn n() -> Int {
+    match ??? {
+        Point(x: a, y: b) => a + b
+    }
+}
+
+fn main() uses io {
+    print("{n()}")
+}

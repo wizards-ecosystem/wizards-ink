@@ -1,0 +1,11 @@
+struct P {
+    x: Int
+}
+
+fn n() -> Int {
+    ???.x
+}
+
+fn main() uses io {
+    print("{n()}")
+}
