@@ -226,6 +226,7 @@ impl<'a> Compiler<'a> {
             return;
         }
         let dictionary = self.temp();
+        self.note_ownership(dictionary, OwnershipClass::Counted);
         let root = self.dictionary_root(bound);
         self.emit_pending(
             Op::Load(
@@ -239,6 +240,7 @@ impl<'a> Compiler<'a> {
             pending,
         );
         let index = self.temp();
+        self.note_ownership(index, OwnershipClass::None);
         {
             let operand = self.field_operand(dictionary, OperandMode::Copy, 0);
             self.emit_pending(Op::Load(index, operand), span, pending)
@@ -261,6 +263,7 @@ impl<'a> Compiler<'a> {
                 None
             };
             for nested in 0..size {
+                self.note_ownership(window + count + nested, OwnershipClass::Counted);
                 {
                     let operand = self.field_operand(dictionary, OperandMode::Copy, 1 + nested);
                     self.emit_pending(Op::Load(window + count + nested, operand), span, pending)

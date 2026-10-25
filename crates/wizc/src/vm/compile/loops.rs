@@ -315,6 +315,9 @@ impl<'a> Compiler<'a> {
                     } else {
                         let inclusive = self.temp();
                         self.after_expr(iterable, collection, move |this| {
+                            for bound in [index, limit, inclusive] {
+                                this.note_ownership(bound, OwnershipClass::None);
+                            }
                             this.emit_field(index, collection, OperandMode::Copy, 0, span);
                             this.emit_field(limit, collection, OperandMode::Copy, 1, span);
                             this.emit_field(inclusive, collection, OperandMode::Copy, 2, span);
