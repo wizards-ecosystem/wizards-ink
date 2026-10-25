@@ -1,4 +1,5 @@
 use super::*;
+use crate::check::infer::obligations::Operator;
 use crate::check::transaction::retire;
 
 impl<'a> Walk<'a> {
@@ -83,7 +84,7 @@ impl<'a> Walk<'a> {
                 ast::StmtKind::Assign { target, op, value } => {
                     walk.next(move |checker, walk| {
                         let target_ty = walk.take()?;
-                        if op.is_some() {
+                        if let Some(op) = op {
                             match checker.shallow(&target_ty)? {
                                 Ty::Int
                                 | Ty::Float
@@ -91,6 +92,14 @@ impl<'a> Walk<'a> {
                                 | Ty::Raw(_)
                                 | Ty::Error
                                 | Ty::Never => {}
+                                Ty::Var(_) => {
+                                    let operator = Operator::Arithmetic {
+                                        plus: op == BinOp::Add,
+                                    };
+                                    let operand =
+                                        checker.open_operand(&target_ty, stmt.span, operator)?;
+                                    retire::finish(checker.budget, operand, Ok(()))?;
+                                }
                                 other => {
                                     let shown = checker.show(&other)?;
                                     shown.retire_in(checker.budget, |shown| {
@@ -274,7 +283,7 @@ impl<'a> Walk<'a> {
                     walk.take()?;
                     checker.error("empty-match", span, "match needs at least one arm")?;
                     walk.result(materialize::error_type(walk.budget)?)?;
-                } else if !matches!(resolved, Ty::Error) {
+                } else if !matches!(resolved, Ty::Error | Ty::Never) {
                     let diagnostics = exhaust::check_match(
                         checker.world,
                         checker.module_id,

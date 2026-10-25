@@ -1374,8 +1374,9 @@ fn only_whitespace(
 
 /// What fills a slot whose hole expects `expected` without ranking fits:
 /// nothing where a block's tail needs no value, or a literal of a built-in
-/// type. An unconstrained hole renders as `{error}`; the batch check of the
-/// completion, not this choice, decides whether a fill is right.
+/// type. An unconstrained hole renders as `_`, and a part an earlier error
+/// marked as `{error}`; the batch check of the completion, not this choice,
+/// decides whether a fill is right.
 fn literal_for(slot: Slot, expected: &str) -> Option<&'static str> {
     let unconstrained = expected == "_" || expected.contains("{error}");
     match expected {

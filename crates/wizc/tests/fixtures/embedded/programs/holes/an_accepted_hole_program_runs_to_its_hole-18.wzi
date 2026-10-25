@@ -1,0 +1,11 @@
+struct Point {
+    x: Int
+    y: Int
+}
+
+fn main() uses io {
+    for p in ??? {
+        let Point(x: a, y: b) = p
+        print("{a + b}")
+    }
+}

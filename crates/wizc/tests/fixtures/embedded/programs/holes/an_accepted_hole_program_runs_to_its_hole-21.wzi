@@ -1,0 +1,5 @@
+fn main() uses io {
+    for (k, v) in ??? {
+        print("{k} {v}")
+    }
+}

@@ -556,9 +556,19 @@ impl Patterns<'_, '_> {
                 })();
                 retire::finish(budget, targs, result)?;
             }
-            Ty::Error | Ty::Never => {
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?
+            Ty::Never => {
+                let budget = self.checker.budget;
+                let targs = self.nevers(self.checker.world.enum_info(enm).generics as usize)?;
+                let result = self.bind_variant_pattern(
+                    PatternInput { pat, shared },
+                    enm,
+                    &targs,
+                    variant,
+                    args,
+                );
+                retire::finish(budget, targs, result)?;
             }
+            Ty::Error => self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?,
             other => {
                 let wanted =
                     copy_text(self.checker.budget, &self.checker.world.enum_info(enm).name)?;
@@ -634,9 +644,20 @@ impl Patterns<'_, '_> {
                 })();
                 retire::finish(budget, targs, result)?;
             }
-            Ty::Error | Ty::Never => {
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?
+            Ty::Never => {
+                let budget = self.checker.budget;
+                let targs =
+                    self.nevers(self.checker.world.struct_info(structure).generics as usize)?;
+                let result = self.bind_struct_pattern(
+                    PatternInput { pat, shared },
+                    structure,
+                    &targs,
+                    args,
+                    span,
+                );
+                retire::finish(budget, targs, result)?;
             }
+            Ty::Error => self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?,
             other => {
                 let wanted = copy_text(
                     self.checker.budget,
@@ -663,6 +684,13 @@ impl Patterns<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    fn nevers(&self, count: usize) -> CheckResult<Vec<Ty>> {
+        let budget = self.checker.budget;
+        materialize::sequence(budget, &vec![(); count], |()| {
+            materialize::never_type(budget)
+        })
     }
 
     fn struct_pattern_shape(&self, structure: StructId, args: &ast::PatArgs) -> CheckResult<bool> {

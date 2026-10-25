@@ -417,7 +417,10 @@ impl<'c, 'a> Patterns<'c, 'a> {
                                 }
                                 return Ok(());
                             }
-                            Ty::Var(_) | Ty::Error | Ty::Tuple(_) | Ty::Never => {
+                            Ty::Never => materialize::sequence(budget, &elems, |_| {
+                                materialize::never_type(budget)
+                            })?,
+                            Ty::Var(_) | Ty::Error | Ty::Tuple(_) => {
                                 let types = self.checker.fresh_many(elems.len())?;
                                 let copied = materialize::copy_tys(budget, &types)?;
                                 let found = materialize::tuple_type(budget, copied)?;

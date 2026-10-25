@@ -67,7 +67,7 @@ Ok(())
         self.next(move |checker, walk| {
             let first_ty = walk.take()?;
             if matches!(checker.shallow(&first_ty)?, Ty::Error) {
-                walk.overload_error_arguments(state)?;
+                walk.overload_error_arguments(state, None)?;
                 return Ok(());
             }
             let unresolved = !checker.is_resolved(&first_ty)?;
@@ -98,7 +98,7 @@ Ok(())
                             state.name
                         ),
                     )?;
-                    walk.overload_error_arguments(state)?;
+                    walk.overload_error_arguments(state, None)?;
                     return Ok(());
                 }
             }
@@ -156,7 +156,8 @@ Ok(())
         Ok(())
     }
 
-    fn overload_error_arguments(&mut self, state: Overload) -> CheckResult<()> {
+    /// With `open`, only a hole typed the first argument and the call is never reached.
+    fn overload_error_arguments(&mut self, state: Overload, open: Option<Ty>) -> CheckResult<()> {
         let done = state.first.map(|index| state.call.args[index].value);
         let mut args = Vec::new();
         let mut capacity = 0;
@@ -178,7 +179,11 @@ Ok(())
         }
         self.next(move |checker, walk| {
             walk.commit(checker, state.scope)?;
-            walk.result(materialize::error_type(walk.budget)?)?;
+            let result = match open {
+                Some(first_ty) => checker.unreached(&first_ty, state.call.span)?,
+                None => materialize::error_type(walk.budget)?,
+            };
+            walk.result(result)?;
 
             Ok(())
         })?;
@@ -210,6 +215,14 @@ Ok(())
                     span,
                     state.expected,
                 )?;
+                return Ok(());
+            }
+            if matches!(
+                selected,
+                UfcsSelection::MultipleFunctions | UfcsSelection::MultipleBuiltins
+            ) && checker.hole_open(&first_ty)?
+            {
+                self.overload_error_arguments(state, Some(first_ty))?;
                 return Ok(());
             }
             if selected == UfcsSelection::MultipleFunctions {
@@ -249,7 +262,7 @@ Ok(())
                             format_args!("`{}` does not accept {shown}", state.name),
                         )
                     })?;
-                    self.overload_error_arguments(state)?;
+                    self.overload_error_arguments(state, None)?;
                 }
                 UfcsSelection::Builtin(id) => {
                     let scope = state.scope;
@@ -464,6 +477,11 @@ Ok(())
             } = state;
             if matches!(checker.shallow(&first_ty)?, Ty::Error) {
                 walk.result(materialize::error_type(walk.budget)?)?;
+                walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
+                return Ok(());
+            }
+            if checker.hole_open(&first_ty)? {
+                walk.result(checker.unreached(&first_ty, span)?)?;
                 walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }
