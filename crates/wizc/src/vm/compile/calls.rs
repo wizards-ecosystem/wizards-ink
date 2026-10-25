@@ -94,6 +94,7 @@ impl<'a> Compiler<'a> {
                 Some(parent) => parent.start + 1 + parent.filled,
                 None => first + passed,
             };
+            self.note_ownership(dst, OwnershipClass::Counted);
             match *step {
                 Evidence::Bound(bound) => {
                     let root = self.dictionary_root(bound);

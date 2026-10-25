@@ -369,6 +369,13 @@ fn read_default_ownership_survives_native_calls_and_abnormal_exits() {
             "closed default second\nclosed default first\n",
             Some("child failed"),
         ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/a_dictionary_reuses_a_resource_argument_register-01.wzi"
+            ),
+            "closed p\nl 1\nz 3\nclosed q\ng 1\ny 4\n",
+            None,
+        ),
     ] {
         let source = format!(
             "{}{source}",

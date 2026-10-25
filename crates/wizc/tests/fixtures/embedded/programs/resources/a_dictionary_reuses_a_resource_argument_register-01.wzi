@@ -1,0 +1,28 @@
+interface Sized {
+    fn size(value: Self) -> Int
+}
+
+conform Int to Sized {
+    fn size(value: Int) -> Int {
+        value
+    }
+}
+
+fn count(xs: List<Ledger>) -> Int uses io {
+    xs.len()
+}
+
+fn generic_count<T>(xs: List<T>) -> Int {
+    xs.len()
+}
+
+fn sized<T: Sized + Copy>(v: T) -> Int {
+    v.size()
+}
+
+fn main() uses io {
+    print("l {count([Ledger(name: "p")])}")
+    print("z {sized(3)}")
+    print("g {generic_count([Ledger(name: "q")])}")
+    print("y {sized(4)}")
+}

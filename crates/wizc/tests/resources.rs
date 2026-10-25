@@ -53,6 +53,26 @@ fn a_wildcard_abandons_what_it_discards_when_it_binds() {
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
+/// A dictionary built into a register that a resource argument used earlier
+/// declares its own class instead of keeping the resource's.
+#[test]
+fn a_dictionary_reuses_a_resource_argument_register() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_dictionary_reuses_a_resource_argument_register-01.wzi"
+    ));
+    assert!(panic.is_empty(), "{panic}");
+    assert_eq!(
+        out,
+        "closed p
+l 1
+z 3
+closed q
+g 1
+y 4
+"
+    );
+}
+
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }
