@@ -1,0 +1,6 @@
+pub fn ask() -> Int uses io {
+    print("leaked")
+    1
+}
+
+pub let ask_ref = ask

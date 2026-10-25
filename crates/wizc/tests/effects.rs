@@ -1567,6 +1567,28 @@ fn an_initializer_cannot_call_a_held_function() {
         refusals(pure, &[]),
         [CALL_IN_CONSTANT; 2].map(|(code, message)| (code, message.to_string()))
     );
+
+    let qualified = include_str!(
+        "fixtures/embedded/programs/effects/an_initializer_cannot_call_a_held_function-02.wzi"
+    );
+    let lib = include_str!(
+        "fixtures/embedded/programs/effects/an_initializer_cannot_call_a_held_function-03.wzi"
+    );
+    assert_eq!(
+        refusals(qualified, &[("lib", lib)]),
+        [CALL_IN_CONSTANT; 3].map(|(code, message)| (code, message.to_string()))
+    );
+
+    let constructed = include_str!(
+        "fixtures/embedded/programs/effects/an_initializer_cannot_call_a_held_function-04.wzi"
+    );
+    let types = include_str!(
+        "fixtures/embedded/programs/effects/an_initializer_cannot_call_a_held_function-05.wzi"
+    );
+    assert_eq!(
+        run_everywhere(constructed, &[("lib", types)]),
+        "1 2\ncircle 3\n"
+    );
 }
 
 /// An `inout` function parameter has a fixed row (ADR-0169).
