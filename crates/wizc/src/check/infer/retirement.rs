@@ -225,6 +225,10 @@ impl Retirement for ModuleTables {
     }
 }
 
+impl Publication for Ty {
+    const ADMISSION_WORK: u64 = 1;
+}
+
 impl Publication for (crate::span::Span, Ty) {
     const ADMISSION_WORK: u64 = 2;
 }

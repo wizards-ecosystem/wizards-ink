@@ -156,18 +156,18 @@ impl Checker<'_> {
         producer.publish(|| (expr, ty))
     }
     /// A fresh variable that is open through a hole and settles with it.
-    pub(super) fn hole_root(&mut self, expr: ExprId) -> CheckResult<Ty> {
+    pub(super) fn hole_root(&mut self) -> CheckResult<Ty> {
         let ty = self.fresh()?;
         let root = match self.copy_ty(&ty) {
             Ok(root) => root,
             Err(error) => return Err(reject_owner(self.budget, ty, error)),
         };
-        match self.push_hole_root(expr, root) {
+        match self.push_hole_root(root) {
             Ok(()) => Ok(ty),
             Err(error) => Err(reject_owner(self.budget, ty, error)),
         }
     }
-    fn push_hole_root(&mut self, expr: ExprId, root: Ty) -> CheckResult<()> {
+    fn push_hole_root(&mut self, root: Ty) -> CheckResult<()> {
         let prepared = match self
             .hole_roots
             .prepare_push_in(self.budget, &mut self.resources.hole_roots)
@@ -179,7 +179,7 @@ impl Checker<'_> {
             Ok(producer) => producer,
             Err(error) => return finish(self.budget, root, Err(error)),
         };
-        producer.publish(|| (expr, root))?;
+        producer.publish(|| root)?;
         Ok(())
     }
     pub(super) fn push_hole(&mut self, expr: ExprId, ty: Ty) -> CheckResult<()> {

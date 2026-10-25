@@ -203,8 +203,7 @@ fn fits_answers_for_the_hole_under_a_cursor() {
 
 #[test]
 fn one_hole_does_not_cascade() {
-    // A hole takes the expected type rather than producing one, so the code
-    // around it still checks.
+    // A hole takes the type its use requires, so the code around it still checks.
     let found = session(include_str!(
         "fixtures/embedded/programs/holes/one_hole_does_not_cascade-01.wzi"
     ))
@@ -672,12 +671,7 @@ fn context_answers_where_no_hole_is_written() {
     );
 }
 
-/// A hole nothing pins down is reported once, where it is written.
-///
-/// It used to leave a free type variable behind, so every later reader of the
-/// binding was told its type could not be inferred: a second complaint about
-/// a `???` the compiler had already answered, at a place the reader cannot
-/// fix. What the hole leaves open is marked as soon as it has been described.
+// A hole nothing pins down is reported once, where it is written.
 #[test]
 fn an_unpinned_hole_is_the_only_thing_reported() {
     let found = session(include_str!(
@@ -693,8 +687,7 @@ fn an_unpinned_hole_is_the_only_thing_reported() {
 
 #[test]
 fn a_partly_known_hole_still_shows_what_is_known() {
-    // Marking has to happen after the answer, or `fn(Int) -> _` (which says
-    // exactly what is and is not settled) becomes `fn(Int) -> {error}`.
+    // What is settled shows, and what is not shows as `_`.
     let found = session(include_str!(
         "fixtures/embedded/programs/holes/a_partly_known_hole_still_shows_what_is_known-01.wzi"
     ))

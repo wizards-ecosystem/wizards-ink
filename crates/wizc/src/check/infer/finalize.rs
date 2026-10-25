@@ -447,7 +447,12 @@ impl Checker<'_> {
         let Ty::Var(var) = self.shallow(ty)? else {
             return Ok(false);
         };
-        for (_, root) in self.holes_found.iter().chain(self.hole_roots.iter()) {
+        for root in self
+            .holes_found
+            .iter()
+            .map(|(_, ty)| ty)
+            .chain(self.hole_roots.iter())
+        {
             self.budget.work(1)?;
             if self.u.occurs_in(var, root, self.budget)? {
                 return Ok(true);
@@ -704,15 +709,12 @@ impl Checker<'_> {
             let diagnostics = obligations.diagnostics(self.obligation_context(), 0, phase)?;
             self.extend_diagnostics(diagnostics)?;
         }
-        for index in 0..self.holes_found.len() {
+        for index in 0..self.holes_found.len() + self.hole_roots.len() {
             self.budget.work(1)?;
-            let ty = self.copy_ty(&self.holes_found[index].1)?;
-            self.settle_uninhabited(&ty)?;
-            retire_ty(self.budget, &ty)?;
-        }
-        for index in 0..self.hole_roots.len() {
-            self.budget.work(1)?;
-            let ty = self.copy_ty(&self.hole_roots[index].1)?;
+            let ty = match index.checked_sub(self.holes_found.len()) {
+                None => self.copy_ty(&self.holes_found[index].1)?,
+                Some(root) => self.copy_ty(&self.hole_roots[root])?,
+            };
             self.settle_uninhabited(&ty)?;
             retire_ty(self.budget, &ty)?;
         }

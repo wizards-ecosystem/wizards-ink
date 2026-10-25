@@ -700,7 +700,7 @@ inference_checker! {
         pat_tys: Append<(PatId, Ty)> => Appended,
         scope_spans: Vec<Span> => Cloned,
         holes_found: Append<(ExprId, Ty)> => Appended,
-        hole_roots: Append<(ExprId, Ty)> => Appended,
+        hole_roots: Append<Ty> => Appended,
         reported_type_size: bool => Cloned,
         visible_from: Option<u32> => Cloned,
         bindings_start: usize => Cloned,
