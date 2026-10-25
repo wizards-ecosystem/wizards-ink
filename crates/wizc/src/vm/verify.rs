@@ -141,7 +141,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
             "a Copy closure map agrees with its body's site",
         )?;
         site.require(
-            program.copy_of.get(body).is_some()
+            program.copy_of.contains_key(body)
                 && program.copy_of.get(body) == program.closure_bodies.get(&(module, closure)),
             "a Copy closure body is planned from its site's general body",
         )?;
