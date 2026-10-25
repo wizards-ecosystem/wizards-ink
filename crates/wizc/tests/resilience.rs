@@ -169,15 +169,43 @@ fn nesting_past_the_limit_is_one_diagnostic() {
     assert_eq!(codes(&deep(300)), vec!["nesting-limit"]);
 }
 
+/// The compiler work to refuse `depth` levels of nesting, parsing and checking.
+fn refusal_work(depth: usize) -> u64 {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let source = deep(depth);
+    std::thread::spawn(move || {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let module = project::analyze_source_with_request(
+            &request,
+            &wizc::RootDatabase::default(),
+            "main",
+            "main.wzi",
+            source,
+        )
+        .unwrap();
+        let session = Session::from_modules_with_request(&request, vec![module], 0).unwrap();
+        let found: Vec<_> = session
+            .diagnostics()
+            .unwrap()
+            .iter()
+            .map(|entry| entry.diagnostic.code)
+            .collect();
+        assert_eq!(found, ["nesting-limit"]);
+        request.usage().work
+    })
+    .join()
+    .expect("the compiler thread finishes")
+}
+
 #[test]
 fn nesting_past_the_limit_does_not_hang() {
-    // The bound is what makes this a diagnostic instead of a wait. Twelve
-    // thousand levels used to be quadratic in the parser and cubic in the
-    // checker; it is now the same work as any other refused construct. A
-    // quadratic parse of this depth takes minutes, so the bound is the property.
-    let start = std::time::Instant::now();
-    assert_eq!(codes(&deep(12_000)), vec!["nesting-limit"]);
-    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    // Twelve thousand levels used to be quadratic in the parser and cubic in
+    // the checker; doubling the depth must now stay within linear work.
+    let (single, double) = (refusal_work(12_000), refusal_work(24_000));
+    assert!(
+        single < double && double < 3 * single,
+        "{single} work units, then {double}"
+    );
 }
 
 #[test]
