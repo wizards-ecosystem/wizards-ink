@@ -2705,6 +2705,18 @@ fn a_scope_retires_its_children_before_older_owners() {
             ),
             "closed local\nclosed captured\nclosed b\nafter\nclosed a\n",
         ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-11.wzi"
+            ),
+            "closed local\nclosed captured\nclosed b0\nclosed local\nclosed captured\nclosed b1\nafter\nclosed a\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-12.wzi"
+            ),
+            "closed local\nclosed captured\nclosed a\nfailed: refused\n",
+        ),
     ] {
         for (backend, launched) in vm_and_native(backends::launch_everywhere(source)) {
             assert_eq!(launched.failure, None, "{backend}");
@@ -2725,6 +2737,14 @@ fn a_scope_retires_its_children_before_older_owners() {
     ended_as(
         vm_and_native(backends::launch_everywhere(include_str!(
             "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-06.wzi"
+        ))),
+        "closed local\nclosed result\nclosed a\n",
+        1,
+        "panic: sibling\n",
+    );
+    ended_as(
+        vm_and_native(backends::launch_everywhere(include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-13.wzi"
         ))),
         "closed local\nclosed result\nclosed a\n",
         1,
