@@ -32,8 +32,7 @@ use driver::ClosureState;
 pub(in crate::check) use storage::ModuleOutput as AnalysisResult;
 use storage::{
     ModuleOutput, MovedPaths, Ownership, Path, PlanMap, Result, State, Status, TempPlan,
-    empty_drop_list,
-    empty_path_list, push_drop, reverse,
+    empty_drop_list, empty_path_list, push_drop, reverse,
 };
 
 /// One live binding a scope exit cleans structurally.
@@ -2221,7 +2220,8 @@ impl<'a> Walk<'a> {
             let mut part = owned_vec(self.budget)?;
             let mut part_capacity = 0;
             reserve_vec(self.budget, &mut part, &mut part_capacity, parent.len() + 1)?;
-            self.budget.work(u64::try_from(parent.len()).map_err(|_| self.budget.overflow_error())?)?;
+            self.budget
+                .work(u64::try_from(parent.len()).map_err(|_| self.budget.overflow_error())?)?;
             part.extend_from_slice(parent);
             if let Some(index) = index {
                 part.push(u32::try_from(index).map_err(|_| self.budget.overflow_error())?);
@@ -2235,12 +2235,15 @@ impl<'a> Walk<'a> {
             while let Some((part, ty)) = pending.pop() {
                 self.budget.work(1)?;
                 let shared = part.len().min(path.len());
-                self.budget.work(u64::try_from(shared).map_err(|_| self.budget.overflow_error())?)?;
+                self.budget
+                    .work(u64::try_from(shared).map_err(|_| self.budget.overflow_error())?)?;
                 let live_leaf = if part[..shared] != path[..shared] {
                     false
                 } else if part.len() < path.len()
                     || !(moved.covers(self.budget, &part)?
-                        || !self.world.is_linear_in(self.budget, self.module, &ty, bounds)?)
+                        || !self
+                            .world
+                            .is_linear_in(self.budget, self.module, &ty, bounds)?)
                 {
                     match &ty {
                         Ty::Struct(id, args) if !self.world.struct_info(*id).is_resource => {

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::ownership::overlaps;
 use super::{ExecutionError, Proj, Reg, Site};
 
 /// Each local owner a slot borrows from, with the interned paths it borrows.
@@ -84,17 +85,6 @@ impl Provenance {
         self.stale |= other.stale;
         *self != before
     }
-}
-
-fn overlaps(loan: &[Proj], part: &[Proj]) -> bool {
-    for pair in loan.iter().zip(part) {
-        match pair {
-            (left, right) if left == right => {}
-            (Proj::Field(_), Proj::Field(_)) => return false,
-            _ => return true,
-        }
-    }
-    true
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]

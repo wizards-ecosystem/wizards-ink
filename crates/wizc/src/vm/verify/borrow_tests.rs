@@ -82,7 +82,9 @@ fn moving_one_field_keeps_borrows_of_disjoint_fields() {
     candidate.paths[1] = vec![Proj::Index(3), Proj::Field(0)];
     candidate.paths[2] = vec![Proj::Field(1)];
     candidate.bodies[0].code.insert(0, Op::Int(3, 0));
-    candidate.bodies[0].scalar_results.insert(0, Some(super::super::code::ScalarType::Int));
+    candidate.bodies[0]
+        .scalar_results
+        .insert(0, Some(super::super::code::ScalarType::Int));
     candidate.bodies[0]
         .result_ownership
         .insert(0, super::super::code::OwnershipClass::None);

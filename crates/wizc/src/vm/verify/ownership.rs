@@ -74,7 +74,7 @@ struct State {
     entry: bool,
 }
 
-fn overlaps(left: &[Proj], right: &[Proj]) -> bool {
+pub(super) fn overlaps(left: &[Proj], right: &[Proj]) -> bool {
     for (left, right) in left.iter().zip(right) {
         match (left, right) {
             (Proj::Field(a), Proj::Field(b)) if a != b => return false,
