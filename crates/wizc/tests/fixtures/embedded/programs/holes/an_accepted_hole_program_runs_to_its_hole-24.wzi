@@ -1,0 +1,17 @@
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: n) => print("closed {n}")
+    }
+}
+
+fn main() uses io {
+    for l in ??? {
+        match l {
+            Ledger(name: name) => print("retired {name}")
+        }
+    }
+}

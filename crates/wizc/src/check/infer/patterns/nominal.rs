@@ -243,11 +243,22 @@ impl Patterns<'_, '_> {
                     span,
                 )?;
             }
-            // A plain name bound to a value that never arrives is still typed: Never.
-            (Ty::Error, _, _)
-            | (Ty::Never, _, true)
-            | (Ty::Never, Some(_), _)
-            | (Ty::Var(_), _, true) => {
+            (Ty::Error, _, _) => {
+                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            }
+            (Ty::Never, _, true) | (Ty::Never, Some(_), _) | (Ty::Var(_), _, true) => {
+                let message = if structure.is_some() && args.is_none() {
+                    format_text(
+                        self.checker.budget,
+                        format_args!("`{}` is a struct pattern and needs `(...)`", name.text),
+                    )?
+                } else {
+                    format_text(
+                        self.checker.budget,
+                        format_args!("`{}` names no variant or struct in scope", name.text),
+                    )?
+                };
+                self.checker.error("pattern-type", name.span, message)?;
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             }
             (_, None, false) => self.bind_name(
@@ -559,6 +570,8 @@ impl Patterns<'_, '_> {
             Ty::Never => {
                 let budget = self.checker.budget;
                 let targs = self.nevers(self.checker.world.enum_info(enm).generics as usize)?;
+                let shape = materialize::enum_type(budget, enm, materialize::copy_tys(budget, &targs)?)?;
+                self.checker.push_pat_ty(pat, shape)?;
                 let result = self.bind_variant_pattern(
                     PatternInput { pat, shared },
                     enm,
@@ -648,6 +661,9 @@ impl Patterns<'_, '_> {
                 let budget = self.checker.budget;
                 let targs =
                     self.nevers(self.checker.world.struct_info(structure).generics as usize)?;
+                let shape =
+                    materialize::struct_type(budget, structure, materialize::copy_tys(budget, &targs)?)?;
+                self.checker.push_pat_ty(pat, shape)?;
                 let result = self.bind_struct_pattern(
                     PatternInput { pat, shared },
                     structure,
