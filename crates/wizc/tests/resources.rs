@@ -4,7 +4,6 @@ use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::vm;
 
-#[allow(dead_code)]
 #[path = "support/backends.rs"]
 mod backends;
 
@@ -2225,4 +2224,241 @@ fn copy_instantiations_share_their_list_through_generic_calls() {
             );
         }
     }
+}
+
+/// Every run printed `expected` and ended with status `code` and a report
+/// starting `failure`.
+fn ended_as(
+    runs: Vec<(&'static str, backends::Launched)>,
+    expected: &str,
+    code: u8,
+    failure: &str,
+) {
+    for (backend, launched) in runs {
+        assert_eq!(
+            launched.stdout, expected,
+            "{backend}: {:?}",
+            launched.failure
+        );
+        assert_eq!(launched.code, code, "{backend} status");
+        let rendered = launched.failure.unwrap_or_default();
+        assert!(rendered.starts_with(failure), "{backend}: {rendered}");
+    }
+}
+
+fn vm_and_native(
+    runs: Vec<(&'static str, backends::Launched)>,
+) -> Vec<(&'static str, backends::Launched)> {
+    runs.into_iter()
+        .filter(|(backend, _)| *backend != "tree")
+        .collect()
+}
+
+fn depth(max_call_depth: u32) -> wizc::execution::ExecutionProfile {
+    wizc::execution::ExecutionOptions { max_call_depth }
+        .validate()
+        .expect("a supported call depth")
+}
+
+/// A `close` consumes its argument only by taking it apart with the
+/// resource's own constructor, on every path: any other move hands it back to
+/// the same `close` through implicit cleanup (spec 12).
+#[test]
+fn a_close_takes_its_argument_apart_only_with_its_constructor() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-03.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-04.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-05.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-06.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-07.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-08.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-09.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-10.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-11.wzi"
+        ),
+    ] {
+        assert_eq!(codes(source), ["resource-close-escape"], "{source}");
+    }
+    backends::assert_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-12.wzi"
+        ),
+        "skipping kept\nclosed vault kept\nclosing pair p\nclosed vault inner\nclosed vault a\n\
+         closed token 1\n",
+        None,
+    );
+}
+
+/// A `close` that fails before taking its argument apart does not close that
+/// argument again: its entry was the guaranteed part, and the rest of cleanup
+/// still runs under the primary or suppressed cause (spec 12).
+#[test]
+fn a_failing_close_never_closes_its_own_argument_again() {
+    let closed = "closing fragile\nclosed log a\n";
+    ended_as(
+        backends::launch_everywhere(include_str!(
+            "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-01.wzi"
+        )),
+        closed,
+        1,
+        "panic: close failed\n",
+    );
+    let suppressed = backends::launch_everywhere(include_str!(
+        "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-02.wzi"
+    ));
+    for (backend, launched) in &suppressed {
+        let failure = launched.failure.as_deref().unwrap_or_default();
+        assert!(
+            failure.contains("suppressed panic: close failed"),
+            "{backend}: {failure}"
+        );
+    }
+    ended_as(suppressed, closed, 1, "panic: primary\n");
+    ended_as(
+        backends::launch_everywhere(include_str!(
+            "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-03.wzi"
+        )),
+        closed,
+        3,
+        "suppressed panic: close failed\n",
+    );
+    ended_as(
+        backends::launch_everywhere_with(
+            include_str!(
+                "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-04.wzi"
+            ),
+            depth(16),
+        ),
+        "closing deep\nclosed log a\n",
+        1,
+        "resource limit reached: guest-call-depth (limit 16, attempted 17)\n",
+    );
+    ended_as(
+        vm_and_native(backends::launch_everywhere(include_str!(
+            "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-05.wzi"
+        ))),
+        "closing held\n",
+        1,
+        "panic: sibling failed\n",
+    );
+    backends::traps_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-06.wzi"
+        ),
+        "close failed",
+        6,
+    );
+}
+
+/// The tree walker's refusal at a `scope` unwinds what was live when it was
+/// raised, temporaries included, not what the body would have left.
+#[test]
+fn the_tree_walker_refuses_a_scope_with_what_was_live_before_it() {
+    for (source, walked, compiled) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/the_tree_walker_refuses_a_scope_with_what_was_live_before_it-01.wzi"
+            ),
+            "closed a\n",
+            "closed a\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/the_tree_walker_refuses_a_scope_with_what_was_live_before_it-02.wzi"
+            ),
+            "closed t\nclosed a\n",
+            "closed a\nclosed t\n1\n",
+        ),
+    ] {
+        let (tree, others): (Vec<_>, Vec<_>) = backends::launch_everywhere(source)
+            .into_iter()
+            .partition(|(backend, _)| *backend == "tree");
+        ended_as(
+            tree,
+            walked,
+            1,
+            &format!("panic: {}\n", wizc::interp::VM_ONLY),
+        );
+        for (backend, launched) in others {
+            assert_eq!(launched.failure, None, "{backend}");
+            assert_eq!(launched.stdout, compiled, "{backend}");
+        }
+    }
+}
+
+/// Leaving a scope on any exit retires its children, closing what an
+/// unstarted task captured, after the scope's own locals and before the
+/// owners that were live when it opened (spec 11).
+#[test]
+fn a_scope_retires_its_children_before_older_owners() {
+    let order = "closed local\nclosed captured\nclosed a\n";
+    ended_as(
+        vm_and_native(backends::launch_everywhere(include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-01.wzi"
+        ))),
+        order,
+        1,
+        "panic: parent\n",
+    );
+    ended_as(
+        vm_and_native(backends::launch_everywhere(include_str!(
+            "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-02.wzi"
+        ))),
+        order,
+        4,
+        "",
+    );
+    for (source, expected) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-03.wzi"
+            ),
+            "closed local\nclosed captured\nclosed a\n5\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-04.wzi"
+            ),
+            "closed local\nclosed captured\nclosed b\nafter\nclosed a\n",
+        ),
+    ] {
+        for (backend, launched) in vm_and_native(backends::launch_everywhere(source)) {
+            assert_eq!(launched.failure, None, "{backend}");
+            assert_eq!(launched.stdout, expected, "{backend}");
+        }
+    }
+    ended_as(
+        vm_and_native(backends::launch_everywhere_with(
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-05.wzi"
+            ),
+            depth(16),
+        )),
+        order,
+        1,
+        "resource limit reached: guest-call-depth (limit 16, attempted 17)\n",
+    );
 }

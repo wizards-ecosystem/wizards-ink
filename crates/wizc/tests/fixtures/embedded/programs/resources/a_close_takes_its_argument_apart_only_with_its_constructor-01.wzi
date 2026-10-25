@@ -1,0 +1,10 @@
+resource Vault {
+    name: String
+}
+
+fn close(v: Vault) uses io {
+    print("closing {v.name}")
+    let _ = v
+}
+
+fn main() {}

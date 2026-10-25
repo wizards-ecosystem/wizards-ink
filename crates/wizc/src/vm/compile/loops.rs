@@ -84,7 +84,7 @@ impl<'a> Compiler<'a> {
                         reg: binder,
                         binding: true,
                     });
-                let scopes = this.frame().scopes;
+                let scopes = this.frame().scopes.len() as u32;
                 this.frame().loops.push(LoopCtx {
                     scopes,
                     breaks: Vec::new(),
@@ -217,7 +217,7 @@ impl<'a> Compiler<'a> {
                     }
                     this.bind(pat, item, span);
 
-                    let scopes = this.frame().scopes;
+                    let scopes = this.frame().scopes.len() as u32;
                     this.frame().loops.push(LoopCtx {
                         scopes,
                         breaks: Vec::new(),
@@ -341,7 +341,7 @@ impl<'a> Compiler<'a> {
                 self.after_temp(cond, move |this, test| {
                     this.release(mark);
                     let exit = this.emit(Op::JumpIfFalse(test, 0), span);
-                    let scopes = this.frame().scopes;
+                    let scopes = this.frame().scopes.len() as u32;
                     this.frame().loops.push(LoopCtx {
                         scopes,
                         breaks: Vec::new(),
@@ -368,7 +368,7 @@ impl<'a> Compiler<'a> {
             }
             ast::LoopKind::Infinite { body } => {
                 let top = self.here();
-                let scopes = self.frame().scopes;
+                let scopes = self.frame().scopes.len() as u32;
                 self.frame().loops.push(LoopCtx {
                     scopes,
                     breaks: Vec::new(),

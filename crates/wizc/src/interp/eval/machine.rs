@@ -692,7 +692,19 @@ impl Machine<'_, '_> {
                     hole_message(self.interp.world(), expected.as_ref()),
                 ))
             }
-            ast::ExprKind::Spawn(_) | ast::ExprKind::Scope { .. } => {
+            ast::ExprKind::Scope { .. } => {
+                let drops = self
+                    .ownership()
+                    .pre_call_drops(expr)
+                    .expect("a checked scope has its entry ownership")
+                    .iter()
+                    .cloned()
+                    .map(OwnedDrop::from)
+                    .collect();
+                self.frames.last_mut().expect("active frame").entry_drops = Some(drops);
+                Action::Signal(*self.interp.panic_at(module, span, crate::interp::VM_ONLY))
+            }
+            ast::ExprKind::Spawn(_) => {
                 Action::Signal(*self.interp.panic_at(module, span, crate::interp::VM_ONLY))
             }
             ast::ExprKind::Break => self.start_abandon(span, Signal::Break),

@@ -106,13 +106,15 @@ pub fn launch_everywhere_with(
 }
 
 /// Every backend prints `expected`, line for line, and ends as `failure` says,
-/// with the status the tree walker ends with.
+/// with status 1 exactly when it panics.
 pub fn assert_everywhere(source: &str, expected: &str, failure: Option<&str>) {
-    let launched = launch_everywhere(source);
-    let status = launched[0].1.code;
-    for (backend, launched) in launched {
-        assert_eq!(launched.code, status, "{backend}");
+    for (backend, launched) in launch_everywhere(source) {
         assert_eq!(launched.failure.as_deref(), failure, "{backend}");
+        assert_eq!(
+            launched.code,
+            u8::from(failure.is_some()),
+            "{backend} status"
+        );
         let lines: Vec<_> = launched.stdout.lines().collect();
         let wanted: Vec<_> = expected.lines().collect();
         assert_eq!(lines.len(), wanted.len(), "{backend} output length");

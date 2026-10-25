@@ -1,0 +1,14 @@
+resource Vault {
+    name: String
+}
+
+fn close(v: Vault) {
+    panic("close failed")
+    match v {
+        Vault(name: _) => {}
+    }
+}
+
+fn main() {
+    let v = Vault(name: "v")
+}

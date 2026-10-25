@@ -198,6 +198,8 @@ impl<'a> Walk<'a> {
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {
+                self.destructuring =
+                    self.destructures_close_argument(*scrutinee, arms.iter().map(|arm| arm.pat))?;
                 work.push(|| Frame::Match(arms))?;
                 work.push(|| Frame::Consume(*scrutinee))?;
                 work.push(|| Frame::Expr(*scrutinee, Use::Value))?;
@@ -352,6 +354,8 @@ impl<'a> Walk<'a> {
                 work.push(|| Frame::Expr(*thunk, Use::Walk))?;
             }
             ExprKind::Scope { body, .. } => {
+                let drops = self.live_drops(&[])?;
+                self.pre_call_drops.set(self.budget, expr, drops)?;
                 work.push(|| Frame::Consume(*body))?;
                 work.push(|| Frame::Expr(*body, Use::Value))?;
             }

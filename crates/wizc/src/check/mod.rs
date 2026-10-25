@@ -260,7 +260,8 @@ pub struct ModuleTables {
     pub drops: linear::Drops,
     /// What a panic at each expression leaves live in its current frame.
     pub unwind_drops: linear::Drops,
-    /// Caller ownership after explicit argument evaluation, before transfer.
+    /// Caller ownership after explicit argument evaluation, before transfer,
+    /// and on entry to a `scope`, before its body runs.
     pub pre_call_drops: HashMap<ast::ExprId, Vec<linear::Drop>>,
     /// Caller cleanup at each failed writeback in resolved parameter order.
     pub writeback_drops: HashMap<(ast::ExprId, u32), Vec<linear::Drop>>,

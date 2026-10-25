@@ -553,6 +553,8 @@ pub struct Body {
     pub spans: Vec<Span>,
     /// The calls, in order, that enter their callee's Copy body.
     pub copy_calls: Vec<u32>,
+    /// A resource's own `close`: once it starts, no cleanup plan hands its argument back to it.
+    pub retires_argument: bool,
 }
 
 #[derive(Debug)]

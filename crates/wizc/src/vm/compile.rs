@@ -338,7 +338,8 @@ struct FrameBuilder {
     result_contexts: HashMap<Reg, u32>,
     pattern_alternatives: HashMap<PatId, Reg>,
     loops: Vec<LoopCtx>,
-    scopes: u32,
+    /// Open scopes, innermost last, each with the slots live when it opened.
+    scopes: Vec<Vec<u32>>,
 }
 
 #[derive(Clone, Copy)]
@@ -385,6 +386,7 @@ impl<'a> Compiler<'a> {
             unwind: Vec::new(),
             reuse_capacity: 0,
             copy_calls: Vec::new(),
+            retires_argument: false,
             cells: Vec::new(),
             code: Vec::new(),
             spans: Vec::new(),
@@ -1173,7 +1175,7 @@ impl<'a> Compiler<'a> {
             result_contexts: HashMap::new(),
             pattern_alternatives: HashMap::new(),
             loops: Vec::new(),
-            scopes: 0,
+            scopes: Vec::new(),
             param_bounds,
             dictionaries,
             lexical_fn,
@@ -1255,6 +1257,11 @@ impl<'a> Compiler<'a> {
         target.code = frame.code;
         target.spans = frame.spans;
         target.copy_calls = frame.copy_calls;
+        target.retires_argument = closure.is_none()
+            && lexical_fn.is_some_and(|function| {
+                self.checked.world.fn_info(function).body == body
+                    && self.checked.world.is_own_close(function)
+            });
         if let Some(site) = closure_site {
             target.site = Some((module, site));
             if copy_variant.is_some() {
@@ -1518,16 +1525,43 @@ impl<'a> Compiler<'a> {
     /// Closes the resources a path leaves behind, newest first. The checker
     /// worked out exactly which ones are live here ([crate::check::linear]).
     fn abandon(&mut self, at: Span) {
+        let open = self.frame().scopes.len() as u32;
+        self.leave_scopes(at, open);
+    }
+
+    /// Abandons what an exit at `at` leaves while leaving the scopes above
+    /// `depth`: each closes after what was acquired inside it and before
+    /// what it found live.
+    fn leave_scopes(&mut self, at: Span, depth: u32) {
+        let open = self.frame().scopes.len();
         let Some(drops) = self.ownership().drops(at) else {
+            for _ in depth as usize..open {
+                self.emit(Op::ScopeExit, at);
+            }
             return;
         };
-        let entries = drops
+        let mut entries: Vec<CleanupDrop> = drops
             .iter()
             .map(|drop| CleanupDrop {
                 slot: drop.slot,
                 moved: drop.moved.clone(),
             })
             .collect();
+        for scope in (depth as usize..open).rev() {
+            let found = self.frame().scopes[scope].clone();
+            let (inner, outer): (Vec<_>, Vec<_>) = entries
+                .into_iter()
+                .partition(|drop| !found.contains(&drop.slot));
+            if !inner.is_empty() {
+                self.emit_cleanup(inner, at);
+            }
+            self.emit(Op::ScopeExit, at);
+            entries = outer;
+        }
+        self.emit_cleanup(entries, at);
+    }
+
+    fn emit_cleanup(&mut self, entries: Vec<CleanupDrop>, at: Span) {
         let cleanup = self.intern_plan(CleanupPlan {
             vacancies: Vec::new(),
             entries,
@@ -1616,14 +1650,6 @@ impl<'a> Compiler<'a> {
             self.emit(Op::Cleanup(arg, cleanup), at);
         }
         self.release(mark);
-    }
-
-    /// Closes every scope down to `depth`: what a jump out of a scope block
-    /// owes before it leaves.
-    fn exit_scopes(&mut self, depth: u32, span: Span) {
-        for _ in depth..self.frame().scopes {
-            self.emit(Op::ScopeExit, span);
-        }
     }
 
     fn emit_inout_commit(&mut self, commit: InoutCommit, span: Span) {

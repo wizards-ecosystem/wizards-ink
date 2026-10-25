@@ -44,6 +44,8 @@ struct Hole {
 struct Payload {
     class: Class,
     borrowed: bool,
+    /// The argument a `close` retires, which no cleanup may claim.
+    retiring: bool,
     holes: Vec<Hole>,
     cursor: Option<Cursor>,
 }
@@ -53,6 +55,7 @@ impl Payload {
         Self {
             class,
             borrowed: false,
+            retiring: false,
             holes: Vec::new(),
             cursor: None,
         }
@@ -92,6 +95,11 @@ impl State {
             let mut payload = Payload::new(parameter.ownership);
             payload.borrowed = parameter.mode == ParamMode::Read;
             *slot = Some(payload);
+        }
+        if body.retires_argument
+            && let Some(Some(argument)) = locals.first_mut()
+        {
+            argument.retiring = true;
         }
         Self {
             locals,
@@ -371,7 +379,10 @@ impl State {
             site.require(!named.contains(&drop.slot), CLAIM)?;
             named.push(drop.slot);
             let payload = self.locals[drop.slot as usize].as_ref();
-            site.require(payload.is_some_and(|value| !value.borrowed), CLAIM)?;
+            site.require(
+                payload.is_some_and(|value| !value.borrowed && !value.retiring),
+                CLAIM,
+            )?;
             let payload = payload.expect("checked claimed owner");
             let mut fields: Vec<Vec<u32>> = payload
                 .holes
@@ -397,7 +408,10 @@ impl State {
         if exact {
             for (reg, payload) in self.locals.iter().enumerate() {
                 site.require(
-                    !payload.as_ref().is_some_and(Payload::linear) || named.contains(&(reg as Reg)),
+                    !payload
+                        .as_ref()
+                        .is_some_and(|payload| payload.linear() && !payload.retiring)
+                        || named.contains(&(reg as Reg)),
                     CLAIM,
                 )?;
             }

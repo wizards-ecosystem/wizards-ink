@@ -1613,6 +1613,17 @@ impl World {
         }
     }
 
+    /// Whether `id` is a resource's own `close`, which retires its argument.
+    pub(crate) fn is_own_close(&self, id: FnId) -> bool {
+        self.fn_info(id).params.first().is_some_and(|param| {
+            !param.inout
+                && !param.read
+                && self
+                    .resource_of(&param.ty)
+                    .is_some_and(|owner| self.struct_info(owner).close == Some(id))
+        })
+    }
+
     pub fn is_linear(&self, from: ModuleId, ty: &Ty, bounds: &[TraitSet]) -> bool {
         !traits::holds_from_ordinary(self, from, ty, Trait::Copy, bounds)
     }

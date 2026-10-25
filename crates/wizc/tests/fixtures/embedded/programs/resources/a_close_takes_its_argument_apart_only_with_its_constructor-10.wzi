@@ -1,0 +1,13 @@
+resource Vault {
+    name: String
+}
+
+fn close(v: Vault) uses io {
+    if v.name == "kept" {
+        match v {
+            Vault(name: n) => print("closed {n}")
+        }
+    }
+}
+
+fn main() {}
