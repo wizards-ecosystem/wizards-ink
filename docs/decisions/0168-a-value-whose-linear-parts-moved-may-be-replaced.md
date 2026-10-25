@@ -25,6 +25,9 @@ refuses every program whose residue is only non-linear data.
 closes `b.l` and replaces `b` whole, replaces `o.inner` inside a struct that still owns a
 live `keep`, and replaces a struct through a tuple target. It prints the same lines on the
 tree walker, the VM and the native tier.
+[`-02`](../../crates/wizc/tests/fixtures/embedded/programs/resources/a_value_whose_linear_parts_moved_can_be_replaced-02.wzi)
+panics while building the replacement after the linear part moved: the moved part is not
+closed again, and the struct's live `keep` closes once on every backend.
 [`-03`](../../crates/wizc/tests/fixtures/embedded/programs/resources/a_value_whose_linear_parts_moved_can_be_replaced-03.wzi)
 keeps the refusal where a live linear sibling remains.
 
