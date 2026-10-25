@@ -329,10 +329,11 @@ impl Checker<'_> {
         let span = self.ast.expr(iterable).span;
         let open = self.hole_open(&ty)?;
         let elem_ty = match (inout, &mut self.shallow(&ty)?) {
-            // A loop over what only a hole produces never runs a pass.
+            // A loop over what only a hole produces never runs a pass; the
+            // element settles with the hole, so uses of it are hole-owed.
             (_, Ty::Var(_)) if open => {
                 self.push_unreached_obligation(self.copy_ty(&ty)?, span, UNKNOWN_ITERABLE)?;
-                materialize::never_type(self.budget)?
+                self.hole_root()?
             }
             (_, Ty::Var(_)) => {
                 self.error("cannot-infer", span, UNKNOWN_ITERABLE)?;

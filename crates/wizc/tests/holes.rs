@@ -696,6 +696,14 @@ fn everything_around_a_hole_is_still_checked() {
         )),
         vec![unused("n"), ("hole", "`???` here is Int".to_string())]
     );
+    // A `for` over a hole makes the element settle with the hole, so a use of
+    // it is not an exit and the doubled close after it is still reported.
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-16.wzi"
+        )),
+        vec![unpinned.clone(), moved.clone()]
+    );
     let (_, checked) = backends::checked(include_str!(
         "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-15.wzi"
     ));
