@@ -180,10 +180,11 @@ The research pass confirmed what every effect-typed language discovered: the "ne
 write effect syntax" promise must draw its honest boundary at **functions stored in
 data**. The rule (Flix's, proven livable):
 
-- A bare `fn(A) -> B` type in **parameter position** is implicitly capture-polymorphic:
-  callbacks and HOFs never need annotation, and a bare-looking `map` signature is
-  *polymorphic*, not authority-free. Documented loudly.
-- A bare `fn(A) -> B` in a **struct field or return position** means **authority-free**.
+- A bare `fn(A) -> B` type in **parameter position**, by value or `read`, is implicitly
+  capture-polymorphic: callbacks and HOFs never need annotation, and a bare-looking `map`
+  signature is *polymorphic*, not authority-free. Documented loudly.
+- A bare `fn(A) -> B` in a **struct field, return position or `inout` parameter** means
+  **authority-free**.
   Storing or returning an authority-using function writes the authority row into the type:
   `on_click: fn() -> Unit uses net` (parenthesised when there is more than one:
   `uses (net, fs.write)`, so its comma cannot be read as a parameter separator).

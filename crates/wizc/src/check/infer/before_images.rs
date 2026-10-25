@@ -24,7 +24,6 @@ impl BeforeImage for CaptureInfo {
             key: self.key.copy_in(budget)?,
             ty: self.ty.copy_in(budget)?,
             mutability: self.mutability,
-            is_fn_param: self.is_fn_param,
         })
     }
 }

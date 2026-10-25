@@ -1,0 +1,9 @@
+pub struct Hook {
+    f: fn(String)
+}
+
+fn shout(m: String) uses io {
+    print(m)
+}
+
+pub let held = Hook(f: shout)

@@ -1,0 +1,5 @@
+import held
+
+fn main() {
+    (held.held.f)("through another module's constant")
+}

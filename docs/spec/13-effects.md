@@ -112,8 +112,8 @@ real `io` could hide behind a name it invented.
 
 ## Function parameters are effect-polymorphic
 
-A bare `fn(A) -> B` in **parameter position** carries whatever the function passed to it
-carries. Nothing is written, by anyone:
+A bare `fn(A) -> B` in **parameter position**, by value or `read`, carries whatever the
+function passed to it carries. Nothing is written, by anyone:
 
 ```wzi
 fn run(f: fn()) {                 // no clause, and not pure
@@ -129,10 +129,11 @@ fn main() uses io {
 is `dead-effect`, because `run` does no `io`; its argument does, at each call site that
 passes one.
 
-A bare `fn(A) -> B` in **data**, meaning a struct field or a return type, means authority-free. Storing
-or returning an effectful function there is `escaping-effectful-fn`, and the function type
-that admits it writes a row. This is the one place the promise "you never write effect
-syntax" draws a boundary.
+A bare `fn(A) -> B` in **data**, meaning a struct field, a return type, an `inout`
+parameter or a constant's annotation, means authority-free. Storing or returning an
+effectful function there is `escaping-effectful-fn`, and the function type that admits it
+writes a row. This is the one place the promise "you never write effect syntax" draws a
+boundary.
 
 Behavior facets remain exact while a concrete value is flow-sensitive. Erasing one behind
 a structural annotation makes its facets unknown, which the summary of a call through the
@@ -150,9 +151,17 @@ written:
 
 | Where | Bare `fn(A) -> B` means |
 | --- | --- |
-| The top of a declared parameter's type | Whatever the argument does: the parameter is capture-polymorphic and forwards its argument's summary |
-| A struct field, an enum payload, a result, a type argument, anywhere nested | The empty row: authority-free |
+| The top of a declared by-value or `read` parameter's type | Whatever the argument does: the parameter is capture-polymorphic and forwards its argument's summary |
+| An `inout` parameter, a struct field, an enum payload, a result, a type argument, a constant's annotation, anywhere nested | The empty row: authority-free |
 | An annotation inside a body | A row the compiler infers from the function values that reach it |
+
+An `inout` parameter is a place its caller keeps, not a forwarded position: the caller's
+place and the parameter share one fixed row, a function written into the slot is held to
+it, and a call through the slot exercises it. A constant is stored data whose type is
+settled before any body reads it. Written with an annotation, the constant has that type;
+written without one, each row in its type is the union of the rows of the function values
+its initializer holds. Its initializer, like a default argument's, holds each function
+value to the row of the position it flows into.
 
 Rows are ordered by inclusion, and that is the only subtyping in the language
 ([ADR-0037](../decisions/0037-surface-forks.md) section 4). A function value whose
@@ -198,7 +207,9 @@ fn main() uses io {
 `logger` has no clause: calling it exercises nothing, and the closure it returns holds
 `io`, which its result type's row admits. `main` calls through the field, and a call
 of a value whose type has a row exercises that row's authority, supplied by the value,
-with every behavior facet, because which function the value holds is not known.
+with every behavior facet, because which function the value holds is not known. A call
+through a constant is such a call: `let say = print` makes `say` a
+`fn(String) uses io`, and `say("hi")` exercises `io`.
 
 Each function value is held to the row of the position it flows into
 (`escaping-effectful-fn`): its inferred authority must fit, it may not forward a bare

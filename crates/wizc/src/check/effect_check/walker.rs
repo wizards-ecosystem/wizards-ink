@@ -30,6 +30,11 @@ pub(super) enum Position {
     Flow(ExprId),
     /// A binding whose initializer's row `fn_flows` records.
     BindFlow(usize, u32, ExprId),
+    /// A constant's whole value: the constant's type is the row of what reaches it.
+    Constant,
+    /// An `&` argument: the callee borrows the place and may write any value its
+    /// parameter's row admits back to it.
+    Inout,
 }
 
 pub(super) struct Scope<'a> {
@@ -242,6 +247,14 @@ impl<'a> Walker<'a> {
                     }
                 }
                 Ok(found)
+            }
+            NameRes::Const(_) => {
+                let tables = self.tables;
+                self.budget.lookup(4)?;
+                match tables.expr_tys.get(&expr) {
+                    Some(Ty::Fn(_, _, row)) => self.row_summary(row),
+                    _ => FnEffects::new_in(self.budget),
+                }
             }
             NameRes::Local(slot) => self.slot_effects(self.scopes.len() - 1, slot, false),
             NameRes::Capture(index) => match self.resolve_capture(self.scopes.len() - 1, index)? {
@@ -567,6 +580,7 @@ impl<'a> Walker<'a> {
                     let key = (self.scopes[scope].body, slot);
                     self.slots_grew |= self.slots.absorb_in(self.budget, key, &found)?;
                 }
+                Position::Constant | Position::Inout => {}
                 Position::Value | Position::Flow(_) => {
                     if row.is_none() && !found.is_authority_free_in(self.budget)? {
                         self.erased = true;
@@ -637,6 +651,32 @@ impl<'a> Walker<'a> {
         self.budget.work(1)?;
         let info = self.world.fn_info(id);
         Ok((info.is_pub && !info.declared_effects.is_empty()).then_some(id))
+    }
+
+    /// A function-typed local lent to an `inout` parameter: whatever the
+    /// callee writes back fits the row the two share, so the local may hold it.
+    pub(super) fn lend_slot(&mut self, expr: ExprId) -> Result<(), CompilerError> {
+        let tables = self.tables;
+        self.budget.lookup(8)?;
+        let (Some(res), Some(Ty::Fn(_, _, row))) = (
+            tables.name_res.get(&expr).copied(),
+            tables.expr_tys.get(&expr),
+        ) else {
+            return Ok(());
+        };
+        let slot = match res {
+            NameRes::Local(slot) => Some((self.scopes.len() - 1, slot)),
+            NameRes::Capture(index) => self.resolve_capture(self.scopes.len() - 1, index)?,
+            _ => None,
+        };
+        let Some((scope, slot)) = slot else {
+            return Ok(());
+        };
+        let written = self.row_summary(row)?;
+        self.budget.work(1)?;
+        let key = (self.scopes[scope].body, slot);
+        self.slots_grew |= self.slots.absorb_in(self.budget, key, &written)?;
+        self.retire_effects(written)
     }
 
     pub(super) fn place_structural_fn(

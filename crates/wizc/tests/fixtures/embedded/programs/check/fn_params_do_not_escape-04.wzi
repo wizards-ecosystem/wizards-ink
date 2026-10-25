@@ -1,0 +1,15 @@
+// A parameter bound to a local that is only called stays a parameter the callee only calls.
+fn run(f: fn()) {
+    let g = f
+    g()
+}
+
+fn either(f: fn(), g: fn(), first: Bool) {
+    let chosen = if first { f } else { g }
+    chosen()
+}
+
+fn main() uses io {
+    run(fn() { print("run") })
+    either(fn() { print("first") }, fn() {}, true)
+}

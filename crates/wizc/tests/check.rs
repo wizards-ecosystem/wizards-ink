@@ -1352,17 +1352,25 @@ fn a_closure_escapes_exactly_when_the_callee_can_keep_it() {
     );
 }
 
+/// A bare parameter may be called, bound to a local, or passed on; returned
+/// or kept, itself or through a local, it escapes (spec/05, the rank-1
+/// boundary).
 #[test]
 fn fn_params_do_not_escape() {
-    assert_code(
+    for fixture in [
         include_str!("fixtures/embedded/programs/check/fn_params_do_not_escape-01.wzi"),
-        "escaping-fn-param",
-    );
+        include_str!("fixtures/embedded/programs/check/fn_params_do_not_escape-05.wzi"),
+    ] {
+        assert_eq!(check_codes(fixture), ["escaping-effectful-fn"]);
+    }
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/fn_params_do_not_escape-02.wzi"
     ));
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/fn_params_do_not_escape-03.wzi"
+    ));
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/fn_params_do_not_escape-04.wzi"
     ));
 }
 

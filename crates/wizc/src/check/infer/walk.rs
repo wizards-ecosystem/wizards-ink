@@ -243,13 +243,6 @@ impl<'a> Walk<'a> {
                 })?;
                 walk.closure(expr, expected, !nonescaping)
             } else {
-                let saved = checker.allow_fn_param;
-                let finish = walk.prepare_next(move |checker, _| {
-                    checker.allow_fn_param = saved;
-                    Ok(())
-                })?;
-                checker.allow_fn_param = true;
-                walk.publish_next(finish);
                 walk.infer(expr, expected)
             }
         })

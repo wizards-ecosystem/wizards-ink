@@ -1,0 +1,47 @@
+let say = print
+
+enum Low {
+    Failed
+}
+
+enum High {
+    Failed
+}
+
+conform Low to ConvertsTo<High> {
+    fn convert(error: Low) -> High {
+        say("convert ran under a no-authority ceiling")
+        High.Failed
+    }
+}
+
+resource Token {
+    n: Int
+}
+
+fn close(t: Token) {
+    match t {
+        Token(n: n) => say("implicit close {n} ran with no authority")
+    }
+}
+
+fn low() -> Result<Int, Low> {
+    Err(Low.Failed)
+}
+
+fn high() -> Result<Int, High> {
+    let t = Token(n: 1)
+    let n = try low()
+    Ok(n)
+}
+
+fn task() {
+    scope {
+        let _ = spawn say("printed by a task with no authority")
+    }
+}
+
+fn main() {
+    let _ = high()
+    task()
+}

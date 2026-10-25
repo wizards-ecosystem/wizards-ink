@@ -1,0 +1,30 @@
+import std.fs
+
+struct Hook {
+    f: fn(String)
+}
+
+struct Writer {
+    write: fn(String, String) -> Result<(), fs.Error>
+}
+
+fn shout(m: String) uses io {
+    print(m)
+}
+
+let hook = Hook(f: shout)
+
+let hooks: List<fn(String)> = [shout]
+
+let writer = Writer(write: fs.write_text)
+
+fn fire(h: Hook = Hook(f: shout)) {
+    (h.f)("through a default argument")
+}
+
+fn main() {
+    (hook.f)("through a constant")
+    hooks[0]("through a typed list")
+    let _ = (writer.write)("leaked.txt", "written with no fs.write")
+    fire()
+}

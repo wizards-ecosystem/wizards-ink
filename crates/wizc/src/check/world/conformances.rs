@@ -1407,6 +1407,7 @@ impl World {
                 meter,
                 scope,
                 param.ty,
+                param.inout,
                 diagnostics,
                 checks,
                 check_capacity,

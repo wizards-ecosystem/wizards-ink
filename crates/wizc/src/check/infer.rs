@@ -369,7 +369,9 @@ pub(in crate::check) fn check_const_body_recording_in(
     checker.const_mode = true;
     let ty = checker.infer_expr(value, annotation.as_ref())?;
     checker.const_mode = false;
-    let resolved = checker.resolve_prepaid(&ty)?;
+    checker.settle_constant_rows()?;
+    // A constant has the type it is declared with, whose rows may be wider than its value's.
+    let resolved = checker.resolve_prepaid(annotation.as_ref().unwrap_or(&ty))?;
     checker.pop_body()?;
     Ok((resolved, checker.finish()?))
 }
@@ -433,7 +435,6 @@ struct CaptureInfo {
     key: CaptureKey,
     ty: Ty,
     mutability: Mutability,
-    is_fn_param: bool,
 }
 
 /// What a capture carries: a name the closure mentions, or one of the
@@ -708,7 +709,6 @@ inference_checker! {
         flows: Append<flows::PendingFlow> => Appended,
         row_checks: Append<flows::PendingRowCheck> => Appended,
         const_mode: bool => Cloned,
-        allow_fn_param: bool => Cloned,
         scope_depth: u32 => Cloned,
         probes: Probes => Probed,
     }
@@ -770,7 +770,6 @@ impl<'a> Checker<'a> {
             row_checks: Append::default(),
             scope_depth: 0,
             const_mode: false,
-            allow_fn_param: false,
             probes,
         })
     }

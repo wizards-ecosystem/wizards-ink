@@ -1,0 +1,18 @@
+struct Hook {
+    f: fn(String) uses io
+}
+
+fn shout(m: String) uses io {
+    print(m)
+}
+
+let hook = Hook(f: shout)
+
+fn fire(h: Hook = Hook(f: shout)) uses io {
+    (h.f)("through a default argument")
+}
+
+fn main() uses io {
+    (hook.f)("through a constant")
+    fire()
+}

@@ -1282,3 +1282,254 @@ fn authority_follows_a_shadowed_fall_through() {
     assert_eq!(effects_of("main", "loud"), vec!["io".to_string()]);
     assert_eq!(effects_of("store", "save"), vec!["io".to_string()]);
 }
+
+/// Whether the `--deny-all` launch refuses `checked` before its entry runs.
+fn refused_under_deny_all(checked: &Checked) -> bool {
+    let deny = wizc::authority::Allowance::parse(checked.world(), &[], true).unwrap();
+    wizc::authority::Launch::authorize(checked, &deny).is_err()
+}
+
+fn inferred_of(main: &str, modules: &[(&str, &str)], function: &str) -> Vec<String> {
+    let mut loaded = vec![project::analyze_source("main", "main.wzi", main.to_string()).unwrap()];
+    for (name, source) in modules {
+        loaded.push(
+            project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap(),
+        );
+    }
+    Session::from_modules(loaded, 0)
+        .unwrap()
+        .effects()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.module == "main" && row.function == function)
+        .unwrap_or_else(|| panic!("{function} missing"))
+        .inferred
+}
+
+/// A constant holding a function value has the row of what reaches it, and a
+/// call through it exercises that row however the constant is reached: by
+/// name, through a local, a callback, another constant, an annotation, a
+/// list, an option, a field, a map entry, a default or a test. A bare
+/// annotation is a stored type and refuses an effectful value.
+#[test]
+fn a_constant_callable_exercises_its_row() {
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/a_constant_callable_exercises_its_row-01.wzi"
+    );
+    assert_eq!(
+        run_everywhere(source, &[]),
+        "print\nlocal\nmap\nagain\ntyped\nlist\noption\nfield\nentry\ndefault\n"
+    );
+    for function in [
+        "through_print",
+        "through_local",
+        "through_map",
+        "through_again",
+        "through_typed",
+        "through_list",
+        "through_option",
+        "through_field",
+        "through_entry",
+        "through_default",
+        "main",
+    ] {
+        assert_eq!(inferred_of(source, &[], function), ["io"], "{function}");
+    }
+    let checked = check_group(source, &[]);
+    assert!(refused_under_deny_all(&checked));
+    let io = checked.world().effects.lookup("io").unwrap();
+    assert!(checked.effects().tests[0].ground.contains(io));
+
+    let primitives = include_str!(
+        "fixtures/embedded/programs/effects/a_constant_callable_exercises_its_row-02.wzi"
+    );
+    assert_eq!(
+        refusals(primitives, &[]),
+        [(
+            "missing-effect",
+            "`main` uses fs.write, io, proc but its signature does not say so".to_string()
+        )]
+    );
+    assert_eq!(
+        inferred_of(primitives, &[], "main"),
+        ["fs.write", "io", "proc"]
+    );
+    assert!(refused_under_deny_all(&check_group(primitives, &[])));
+
+    assert_eq!(
+        refusals(
+            include_str!(
+                "fixtures/embedded/programs/effects/a_constant_callable_exercises_its_row-03.wzi"
+            ),
+            &[],
+        ),
+        [(
+            "escaping-effectful-fn",
+            "this function value uses io, but the function type it flows into is \
+             authority-free: write `uses io` into that type"
+                .to_string()
+        )]
+    );
+}
+
+/// A constant reached by a cleanup, inside a `try` conversion, or from a
+/// spawned task exercises its row there, so a body that writes no clause, or
+/// a conversion under a requirement's empty ceiling, is refused.
+#[test]
+fn a_constant_callable_runs_in_cleanup_conversion_and_tasks() {
+    let source = include_str!(
+        "fixtures/embedded/programs/effects/a_constant_callable_runs_in_cleanup_conversion_and_tasks-01.wzi"
+    );
+    assert_eq!(
+        run_everywhere(source, &[]),
+        "closed 1 while a try left early\n"
+    );
+    assert_eq!(inferred_of(source, &[], "close"), ["io"]);
+    assert_eq!(inferred_of(source, &[], "high"), ["io"]);
+    assert!(refused_under_deny_all(&check_group(source, &[])));
+
+    // Tasks need the VM, so this one runs there alone.
+    let task = include_str!(
+        "fixtures/embedded/programs/effects/a_constant_callable_runs_in_cleanup_conversion_and_tasks-03.wzi"
+    );
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", task.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    for table in checked.module_tables() {
+        assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);
+    }
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let mut printed = Vec::new();
+    wizc::vm::run_main(
+        &checked,
+        &units,
+        vec!["main".into()],
+        wizc::interp::eval::TEST_SEED,
+        &mut printed,
+    )
+    .expect("the VM runs it");
+    assert_eq!(
+        String::from_utf8(printed).unwrap(),
+        "printed by a spawned task\n"
+    );
+    assert_eq!(inferred_of(task, &[], "task"), ["io"]);
+    assert!(refused_under_deny_all(&checked));
+
+    let unclaimed = refusals(
+        include_str!(
+            "fixtures/embedded/programs/effects/a_constant_callable_runs_in_cleanup_conversion_and_tasks-02.wzi"
+        ),
+        &[],
+    );
+    let mut codes: Vec<_> = unclaimed
+        .iter()
+        .map(|(code, message)| (*code, message.split(' ').next().unwrap()))
+        .collect();
+    codes.sort();
+    assert_eq!(
+        codes,
+        [
+            ("ceiling-exceeded", "`convert`"),
+            ("missing-effect", "`close`"),
+            ("missing-effect", "`convert`"),
+            ("missing-effect", "`high`"),
+            ("missing-effect", "`main`"),
+            ("missing-effect", "`task`"),
+        ]
+    );
+}
+
+/// A constant's initializer and a default argument are positions like any
+/// other: a function value flowing into a bare field or a bare list element
+/// there is refused, in its own module or another, and one whose row admits
+/// it is kept and exercised where it is called.
+#[test]
+fn a_constant_or_default_holds_its_values_to_their_rows() {
+    let found = refusals(
+        include_str!(
+            "fixtures/embedded/programs/effects/a_constant_or_default_holds_its_values_to_their_rows-01.wzi"
+        ),
+        &[],
+    );
+    assert_eq!(
+        found.iter().map(|(code, _)| *code).collect::<Vec<_>>(),
+        ["escaping-effectful-fn"; 4],
+        "{found:?}"
+    );
+    let held = include_str!("fixtures/embedded/programs/effects/held-01.wzi");
+    let found = refusals(
+        include_str!(
+            "fixtures/embedded/programs/effects/a_constant_or_default_holds_its_values_to_their_rows-02.wzi"
+        ),
+        &[("held", held)],
+    );
+    assert_eq!(
+        found.iter().map(|(code, _)| *code).collect::<Vec<_>>(),
+        ["escaping-effectful-fn"],
+        "{found:?}"
+    );
+
+    let kept = include_str!(
+        "fixtures/embedded/programs/effects/a_constant_or_default_holds_its_values_to_their_rows-03.wzi"
+    );
+    assert_eq!(
+        run_everywhere(kept, &[]),
+        "through a constant\nthrough a default argument\n"
+    );
+    assert_eq!(inferred_of(kept, &[], "fire"), ["io"]);
+    assert_eq!(inferred_of(kept, &[], "main"), ["io"]);
+    assert!(refused_under_deny_all(&check_group(kept, &[])));
+}
+
+/// An `inout` function parameter is a place its caller keeps, so its row is
+/// fixed like a stored one: writing an effectful function into a bare slot is
+/// refused, a call through the slot exercises its row, and a local lent to a
+/// slot with a row may hold whatever the callee writes back, by `&` or as a
+/// receiver.
+#[test]
+fn an_inout_function_slot_keeps_its_row() {
+    for (fixture, expected) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/effects/an_inout_function_slot_keeps_its_row-01.wzi"
+            ),
+            vec!["escaping-effectful-fn"],
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/effects/an_inout_function_slot_keeps_its_row-02.wzi"
+            ),
+            vec!["escaping-effectful-fn"],
+        ),
+    ] {
+        let found: Vec<_> = refusals(fixture, &[])
+            .into_iter()
+            .map(|(code, _)| code)
+            .filter(|code| *code != "missing-effect")
+            .collect();
+        assert_eq!(found, expected);
+    }
+
+    let kept = include_str!(
+        "fixtures/embedded/programs/effects/an_inout_function_slot_keeps_its_row-03.wzi"
+    );
+    assert_eq!(
+        run_everywhere(kept, &[]),
+        "by reference\nby receiver\nset and called\n"
+    );
+    let modules = vec![project::analyze_source("main", "main.wzi", kept.to_string()).unwrap()];
+    let rows = Session::from_modules(modules, 0)
+        .unwrap()
+        .effects()
+        .unwrap();
+    let row = |function: &str| rows.iter().find(|row| row.function == function).unwrap();
+    assert!(row("set").inferred.is_empty());
+    assert!(row("set").forwards.is_empty());
+    assert_eq!(row("set_and_call").inferred, ["io"]);
+    assert!(row("set_and_call").forwards.is_empty());
+    assert_eq!(row("by_ref").inferred, ["io"]);
+    assert_eq!(row("by_receiver").inferred, ["io"]);
+    assert!(refused_under_deny_all(&check_group(kept, &[])));
+}

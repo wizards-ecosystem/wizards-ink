@@ -318,7 +318,7 @@ fn callback_escape_changes_are_body_facts_without_ground_authority() {
             .after
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.diagnostic.code == "escaping-fn-param")
+            .any(|diagnostic| diagnostic.diagnostic.code == "escaping-effectful-fn")
     );
     assert_eq!(
         value.reason,
