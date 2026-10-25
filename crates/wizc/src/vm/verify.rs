@@ -130,6 +130,26 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
             )?;
         }
     }
+    for (default, &function) in &program.default_fns {
+        let general = site.get(
+            &program.fns,
+            function.0,
+            "a default body names an existing function",
+        )?;
+        let owner = site.get(
+            &program.bodies,
+            default.0,
+            "a default map names an existing body",
+        )?;
+        site.require(
+            owner.module == program.bodies[general.0 as usize].module
+                && program
+                    .copy_of
+                    .get(default)
+                    .is_none_or(|planned| program.default_fns.get(planned) == Some(&function)),
+            "a default body belongs to its function's module and plan pair",
+        )?;
+    }
     for (&(module, closure), body) in &program.copy_closure_bodies {
         let copy = site.get(
             &program.bodies,
@@ -681,25 +701,41 @@ impl BodyVerifier<'_> {
             .is_some_and(|body| self.program.copy_of.contains_key(&BodyId(body)))
     }
 
-    /// A default body's plan is the plan of the next call to its function: its
-    /// Copy body only where that call enters the callee's Copy body.
-    fn default_plan_agrees(&self, default: BodyId) -> bool {
+    /// A default body's plan is the plan of the call whose argument window
+    /// receives it, directly or lent from `owner`: that call names the default's
+    /// function, and enters its Copy body only for a Copy default.
+    fn default_plan_agrees(&self, owner: Reg, default: BodyId) -> bool {
         let Some(&function) = self.program.default_fns.get(&default) else {
             return !self.program.copy_of.contains_key(&default);
         };
         let Some(pc) = self.site.pc else {
             return false;
         };
-        self.body.code[pc as usize..]
-            .iter()
-            .enumerate()
-            .find_map(|(offset, op)| match op {
-                Op::Call(_, Callee::Fn(callee), ..) if *callee == function => {
-                    Some(self.body.enters_copy(pc as usize + offset))
+        let mut held = vec![owner];
+        for (offset, op) in self.body.code[pc as usize + 1..].iter().enumerate() {
+            match *op {
+                Op::Load(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Borrow,
+                    },
+                ) if held.contains(&src) => held.push(dst),
+                Op::Call(_, callee, start, count, _)
+                    if held.iter().any(|reg| (start..start + count).contains(reg)) =>
+                {
+                    return callee == Callee::Fn(function)
+                        && self.body.enters_copy(pc as usize + 1 + offset)
+                            == self.program.copy_of.contains_key(&default);
                 }
-                _ => None,
-            })
-            .is_some_and(|copy| copy == self.program.copy_of.contains_key(&default))
+                _ => {}
+            }
+        }
+        false
     }
 
     fn body(&self, body: BodyId) -> Result<&Body, ExecutionError> {
@@ -1203,7 +1239,7 @@ impl BodyVerifier<'_> {
                     "a default body has no parameters",
                 )?;
                 self.site.require(
-                    self.default_plan_agrees(body),
+                    self.default_plan_agrees(dst, body),
                     "a default runs the plan of the call it fills",
                 )?;
             }

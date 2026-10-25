@@ -527,6 +527,7 @@ fn successors(program: &Program, op: Op, next: usize) -> [Option<usize>; 2] {
 }
 
 pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
+    let mut returned = Vec::with_capacity(program.bodies.len());
     for (index, body) in program.bodies.iter().enumerate() {
         Site {
             body: Some(index as u32),
@@ -536,14 +537,34 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
             moves_linear_captures_first(body),
             "a linear capture moves into a register before the body runs",
         )?;
-        verify_body(
+        returned.push(verify_body(
             program,
             body,
             Site {
                 body: Some(index as u32),
                 pc: None,
             },
-        )?;
+        )?);
+    }
+    for (index, body) in program.bodies.iter().enumerate() {
+        for (pc, op) in body.code.iter().enumerate() {
+            if let Op::CallDefault(_, default) = *op {
+                Site {
+                    body: Some(index as u32),
+                    pc: Some(pc as u32),
+                }
+                .require(
+                    returned
+                        .get(default.0 as usize)
+                        .is_some_and(|classes: &Vec<Class>| {
+                            classes
+                                .iter()
+                                .all(|&class| compatible(class, body.result_ownership[pc]))
+                        }),
+                    CLASS,
+                )?;
+            }
+        }
     }
     Ok(())
 }
@@ -575,16 +596,19 @@ fn moves_linear_captures_first(body: &Body) -> bool {
     })
 }
 
-fn verify_body(program: &Program, body: &Body, site: Site) -> Result<(), ExecutionError> {
+/// The class of each value the body returns.
+fn verify_body(program: &Program, body: &Body, site: Site) -> Result<Vec<Class>, ExecutionError> {
     if body.code.is_empty() {
-        return site.require(
+        site.require(
             !body
                 .params
                 .iter()
                 .any(crate::vm::code::ParamDecl::owns_linear),
             DISPOSE,
-        );
+        )?;
+        return Ok(Vec::new());
     }
+    let mut returned = Vec::new();
     let mut starts = vec![0, body.code.len()];
     for (pc, &op) in body.code.iter().enumerate() {
         if matches!(
@@ -636,6 +660,9 @@ fn verify_body(program: &Program, body: &Body, site: Site) -> Result<(), Executi
             if !state.entry || !entry_instruction(body.code[pc]) {
                 state.claims(program, body.unwind[pc], true, site)?;
             }
+            if let Op::Return(reg) = body.code[pc] {
+                returned.push(state.local(reg, site)?.class);
+            }
             step(program, body, pc, &mut state, site)?;
             state.entry = false;
         }
@@ -674,7 +701,7 @@ fn verify_body(program: &Program, body: &Body, site: Site) -> Result<(), Executi
             }
         }
     }
-    Ok(())
+    Ok(returned)
 }
 
 fn step(

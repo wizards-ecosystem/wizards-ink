@@ -327,7 +327,9 @@ struct FrameBuilder {
     scalar_hints: Vec<Option<Option<ScalarType>>>,
     scalar_results: Vec<Option<ScalarType>>,
     result_ownership: Vec<OwnershipClass>,
-    ownership: Vec<OwnershipClass>,
+    /// The class each register's writes declare; a temporary declares none
+    /// until its producer notes one.
+    ownership: Vec<Option<OwnershipClass>>,
 
     unwind: Vec<u32>,
     /// The scope plan already interned for each span of this body.
@@ -697,8 +699,8 @@ impl<'a> Compiler<'a> {
             if scalar_result.is_some() || assigned.is_none() || matches!(op, Op::Store(..)) {
                 OwnershipClass::None
             } else {
-                let known =
-                    assigned.and_then(|reg| self.frame().ownership.get(reg as usize).copied());
+                let known = assigned
+                    .and_then(|reg| self.frame().ownership.get(reg as usize).copied().flatten());
                 match (op, known) {
                     (
                         Op::Assign(
@@ -736,7 +738,14 @@ impl<'a> Compiler<'a> {
                         _,
                     ) => OwnershipClass::Counted,
                     (_, Some(OwnershipClass::Linear)) => OwnershipClass::Linear,
-                    _ => OwnershipClass::Counted,
+                    (_, Some(_)) => OwnershipClass::Counted,
+                    (op, None) => {
+                        debug_assert!(
+                            false,
+                            "{op:?} writes a register with no declared class at {span:?}"
+                        );
+                        OwnershipClass::Counted
+                    }
                 }
             };
         if let Some(dst) = assigned {
@@ -814,21 +823,7 @@ impl<'a> Compiler<'a> {
     }
 
     fn temp(&mut self) -> Reg {
-        let frame = self.frame();
-        let reg = frame.next_temp;
-        frame.next_temp += 1;
-        frame.max_reg = frame.max_reg.max(frame.next_temp);
-        frame.scalar.resize(frame.max_reg as usize, None);
-        frame
-            .scalar_types
-            .resize(frame.max_reg as usize, ScalarState::Unknown);
-        frame
-            .current_scalar_types
-            .resize(frame.max_reg as usize, None);
-        frame
-            .ownership
-            .resize(frame.max_reg as usize, OwnershipClass::None);
-        reg
+        self.temps(1)
     }
 
     /// A run of `count` consecutive registers, for a call's argument window.
@@ -844,9 +839,8 @@ impl<'a> Compiler<'a> {
         frame
             .current_scalar_types
             .resize(frame.max_reg as usize, None);
-        frame
-            .ownership
-            .resize(frame.max_reg as usize, OwnershipClass::None);
+        frame.ownership.resize(frame.max_reg as usize, None);
+        frame.ownership[start as usize..frame.next_temp as usize].fill(None);
         start
     }
 
@@ -923,18 +917,20 @@ impl<'a> Compiler<'a> {
         let frame = self.frame();
         frame
             .ownership
-            .resize(frame.max_reg.max(reg + 1) as usize, OwnershipClass::None);
-        frame.ownership[reg as usize] = ownership;
+            .resize(frame.max_reg.max(reg + 1) as usize, None);
+        frame.ownership[reg as usize] = Some(ownership);
     }
 
     fn copy_ownership(&mut self, dst: Reg, src: Reg) {
-        let ownership = self
+        if let Some(ownership) = self
             .frames
             .last()
             .and_then(|frame| frame.ownership.get(src as usize))
             .copied()
-            .unwrap_or(OwnershipClass::None);
-        self.note_ownership(dst, ownership);
+            .flatten()
+        {
+            self.note_ownership(dst, ownership);
+        }
     }
 
     // ---- bodies ----
@@ -1166,7 +1162,7 @@ impl<'a> Compiler<'a> {
                 .map(|body| {
                     body.slot_tys
                         .iter()
-                        .map(|ty| self.ownership_class(module, ty, &param_bounds))
+                        .map(|ty| Some(self.ownership_class(module, ty, &param_bounds)))
                         .collect()
                 })
                 .unwrap_or_default(),

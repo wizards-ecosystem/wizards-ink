@@ -969,7 +969,8 @@ const COPY_PLANS: &str = "fn pick<T>(xs: List<T>, extra: T? = None) -> Int {\n\
      let count = fn(ys: List<T>) -> Int { ys.len() }\n\
      count(xs)\n\
      }\n\
-     fn main() {\n let _ = pick([1])\n}\n";
+     fn wrap<U>(xs: List<U>) -> Int {\n pick(xs)\n}\n\
+     fn main() {\n let _ = pick([1])\n let _ = wrap([2])\n}\n";
 
 fn refused(program: &Program) -> &'static str {
     match verify_program(program) {
@@ -1042,6 +1043,85 @@ fn a_closure_and_a_default_run_the_plan_of_their_creator() {
     assert_eq!(
         refused(&changed),
         "a default runs the plan of the call it fills"
+    );
+}
+
+/// The general body of `name` and its first default fill, with its pc.
+fn general_default(program: &Program, name: &str) -> (BodyId, usize, Reg, BodyId) {
+    (0..program.bodies().len())
+        .map(|index| BodyId(index as u32))
+        .filter(|body| program.body(*body).name == name && !program.copy_of.contains_key(body))
+        .find_map(|body| {
+            program
+                .body(body)
+                .code
+                .iter()
+                .enumerate()
+                .find_map(|(pc, op)| match *op {
+                    Op::CallDefault(dst, default) => Some((body, pc, dst, default)),
+                    _ => None,
+                })
+        })
+        .expect("the general body fills a default")
+}
+
+#[test]
+fn a_default_is_received_by_a_call_of_its_function_under_its_plan() {
+    let program = compile_source(COPY_PLANS);
+    let (wrap, pc, dst, general) = general_default(&program, "wrap");
+    assert!(!program.body(wrap).enters_copy(pc + 1));
+    let copy = *program
+        .copy_of
+        .iter()
+        .find_map(|(copy, of)| (*of == general).then_some(copy))
+        .expect("the default has a Copy body");
+    let mut filled = compile_source(COPY_PLANS);
+    filled.bodies[wrap.0 as usize].code[pc] = Op::CallDefault(dst, copy);
+    assert_eq!(
+        refused(&filled),
+        "a default runs the plan of the call it fills"
+    );
+    let pick = program.default_fns[&general];
+    let other = (0..program.fns.len() as u32)
+        .map(crate::check::types::FnId)
+        .find(|function| {
+            *function != pick
+                && program.body(program.fns[function.0 as usize]).module
+                    == program.body(general).module
+        })
+        .expect("another function in the module");
+    let mut split = compile_source(COPY_PLANS);
+    split.default_fns.insert(copy, other);
+    assert_eq!(
+        refused(&split),
+        "a default body belongs to its function's module and plan pair"
+    );
+    let mut renamed = compile_source(COPY_PLANS);
+    renamed.default_fns.insert(copy, other);
+    renamed.default_fns.insert(general, other);
+    assert_eq!(
+        refused(&renamed),
+        "a default runs the plan of the call it fills"
+    );
+    let (main, main_pc, _, main_default) = general_default(&program, "main");
+    let start = program.body(main).code[main_pc..]
+        .iter()
+        .find_map(|op| match *op {
+            Op::Call(_, Callee::Fn(_), start, ..) => Some(start),
+            _ => None,
+        })
+        .expect("main calls pick");
+    let mut outside = compile_source(COPY_PLANS);
+    outside.bodies[main.0 as usize].code[main_pc] = Op::CallDefault(start - 1, main_default);
+    assert_eq!(
+        refused(&outside),
+        "a default runs the plan of the call it fills"
+    );
+    let mut lost = compile_source(COPY_PLANS);
+    lost.bodies[main.0 as usize].result_ownership[main_pc] = crate::vm::code::OwnershipClass::None;
+    assert_eq!(
+        refused(&lost),
+        "ownership declarations agree with transferred payloads"
     );
 }
 

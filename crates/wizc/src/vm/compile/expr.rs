@@ -5,8 +5,20 @@ impl<'a> Compiler<'a> {
     pub(super) fn expr_inner(&mut self, expr: ExprId, dst: Reg) {
         let module = self.module();
         let ty = self.tables(module).expr_tys.get(&expr);
-        // A diverging expression writes no value, so the arms that do declare `dst`.
-        if !matches!(ty, Some(Ty::Never)) {
+        // A diverging expression writes no value: it keeps the class an enclosing
+        // expression declared for `dst`, or declares none.
+        if matches!(ty, Some(Ty::Never)) {
+            if self
+                .frame()
+                .ownership
+                .get(dst as usize)
+                .copied()
+                .flatten()
+                .is_none()
+            {
+                self.note_ownership(dst, OwnershipClass::None);
+            }
+        } else {
             let ownership = ty
                 .map(|ty| {
                     self.ownership_class(
@@ -349,7 +361,8 @@ impl<'a> Compiler<'a> {
             ExprKind::Spawn(thunk) => {
                 let mark = self.mark();
                 self.after_temp(thunk, move |this, f| {
-                    if this.frame().ownership.get(f as usize) == Some(&OwnershipClass::Linear) {
+                    if this.frame().ownership.get(f as usize) == Some(&Some(OwnershipClass::Linear))
+                    {
                         // A refused child leaves what it took with the closure.
                         let resume = this.scope_plan(span);
                         let mut entries = vec![CleanupDrop {

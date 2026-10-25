@@ -401,7 +401,7 @@ impl<'a> Compiler<'a> {
                                 );
                             }
                             if self.frames.last().expect("a pattern body").ownership[value as usize]
-                                == OwnershipClass::Linear
+                                == Some(OwnershipClass::Linear)
                             {
                                 let moved = fields
                                     .iter()
