@@ -193,14 +193,7 @@ impl Checker<'_> {
                         materialize::error_type
                     }
                     Ty::Error | Ty::Never => materialize::error_type,
-                    Ty::Var(_) => {
-                        self.error(
-                            "cannot-infer",
-                            span,
-                            "the operand types aren't known yet: add an annotation",
-                        )?;
-                        materialize::error_type
-                    }
+                    Ty::Var(_) => return self.unknown_operand(span),
                     other => {
                         let shown =
                             display_prepaid_in(&self.resolve(&other)?, self.world, self.budget)?;
@@ -232,14 +225,7 @@ impl Checker<'_> {
                 Ty::Int => materialize::int_type,
                 Ty::Fixed(kind) => return materialize::integer_type(self.budget, kind),
                 Ty::Error | Ty::Never => materialize::error_type,
-                Ty::Var(_) => {
-                    self.error(
-                        "cannot-infer",
-                        span,
-                        "the operand types aren't known yet: add an annotation",
-                    )?;
-                    materialize::error_type
-                }
+                Ty::Var(_) => return self.unknown_operand(span),
                 other => {
                     let shown =
                         display_prepaid_in(&self.resolve(&other)?, self.world, self.budget)?;
@@ -283,6 +269,15 @@ impl Checker<'_> {
         constructor(self.budget)
     }
 
+    pub(super) fn unknown_operand(&mut self, span: Span) -> CheckResult<Ty> {
+        self.error(
+            "cannot-infer",
+            span,
+            "the operand types aren't known yet: add an annotation",
+        )?;
+        materialize::error_type(self.budget)
+    }
+
     /// A name is where an inferred type can double ([ADR-0121]); the refusal is
     /// a mark, so the rest of the function still checks.
     pub(super) fn bounded_binding_type(&mut self, ty: Ty, span: Span) -> CheckResult<Ty> {
@@ -318,6 +313,14 @@ impl Checker<'_> {
         self.budget.work(1)?;
         let span = self.ast.expr(iterable).span;
         let elem_ty = match (inout, &mut self.shallow(&ty)?) {
+            (_, Ty::Var(_)) => {
+                self.error(
+                    "cannot-infer",
+                    span,
+                    "what this loop iterates isn't known yet: add an annotation",
+                )?;
+                materialize::error_type(self.budget)?
+            }
             (true, Ty::List(elem)) => elem.take(),
             (true, Ty::Error | Ty::Never) => materialize::error_type(self.budget)?,
             (true, other) => {

@@ -227,6 +227,75 @@ fn a_hole_never_cascades() {
     assert!(!session.checked.has_errors());
 }
 
+const UNPINNED: &str = "nothing here says what `???` should be: annotate it, or fill in enough around it that the compiler can tell";
+
+#[test]
+fn a_hole_takes_the_type_its_use_requires() {
+    // A pattern, an operator, a call and a loop each say something about the
+    // value they are handed; a hole there is that, not a mismatch.
+    let cases = [
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-01.wzi"
+            ),
+            "`???` here is Option<Int>",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-02.wzi"
+            ),
+            "`???` here is Option<Int>",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-03.wzi"
+            ),
+            UNPINNED,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-04.wzi"
+            ),
+            "`???` here is fn(Int) -> Int",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-05.wzi"
+            ),
+            UNPINNED,
+        ),
+    ];
+    for (source, message) in cases {
+        let session = session(source);
+        let found = session.diagnostics().unwrap();
+        let shown: Vec<(&str, &str)> = found
+            .iter()
+            .map(|e| (e.diagnostic.code, e.diagnostic.message.as_str()))
+            .collect();
+        assert_eq!(shown, vec![("hole", message)], "{source}");
+        assert!(!session.checked.has_errors(), "{source}");
+    }
+    let mistaken = session(include_str!(
+        "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-06.wzi"
+    ));
+    let found = mistaken.diagnostics().unwrap();
+    let shown: Vec<(&str, &str)> = found
+        .iter()
+        .map(|e| (e.diagnostic.code, e.diagnostic.message.as_str()))
+        .collect();
+    // And a hole is no cover for a real mistake beside it.
+    assert_eq!(
+        shown,
+        vec![
+            ("hole", "`???` here is Int"),
+            (
+                "type-mismatch",
+                "this expression has type String, but Int is required here"
+            ),
+        ]
+    );
+}
+
 #[test]
 fn a_hole_nothing_pins_down_says_so() {
     let unpinned = session(include_str!(

@@ -1,0 +1,10 @@
+fn first() -> Int {
+    match ??? {
+        Some(v) => v
+        None => 0
+    }
+}
+
+fn main() uses io {
+    print("{first()}")
+}

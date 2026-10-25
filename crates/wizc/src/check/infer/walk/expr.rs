@@ -210,6 +210,7 @@ impl<'a> Walk<'a> {
                             }
                             Ty::Raw(kind) => materialize::raw_type(checker.budget, kind)?,
                             Ty::Error | Ty::Never => materialize::error_type(checker.budget)?,
+                            Ty::Var(_) => checker.unknown_operand(span)?,
                             other => {
                                 let shown = checker.show(&other)?;
                                 shown.retire_in(checker.budget, |shown| {
@@ -228,6 +229,7 @@ impl<'a> Walk<'a> {
                             Ty::Int => materialize::int_type(checker.budget)?,
                             Ty::Fixed(kind) => materialize::integer_type(checker.budget, kind)?,
                             Ty::Error | Ty::Never => materialize::error_type(checker.budget)?,
+                            Ty::Var(_) => checker.unknown_operand(span)?,
                             other => {
                                 let shown = checker.show(&other)?;
                                 shown.retire_in(checker.budget, |shown| {
@@ -247,10 +249,10 @@ impl<'a> Walk<'a> {
 
                     Ok(())
                 })?;
-                let hint = if numeric_literal(&checker.ast.expr(operand).kind) {
-                    checker.literal_hint(expected.as_ref())?
-                } else {
-                    None
+                let hint = match checker.ast.expr(operand).kind {
+                    ref kind if numeric_literal(kind) => checker.literal_hint(expected.as_ref())?,
+                    ExprKind::Hole if op != UnOp::Not => expected,
+                    _ => None,
                 };
                 self.infer(operand, hint)?;
             }
