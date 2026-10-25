@@ -172,10 +172,17 @@ impl Checked {
 
     /// The function bodies and calls that run the general plan for every
     /// instantiation, each with the reason: a function body that declined its
-    /// Copy plan, or a requirement call. A cleanup's `close` is not a call
-    /// site, so it has no entry.
+    /// Copy plan, a requirement call, or a call with `Copy` type arguments to
+    /// a function that declined it. A cleanup's `close` is not a call site,
+    /// so it has no entry.
     pub fn copy_declines(&self) -> impl Iterator<Item = (ModuleId, ast::ExprId, Decline)> + '_ {
         self.copy_plan.iter().flat_map(|plan| plan.declined())
+    }
+
+    /// The call sites among [`Self::copy_declines`].
+    pub fn general_calls(&self) -> impl Iterator<Item = (ModuleId, ast::ExprId, Decline)> + '_ {
+        self.copy_declines()
+            .filter(|(_, _, reason)| matches!(reason, Decline::Requirement | Decline::Callee))
     }
 
     /// The function whose Copy plan covers `body`: its own, a parameter default's or a closure's.
