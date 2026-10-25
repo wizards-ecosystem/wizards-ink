@@ -2,7 +2,9 @@
 
 - Status: accepted historically; natural-end rejection, container prohibitions, named
   wrapper exceptions, and named-exit-only cleanup superseded by
-  [ADR-0082](0082-linearity-is-structural.md)
+  [ADR-0082](0082-linearity-is-structural.md); what a `close` must do with its own
+  argument superseded by
+  [ADR-0170](0170-a-close-takes-its-argument-apart-and-never-closes-it-again.md)
 - Date: 2026-08-24
 - Refines: [ADR-0015](0015-object-model.md) §resources
 

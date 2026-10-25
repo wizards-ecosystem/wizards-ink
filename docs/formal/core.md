@@ -348,6 +348,19 @@ moved only when a move at it or above it is recorded. A target with a live linea
 borrowed target, or a read root is rejected rather than implicitly abandoned. Branches join only when their live/moved shapes agree; a diverging branch does
 not constrain the continuing branch.
 
+`[S-CLOSE]` In the body of `Close[d]`, the first parameter `x : d` is retiring, not an
+ordinary owner ([ADR-0170](../decisions/0170-a-close-takes-its-argument-apart-and-never-closes-it-again.md)).
+An own-constructor pattern is `ctor(d, c, q*)`, or `or(q+)` whose every alternative is
+an own-constructor pattern. The only consuming uses of `x` are `match(move(x), arms)`
+whose every arm pattern is an own-constructor pattern and `bind(m, q, move(x))` with `q`
+an own-constructor pattern; a destructuring parameter pattern is such a binding. That use
+marks `x` moved and adds the leaves `q*` binds to `L` like any destructure. Any other
+move of `x`, including an arm or binding pattern `_` or `bind(y)` that takes the whole
+argument, a wildcard first parameter, and a normal exit of the body with `x` live are
+rejected (`resource-close-escape`), so every normal path of a checked close takes `x`
+apart exactly once. No cleanup plan of the body
+names `x` as an owner; while `x` is live, `[R-UNWIND]` cleans its fields instead.
+
 `[S-CONTROL]` `if` requires `Bool`; `match` checks each reachable guard as `Bool` and each
 body against one result type. `loop(iterate(q, xs), body)` requires `xs` to be `List`,
 `Deque`, `Set`, `Map`, or `Range`; a linear iterable is consumed and each element is moved
@@ -925,7 +938,12 @@ first.
 `cleanup-shield` is incremented while a plan runs, so cancel checkpoints do not replace
 the active signal. A cleanup panic, resource-limit or termination is appended to the
 primary signal's suppressed list, its own cleanup plan is run, and the remaining original plan continues.
-Thus one failing `close` cannot skip a later one. When the last affected frame/scope is
+Thus one failing `close` cannot skip a later one. A frame of `Close[d]` whose retiring
+argument `x` is still live (`[S-CLOSE]`) binds `x` to `ctor(d, c, v*)`; its plan runs every
+other owner of the frame first and then the field plans `cleanup(v_i, tau_i)` in reverse
+field order, never `Close[d]` of `x`. So a failing close never closes its own argument
+again, and the argument's linear fields are each cleaned exactly once. When the last
+affected frame/scope is
 quiescent, the primary signal resumes propagation. Retiring each admitted call owner
 releases its permit once; exempt or refused owners release none.
 
@@ -992,10 +1010,19 @@ scope stack, and every child it starts is recorded in spawn order with its resul
 Ordinary body completion waits for every still-live child without cancelling it; after
 every child retires, the owner marks every child handle exited, abandons the results no
 join took under `[R-DROP]` in spawn order, delivers the body value, and frees the scope.
-Abrupt completion follows `[R-UNWIND]` and cancels live children; before the owner's last
-frame unwinds, it waits for every child that can still deliver a linear result, and that
-frame abandons the results no join took the same way, innermost scope first. A scope left
-by `[R-CHILD-FAIL]` abandons them when the failure is delivered. A lexical task cannot
+Every other exit retires the scope between its body's owners and the owners older than
+it: `return`, `break`, `continue`, a failing `try`, and every `[R-UNWIND]` signal,
+including the failure `[R-CHILD-FAIL]` delivers. The owners the body acquired are cleaned
+first, newest first. Then the owner waits for every child to retire (an abrupt signal has
+already cancelled the live ones under `[R-UNWIND]`), marks every child handle exited,
+abandons the results no join took under `[R-DROP]` in spawn order, and frees the scope;
+nested scopes retire innermost first. Only then are the owners live at scope entry cleaned, newest first, when the exit
+leaves them too. A scope that a cleanup plan's `close` opens delivers its children's
+failures to that `close` like any scope, and `[R-UNWIND]` suppresses the resulting
+failure on the primary; a failure stored by a scope the unwind retires before delivering
+it is appended to the primary's suppressed list. If `[R-DEADLOCK]` fires while an
+unwinding owner waits for its children, the results already delivered are still
+abandoned at this point before the older owners are cleaned. A lexical task cannot
 outlive either transition, and no result is closed by any task but its scope's owner.
 
 `[R-CHILD-FAIL]` The first child panic or resource-limit is stored as the scope failure,

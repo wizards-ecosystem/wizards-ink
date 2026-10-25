@@ -169,13 +169,20 @@ host-result mapping, and unwind machine.
   nothing needs to close. A linear task result moves out to its one joiner. When the
   scope exits normally, after its children retire, it marks every handle exited and hands
   the results no join took to the machine, which closes them in the scope's task before
-  its next instruction. A scope left by a child's failure does the same at the checkpoint
-  that delivers the failure. Every exit leaves a scope in ownership order: a `return`,
+  its next instruction. Every exit leaves a scope in ownership order: a `return`,
   `break`, `continue` or failing `try` closes what the scope's body acquired, exits the
   scope, then closes what was live when it opened. A frame that unwinds out of a scope it
   opened does the same: once the body's owners are closed it waits for every child to
-  retire and closes the results no join took, before the owners it held on entry. A join
-  on an exited handle panics instead of closing anything.
+  retire and closes the results no join took, before the owners it held on entry. A
+  child's failure takes that unwinding path: the checkpoint that delivers it begins the
+  unwind, and the results close after the body's owners, not at the checkpoint. Removing
+  a scope during an unwind lowers the cleanup shield for that scope, so a child failure
+  in a scope that a `close` opens during the unwind is delivered there, fails that `close`
+  and is suppressed on the primary; a failure a retired scope
+  stored and had not delivered is suppressed on the primary rather than dropped. If every
+  task blocks while an unwind waits for children, the deadlock panic still lets the
+  unwinding frames close the results already delivered. A join on an exited handle panics
+  instead of closing anything.
 - Constant initializers use VM data frames and remain scheduler-atomic. The tree-walker
   evaluates their checked dependency plan iteratively.
 - Driver effects, scheduler choices, and host faults share indexed traces. Simulation is

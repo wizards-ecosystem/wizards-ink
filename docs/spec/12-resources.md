@@ -141,9 +141,21 @@ suppressed cause; entry is guaranteed, arbitrary cleanup work is not. A `close` 
 abandon its own argument back to implicit cleanup and re-enter itself: returning without
 structurally consuming the argument is `resource-close-escape`. It has to consume it on
 every path, and only by taking it apart with the resource's own constructor pattern in its
-parameter, a `match` or a `let`. Moving it into a binding, an aggregate, a call or `_`
-would hand it back to the same `close`, and is the same error. A `close` that fails before
-taking its argument apart does not close it again.
+parameter, a `match` or a `let`
+([ADR-0170](../decisions/0170-a-close-takes-its-argument-apart-and-never-closes-it-again.md)).
+In a `match` on the argument, every arm's pattern must be that constructor; an or-pattern
+counts when every alternative is that constructor. Moving the argument into a binding, an
+aggregate, a call or `_`, matching it with a binding pattern, or declaring the parameter
+`_` would hand it back to the same `close`, and is the same error.
+
+A `close` that fails before taking its argument apart never closes that argument again.
+The argument is cleaned field by field, not re-closed: once the `close`'s other owners are
+cleaned, each linear field of the argument is cleaned in reverse field order. The
+`close`'s failure is the primary cause, or is suppressed under one already unwinding, like
+any other cleanup failure, and the rest of cleanup still runs. Once the argument is taken
+apart, its fields belong to the pattern's bindings and wildcards like the fields of any
+other destructured value. An explicit `close` refused entry at the call-depth limit has
+not started, so its argument is cleaned like the argument of any other refused call.
 
 An `inout` argument is *taken* for the duration of the call and written back when the call
 returns ([ADR-0003](../decisions/0003-value-semantics-inout.md)). Panic, resource-limit,

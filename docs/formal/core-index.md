@@ -85,6 +85,7 @@ neither a general proof nor final M1 qualification.
 | `S-JUDGMENT` | typing/ownership judgment | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
 | `S-VALUE` | value typing and moves | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
 | `S-BIND` | bindings/assignment | `crates/wizc/tests/check.rs`, `crates/wizc/tests/in_place.rs` |
+| `S-CLOSE` | own-close argument retirement | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-12.wzi`, `crates/wizc/tests/fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-13.wzi`, `crates/wizc/tests/fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-07.wzi` |
 | `S-CONTROL` | branches and loops | `crates/wizc/tests/check.rs`, `crates/wizc/tests/range.rs` |
 | `S-FOR-INOUT` | mutating-iteration typing and ownership | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
 | `S-CLOSURE` | capture and escape | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/rows_are_ordered_by_inclusion-01.wzi` |

@@ -180,6 +180,7 @@ decision instead.
 | [0167](0167-the-integrator-declares-m1-rows-as-release-delegate.md) | The integrator is the named release delegate for M1 row, stage and milestone declarations, on the owner's evidence bar |
 | [0168](0168-a-value-whose-linear-parts-moved-may-be-replaced.md) | An assignment may replace a value once every linear part of it moved; its non-linear residue is discarded |
 | [0169](0169-an-inout-function-parameter-has-a-fixed-row.md) | A bare function type on an `inout` parameter has the empty row, like a field: the callee's writes are held to it and a call through the slot exercises it |
+| [0170](0170-a-close-takes-its-argument-apart-and-never-closes-it-again.md) | A resource's own `close` consumes its argument only with its constructor pattern, a failing `close` cleans its argument field by field, and a scope retires its children between its body's owners and older ones |
 
 ## Researched and not taken
 

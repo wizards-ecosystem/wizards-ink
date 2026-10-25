@@ -28,6 +28,19 @@ cancelled, and then closes every result of those tasks that no `join` took. Ther
 way to leak a running task, because there is no way to leave the scope while one is still
 running.
 
+A scope retires its children between its body's owners and the owners older than the
+scope ([chapter 12](12-resources.md#every-exit-cleans-up)). On every exit (running off the
+end, `return`, `break`, `continue`, a failing `try`, a panic, a resource limit,
+cancellation, `exit`, or a child's failure) the owners the scope's body acquired are
+closed first, newest first. Then the children retire: the scope waits for every one of
+them, a task cancelled before it started closes what it took, and the results no `join`
+took are closed. Only after that are the owners that were live when the scope opened
+closed, newest first, when the exit leaves them too. A child's failure is no exception:
+the checkpoint that delivers it starts the owner's unwind, and the results are closed in
+this same position, after the body's owners. If every task blocks while a scope waits for
+its children on the way out, the deadlock is reported as a failure, and the results the
+children already delivered are still closed before the older owners.
+
 ## `spawn`
 
 ```wzi
