@@ -763,7 +763,8 @@ mod handoff_model {
         Reject,
         /// The store's last reference goes: a channel's last handle dropped.
         Abandon,
-        /// The scope that started the task exits, after its children.
+        /// The scope that started the task exits, after its children and,
+        /// on every exit, after the owners its body acquired.
         ScopeExit,
     }
 
@@ -1214,7 +1215,7 @@ fn handoffs_follow_the_ownership_model() {
                 "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-17.wzi"
             ),
             TaskResult,
-            &[Commit, ScopeExit, Cancel(Party::Receiver)],
+            &[Commit, Cancel(Party::Receiver), ScopeExit],
         ),
         (
             include_str!(
