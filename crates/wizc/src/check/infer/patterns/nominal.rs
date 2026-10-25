@@ -570,7 +570,8 @@ impl Patterns<'_, '_> {
             Ty::Never => {
                 let budget = self.checker.budget;
                 let targs = self.nevers(self.checker.world.enum_info(enm).generics as usize)?;
-                let shape = materialize::enum_type(budget, enm, materialize::copy_tys(budget, &targs)?)?;
+                let shape =
+                    materialize::enum_type(budget, enm, materialize::copy_tys(budget, &targs)?)?;
                 self.checker.push_pat_ty(pat, shape)?;
                 let result = self.bind_variant_pattern(
                     PatternInput { pat, shared },
@@ -661,8 +662,11 @@ impl Patterns<'_, '_> {
                 let budget = self.checker.budget;
                 let targs =
                     self.nevers(self.checker.world.struct_info(structure).generics as usize)?;
-                let shape =
-                    materialize::struct_type(budget, structure, materialize::copy_tys(budget, &targs)?)?;
+                let shape = materialize::struct_type(
+                    budget,
+                    structure,
+                    materialize::copy_tys(budget, &targs)?,
+                )?;
                 self.checker.push_pat_ty(pat, shape)?;
                 let result = self.bind_struct_pattern(
                     PatternInput { pat, shared },

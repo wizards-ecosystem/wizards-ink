@@ -712,9 +712,7 @@ impl Unifier {
             pending.frame(materializer, || ty)?;
             while !pending.is_empty() {
                 materializer.work(1)?;
-                let ty = pending
-                    .pop(materializer)?
-                    .expect("a pending open type");
+                let ty = pending.pop(materializer)?.expect("a pending open type");
                 let ty = self.shallow_ref_with(ty, materializer)?;
                 if let Ty::Var(var) = ty {
                     if !open(*var)? {
