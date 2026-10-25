@@ -3362,12 +3362,7 @@ impl<'a> Vm<'a> {
                     && self.task(self.current).cancelling
                     && !self.cleanup_shielded()
                 {
-                    let site = Site { module, span };
-                    let anchor = self.coverage.as_ref().map(|_| super::coverage::CodeAnchor {
-                        body: body.0,
-                        pc: Some(pc as u32),
-                    });
-                    self.frames[index].observed_anchor = anchor;
+                    let (anchor, site) = (frame.observed_anchor, Site { module, span });
                     self.cancellation_checkpoint(site, anchor);
                     // A cancelled child delivers no result, so its frame closes it.
                     return Err(self.cancellation(site));

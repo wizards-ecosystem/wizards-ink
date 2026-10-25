@@ -409,20 +409,24 @@ fn a_failing_close_cleans_its_argument_fields_at_a_declared_boundary() {
 }
 
 /// A cancelled child that reaches its last return takes the cancellation
-/// there, at a cancellation boundary of its body that counts the failure.
+/// there, at a cancellation boundary of its task's root body, the spawned
+/// thunk, that counts the failure.
 #[test]
 fn a_cancelled_child_fails_its_cancellation_boundary_at_its_last_return() {
-    let (program, failure, report, stdout) = covered_main(include_str!(
+    let source = include_str!(
         "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-10.wzi"
-    ));
+    );
+    let (program, failure, report, stdout) = covered_main(source);
     assert!(stdout.ends_with("received\nclosed late\n"), "{stdout}");
     assert_eq!(failure.as_deref(), Some("parent"));
-    let hold = program
+    let thunk = program
         .bodies()
         .iter()
-        .position(|body| body.name == "hold")
-        .expect("the child's body") as u32;
-    let returns: Vec<_> = program.bodies()[hold as usize]
+        .position(|body| {
+            source.get(body.span.start as usize..body.span.end as usize) == Some("spawn hold(ch)")
+        })
+        .expect("the spawned thunk") as u32;
+    let returns: Vec<_> = program.bodies()[thunk as usize]
         .code
         .iter()
         .enumerate()
@@ -430,15 +434,18 @@ fn a_cancelled_child_fails_its_cancellation_boundary_at_its_last_return() {
         .map(|(pc, _)| Some(pc as u32))
         .collect();
     assert!(
-        report.failures.iter().any(|site| site.kind == "cancellation"
-            && site.body == hold
-            && site.counts.failed_boundaries > 0
-            && site.bindings.iter().any(|pc| returns.contains(pc))),
+        report
+            .failures
+            .iter()
+            .any(|site| site.kind == "cancellation"
+                && site.body == thunk
+                && site.counts.failed_boundaries > 0
+                && site.bindings.iter().any(|pc| returns.contains(pc))),
         "{:?}",
         report
             .failures
             .iter()
-            .filter(|site| site.body == hold && site.kind == "cancellation")
+            .filter(|site| site.body == thunk && site.kind == "cancellation")
             .collect::<Vec<_>>()
     );
 }
