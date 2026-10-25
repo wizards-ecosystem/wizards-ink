@@ -202,7 +202,8 @@ fn lower(
     while let Some(job) = compiler.pending.pop() {
         compiler.compile_pending(job);
     }
-    // Copy bodies come last, so every other body keeps the id it has without them.
+    // Copy function bodies come after every body the first pass reserved; a Copy
+    // default body was reserved there when a Copy call first filled it.
     for index in 0..checked.world.fns.len() {
         let fn_id = FnId(index as u32);
         let copy = checked.copy_bounds(fn_id).map(|_| {

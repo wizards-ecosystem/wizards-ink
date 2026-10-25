@@ -475,3 +475,23 @@ fn every_copy_path_shares_its_list_and_the_general_plan_copies_it() {
         }
     }
 }
+
+/// A requirement call declines the Copy plan even in a program with no Copy plan
+/// to enter, and `Checked` names it.
+#[test]
+fn a_requirement_call_is_declined_without_any_variant() {
+    let (modules, checked) = fixture(
+        "interface Sized {\n fn size(value: Self) -> Int\n}\n\
+         conform Int to Sized {\n fn size(value: Int) -> Int {\n value\n }\n}\n\
+         fn measured<T: Copy + Sized>(value: T) -> Int {\n value.size()\n}\n\
+         fn main() {\n let _ = measured(2)\n}\n",
+    );
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let plan = rebuild(&budget, &modules, &checked).unwrap();
+    assert!(plan.as_ref().variants.is_empty());
+    let declined: Vec<_> = plan.as_ref().declined().collect();
+    assert_eq!(declined.len(), 1, "{declined:?}");
+    assert_eq!(declined[0].2, Decline::Requirement);
+    assert!(checked.copy_declines().any(|entry| entry == declined[0]));
+    plan.retire_in(&budget).unwrap();
+}

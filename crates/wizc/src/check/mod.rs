@@ -16,6 +16,7 @@ mod module_names;
 mod naming;
 mod output;
 mod replacement;
+pub use copy_variants::Decline;
 pub(crate) use copy_variants::Ownership;
 pub(crate) use output::{
     FilenameDiagnostics, ModuleReferences, PreparedChecked, PreparedTemporaryChecked, ReadyChecked,
@@ -167,6 +168,14 @@ impl Checked {
         self.copy_plan
             .as_ref()
             .and_then(|plan| plan.bounds(function))
+    }
+
+    /// The function bodies and calls that run the general plan for every
+    /// instantiation, each with the reason: a function body that declined its
+    /// Copy plan, or a requirement call. A cleanup's `close` is not a call
+    /// site, so it has no entry.
+    pub fn copy_declines(&self) -> impl Iterator<Item = (ModuleId, ast::ExprId, Decline)> + '_ {
+        self.copy_plan.iter().flat_map(|plan| plan.declined())
     }
 
     /// The function whose Copy plan covers `body`: its own, a parameter default's or a closure's.

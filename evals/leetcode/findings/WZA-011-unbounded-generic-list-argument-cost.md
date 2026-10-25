@@ -30,13 +30,18 @@
   general body's sites and declares no sites for it.
 - Still general (open conflict with spec/03): a call through an interface requirement
   runs the implementation its dictionary names, which the call site does not know, so it
-  runs that implementation's general plan; the checker records each such call as
-  declined while it builds the plan. A resource's `close` that cleanup calls also runs
-  the general plan: the runtime holds only the value, not the type arguments of a
-  generic resource, so it cannot tell whether they are `Copy`. Carrying the choice in
-  dictionary values and in cleanup plans would close both. An unbounded generic function
-  cannot be a function value (`effect-polymorphic-value`), and a closure over a `List<T>`
-  of such a `T` cannot escape (`escaping-effectful-fn`), so neither path exists.
+  runs that implementation's general plan. A resource's `close` that cleanup calls also
+  runs the general plan: the runtime holds only the value, not the type arguments of a
+  generic resource, so it cannot tell whether they are `Copy`. A function whose Copy plan
+  the checker declines runs the general plan for every instantiation: `Unplanned` when
+  planning it for `Copy` reported a diagnostic or needed a temporary the general plan
+  lacks, and `Unchecked` when it holds a node the checker rejected, which a running
+  program never does. Every program that gets a plan records each requirement call and
+  each declined function with its reason (`Checked::copy_declines`); a cleanup's `close`
+  is not a call site and has no entry. Carrying the choice in dictionary values and in
+  cleanup plans would close the first two. An unbounded generic function cannot be a
+  function value (`effect-polymorphic-value`), and a closure over a `List<T>` of such a
+  `T` cannot escape (`escaping-effectful-fn`), so neither path exists.
 
 ## Repro
 

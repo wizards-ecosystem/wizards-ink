@@ -120,6 +120,12 @@ impl Plan {
             .map(|owner| self.variants[owner.variant as usize].function)
     }
 
+    pub(super) fn declined(&self) -> impl Iterator<Item = (ModuleId, ExprId, Decline)> + '_ {
+        self.declined
+            .iter()
+            .map(|declined| (declined.module, declined.at, declined.reason))
+    }
+
     pub(super) fn copy_call(&self, module: ModuleId, call: ExprId, from_variant: bool) -> bool {
         self.calls
             .binary_search_by_key(&(module.0, call.0, from_variant), |entry| {
@@ -729,9 +735,6 @@ fn collect_calls(
     calls: &mut TransferredVec<Call>,
     declined: &mut TransferredVec<Declined>,
 ) -> Result<()> {
-    if variants.is_empty() {
-        return Ok(());
-    }
     for (index, table) in tables.iter().enumerate() {
         budget.work(1)?;
         let module = ModuleId(
@@ -876,7 +879,7 @@ struct Owner {
 
 /// Why a function, or a call, runs the general plan for every instantiation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Decline {
+pub enum Decline {
     /// The function holds a node the checker rejected or could not read.
     Unchecked,
     /// Planning the function for `Copy` reported a diagnostic or needed a temporary
