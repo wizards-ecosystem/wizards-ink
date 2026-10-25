@@ -756,6 +756,7 @@ impl Program {
     }
 
     /// The body the call at `pc` of `caller` enters, for a named or dictionary callee.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn call_body(&self, caller: &Body, pc: usize, callee: Callee) -> Option<BodyId> {
         let function = self.function(callee)?;
         self.fns.get(function.0 as usize)?;
