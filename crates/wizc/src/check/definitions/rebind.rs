@@ -403,6 +403,7 @@ impl Rebinding<'_> {
             closures,
             opt_flatten,
             float_exprs,
+            hole_owed,
             linear_exprs,
             linear_temps,
             linear_pats,
@@ -503,6 +504,17 @@ impl Rebinding<'_> {
         storage.float_exprs.set(capacity);
         for expr in float_exprs {
             target.float_exprs.insert(self.scalar(self.expr(*expr)?)?);
+        }
+        let mut capacity = storage.hole_owed.get();
+        let required = target
+            .hole_owed
+            .len()
+            .checked_add(hole_owed.len())
+            .ok_or_else(|| self.budget.overflow_error())?;
+        reserve_set(self.budget, &mut target.hole_owed, &mut capacity, required)?;
+        storage.hole_owed.set(capacity);
+        for expr in hole_owed {
+            target.hole_owed.insert(self.scalar(self.expr(*expr)?)?);
         }
         self.append(
             diagnostics,

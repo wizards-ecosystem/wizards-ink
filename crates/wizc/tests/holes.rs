@@ -440,6 +440,44 @@ fn a_hole_takes_the_type_its_use_requires() {
         )),
         vec![("hole", UNPINNED.to_string())]
     );
+    // A type that comes after a use only a hole reached is reported in the use's own words.
+    let late = |hole: &str, message: &str| {
+        vec![
+            ("hole", format!("`???` here is {hole}")),
+            ("cannot-infer", message.to_string()),
+        ]
+    };
+    let unknown = "the type here isn't known yet: annotate it";
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-20.wzi"
+        )),
+        late("Point", unknown)
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-21.wzi"
+        )),
+        late("List<Int>", unknown)
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-22.wzi"
+        )),
+        late(
+            "List<Int>",
+            "what this loop iterates isn't known yet: annotate it"
+        )
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-23.wzi"
+        )),
+        late(
+            "Circle",
+            "the receiver's type isn't known yet, so `area` can't be resolved: annotate it"
+        )
+    );
     // A type name is not a pattern: its variants are.
     assert_eq!(
         reported(include_str!(
@@ -573,7 +611,84 @@ fn everything_around_a_hole_is_still_checked() {
         reported(include_str!(
             "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-05.wzi"
         )),
-        vec![unused("n"), unpinned, moved]
+        vec![unused("n"), unpinned.clone(), moved.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-06.wzi"
+        )),
+        vec![unused("v"), unpinned.clone(), moved.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-07.wzi"
+        )),
+        vec![unused("v"), unused("n"), unpinned.clone(), moved.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-08.wzi"
+        )),
+        vec![unused("v"), unpinned.clone(), moved.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-09.wzi"
+        )),
+        vec![
+            ("hole", "`???` here is fn(Int) -> _".to_string()),
+            moved.clone()
+        ]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-10.wzi"
+        )),
+        vec![unpinned.clone(), moved.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-11.wzi"
+        )),
+        vec![unpinned.clone(), moved.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-12.wzi"
+        )),
+        vec![
+            ("hole", "`???` here is Result<_, String>".to_string()),
+            moved.clone(),
+            unused("r"),
+        ]
+    );
+    // A builtin that never returns, alone or as an operand, still ends the walk.
+    let panicked = reported(include_str!(
+        "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-13.wzi"
+    ));
+    assert!(panicked.is_empty(), "{panicked:?}");
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-14.wzi"
+        )),
+        vec![unused("v")]
+    );
+    // A resource still live where the function ends after a hole is closed there.
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-15.wzi"
+        )),
+        vec![unused("n"), ("hole", "`???` here is Int".to_string())]
+    );
+    let (_, checked) = backends::checked(include_str!(
+        "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-15.wzi"
+    ));
+    assert!(
+        checked.module_tables()[0]
+            .drops
+            .values()
+            .flatten()
+            .any(|drop| wizc::check::types::display(&drop.ty, checked.world()) == "Ledger")
     );
     let compound = include_str!(
         "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-03.wzi"
@@ -589,7 +704,16 @@ fn everything_around_a_hole_is_still_checked() {
             refused.clone()
         ]
     );
-    assert_eq!(reported(&compound.replace("???", "\"\"")), vec![refused]);
+    assert_eq!(
+        reported(&compound.replace("???", "\"\"")),
+        vec![refused.clone()]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-24.wzi"
+        )),
+        vec![("hole", "`???` here is String".to_string()), refused]
+    );
 }
 
 #[test]

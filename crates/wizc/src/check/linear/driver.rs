@@ -229,10 +229,7 @@ impl<'a> Walk<'a> {
                         self.own_result(expr, work.flow)?;
                     }
                     self.budget.lookup(4)?;
-                    if !work.flow.diverges()
-                        && crate::check::never_yields(self.tables, self.ast, expr)
-                        && !crate::check::unreached_by_hole(self.tables, self.ast, expr)
-                    {
+                    if !work.flow.diverges() && self.exits(expr)? {
                         work.flow = Flow::Diverged;
                     }
                 }

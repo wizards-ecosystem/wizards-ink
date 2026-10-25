@@ -263,10 +263,10 @@ impl Checker<'_> {
     }
 
     /// A use that needs a type only a hole has given so far: it is never
-    /// reached, unless something later gives the type after all.
+    /// reached, and its value settles with the hole.
     pub(super) fn unreached(&mut self, ty: &Ty, span: Span, message: &str) -> CheckResult<Ty> {
         self.push_unreached_obligation(self.copy_ty(ty)?, span, message)?;
-        materialize::never_type(self.budget)
+        self.hole_root()
     }
 
     pub(super) fn refuse_unary(

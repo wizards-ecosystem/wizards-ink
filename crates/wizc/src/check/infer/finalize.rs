@@ -733,6 +733,14 @@ impl Checker<'_> {
             let diagnostics = obligations.diagnostics(self.obligation_context(), 0, phase)?;
             self.extend_diagnostics(diagnostics)?;
         }
+        let mut open = Vec::new();
+        let mut capacity = 0;
+        for index in 0..self.expr_tys.len() {
+            self.budget.work(1)?;
+            if matches!(self.shallow(&self.expr_tys[index].1)?, Ty::Var(_)) {
+                push(self.budget, &mut open, &mut capacity, index)?;
+            }
+        }
         for index in 0..self.holes_found.len() + self.hole_roots.len() {
             self.budget.work(1)?;
             let ty = match index.checked_sub(self.holes_found.len()) {
@@ -741,6 +749,27 @@ impl Checker<'_> {
             };
             self.settle_uninhabited(&ty)?;
             retire_ty(self.budget, &ty)?;
+        }
+        for index in open {
+            self.budget.work(1)?;
+            if matches!(self.shallow(&self.expr_tys[index].1)?, Ty::Never) {
+                let expr = self.expr_tys[index].0;
+                self.budget.lookup(0)?;
+                let new = !self.tables.hole_owed.contains(&expr);
+                if new {
+                    self.budget.nodes(1)?;
+                }
+                resources::capacity(&self.table_storage.hole_owed, |capacity| {
+                    let values = &mut self.tables.finalized().hole_owed;
+                    let required = values
+                        .len()
+                        .checked_add(usize::from(new))
+                        .ok_or_else(|| self.budget.overflow_error())?;
+                    reserve_set(self.budget, values, capacity, required)
+                })?;
+                self.budget.lookup(0)?;
+                self.tables.finalized().hole_owed.insert(expr);
+            }
         }
 
         let mut reported: Vec<Span> = Vec::new();

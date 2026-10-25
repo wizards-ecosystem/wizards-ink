@@ -256,6 +256,8 @@ pub struct ModuleTables {
     /// Expressions of type `Float`. Arithmetic opcodes are chosen by static
     /// type, so a backend that compiles rather than walks needs to know.
     pub float_exprs: HashSet<ast::ExprId>,
+    /// Expressions typed `Never` only because settling a hole's type made them so.
+    pub hole_owed: HashSet<ast::ExprId>,
     /// Expressions whose type lacks `Copy`.
     pub linear_exprs: HashMap<ast::ExprId, types::Ty>,
     /// Frame slots that own linear expression results while an enclosing
@@ -401,55 +403,6 @@ pub enum IndexKind {
 pub(crate) fn never_yields(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
     matches!(ast.expr(expr).kind, ast::ExprKind::Hole)
         || matches!(tables.expr_tys.get(&expr), Some(Ty::Never))
-}
-
-/// Whether `expr` never yields only because a hole's value reaches it, not by control flow.
-pub(crate) fn unreached_by_hole(
-    tables: &ModuleTables,
-    ast: &ast::Module,
-    expr: ast::ExprId,
-) -> bool {
-    use ast::ExprKind;
-    let mut pending = vec![expr];
-    while let Some(expr) = pending.pop() {
-        match &ast.expr(expr).kind {
-            ExprKind::Hole | ExprKind::Name(_) => {}
-            ExprKind::Block(block) => match block.tail {
-                Some(tail) => pending.push(tail),
-                None => return false,
-            },
-            ExprKind::If { cond, .. } if never_yields(tables, ast, *cond) => pending.push(*cond),
-            ExprKind::If {
-                then_branch,
-                else_branch,
-                ..
-            } => pending.extend(
-                std::iter::once(*then_branch)
-                    .chain(*else_branch)
-                    .filter(|&branch| never_yields(tables, ast, branch)),
-            ),
-            ExprKind::Match { scrutinee, .. } if never_yields(tables, ast, *scrutinee) => {
-                pending.push(*scrutinee)
-            }
-            ExprKind::Match { arms, .. } => pending.extend(
-                arms.iter()
-                    .map(|arm| arm.body)
-                    .filter(|&body| never_yields(tables, ast, body)),
-            ),
-            _ => {
-                if tables.call_res.contains_key(&expr)
-                    && matches!(tables.expr_tys.get(&expr), Some(Ty::Never))
-                {
-                    return false;
-                }
-                match diverging_operands(tables, ast, expr) {
-                    Some(operands) => pending.push(*operands.last().expect("a diverging operand")),
-                    None => return false,
-                }
-            }
-        }
-    }
-    true
 }
 
 /// The operands `expr` evaluates, up to and including the first that diverges at any depth.

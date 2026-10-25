@@ -1,0 +1,12 @@
+fn main() uses io {
+    var rows = []
+    if false {
+        rows.push(???)
+    }
+    for i in 1..=2 {
+        if i == 2 {
+            print("{rows[0][0]}")
+        }
+        rows.push([1])
+    }
+}

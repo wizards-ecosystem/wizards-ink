@@ -1,0 +1,20 @@
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) {
+    match l {
+        Ledger(name: _) => {}
+    }
+}
+
+fn id<T>(x: T) -> T {
+    x
+}
+
+fn main() {
+    let l = Ledger(name: "a")
+    let v: Int = id(panic("x"))
+    close(l)
+    close(l)
+}

@@ -3168,6 +3168,7 @@ fn same_semantics(
                 |meter, before, after| same_scalar(meter, before, after),
             )?
             || !same_set(meter, 4, &before.float_exprs, &after.float_exprs)?
+            || !same_set(meter, 4, &before.hole_owed, &after.hole_owed)?
             || !same_map(meter, 4, &before.linear_exprs, &after.linear_exprs, same_ty)?
             || !same_map(meter, 4, &before.linear_pats, &after.linear_pats, same_ty)?
             || !same_map(
