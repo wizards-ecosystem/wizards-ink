@@ -1752,10 +1752,7 @@ fn an_incomplete_manifest_answers_in_json_and_fails() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// A constant holding a function value, and a local lent to an `inout`
-/// slot, carry their rows into every authority report: `wzi effects` and
-/// `wzi capabilities` name the authority, and `--deny-all` refuses the run
-/// and the test on both backends before the guest prints.
+/// Constants and `inout` slots carry their rows into every authority report.
 #[test]
 fn constant_callables_and_inout_slots_report_their_rows() {
     const CONSTANTS: &str = include_str!(

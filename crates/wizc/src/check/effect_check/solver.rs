@@ -4,7 +4,7 @@ use super::{EffectAnalysis, FnEffects, SlotEffects, module_ast, tables_mut, tabl
 use crate::ast;
 use crate::check::ModuleTables;
 use crate::check::infer::TableStorage;
-use crate::check::transaction::retire::{Retirement, Transferred};
+use crate::check::transaction::retire::{self, Retirement, Transferred};
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{FnId, ModuleId};
 use crate::check::world::{self, World};
@@ -38,7 +38,7 @@ pub(in crate::check) fn check_reusing(
 ) -> Result<EffectAnalysis, CompilerError> {
     use crate::check::definitions::globals::EffectReuse;
     use crate::check::linear::Definition;
-    use crate::check::transaction::retire::{self, admit};
+    use crate::check::transaction::retire::admit;
     validate(budget, world, modules, tables, storage)?;
     let count = world.fns.len();
     let mut progress = Progress::new(
@@ -384,6 +384,7 @@ fn walk_function(
         module_ast(modules, info.module),
         analysis,
         tables_of(tables, info.module),
+        tables,
         slots,
     )?;
     progress.enter(budget, index)?;
@@ -403,75 +404,44 @@ fn check_initializers(
     storage: &[TableStorage],
     analysis: &EffectAnalysis,
 ) -> Result<bool, CompilerError> {
+    let constants = world
+        .consts
+        .iter()
+        .map(|info| (info.module, info.value, Position::Constant));
+    let defaults = world.fns.iter().flat_map(|info| {
+        info.params
+            .iter()
+            .filter_map(move |param| Some((info.module, param.default?, Position::Value)))
+    });
     let mut erased = false;
-    for info in &world.consts {
+    for (module, value, position) in constants.chain(defaults) {
         budget.work(1)?;
-        erased |= check_initializer(
+        let mut walker = Walker::new(
             budget,
+            true,
             world,
-            modules,
-            tables,
-            storage,
+            module_ast(modules, module),
             analysis,
-            (info.module, info.value),
-            Position::Constant,
+            tables_of(tables, module),
+            tables,
+            SlotEffects::new_in(budget)?,
         )?;
+        walker.enter_test()?;
+        walker.expr(value, position)?;
+        let Outcome {
+            effects,
+            slots,
+            calls,
+            diagnostics,
+            erased: walked,
+            slots_grew: _,
+        } = walker.finish()?;
+        retire::finish(budget, effects, Ok(()))?;
+        retire::finish(budget, slots, Ok(()))?;
+        retire::finish(budget, calls, Ok(()))?;
+        append_diagnostics(budget, diagnostics, module, tables, storage)?;
+        erased |= walked;
     }
-    for info in &world.fns {
-        for param in &info.params {
-            budget.work(1)?;
-            if let Some(default) = param.default {
-                erased |= check_initializer(
-                    budget,
-                    world,
-                    modules,
-                    tables,
-                    storage,
-                    analysis,
-                    (info.module, default),
-                    Position::Value,
-                )?;
-            }
-        }
-    }
-    Ok(erased)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn check_initializer(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &mut [ModuleTables],
-    storage: &[TableStorage],
-    analysis: &EffectAnalysis,
-    (module, value): (ModuleId, ast::ExprId),
-    position: Position,
-) -> Result<bool, CompilerError> {
-    use crate::check::transaction::retire;
-    let mut walker = Walker::new(
-        budget,
-        true,
-        world,
-        module_ast(modules, module),
-        analysis,
-        tables_of(tables, module),
-        SlotEffects::new_in(budget)?,
-    )?;
-    walker.enter_test()?;
-    walker.expr(value, position)?;
-    let Outcome {
-        effects,
-        slots,
-        calls,
-        diagnostics,
-        erased,
-        slots_grew: _,
-    } = walker.finish()?;
-    retire::finish(budget, effects, Ok(()))?;
-    retire::finish(budget, slots, Ok(()))?;
-    retire::finish(budget, calls, Ok(()))?;
-    append_diagnostics(budget, diagnostics, module, tables, storage)?;
     Ok(erased)
 }
 
@@ -485,7 +455,6 @@ fn check_test_body(
     index: usize,
     progress: &mut Progress<'_>,
 ) -> Result<super::BodyEffects, CompilerError> {
-    use crate::check::transaction::retire;
     let info = &world.tests[index];
     let mut slots = SlotEffects::new_in(budget)?;
     loop {
@@ -496,6 +465,7 @@ fn check_test_body(
             module_ast(modules, info.module),
             analysis,
             tables_of(tables, info.module),
+            tables,
             slots,
         )?;
         progress.enter(budget, world.fns.len() + index)?;
@@ -524,6 +494,7 @@ fn check_test_body(
         module_ast(modules, info.module),
         analysis,
         tables_of(tables, info.module),
+        tables,
         slots,
     )?;
     progress.enter(budget, world.fns.len() + index)?;
@@ -543,7 +514,6 @@ impl<'a> Progress<'a> {
         count: usize,
         counters: Option<&'a crate::check::definitions::InferenceCounters>,
     ) -> Result<Self, CompilerError> {
-        use crate::check::transaction::retire;
         budget.nodes(1)?;
         let owner = crate::compiler_control::materialize::RetirementPermit::new(budget, 1)?;
         let mut observed = sequence(budget, count)?;
@@ -711,7 +681,7 @@ pub(in crate::check) fn components<T: Copy>(
     graph: &[OrderedSet<T>],
     index: impl Fn(T) -> usize,
 ) -> Result<Components, CompilerError> {
-    use crate::check::transaction::retire::{self, admit};
+    use crate::check::transaction::retire::admit;
     let count = graph.len();
     let mut callers = sequence(budget, count)?;
     let mut capacities = sequence(budget, count)?;

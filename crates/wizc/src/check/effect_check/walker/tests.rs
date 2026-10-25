@@ -46,6 +46,7 @@ impl Fixture {
             &self.module,
             &self.analysis,
             &self.tables,
+            std::slice::from_ref(&self.tables),
             slots,
         )
     }
@@ -548,6 +549,7 @@ fn silent_and_reporting_walks_preserve_erasure_and_unknown_semantics() {
             &module,
             &analysis,
             &tables,
+            std::slice::from_ref(&tables),
             SlotEffects::new_in(&budget).unwrap(),
         )
         .unwrap();
@@ -588,6 +590,7 @@ fn capture_chains_borrow_original_frames_and_stop_without_consuming_them() {
         &module,
         &analysis,
         &tables,
+        std::slice::from_ref(&tables),
         SlotEffects::new_in(&budget).unwrap(),
     )
     .unwrap();

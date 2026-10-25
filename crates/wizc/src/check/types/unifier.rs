@@ -572,6 +572,37 @@ impl Unifier {
         Ok(value)
     }
 
+    pub(super) fn resolve_settled_prepaid_with<M: Producer>(
+        &self,
+        ty: &Ty,
+        materializer: &M,
+    ) -> Result<super::PrepaidTy, M::Error> {
+        let value = walk::rebuild_nominals(
+            ty,
+            materializer,
+            |ty| {
+                Ok(match self.shallow_ref_with(ty, materializer)? {
+                    Ty::Var(_) => {
+                        materializer.nodes(1)?;
+                        Rewrite::materialized_error(materializer)?
+                    }
+                    ty => Rewrite::Descend(ty),
+                })
+            },
+            Ok,
+            Ok,
+            |row| {
+                Ok(match self.row_with(row, materializer)? {
+                    Row::Var(_) => Row::free(),
+                    row => row,
+                })
+            },
+            Ok,
+        )?;
+        materializer.poll()?;
+        Ok(value)
+    }
+
     pub(super) fn known_with<M: Producer>(
         &self,
         ty: &Ty,

@@ -1306,11 +1306,7 @@ fn inferred_of(main: &str, modules: &[(&str, &str)], function: &str) -> Vec<Stri
         .inferred
 }
 
-/// A constant holding a function value has the row of what reaches it, and a
-/// call through it exercises that row however the constant is reached: by
-/// name, through a local, a callback, another constant, an annotation, a
-/// list, an option, a field, a map entry, a default or a test. A bare
-/// annotation is a stored type and refuses an effectful value.
+/// A call through a constant exercises its row however the constant is reached.
 #[test]
 fn a_constant_callable_exercises_its_row() {
     let source = include_str!(
@@ -1370,11 +1366,22 @@ fn a_constant_callable_exercises_its_row() {
                 .to_string()
         )]
     );
+
+    let nested = refusals(
+        include_str!(
+            "fixtures/embedded/programs/effects/a_constant_callable_exercises_its_row-04.wzi"
+        ),
+        &[],
+    );
+    assert!(
+        nested
+            .iter()
+            .any(|(code, _)| *code == "effect-polymorphic-value"),
+        "{nested:?}"
+    );
 }
 
-/// A constant reached by a cleanup, inside a `try` conversion, or from a
-/// spawned task exercises its row there, so a body that writes no clause, or
-/// a conversion under a requirement's empty ceiling, is refused.
+/// A constant called by a cleanup, a `try` conversion or a task exercises its row there.
 #[test]
 fn a_constant_callable_runs_in_cleanup_conversion_and_tasks() {
     let source = include_str!(
@@ -1441,10 +1448,7 @@ fn a_constant_callable_runs_in_cleanup_conversion_and_tasks() {
     );
 }
 
-/// A constant's initializer and a default argument are positions like any
-/// other: a function value flowing into a bare field or a bare list element
-/// there is refused, in its own module or another, and one whose row admits
-/// it is kept and exercised where it is called.
+/// Constant initializers and defaults hold the function values they build to rows.
 #[test]
 fn a_constant_or_default_holds_its_values_to_their_rows() {
     let found = refusals(
@@ -1483,11 +1487,45 @@ fn a_constant_or_default_holds_its_values_to_their_rows() {
     assert!(refused_under_deny_all(&check_group(kept, &[])));
 }
 
-/// An `inout` function parameter is a place its caller keeps, so its row is
-/// fixed like a stored one: writing an effectful function into a bare slot is
-/// refused, a call through the slot exercises its row, and a local lent to a
-/// slot with a row may hold whatever the callee writes back, by `&` or as a
-/// receiver.
+#[test]
+fn a_default_from_another_module_is_charged_to_its_caller() {
+    let unclaimed = include_str!(
+        "fixtures/embedded/programs/effects/a_default_from_another_module_is_charged_to_its_caller-01.wzi"
+    );
+    let claimed = include_str!(
+        "fixtures/embedded/programs/effects/a_default_from_another_module_is_charged_to_its_caller-04.wzi"
+    );
+    for (lib, printed) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/effects/a_default_from_another_module_is_charged_to_its_caller-02.wzi"
+            ),
+            "printed through a constant default
+",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/effects/a_default_from_another_module_is_charged_to_its_caller-03.wzi"
+            ),
+            "printed through a builtin default
+",
+        ),
+    ] {
+        let modules = [("lib", lib)];
+        assert_eq!(
+            refusals(unclaimed, &modules),
+            [(
+                "missing-effect",
+                "`main` uses io but its signature does not say so".to_string()
+            )]
+        );
+        assert_eq!(inferred_of(unclaimed, &modules, "main"), ["io"]);
+        assert!(refused_under_deny_all(&check_group(unclaimed, &modules)));
+        assert_eq!(run_everywhere(claimed, &modules), printed);
+    }
+}
+
+/// An `inout` function parameter has a fixed row (ADR-0169).
 #[test]
 fn an_inout_function_slot_keeps_its_row() {
     for (fixture, expected) in [
