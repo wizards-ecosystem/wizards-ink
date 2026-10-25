@@ -12,7 +12,7 @@ import statistics
 import sys
 
 from comparison_inputs import strict
-from evidence import REPO, SUITE, compiler_identity, executable, run, sha256, stamp, successful, write_json
+from evidence import REPO, SUITE, cargo_binary, compiler_identity, executable, run, sha256, stamp, successful, write_json
 
 ARRAYS = SUITE / "comparisons" / "arrays"
 NUMERIC_SEQUENCES = SUITE / "comparisons" / "numeric-sequences"
@@ -513,7 +513,7 @@ def build_drivers(output, timeout, resume=None, family="arrays"):
         if not successful(lock_result):
             raise ValueError("observer dependency locking failed")
     observer_target = REPO / "target" if family in ("arrays", "numeric-sequences", "text-algorithms") else target
-    binary = observer_target / "release" / "wizzy-array-observer.exe"
+    binary = cargo_binary(observer_target, "wizzy-array-observer")
     build("wizzy-observe", [tools["cargo"]["path"], "build", "--offline", "--locked", "--release",
                            "--jobs", "1", "--manifest-path", manifest, "--target-dir", observer_target],
           binary, [manifest, lock, manifest.parent / "src" / "main.rs"])
