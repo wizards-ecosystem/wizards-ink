@@ -39,8 +39,10 @@ closed, newest first, when the exit leaves them too. A child's failure is no exc
 the checkpoint that delivers it starts the owner's unwind, and the results are closed in
 this same position, after the body's owners. If every task blocks while a scope waits for
 its children on the way out, the deadlock is suppressed on the failure that started the
-unwind and reported once, and the results the children already delivered are still
-closed before the older owners.
+unwind, once for each wait it ends, and the results the children already delivered are
+still closed before the older owners. If a task's children still cannot run when the task
+itself finishes unwinding, they pass to the scope that started that task, whose owner
+waits for them and reports their failures.
 
 ## `spawn`
 

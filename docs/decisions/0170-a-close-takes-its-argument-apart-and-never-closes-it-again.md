@@ -55,11 +55,12 @@ fail a `close` whose argument holds another resource, directly and through a typ
 parameter, and show that field closed once.
 
 [`a_scope_retires_its_children_before_older_owners-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-01.wzi)
-through [`-13`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-13.wzi)
+through [`-14`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-14.wzi)
 leave a scope by panic, `exit`, `return`, `break`, `continue`, a failing `try`, the
 call-depth limit, a child's failure, a child failure inside a `close`, a deadlock met
-during the unwind, a cancelled child's late result, and cancellation of the task that
-owns the scope, each with an owner older than the scope and one its body made.
+during the unwind, a cancelled child's late result, cancellation of the task that owns
+the scope, and a task whose stuck children pass to the scope that started it, each with
+an owner older than the scope and one its body made.
 
 The rule sits under [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md)'s
 evidence-bound stance: ADR-0025's sentence stood without a program that showed what

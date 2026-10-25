@@ -1024,8 +1024,10 @@ it is appended to the primary's suppressed list. If `[R-DEADLOCK]` fires while a
 unwinding owner waits for its children, its panic is appended to the primary's suppressed
 list, and the results already delivered are still abandoned at this point before the
 older owners are cleaned. Before the owner's last frame finishes unwinding it waits for
-those children again while any task can run; children that still cannot run are left
-behind, and the deadlock is not reported again. A lexical task cannot
+those children again while any task can run. Children that still cannot run pass, with
+their results, to the scope whose child the owner is; that scope's owner waits for them
+like its own children and receives their failures, and the detached scope is freed. At
+the root they are left only when nothing can run at all. A lexical task cannot
 outlive either transition, and no result is closed by any task but its scope's owner.
 
 `[R-CHILD-FAIL]` The first child panic or resource-limit is stored as the scope failure,
@@ -1074,8 +1076,10 @@ one owner and one cleanup.
 
 `[R-DEADLOCK]` If `result` is absent, no task is runnable/current, at least one nonretired
 task is blocked, and no driver reply is pending, the root receives panic
-`every task is blocked: the program cannot make progress`. Its unwind may itself unblock
-cleanup work; the machine reports only after that unwind reaches quiescence.
+`every task is blocked: the program cannot make progress`. A root parked in a wait is
+woken and receives it at the operation it waits in, so its unwind runs before the machine
+reports. Its unwind may itself unblock cleanup work; the machine reports only after that
+unwind reaches quiescence.
 
 ### 6.4 Process termination
 
