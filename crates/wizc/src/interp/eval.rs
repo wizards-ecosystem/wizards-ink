@@ -3,7 +3,9 @@ use std::collections::{HashSet, VecDeque};
 
 use crate::ast::{self, BinOp, ExprId, PatId, StrPart, UnOp};
 use crate::check::linear::Drop;
-use crate::check::types::{BuiltinId, ConformanceId, ConstId, FnId, ModuleId, Ty};
+use crate::check::types::{
+    BuiltinId, ConformanceId, ConstId, EnumId, FnId, ModuleId, StructId, Ty, TypeNames,
+};
 use crate::check::world::Evidence;
 use crate::check::{
     ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, InoutMode, ModuleTables,
@@ -1356,9 +1358,30 @@ pub fn hole_message(world: &crate::check::world::World, expected: Option<&Ty>) -
         Some(Ty::Error) => "reached a hole".to_string(),
         Some(ty) => format!(
             "reached a hole: `???` here has to be {}",
-            crate::check::types::display(ty, world)
+            crate::check::types::display(ty, &HoleNames(world))
         ),
         None => "reached a hole".to_string(),
+    }
+}
+
+/// What a hole's warning wrote as `_` is marked in its published type.
+struct HoleNames<'a>(&'a crate::check::world::World);
+
+impl TypeNames for HoleNames<'_> {
+    fn struct_name(&self, id: StructId) -> &str {
+        self.0.struct_name(id)
+    }
+
+    fn enum_name(&self, id: EnumId) -> &str {
+        self.0.enum_name(id)
+    }
+
+    fn effect_path(&self, id: crate::check::effects::EffectId) -> &str {
+        self.0.effect_path(id)
+    }
+
+    fn unsettled(&self) -> &str {
+        "_"
     }
 }
 

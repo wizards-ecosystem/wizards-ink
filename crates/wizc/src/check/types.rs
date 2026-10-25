@@ -760,6 +760,10 @@ pub trait TypeNames {
     }
     /// The dotted path of an effect a function type's row names.
     fn effect_path(&self, id: crate::check::effects::EffectId) -> &str;
+    /// How a part inference settled as an error is written.
+    fn unsettled(&self) -> &str {
+        "{error}"
+    }
 }
 
 /// A world plus the type-parameter names of one definition.
@@ -783,6 +787,10 @@ impl TypeNames for WithParams<'_> {
 
     fn effect_path(&self, id: crate::check::effects::EffectId) -> &str {
         self.names.effect_path(id)
+    }
+
+    fn unsettled(&self) -> &str {
+        self.names.unsettled()
     }
 }
 

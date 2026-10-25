@@ -506,6 +506,30 @@ fn a_hole_the_run_reaches_says_what_belonged_there() {
 }
 
 #[test]
+fn a_reached_hole_says_what_its_warning_says() {
+    let session = session(include_str!(
+        "fixtures/embedded/programs/holes/a_reached_hole_says_what_its_warning_says-01.wzi"
+    ));
+    let found = session.diagnostics().unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].diagnostic.message, "`???` here is Result<Int, _>");
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let mut out = Vec::new();
+    let failure = wizc::interp::run_main(
+        &session.checked,
+        &units,
+        Vec::new(),
+        wizc::interp::eval::TEST_SEED,
+        &mut out,
+    )
+    .unwrap_err();
+    assert!(
+        failure.contains("reached a hole: `???` here has to be Result<Int, _>"),
+        "{failure}"
+    );
+}
+
+#[test]
 fn callable_admission_keeps_headroom_when_body_inference_changes() {
     use serde_json::json;
     let base = include_str!("fixtures/embedded/programs/queries/g053_callable_admission.wzi");
