@@ -764,7 +764,8 @@ and plain VM, not a native tier. The eight dedicated crucibles separately select
 native-enabled VM and compare output, exit code and failure. That selection permits
 regional fallback and does not prove complete native compilation. These distinctions
 correct the earlier prose; no test or expectation changed for the audit. Fresh combined
-qualification and G-046's hold dependencies and owner declaration remain outstanding.
+qualification and G-046's hold dependencies and its declaration under ADR-0167 remain
+outstanding.
 
 ## 2026-10-10 resource requirement-call controls
 
