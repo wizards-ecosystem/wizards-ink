@@ -77,7 +77,7 @@ struct State {
     entry: bool,
 }
 
-fn overlaps(left: &[Proj], right: &[Proj]) -> bool {
+pub(super) fn overlaps(left: &[Proj], right: &[Proj]) -> bool {
     for (left, right) in left.iter().zip(right) {
         match (left, right) {
             (Proj::Field(a), Proj::Field(b)) if a != b => return false,
@@ -137,15 +137,44 @@ impl State {
     }
 
     fn read(&self, root: Root, path: &[Proj], site: Site) -> Result<&Payload, ExecutionError> {
+        self.read_carrying(root, path, &[], site)
+    }
+
+    /// Reads the part at `path`, whose `carried` holes move out with it.
+    fn read_carrying(
+        &self,
+        root: Root,
+        path: &[Proj],
+        carried: &[Hole],
+        site: Site,
+    ) -> Result<&Payload, ExecutionError> {
         let payload = self.slot(root).as_ref();
         site.require(payload.is_some(), READ)?;
         let payload = payload.expect("checked payload");
         site.require(
             payload.cursor.is_none()
-                && !payload.holes.iter().any(|hole| overlaps(path, &hole.path)),
+                && !payload
+                    .holes
+                    .iter()
+                    .any(|hole| overlaps(path, &hole.path) && !carried.contains(hole)),
             READ,
         )?;
         Ok(payload)
+    }
+
+    /// The stable holes strictly below `path`, which a move of that part
+    /// carries with it.
+    fn holes_below(&self, root: Root, path: &[Proj]) -> Vec<Hole> {
+        self.slot(root).as_ref().map_or_else(Vec::new, |payload| {
+            payload
+                .holes
+                .iter()
+                .filter(|hole| {
+                    hole.stable && hole.path.len() > path.len() && hole.path.starts_with(path)
+                })
+                .cloned()
+                .collect()
+        })
     }
 
     fn local(&self, reg: Reg, site: Site) -> Result<&Payload, ExecutionError> {
@@ -166,9 +195,10 @@ impl State {
         program: &Program,
         root: Root,
         path: &[Proj],
+        carried: &[Hole],
         site: Site,
     ) -> Result<Payload, ExecutionError> {
-        let payload = self.read(root, path, site)?.clone();
+        let payload = self.read_carrying(root, path, carried, site)?.clone();
         site.require(
             !payload.borrowed || payload.class != Class::Linear,
             "a borrowed payload cannot transfer ownership",
@@ -184,6 +214,7 @@ impl State {
         } else {
             let root = self.slot_mut(root).as_mut().expect("read payload");
             root.borrowed = false;
+            root.holes.retain(|hole| !carried.contains(hole));
             root.holes.push(Hole {
                 path: path.to_vec(),
                 stable: true,
@@ -201,13 +232,27 @@ impl State {
     ) -> Result<Payload, ExecutionError> {
         let path = &program.paths[operand.place.path as usize];
         self.selectors(path, site)?;
-        let mut payload = self.read(operand.place.root, path, site)?.clone();
+        let carried = if operand.mode == Mode::Move && !path.is_empty() {
+            self.holes_below(operand.place.root, path)
+        } else {
+            Vec::new()
+        };
+        let mut payload = self
+            .read_carrying(operand.place.root, path, &carried, site)?
+            .clone();
         if !path.is_empty() {
             site.require(
                 selected != Class::Linear || payload.class == Class::Linear,
                 CLASS,
             )?;
             payload = Payload::new(selected);
+            payload.holes = carried
+                .iter()
+                .map(|hole| Hole {
+                    path: hole.path[path.len()..].to_vec(),
+                    stable: true,
+                })
+                .collect();
         }
         match operand.mode {
             Mode::Copy => {
@@ -221,7 +266,7 @@ impl State {
                     .as_ref()
                     .expect("read root")
                     .class;
-                self.take(program, operand.place.root, path, site)?;
+                self.take(program, operand.place.root, path, &carried, site)?;
                 if source_class == Class::Linear
                     && matches!(path.last(), Some(Proj::Index(_)))
                     && !self.vacancies.contains(&operand.place)
@@ -724,7 +769,7 @@ fn step(
             let value = state.read(source.place.root, &[], site)?.clone();
             site.require(value.class != Class::Linear, COPY)?;
             site.require(value.class == class, CLASS)?;
-            result = state.take(program, source.place.root, &[], site)?;
+            result = state.take(program, source.place.root, &[], &[], site)?;
         }
         Op::Assign(_, source)
         | Op::Load(_, source)
@@ -792,7 +837,7 @@ fn step(
                 },
                 CLASS,
             )?;
-            let mut value = state.take(program, Root::Local(source), source_path, site)?;
+            let mut value = state.take(program, Root::Local(source), source_path, &[], site)?;
             value.class = selected;
             state.write(program, body, Place { root, path }, value, site)?;
         }
@@ -842,7 +887,7 @@ fn step(
             {
                 site.require(state.local(reg, site)?.class != Class::Linear, COPY)?;
             } else {
-                state.take(program, Root::Local(reg), &[], site)?;
+                state.take(program, Root::Local(reg), &[], &[], site)?;
             }
             for (reg, parameter) in body.params.iter().enumerate() {
                 if parameter.mode == ParamMode::Inout {
@@ -872,7 +917,7 @@ fn step(
             };
             let mut product = Class::Counted;
             for reg in start..start + count {
-                let value = state.take(program, Root::Local(reg), &[], site)?;
+                let value = state.take(program, Root::Local(reg), &[], &[], site)?;
                 if value.class == Class::Linear {
                     product = Class::Linear;
                 }
@@ -960,7 +1005,7 @@ fn step(
         }
         Op::Spawn(_, reg) => {
             if state.local(reg, site)?.class == Class::Linear {
-                state.take(program, Root::Local(reg), &[], site)?;
+                state.take(program, Root::Local(reg), &[], &[], site)?;
             }
         }
         Op::Concat(_, start, count) => {
@@ -1085,7 +1130,7 @@ fn call(
                 *seated.slot_mut(Root::Local(reg)) = None;
                 Payload::new(value.class)
             } else {
-                seated.take(program, Root::Local(reg), &[], site)?
+                seated.take(program, Root::Local(reg), &[], &[], site)?
             }
         };
         if value.class == Class::Linear {

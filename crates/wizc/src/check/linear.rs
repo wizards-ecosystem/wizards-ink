@@ -31,8 +31,8 @@ mod tests;
 use driver::ClosureState;
 pub(in crate::check) use storage::ModuleOutput as AnalysisResult;
 use storage::{
-    ModuleOutput, Ownership, Path, PlanMap, Result, State, Status, TempPlan, empty_drop_list,
-    empty_path_list, push_drop, reverse,
+    ModuleOutput, MovedPaths, Ownership, Path, PlanMap, Result, State, Status, TempPlan,
+    empty_drop_list, empty_path_list, push_drop, reverse,
 };
 
 /// One live binding a scope exit cleans structurally.
@@ -428,6 +428,7 @@ fn analyze_body(
         walk.observe = Some((offset, walk.body));
     }
     if let Some(function) = function {
+        walk.bounds = &context.world.fn_info(function).bounds;
         walk.enter_fn(function)?;
     } else {
         walk.open_block()?;
@@ -762,6 +763,8 @@ struct Walk<'a> {
     body: Span,
     /// Bounds that give every type parameter `Copy`, for a specialized plan.
     assumed: Option<&'a [TraitSet]>,
+    /// The walked function's own type parameter bounds.
+    bounds: &'a [TraitSet],
 }
 
 impl<'a> Walk<'a> {
@@ -815,6 +818,7 @@ impl<'a> Walk<'a> {
             spawned: None,
             body: Span::new(0, 0),
             assumed: None,
+            bounds: &[],
         })
     }
 
@@ -1592,21 +1596,21 @@ impl<'a> Walk<'a> {
             )?;
             return path.finish(self.budget);
         }
-        if read {
-            self.report_fixit(
-                "read-param-moved",
-                span,
-                "a `read` parameter belongs to the caller and cannot be given away",
-                "pass it on to another `read` parameter, or take it by value if this function is meant to consume it",
-            )?;
-            return path.finish(self.budget);
-        }
         if self.in_guard {
             self.report_fixit(
                 "resource-moved-in-guard",
                 span,
                 "a `match` guard cannot move a linear value: it runs on arms that are not taken",
                 "test something that does not consume it, and move it inside the arm",
+            )?;
+            return path.finish(self.budget);
+        }
+        if read {
+            self.report_fixit(
+                "read-param-moved",
+                span,
+                "a `read` parameter belongs to the caller and cannot be given away",
+                "pass it on to another `read` parameter, or take it by value if this function is meant to consume it",
             )?;
             return path.finish(self.budget);
         }
@@ -1820,6 +1824,77 @@ impl<'a> Walk<'a> {
         retire::finish(self.budget, nodes, result)
     }
 
+    /// The scrutinee owns its value until an arm takes it: after the arm's
+    /// guard, if it has one.
+    fn bind_arm(&mut self, scrutinee: ExprId, pat: ast::PatId) -> Result<()> {
+        self.consume_result(scrutinee)?;
+        let nodes = collect::pattern_nodes(self.budget, self.ast, pat)?;
+        let result = (|| {
+            for pat in &nodes {
+                self.budget.work(1)?;
+                self.budget.lookup(4)?;
+                self.budget.lookup(4)?;
+                if let Some(ty) = self.linear_pat(*pat)?
+                    && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(pat)
+                {
+                    if matches!(
+                        self.state
+                            .get(self.budget, *slot)?
+                            .map(|status| &status.ownership),
+                        Some(Ownership::Read)
+                    ) {
+                        let status = Status::new(
+                            self.budget,
+                            self.ast.pat(*pat).span,
+                            ty,
+                            Ownership::live(self.budget)?,
+                        )?;
+                        self.state.remove(self.budget, *slot)?;
+                        self.state.insert(self.budget, *slot, status)?;
+                    } else {
+                        self.declare(*slot, self.ast.pat(*pat).span, ty)?;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        retire::finish(self.budget, nodes, result)?;
+        self.discard_pattern(pat, self.ast.pat(pat).span)
+    }
+
+    /// A guard reads the arm's bindings as views of the scrutinee it has not
+    /// taken yet.
+    fn bind_guard_views(&mut self, pat: ast::PatId) -> Result<()> {
+        let nodes = collect::pattern_nodes(self.budget, self.ast, pat)?;
+        let result = (|| {
+            for pat in &nodes {
+                self.budget.work(1)?;
+                self.budget.lookup(4)?;
+                self.budget.lookup(4)?;
+                if let Some(ty) = self.linear_pat(*pat)?
+                    && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(pat)
+                    && !matches!(self.ast.pat(*pat).kind, ast::PatKind::Wildcard(_))
+                {
+                    let status = Status::new(
+                        self.budget,
+                        self.ast.pat(*pat).span,
+                        ty,
+                        Ownership::read(self.budget)?,
+                    )?;
+                    self.state.insert(self.budget, *slot, status)?;
+                    push_scalar(
+                        self.budget,
+                        &mut self.block_slots,
+                        &mut self.block_slot_capacity,
+                        || *slot,
+                    )?;
+                }
+            }
+            Ok(())
+        })();
+        retire::finish(self.budget, nodes, result)
+    }
+
     fn bind_borrowed(&mut self, pat: ast::PatId) -> Result<()> {
         self.budget.lookup(4)?;
         let Some(ty) = self.linear_pat(pat)? else {
@@ -1964,6 +2039,8 @@ impl<'a> Walk<'a> {
         Ok(None)
     }
 
+    /// A field place whose root a later argument moved is not taken or written
+    /// back; `check_access` already refused it.
     fn record_writebacks(&mut self, call: ExprId) -> Result<()> {
         self.budget.lookup(4)?;
         let Some(resolution) = self.tables.call_res.get(&call) else {
@@ -1992,6 +2069,8 @@ impl<'a> Walk<'a> {
             return Ok(());
         }
         let original = self.state.copy_in(self.budget)?;
+        let mut taken = owned_vec(self.budget)?;
+        let mut taken_capacity = 0;
         let result = (|| {
             for slot in &self.block_slots {
                 self.budget.work(1)?;
@@ -2009,32 +2088,30 @@ impl<'a> Walk<'a> {
             }
             for fact in &resolution.inout_sources {
                 self.budget.work(1)?;
-                if fact.mode == crate::check::InoutMode::Copy {
-                    continue;
-                }
-                if let Some(expr) =
-                    self.writeback_argument(call, resolution.args[fact.param as usize])?
+                let mut took = false;
+                if fact.mode != crate::check::InoutMode::Copy
+                    && let Some(expr) =
+                        self.writeback_argument(call, resolution.args[fact.param as usize])?
                     && let Some((slot, path)) = self.owned_writeback_place(expr)?
                 {
                     let span = self.expr_span(expr)?;
+                    let status = self
+                        .state
+                        .get_mut(self.budget, slot)?
+                        .expect("owned writeback");
                     if path.is_empty() {
                         let next = Ownership::moved(self.budget, span)?;
-                        self.state
-                            .get_mut(self.budget, slot)?
-                            .expect("owned writeback")
-                            .replace_ownership(self.budget, next)?;
+                        status.replace_ownership(self.budget, next)?;
                         path.finish(self.budget)?;
-                    } else {
-                        let status = self
-                            .state
-                            .get_mut(self.budget, slot)?
-                            .expect("owned writeback");
-                        let Ownership::Live { moved } = &mut status.ownership else {
-                            return Err(self.budget.stop_error(CompilerError::Invalidated));
-                        };
+                        took = true;
+                    } else if let Ownership::Live { moved } = &mut status.ownership {
                         moved.insert(self.budget, path, span)?;
+                        took = true;
+                    } else {
+                        path.finish(self.budget)?;
                     }
                 }
+                push_scalar(self.budget, &mut taken, &mut taken_capacity, || took)?;
             }
             let mut ordinal = 0u32;
             for source in &resolution.args {
@@ -2050,6 +2127,7 @@ impl<'a> Walk<'a> {
                     .ok_or_else(|| self.budget.overflow_error())?;
                 if resolution.inout_sources[(ordinal - 1) as usize].mode
                     == crate::check::InoutMode::Move
+                    && taken[(ordinal - 1) as usize]
                     && let Some((slot, path)) = self.owned_writeback_place(expr)?
                 {
                     let result = self.restore_path(slot, path.as_slice(), self.expr_span(expr)?);
@@ -2059,6 +2137,7 @@ impl<'a> Walk<'a> {
             }
             Ok(())
         })();
+        let result = retire::finish(self.budget, taken, result);
         match result {
             Ok(()) => self.set_state(original),
             Err(error) => retire::finish(self.budget, original, Err(error)),
@@ -2213,6 +2292,76 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Whether every linear part at or below `path` in a slot of type `root`
+    /// was moved, so a replacement there discards nothing live (spec 12).
+    fn linear_parts_moved(&self, moved: &MovedPaths, root: &Ty, path: &[u32]) -> Result<bool> {
+        let bounds = self.assumed.unwrap_or(self.bounds);
+        let mut pending: Vec<(Vec<u32>, Ty)> = owned_vec(self.budget)?;
+        let mut capacity = 0;
+        let mut push = |pending: &mut Vec<(Vec<u32>, Ty)>,
+                        parent: &[u32],
+                        index: Option<usize>,
+                        ty: Ty|
+         -> Result<()> {
+            let mut part = owned_vec(self.budget)?;
+            let mut part_capacity = 0;
+            reserve_vec(self.budget, &mut part, &mut part_capacity, parent.len() + 1)?;
+            self.budget
+                .work(u64::try_from(parent.len()).map_err(|_| self.budget.overflow_error())?)?;
+            part.extend_from_slice(parent);
+            if let Some(index) = index {
+                part.push(u32::try_from(index).map_err(|_| self.budget.overflow_error())?);
+            }
+            reserve_vec(self.budget, pending, &mut capacity, pending.len() + 1)?;
+            pending.push((part, ty));
+            Ok(())
+        };
+        let result = (|| {
+            push(&mut pending, &[], None, root.copy_in(self.budget)?)?;
+            while let Some((part, ty)) = pending.pop() {
+                self.budget.work(1)?;
+                let shared = part.len().min(path.len());
+                self.budget
+                    .work(u64::try_from(shared).map_err(|_| self.budget.overflow_error())?)?;
+                let live_leaf = if part[..shared] != path[..shared] {
+                    false
+                } else if part.len() < path.len()
+                    || !(moved.covers(self.budget, &part)?
+                        || !self
+                            .world
+                            .is_linear_in(self.budget, self.module, &ty, bounds)?)
+                {
+                    match &ty {
+                        Ty::Struct(id, args) if !self.world.struct_info(*id).is_resource => {
+                            for (index, (_, field)) in
+                                self.world.struct_info(*id).fields.iter().enumerate()
+                            {
+                                let field = field.instantiate_in(args, self.budget)?;
+                                push(&mut pending, &part, Some(index), field)?;
+                            }
+                            false
+                        }
+                        Ty::Tuple(elems) => {
+                            for (index, elem) in elems.iter().enumerate() {
+                                push(&mut pending, &part, Some(index), elem.copy_in(self.budget)?)?;
+                            }
+                            false
+                        }
+                        _ => true,
+                    }
+                } else {
+                    false
+                };
+                retire::finish(self.budget, (part, ty), Ok(()))?;
+                if live_leaf {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })();
+        retire::finish(self.budget, pending, result)
+    }
+
     fn restore_path(&mut self, slot: u32, path: &[u32], span: Span) -> Result<()> {
         let Some(status) = self.state.get(self.budget, slot)? else {
             return Ok(());
@@ -2243,6 +2392,22 @@ impl<'a> Walk<'a> {
             Ownership::Live { moved } => {
                 if let Some(at) = moved.has_strict_prefix_of(self.budget, path)? {
                     return self.move_error(span, at, "the containing part was already moved");
+                }
+                if self.linear_parts_moved(moved, status.ty, path)? {
+                    if moved.has_strict_descendant(self.budget, path)? {
+                        let residue = self.make_drop(slot, status)?;
+                        let mut drops = empty_drop_list(self.budget)?;
+                        push_drop(self.budget, &mut drops, residue)?;
+                        self.drops.set(self.budget, span, drops)?;
+                    }
+                    let status = self
+                        .state
+                        .get_mut(self.budget, slot)?
+                        .expect("known live slot");
+                    let Ownership::Live { moved } = &mut status.ownership else {
+                        return Err(self.budget.stop_error(CompilerError::Invalidated));
+                    };
+                    return moved.remove_below(self.budget, path);
                 }
                 let removed = {
                     let status = self

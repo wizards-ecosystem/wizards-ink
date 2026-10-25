@@ -301,11 +301,39 @@ impl PhysicalState {
         else {
             return;
         };
-        if refill {
-            owner.drop.moved.retain(|moved| !moved.starts_with(&fields));
-        } else if !owner.drop.moved.contains(&fields) {
+        owner.drop.moved.retain(|moved| !moved.starts_with(&fields));
+        if !refill {
             owner.drop.moved.push(fields);
         }
+    }
+
+    /// The moved paths below a part that moves out whole, relative to it.
+    fn carried(&self, input: &PhysicalInput<'_>, operand: Operand) -> Vec<Vec<u32>> {
+        let (OperandMode::Move, Root::Local(reg)) = (operand.mode, operand.place.root) else {
+            return Vec::new();
+        };
+        let Some(fields) = input.paths[operand.place.path as usize]
+            .iter()
+            .map(|projection| match projection {
+                Proj::Field(field) => Some(*field),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Vec::new();
+        };
+        self.owners
+            .iter()
+            .find(|owner| owner.drop.slot == reg)
+            .map_or_else(Vec::new, |owner| {
+                owner
+                    .drop
+                    .moved
+                    .iter()
+                    .filter(|moved| moved.len() > fields.len() && moved.starts_with(&fields))
+                    .map(|moved| moved[fields.len()..].to_vec())
+                    .collect()
+            })
     }
 
     fn move_operand(
@@ -377,6 +405,7 @@ impl PhysicalState {
                 if retired {
                     self.retiring = None;
                 }
+                let carried = self.carried(input, source);
                 let owner = self.move_operand(input, source);
                 self.take(dst);
                 if retired && !matches!(op, Op::Decompose(..)) {
@@ -390,6 +419,11 @@ impl PhysicalState {
                         self.sort();
                     } else {
                         self.acquire(dst, acquired);
+                        if let Some(owner) =
+                            self.owners.iter_mut().find(|owner| owner.drop.slot == dst)
+                        {
+                            owner.drop.moved = carried;
+                        }
                     }
                 }
             }

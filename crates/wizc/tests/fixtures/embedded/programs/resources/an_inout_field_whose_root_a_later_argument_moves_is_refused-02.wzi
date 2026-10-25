@@ -1,0 +1,26 @@
+struct Pair {
+    a: Ledger
+    b: Ledger
+}
+
+fn absorb(l: inout Ledger, n: Int) uses io {}
+
+fn eat(p: Pair) -> Int uses io {
+    match p {
+        Pair(a: x, b: y) => {
+            close(y)
+            close(x)
+        }
+    }
+    0
+}
+
+fn main() uses io {
+    var p = Pair(a: Ledger(name: "a"), b: Ledger(name: "b"))
+    absorb(&p.a, eat(p))
+}
+
+fn maybe(eaten: Bool) uses io {
+    var p = Pair(a: Ledger(name: "a"), b: Ledger(name: "b"))
+    absorb(&p.a, if eaten { eat(p) } else { 1 })
+}

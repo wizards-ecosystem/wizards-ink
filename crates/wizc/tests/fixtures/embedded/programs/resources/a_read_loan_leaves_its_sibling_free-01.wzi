@@ -1,0 +1,37 @@
+struct Pair {
+    a: Ledger
+    b: Ledger
+}
+
+struct Outer {
+    p: Pair
+    c: Ledger
+}
+
+fn peek_take(l: read Ledger, m: Ledger) uses io {
+    print("peek {l.name}")
+    close(m)
+}
+
+fn peek_bump(l: read Ledger, m: inout Ledger) uses io {
+    m.name = "{m.name}+{l.name}"
+}
+
+fn peek_pair(p: read Pair, m: Ledger) uses io {
+    print("peek {p.a.name}")
+    close(m)
+}
+
+fn main() uses io {
+    let moved = Pair(a: Ledger(name: "a1"), b: Ledger(name: "b1"))
+    peek_take(moved.a, moved.b)
+    var bumped = Pair(a: Ledger(name: "a2"), b: Ledger(name: "b2"))
+    peek_bump(bumped.a, &bumped.b)
+    let nested = Outer(
+        p: Pair(a: Ledger(name: "a3"), b: Ledger(name: "b3")),
+        c: Ledger(name: "c3"),
+    )
+    peek_pair(nested.p, nested.c)
+    let method = Pair(a: Ledger(name: "a4"), b: Ledger(name: "b4"))
+    method.a.peek_take(method.b)
+}

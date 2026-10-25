@@ -4,10 +4,52 @@ use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::vm;
 
+#[allow(dead_code)]
 #[path = "support/backends.rs"]
 mod backends;
 
 const LEDGER: &str = include_str!("fixtures/embedded/programs/resources/module-01.wzi");
+
+/// The tree walker, the VM and the native tier each print exactly `expected`
+/// and end with a panic starting `panic`, or with none.
+fn everywhere(body: &str, expected: &str, panic: Option<&str>) {
+    for (backend, launched) in backends::launch_everywhere(&format!("{LEDGER}{body}")) {
+        assert_eq!(launched.stdout, expected, "{backend}");
+        match panic {
+            Some(panic) => assert!(
+                launched
+                    .failure
+                    .as_deref()
+                    .is_some_and(|failure| failure.starts_with(panic)),
+                "{backend}: {:?}",
+                launched.failure
+            ),
+            None => assert_eq!(launched.failure, None, "{backend}"),
+        }
+    }
+}
+
+/// A guard runs before its arm takes the scrutinee, so a `return`, `break`,
+/// `continue` or failing `try` inside it, or a panic below it, closes the
+/// whole scrutinee once, rest and wildcard parts included (spec 12).
+#[test]
+fn a_guard_exit_closes_the_untaken_scrutinee_once() {
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_guard_exit_closes_the_untaken_scrutinee_once-01.wzi"
+        ),
+        "closed returned\n7\nclosed tried\nErr(\"bad\")\nclosed b\nclosed a\nclosed keep\n8\n\
+         closed wild\n9\nclosed loop1\nclosed loop2\nclosed turn1\nclosed turn2\nclosed turn3\nend\n",
+        None,
+    );
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_guard_exit_closes_the_untaken_scrutinee_once-02.wzi"
+        ),
+        "closed b\nclosed a\nclosed keep\n",
+        Some("panic: guard failed on a\n"),
+    );
+}
 
 #[test]
 fn generic_builtin_masks_preserve_unconstrained_and_fixed_resource_leaves() {
@@ -71,6 +113,102 @@ fn a_dictionary_reuses_a_resource_argument_register() {
     ));
     assert!(panic.is_empty(), "{panic}");
     assert_eq!(out, DICTIONARY_AFTER_RESOURCE);
+}
+
+/// A `read` loan of one field holds only that field, so a later argument may
+/// move or `inout` a sibling, in a call, a nested field and a dot-call
+/// (ADR-0164).
+#[test]
+fn a_read_loan_leaves_its_sibling_free() {
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_read_loan_leaves_its_sibling_free-01.wzi"
+        ),
+        "peek a1\nclosed b1\npeek a3\nclosed c3\npeek a4\nclosed b4\nclosed a4\nclosed b3\n\
+         closed a3\nclosed b2+a2\nclosed a2\nclosed a1\n",
+        None,
+    );
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_read_loan_leaves_its_sibling_free-02.wzi"
+        ),
+        "holding b\nclosed b\nclosed a\n",
+        Some("panic: stop at a\n"),
+    );
+}
+
+/// A call takes its `inout` places after every argument, so a later argument
+/// that moves the place's root, outright or on one branch, is a use after
+/// the move (spec 02).
+#[test]
+fn an_inout_field_whose_root_a_later_argument_moves_is_refused() {
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/an_inout_field_whose_root_a_later_argument_moves_is_refused-01.wzi"
+        )),
+        ["use-after-move"]
+    );
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/an_inout_field_whose_root_a_later_argument_moves_is_refused-02.wzi"
+        )),
+        ["use-after-move", "use-after-move", "resource-not-consumed"]
+    );
+}
+
+/// Assignment may replace a value once every linear part of it was moved,
+/// at the root, through a field and as a tuple target; a part still live is
+/// `resource-overwritten` (spec 12).
+#[test]
+fn a_value_whose_linear_parts_moved_can_be_replaced() {
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_value_whose_linear_parts_moved_can_be_replaced-01.wzi"
+        ),
+        "closed b1\nbox b2 2\nclosed i1\ninner i2 2\nclosed t1\ntuple t2 3 4\nclosed t2\n\
+         closed k\nclosed i2\nclosed b2\n",
+        None,
+    );
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_value_whose_linear_parts_moved_can_be_replaced-02.wzi"
+        ),
+        "closed i1\nclosed k\n",
+        Some("panic: no ledger for stop\n"),
+    );
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/a_value_whose_linear_parts_moved_can_be_replaced-03.wzi"
+        )),
+        ["resource-overwritten", "resource-overwritten"]
+    );
+}
+
+/// The receiver of a dot-call whose first parameter is `inout` is a place, so
+/// an indexed element is passed in place like `&ls[0]`, while a by-value
+/// receiver would still copy it out (spec 12).
+#[test]
+fn an_inout_receiver_on_an_element_is_its_place() {
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/an_inout_receiver_on_an_element_is_its_place-01.wzi"
+        ),
+        "closed b\nclosed a!\nclosed y!\nclosed x!\n",
+        None,
+    );
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/an_inout_receiver_on_an_element_is_its_place-02.wzi"
+        ),
+        "closed b+\nclosed a\n",
+        Some("panic: in mark\n"),
+    );
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/an_inout_receiver_on_an_element_is_its_place-03.wzi"
+        )),
+        ["linear-element-copy"]
+    );
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {

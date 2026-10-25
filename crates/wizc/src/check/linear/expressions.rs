@@ -26,7 +26,7 @@ impl<'a> Walk<'a> {
             }
             return Ok(());
         }
-        work.push(|| Frame::AfterExpr(expr, !matches!(usage, Use::Walk)))?;
+        work.push(|| Frame::AfterExpr(expr, matches!(usage, Use::Value | Use::Borrow)))?;
         match self.expr_kind(expr)? {
             ExprKind::Missing(children) => {
                 for &child in children.iter().rev() {
@@ -66,7 +66,7 @@ impl<'a> Walk<'a> {
                         })?;
                     }
                     None => {
-                        if linear {
+                        if linear && !as_place {
                             self.report_fixit(
                                 "linear-element-copy",
                                 span,
@@ -123,7 +123,7 @@ impl<'a> Walk<'a> {
                         self.tables.index_kind.get(&expr),
                         Some(crate::check::IndexKind::ListSlice)
                     );
-                if linear && !consuming {
+                if linear && !consuming && !as_place {
                     self.report_fixit(
                         "linear-element-copy",
                         span,
@@ -200,8 +200,7 @@ impl<'a> Walk<'a> {
             } => {
                 self.destructuring =
                     self.destructures_close_argument(*scrutinee, arms.iter().map(|arm| arm.pat))?;
-                work.push(|| Frame::Match(arms))?;
-                work.push(|| Frame::Consume(*scrutinee))?;
+                work.push(|| Frame::Match(*scrutinee, arms))?;
                 work.push(|| Frame::Expr(*scrutinee, Use::Value))?;
             }
             ExprKind::Block(block) => {

@@ -1,0 +1,4 @@
+fn main() uses io {
+    var ls = [Ledger(name: "x")]
+    ls[0].close()
+}
