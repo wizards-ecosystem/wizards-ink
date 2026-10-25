@@ -750,6 +750,8 @@ struct Walk<'a> {
     block_slots: Vec<u32>,
     block_slot_capacity: u64,
     closing: Option<StructId>,
+    /// The next take is a `close` argument destructured by its own constructor.
+    destructuring: bool,
     loop_floors: Vec<(usize, usize)>,
     loop_floor_capacity: u64,
     break_states: Vec<loops::BreakGroup<'a>>,
@@ -806,6 +808,7 @@ impl<'a> Walk<'a> {
             block_slots: owned_vec(budget)?,
             block_slot_capacity: 0,
             closing: None,
+            destructuring: false,
             loop_floors: owned_vec(budget)?,
             loop_floor_capacity: 0,
             break_states: owned_vec(budget)?,
@@ -1140,6 +1143,16 @@ impl<'a> Walk<'a> {
                     &mut self.block_slot_capacity,
                     || slot,
                 )?;
+            } else if slot == 0
+                && self.closing.is_some()
+                && matches!(self.ast.pat(param.pattern).kind, ast::PatKind::Wildcard(_))
+            {
+                self.report_fixit(
+                    "resource-close-escape",
+                    self.ast.pat(param.pattern).span,
+                    "a resource's own `close` cannot ignore its argument: `_` would hand it straight back to this `close`",
+                    "name the argument and take it apart with the resource's own constructor pattern",
+                )?;
             } else {
                 self.bind_pattern(param.pattern)?;
                 self.discard_pattern(param.pattern, self.ast.pat(param.pattern).span)?;
@@ -1251,15 +1264,6 @@ impl<'a> Walk<'a> {
             if !matches!(status.ownership, Ownership::Live { .. }) {
                 continue;
             }
-            if *slot == 0 && self.closing.is_some() {
-                self.report_fixit(
-                    "resource-close-escape",
-                    at,
-                    "a resource's own `close` cannot abandon its argument to itself",
-                    "consume the argument before leaving, on every path",
-                )?;
-                continue;
-            }
             push_drop(self.budget, &mut drops, self.make_drop(*slot, status)?)?;
         }
         reverse(self.budget, &mut drops)?;
@@ -1331,6 +1335,16 @@ impl<'a> Walk<'a> {
                     let at = *at;
                     retire::finish(self.budget, live, Ok(()))?;
                     retire::finish(self.budget, covered, Ok(()))?;
+                    if *slot == 0 && self.closing.is_some() {
+                        self.report_fixit(
+                            "resource-close-escape",
+                            at,
+                            "a resource's own `close` takes its argument apart on some paths only; \
+                             on the others cleanup would hand it back to this `close`",
+                            "take it apart with the resource's own constructor pattern on every path",
+                        )?;
+                        return owned_vec(self.budget);
+                    }
                     self.report_fixit(
                         "resource-not-consumed",
                         at,
@@ -1348,8 +1362,8 @@ impl<'a> Walk<'a> {
             self.report_fixit(
                 "resource-close-escape",
                 at,
-                "a resource's own `close` cannot abandon its argument to itself",
-                "consume the argument before leaving, on every path",
+                "a resource's own `close` leaves its argument live here, and cleanup would hand it back to this `close`",
+                "take it apart with the resource's own constructor pattern on every path",
             )?;
             return owned_vec(self.budget);
         }
@@ -1461,6 +1475,30 @@ impl<'a> Walk<'a> {
         budgeted_truncate(self.budget, &mut self.block_starts, last, 1)
     }
 
+    fn destructures_close_argument(
+        &self,
+        value: ExprId,
+        mut pats: impl Iterator<Item = ast::PatId>,
+    ) -> Result<bool> {
+        let Some(closing) = self.closing else {
+            return Ok(false);
+        };
+        self.budget.lookup(4)?;
+        if !matches!(self.expr_kind(value)?, ExprKind::Name(_))
+            || self.tables.name_res.get(&value) != Some(&NameRes::Local(0))
+        {
+            return Ok(false);
+        }
+        pats.try_fold(true, |all, pat| {
+            self.budget.lookup(4)?;
+            Ok(all
+                && matches!(
+                    self.tables.pat_res.get(&pat),
+                    Some(PatRes::Struct { id, .. }) if *id == closing
+                ))
+        })
+    }
+
     fn has_resource_ancestor(&self, mut expr: ExprId) -> Result<bool> {
         loop {
             let base = match self.expr_kind(expr)? {
@@ -1485,10 +1523,31 @@ impl<'a> Walk<'a> {
         span: Span,
         resource_ancestor: bool,
     ) -> Result<()> {
+        let destructured = std::mem::take(&mut self.destructuring);
         self.check_comparison_path(slot, path.as_slice(), span)?;
         let Some(status) = self.state.get(self.budget, slot)? else {
             return path.finish(self.budget);
         };
+        if slot == 0
+            && path.is_empty()
+            && self.closing.is_some()
+            && !destructured
+            && matches!(status.ownership, Ownership::Live { .. })
+        {
+            self.report_fixit(
+                "resource-close-escape",
+                span,
+                "a resource's own `close` cannot move its argument away: wherever it went, \
+                 cleanup would hand it back to this `close`",
+                "take it apart with the resource's own constructor pattern in a `match` or `let`",
+            )?;
+            let next = Ownership::moved(self.budget, span)?;
+            self.state
+                .get_mut(self.budget, slot)?
+                .expect("known linear slot")
+                .replace_ownership(self.budget, next)?;
+            return path.finish(self.budget);
+        }
         self.budget.work(1)?;
         let resource_field =
             resource_ancestor || (!path.is_empty() && self.world.is_resource(status.ty));

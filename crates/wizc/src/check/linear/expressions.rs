@@ -210,6 +210,8 @@ impl<'a> Walk<'a> {
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {
+                self.destructuring =
+                    self.destructures_close_argument(*scrutinee, arms.iter().map(|arm| arm.pat))?;
                 work.push(|| Frame::Match(arms))?;
                 work.push(|| Frame::Consume(*scrutinee))?;
                 work.push(|| Frame::Expr(*scrutinee, Use::Value))?;

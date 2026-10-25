@@ -131,9 +131,13 @@ capture summary. Its compiler-invoked entry is exempt from guest-call depth, whi
 explicit guest close and any ordinary helper inside close use the same task budget. No
 fresh allowance is granted, and admitted guest permits remain occupied until retirement.
 If a helper reaches the limit, remaining cleanup continues with the typed primary or
-suppressed cause; entry is guaranteed, arbitrary cleanup work is not. A `close` may not abandon its own argument back to implicit cleanup and
-re-enter itself: returning without structurally consuming the argument is
-`resource-close-escape`. It has to consume it on every path.
+suppressed cause; entry is guaranteed, arbitrary cleanup work is not. A `close` may not
+abandon its own argument back to implicit cleanup and re-enter itself: returning without
+structurally consuming the argument is `resource-close-escape`. It has to consume it on
+every path, and only by taking it apart with the resource's own constructor pattern in its
+parameter, a `match` or a `let`. Moving it into a binding, an aggregate, a call or `_`
+would hand it back to the same `close`, and is the same error. A `close` that fails before
+taking its argument apart does not close it again.
 
 An `inout` argument is *taken* for the duration of the call and written back when the call
 returns ([ADR-0003](../decisions/0003-value-semantics-inout.md)). Panic, resource-limit,

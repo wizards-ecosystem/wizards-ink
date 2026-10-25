@@ -45,6 +45,7 @@ fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
         unwind: vec![0; code.len()],
         reuse_capacity: 0,
         copy_calls: Vec::new(),
+        retires_argument: false,
         cells: Vec::new(),
         spans: vec![Span::new(0, 0); code.len()],
         code,

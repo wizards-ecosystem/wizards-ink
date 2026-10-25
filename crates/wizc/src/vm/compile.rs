@@ -374,6 +374,7 @@ impl<'a> Compiler<'a> {
             unwind: Vec::new(),
             reuse_capacity: 0,
             copy_calls: Vec::new(),
+            retires_argument: false,
             cells: Vec::new(),
             code: Vec::new(),
             spans: Vec::new(),
@@ -1246,6 +1247,11 @@ impl<'a> Compiler<'a> {
         target.code = frame.code;
         target.spans = frame.spans;
         target.copy_calls = frame.copy_calls;
+        target.retires_argument = closure.is_none()
+            && lexical_fn.is_some_and(|function| {
+                self.checked.world.fn_info(function).body == body
+                    && self.checked.world.is_own_close(function)
+            });
         if let Some(site) = closure_site {
             target.site = Some((module, site));
             self.program.closure_bodies.insert((module.0, site), id);

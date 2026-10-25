@@ -1,0 +1,38 @@
+resource Vault {
+    name: String
+}
+
+resource Pair {
+    name: String
+    held: Vault
+}
+
+resource Token {
+    id: Int
+}
+
+fn close(v: Vault) uses io {
+    let Vault(name: n) = v
+    print("closed vault {n}")
+}
+
+fn close(p: Pair) uses io {
+    match p {
+        Pair(name: "skip", held: h) => print("skipping {h.name}")
+        Pair(name: n, held: h) => {
+            print("closing pair {n}")
+            close(h)
+        }
+    }
+}
+
+fn close(Token(id: id): Token) uses io {
+    print("closed token {id}")
+}
+
+fn main() uses io {
+    let t = Token(id: 1)
+    let a = Vault(name: "a")
+    let p = Pair(name: "p", held: Vault(name: "inner"))
+    let s = Pair(name: "skip", held: Vault(name: "kept"))
+}

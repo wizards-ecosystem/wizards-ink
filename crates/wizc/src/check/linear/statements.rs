@@ -6,6 +6,8 @@ impl<'a> Walk<'a> {
         match &stmt.kind {
             StmtKind::RejectedFunction(_) => {}
             StmtKind::Let { target, value, .. } => {
+                self.destructuring =
+                    self.destructures_close_argument(*value, std::iter::once(*target))?;
                 work.push(|| Frame::Let {
                     target: *target,
                     value: *value,

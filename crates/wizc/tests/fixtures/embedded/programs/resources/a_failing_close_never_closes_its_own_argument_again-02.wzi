@@ -1,0 +1,29 @@
+resource Vault {
+    name: String
+}
+
+resource Log {
+    name: String
+}
+
+fn close(v: Vault) uses io {
+    print("closing {v.name}")
+    if v.name == "fragile" {
+        panic("close failed")
+    }
+    match v {
+        Vault(name: n) => print("closed {n}")
+    }
+}
+
+fn close(l: Log) uses io {
+    match l {
+        Log(name: n) => print("closed log {n}")
+    }
+}
+
+fn main() uses io {
+    let a = Log(name: "a")
+    let v = Vault(name: "fragile")
+    panic("primary")
+}

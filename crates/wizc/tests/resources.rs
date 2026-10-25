@@ -4,6 +4,9 @@ use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::vm;
 
+#[path = "support/backends.rs"]
+mod backends;
+
 const LEDGER: &str = include_str!("fixtures/embedded/programs/resources/module-01.wzi");
 
 #[test]
@@ -1281,7 +1284,7 @@ fn a_resource_needs_a_close_that_takes_it() {
         .map(|d| d.message.clone())
         .expect("a diagnostic");
     // Two resources in one module is fine now: each needs its own `close`,
-    // and this module wrote only one ([ADR-0037] §2).
+    // and this module wrote only one ([ADR-0037] Â§2).
     assert!(
         about.contains("no `close` in this module takes a `B`"),
         "{about}"
@@ -1791,4 +1794,151 @@ fn copy_instantiations_share_their_list_through_generic_calls() {
             );
         }
     }
+}
+
+/// Every run printed `expected` and ended with status `code` and a report
+/// starting `failure`.
+fn ended_as(
+    runs: Vec<(&'static str, backends::Launched)>,
+    expected: &str,
+    code: u8,
+    failure: &str,
+) {
+    for (backend, launched) in runs {
+        assert_eq!(
+            launched.stdout, expected,
+            "{backend}: {:?}",
+            launched.failure
+        );
+        assert_eq!(launched.code, code, "{backend} status");
+        let rendered = launched.failure.unwrap_or_default();
+        assert!(rendered.starts_with(failure), "{backend}: {rendered}");
+    }
+}
+
+fn vm_and_native(
+    runs: Vec<(&'static str, backends::Launched)>,
+) -> Vec<(&'static str, backends::Launched)> {
+    runs.into_iter()
+        .filter(|(backend, _)| *backend != "tree")
+        .collect()
+}
+
+fn depth(max_call_depth: u32) -> wizc::execution::ExecutionProfile {
+    wizc::execution::ExecutionOptions { max_call_depth }
+        .validate()
+        .expect("a supported call depth")
+}
+
+/// A `close` consumes its argument only by taking it apart with the
+/// resource's own constructor, on every path: any other move hands it back to
+/// the same `close` through implicit cleanup (spec 12).
+#[test]
+fn a_close_takes_its_argument_apart_only_with_its_constructor() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-03.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-04.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-05.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-06.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-07.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-08.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-09.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-10.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-11.wzi"
+        ),
+    ] {
+        assert_eq!(codes(source), ["resource-close-escape"], "{source}");
+    }
+    backends::assert_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-12.wzi"
+        ),
+        "skipping kept\nclosed vault kept\nclosing pair p\nclosed vault inner\nclosed vault a\n\
+         closed token 1\n",
+        None,
+    );
+}
+
+/// A `close` that fails before taking its argument apart does not close that
+/// argument again: its entry was the guaranteed part, and the rest of cleanup
+/// still runs under the primary or suppressed cause (spec 12).
+#[test]
+fn a_failing_close_never_closes_its_own_argument_again() {
+    let closed = "closing fragile\nclosed log a\n";
+    ended_as(
+        backends::launch_everywhere(include_str!(
+            "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-01.wzi"
+        )),
+        closed,
+        1,
+        "panic: close failed\n",
+    );
+    let suppressed = backends::launch_everywhere(include_str!(
+        "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-02.wzi"
+    ));
+    for (backend, launched) in &suppressed {
+        let failure = launched.failure.as_deref().unwrap_or_default();
+        assert!(
+            failure.contains("suppressed panic: close failed"),
+            "{backend}: {failure}"
+        );
+    }
+    ended_as(suppressed, closed, 1, "panic: primary\n");
+    ended_as(
+        backends::launch_everywhere(include_str!(
+            "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-03.wzi"
+        )),
+        closed,
+        3,
+        "suppressed panic: close failed\n",
+    );
+    ended_as(
+        backends::launch_everywhere_with(
+            include_str!(
+                "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-04.wzi"
+            ),
+            depth(16),
+        ),
+        "closing deep\nclosed log a\n",
+        1,
+        "resource limit reached: guest-call-depth (limit 16, attempted 17)\n",
+    );
+    ended_as(
+        vm_and_native(backends::launch_everywhere(include_str!(
+            "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-05.wzi"
+        ))),
+        "closing held\n",
+        1,
+        "panic: sibling failed\n",
+    );
+    backends::traps_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-06.wzi"
+        ),
+        "close failed",
+        6,
+    );
 }

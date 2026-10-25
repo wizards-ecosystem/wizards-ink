@@ -222,6 +222,8 @@ struct PhysicalOwner {
 #[derive(Clone, Default, PartialEq, Eq)]
 struct PhysicalState {
     owners: Vec<PhysicalOwner>,
+    /// The register holding the argument a `close` retires, which no plan names.
+    retiring: Option<Reg>,
 }
 
 struct PhysicalInput<'a> {
@@ -236,13 +238,15 @@ struct PhysicalInput<'a> {
 
 impl PhysicalState {
     fn initial(body: &Body) -> Self {
+        let retiring = body.retires_argument.then_some(0);
         Self {
+            retiring,
             owners: body
                 .params
                 .iter()
                 .enumerate()
                 .rev()
-                .filter(|(_, param)| param.owns_linear())
+                .filter(|(reg, param)| param.owns_linear() && retiring != Some(*reg as Reg))
                 .map(|(reg, _)| PhysicalOwner {
                     drop: super::code::CleanupDrop {
                         slot: reg as Reg,
@@ -364,9 +368,21 @@ impl PhysicalState {
             | Op::ReadPath(dst, source)
             | Op::Assign(dst, source)
             | Op::Decompose(dst, source, _) => {
+                let retired = source.mode == OperandMode::Move
+                    && input.paths[source.place.path as usize].is_empty()
+                    && self
+                        .retiring
+                        .is_some_and(|reg| source.place.root == Root::Local(reg));
+                if retired {
+                    self.retiring = None;
+                }
                 let owner = self.move_operand(input, source);
                 self.take(dst);
-                if result_class == OwnershipClass::Linear && source.mode != OperandMode::Borrow {
+                if retired && !matches!(op, Op::Decompose(..)) {
+                    self.retiring = Some(dst);
+                } else if result_class == OwnershipClass::Linear
+                    && source.mode != OperandMode::Borrow
+                {
                     if let Some(mut owner) = owner {
                         owner.drop.slot = dst;
                         self.owners.push(owner);
@@ -486,6 +502,7 @@ impl PhysicalState {
 
     fn join(&mut self, other: &Self) -> bool {
         let previous = self.clone();
+        self.retiring = self.retiring.or(other.retiring);
         for incoming in &other.owners {
             if let Some(owner) = self
                 .owners
@@ -2452,6 +2469,7 @@ mod tests {
             unwind: vec![0; code.len()],
             reuse_capacity: code.len() as u32,
             copy_calls: Vec::new(),
+            retires_argument: false,
             cells: Vec::new(),
             spans: vec![Span::new(0, 0); code.len()],
             code,
