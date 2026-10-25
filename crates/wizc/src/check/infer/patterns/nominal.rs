@@ -688,7 +688,9 @@ impl Patterns<'_, '_> {
 
     fn nevers(&self, count: usize) -> CheckResult<Vec<Ty>> {
         let budget = self.checker.budget;
-        materialize::sequence(budget, &vec![(); count], |()| materialize::never_type(budget))
+        materialize::sequence(budget, &vec![(); count], |()| {
+            materialize::never_type(budget)
+        })
     }
 
     fn struct_pattern_shape(&self, structure: StructId, args: &ast::PatArgs) -> CheckResult<bool> {
