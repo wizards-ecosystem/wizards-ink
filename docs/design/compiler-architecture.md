@@ -638,7 +638,7 @@ structural, initialization, ownership and borrow checks. This producer contract 
 Constructed and portable programs may execute without a source catalogue. Runtime
 observations and CLI failure-path reporting are `tested` through the
 [test coverage and fault matrix](tooling.md#test-coverage-and-fault-matrix); G-058 still
-awaits the owner's declaration.
+awaits its declaration.
 
 ## Diagnostics are data
 

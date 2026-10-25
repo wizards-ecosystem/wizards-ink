@@ -47,6 +47,7 @@ pub struct Interp<'a> {
     stack: Vec<StackEntry>,
     depth: CallDepth,
     driver: &'a mut dyn crate::runtime::RuntimeDriver,
+    _separation_pause: crate::interp::heap::SeparationPause,
 }
 
 #[derive(Clone)]
@@ -129,6 +130,7 @@ impl<'a> Interp<'a> {
             stack: Vec::new(),
             depth: CallDepth::new(profile),
             driver,
+            _separation_pause: crate::interp::heap::SeparationPause::new(),
         })
     }
 

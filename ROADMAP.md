@@ -10,8 +10,7 @@ superseding record. The closure of the Godfile source program is indexed by the
 
 Start with the [program map](#program-map), then the
 [Foundation work](#v03-foundation-m0-to-m3) and its acceptance rows. The
-[decision points](#decision-points) identify deferred choices; the
-[historical phases](#historical-implementation-phases) retain earlier checkpoints.
+[decision points](#decision-points) identify deferred choices.
 
 ## Program map
 
@@ -43,7 +42,8 @@ decision that carries the item or `none yet` where the item is engineering under
 law, and **Acceptance** as the condensed test. The G-020 and G-021 records are written in
 their own slices.
 
-A row is `held` when the owner has declared its acceptance met, and its Acceptance links
+A row is `held` when the owner, or for M1 the release delegate
+[ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) names, has declared its acceptance met, and its Acceptance links
 the declaration that binds the revision and the limitations; every other row is `open`.
 There is no third value. Blocked is not a status but a reading of two columns: a row is
 ready when it is `open` and every unmarked dependency is `held`, and blocked when it is

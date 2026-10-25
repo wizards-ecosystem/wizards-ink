@@ -120,7 +120,7 @@ impl NativeIntList {
         );
         if !self.storage.is_unique() {
             self.storage = Heap::from_values(std::iter::empty());
-            super::heap::record_cow_clone();
+            super::heap::record_cow_clone(self.values.len());
         }
         Rc::make_mut(&mut self.values)[index] = value;
         true
@@ -133,15 +133,20 @@ impl NativeIntList {
         );
         if !self.storage.is_unique() {
             self.storage = Heap::from_values(std::iter::empty());
-            super::heap::record_cow_clone();
+            super::heap::record_cow_clone(self.values.len());
         }
         Rc::make_mut(&mut self.values).push(value);
     }
 
     pub(crate) fn into_list(mut self) -> WzList {
-        let values: Vec<_> = self.values.iter().copied().map(Value::Int).collect();
-        let len = values.len();
-        *self.storage.make_mut() = values;
+        let len = self.values.len();
+        let values = self.values.iter().copied().map(Value::Int);
+        if self.storage.is_unique() {
+            *self.storage.make_mut() = values.collect();
+        } else {
+            self.storage = Heap::from_values(values);
+            super::heap::record_cow_clone(len);
+        }
         WzList {
             storage: self.storage,
             start: 0,
@@ -183,7 +188,7 @@ impl WzList {
             return;
         }
         self.storage = Heap::from_values(self.as_slice().iter().cloned());
-        super::heap::record_cow_clone();
+        super::heap::record_cow_clone(self.len);
         self.start = 0;
     }
 
@@ -287,7 +292,7 @@ fn take_window(storage: Heap<Vec<Value>>, start: usize, len: usize) -> Vec<Value
             tail
         }
         Err(storage) => {
-            super::heap::record_cow_clone();
+            super::heap::record_cow_clone(len);
             storage[start..start + len].to_vec()
         }
     }
@@ -1289,6 +1294,12 @@ pub struct WzMap {
     front: usize,
 }
 
+impl super::heap::Elements for WzMap {
+    fn elements(&self) -> usize {
+        self.len()
+    }
+}
+
 impl WzMap {
     pub fn get(&self, key: &MapKey) -> Option<&Value> {
         let at = *self.index.get(key)?;
@@ -1468,6 +1479,12 @@ pub struct WzSet {
     index: HashMap<MapKey, usize>,
     live: usize,
     front: usize,
+}
+
+impl super::heap::Elements for WzSet {
+    fn elements(&self) -> usize {
+        self.len()
+    }
 }
 
 impl WzSet {

@@ -53,6 +53,11 @@ Wizzy correctly follows from G-030; G-136 owns that claim.
 
 ## Interactions
 
+- **Memory, effects, authority, concurrency, native and component boundaries,
+  self-hosting:** none; the snippets exercise these features, and this record changes none
+  of them.
+- **Tooling:** the key tests run every snippet on the VM, the native tier and the tree
+  walker, which reports its concurrency refusal where a snippet spawns.
 - **Claims:** STATUS.md and the [claims matrix](../launch/claims.md) state no
   predictability result until G-136 holds.
 - **Library and semantics:** before G-136's first counted session the snippets and keys may

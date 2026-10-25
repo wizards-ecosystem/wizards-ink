@@ -41,6 +41,10 @@ unattended runs it relies on, and every limitation. A reading of an ambiguous cl
 stated in the record beside the clause it reads. A clause that is not met keeps the row
 open; a delegate never reconstructs an approval or a missing run.
 
+The delegate commits under the owner's account, so authorship cannot tell a delegated
+declaration from an owner one. The record does: its opening sentence names the declarer,
+and a delegated record states that the delegate accepts responsibility for it.
+
 ## Rejected
 
 - Keeping owner-only declaration for M1. It makes review time, not evidence, the critical
@@ -52,10 +56,14 @@ open; a delegate never reconstructs an approval or a missing run.
 
 ## Interactions
 
+- **Memory, effects, authority, concurrency, native and component boundaries,
+  self-hosting:** none.
+- **Tooling:** `declare_rows.py draft --declarer release-delegate` writes the record in the
+  delegate's name, cites this decision and states the delegate's acceptance; `draft` and
+  `apply` refuse a delegated declaration of any row outside the M1 table, and `apply`
+  indexes the record as the delegate's declaration.
 - **Records gate:** unchanged. A delegated record is a `declaration` record in the research
   index like any other, and the same refusals apply.
-- **Declaration tooling:** `declare_rows.py draft --declarer release-delegate` writes the
-  record in the delegate's name and cites this decision.
 - **Later milestones:** the delegation ends with M1; M2 and later need their own naming.
 
 ## Migration status
@@ -65,9 +73,10 @@ the delegation or reopen any delegated declaration at any time.
 
 ## Acceptance
 
-`scripts/test_declare_rows.py` checks that a delegated draft names the delegate and cites
-this decision; `crates/wizc/tests/records.rs` and `python scripts/lanes.py --check` pass
-with the integrator named in docs/lanes.md.
+`scripts/test_declare_rows.py` checks that a delegated draft names the delegate, cites this
+decision and states the delegate's acceptance, that applying it indexes the release
+delegate's declaration, and that a delegated draft naming a row outside M1 is refused
+without writing anything while the owner may still declare that row.
 
 ## Rationale
 

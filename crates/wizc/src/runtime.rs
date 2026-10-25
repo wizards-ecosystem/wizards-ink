@@ -160,6 +160,10 @@ pub enum ScheduleStrategy {
 }
 
 pub trait RuntimeDriver {
+    /// Whether `observe` collects, so the runtime records what only an observer reads.
+    fn observing(&self) -> bool {
+        false
+    }
     fn observe(&mut self, _event: observations::Observation) {}
     fn observation_site(&mut self, _site: Option<observations::SourceSite>) {}
     fn observation_task(&mut self, _task: Option<observations::Task>) {}
