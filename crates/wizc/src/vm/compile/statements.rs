@@ -107,6 +107,7 @@ impl<'a> Compiler<'a> {
             Box::new(move |this, (root, path)| {
                 let direct = this.program.paths[path as usize].is_empty();
                 let finish = move |this: &mut Self, new| {
+                    this.abandon_residue(target, root, path);
                     if direct {
                         this.emit(
                             Op::Store(Place { root, path: 0 }, Operand::local(new, source_mode)),
@@ -180,6 +181,54 @@ impl<'a> Compiler<'a> {
         );
     }
 
+    /// A replacement of a value whose linear parts were all moved abandons what
+    /// is left of the old value first, as the checker planned at `target`.
+    fn abandon_residue(&mut self, target: ExprId, root: Root, path: u32) {
+        let span = self.ast(self.module()).expr(target).span;
+        let Root::Local(slot) = root else {
+            return;
+        };
+        let Some(residue) = self
+            .ownership()
+            .drops(span)
+            .and_then(|drops| drops.iter().find(|drop| drop.slot == slot))
+        else {
+            return;
+        };
+        let prefix: Vec<u32> = self.program.paths[path as usize]
+            .iter()
+            .map(|projection| match projection {
+                Proj::Field(field) => *field,
+                _ => unreachable!("a checked replacement place is a field path"),
+            })
+            .collect();
+        let moved = residue
+            .moved
+            .iter()
+            .filter(|moved| moved.len() > prefix.len() && moved.starts_with(&prefix))
+            .map(|moved| moved[prefix.len()..].to_vec())
+            .collect();
+        if prefix.is_empty() {
+            self.dispose_residue(slot, moved, span);
+            return;
+        }
+        let mark = self.mark();
+        let part = self.temp();
+        self.note_ownership(part, OwnershipClass::Linear);
+        self.emit(
+            Op::Load(
+                part,
+                Operand {
+                    place: Place { root, path },
+                    mode: OperandMode::Move,
+                },
+            ),
+            span,
+        );
+        self.dispose_residue(part, moved, span);
+        self.release(mark);
+    }
+
     fn tuple_assign(
         &mut self,
         mut targets: std::vec::IntoIter<(ExprId, Vec<Proj>)>,
@@ -205,6 +254,7 @@ impl<'a> Compiler<'a> {
                     );
                     let source_path = this.intern_path(source_path);
                     let span = this.ast(this.module()).expr(target).span;
+                    this.abandon_residue(target, root, path);
                     this.emit(
                         Op::TupleWrite(root, path, source, source_path, ownership),
                         span,

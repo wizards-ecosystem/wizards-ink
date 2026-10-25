@@ -278,6 +278,45 @@ impl MovedPaths {
         Ok(true)
     }
 
+    /// Whether `path` or one of its ancestors was moved.
+    pub(super) fn covers(&self, budget: &dyn Budget, path: &[u32]) -> Result<bool> {
+        for (moved, _) in &self.entries {
+            budget.work(1)?;
+            if moved.len() <= path.len() && paths_overlap(budget, path, moved)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a part strictly below `path` was moved.
+    pub(super) fn has_strict_descendant(&self, budget: &dyn Budget, path: &[u32]) -> Result<bool> {
+        for (moved, _) in &self.entries {
+            budget.work(1)?;
+            if moved.len() > path.len() && paths_overlap(budget, path, moved)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Forgets every moved part at or below `path`, which a whole replacement
+    /// restores.
+    pub(super) fn remove_below(&mut self, budget: &dyn Budget, path: &[u32]) -> Result<()> {
+        let mut index = 0;
+        while index < self.entries.len() {
+            budget.work(1)?;
+            let (moved, _) = &self.entries[index];
+            if moved.len() >= path.len() && paths_overlap(budget, path, moved)? {
+                budget.work(self.entries[index].retirement_work_in(budget)?)?;
+                drop(self.entries.remove(index));
+            } else {
+                index += 1;
+            }
+        }
+        budget.poll()
+    }
+
     pub(super) fn has_strict_prefix_of(
         &self,
         budget: &dyn Budget,

@@ -31,7 +31,8 @@ mod tests;
 use driver::ClosureState;
 pub(in crate::check) use storage::ModuleOutput as AnalysisResult;
 use storage::{
-    ModuleOutput, Ownership, Path, PlanMap, Result, State, Status, TempPlan, empty_drop_list,
+    ModuleOutput, MovedPaths, Ownership, Path, PlanMap, Result, State, Status, TempPlan,
+    empty_drop_list,
     empty_path_list, push_drop, reverse,
 };
 
@@ -437,6 +438,7 @@ fn analyze_body(
         walk.observe = Some((offset, walk.body));
     }
     if let Some(function) = function {
+        walk.bounds = &context.world.fn_info(function).bounds;
         walk.enter_fn(function)?;
     } else {
         walk.open_block()?;
@@ -769,6 +771,8 @@ struct Walk<'a> {
     body: Span,
     /// Bounds that give every type parameter `Copy`, for a specialized plan.
     assumed: Option<&'a [TraitSet]>,
+    /// The walked function's own type parameter bounds.
+    bounds: &'a [TraitSet],
 }
 
 impl<'a> Walk<'a> {
@@ -821,6 +825,7 @@ impl<'a> Walk<'a> {
             spawned: None,
             body: Span::new(0, 0),
             assumed: None,
+            bounds: &[],
         })
     }
 
@@ -2202,6 +2207,72 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Whether every linear part at or below `path` in a slot of type `root`
+    /// was moved, so a replacement there discards nothing live (spec 12).
+    fn linear_parts_moved(&self, moved: &MovedPaths, root: &Ty, path: &[u32]) -> Result<bool> {
+        let bounds = self.assumed.unwrap_or(self.bounds);
+        let mut pending: Vec<(Vec<u32>, Ty)> = owned_vec(self.budget)?;
+        let mut capacity = 0;
+        let mut push = |pending: &mut Vec<(Vec<u32>, Ty)>,
+                        parent: &[u32],
+                        index: Option<usize>,
+                        ty: Ty|
+         -> Result<()> {
+            let mut part = owned_vec(self.budget)?;
+            let mut part_capacity = 0;
+            reserve_vec(self.budget, &mut part, &mut part_capacity, parent.len() + 1)?;
+            self.budget.work(u64::try_from(parent.len()).map_err(|_| self.budget.overflow_error())?)?;
+            part.extend_from_slice(parent);
+            if let Some(index) = index {
+                part.push(u32::try_from(index).map_err(|_| self.budget.overflow_error())?);
+            }
+            reserve_vec(self.budget, pending, &mut capacity, pending.len() + 1)?;
+            pending.push((part, ty));
+            Ok(())
+        };
+        let result = (|| {
+            push(&mut pending, &[], None, root.copy_in(self.budget)?)?;
+            while let Some((part, ty)) = pending.pop() {
+                self.budget.work(1)?;
+                let shared = part.len().min(path.len());
+                self.budget.work(u64::try_from(shared).map_err(|_| self.budget.overflow_error())?)?;
+                let live_leaf = if part[..shared] != path[..shared] {
+                    false
+                } else if part.len() < path.len()
+                    || !(moved.covers(self.budget, &part)?
+                        || !self.world.is_linear_in(self.budget, self.module, &ty, bounds)?)
+                {
+                    match &ty {
+                        Ty::Struct(id, args) if !self.world.struct_info(*id).is_resource => {
+                            for (index, (_, field)) in
+                                self.world.struct_info(*id).fields.iter().enumerate()
+                            {
+                                let field = field.instantiate_in(args, self.budget)?;
+                                push(&mut pending, &part, Some(index), field)?;
+                            }
+                            false
+                        }
+                        Ty::Tuple(elems) => {
+                            for (index, elem) in elems.iter().enumerate() {
+                                push(&mut pending, &part, Some(index), elem.copy_in(self.budget)?)?;
+                            }
+                            false
+                        }
+                        _ => true,
+                    }
+                } else {
+                    false
+                };
+                retire::finish(self.budget, (part, ty), Ok(()))?;
+                if live_leaf {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })();
+        retire::finish(self.budget, pending, result)
+    }
+
     fn restore_path(&mut self, slot: u32, path: &[u32], span: Span) -> Result<()> {
         let Some(status) = self.state.get(self.budget, slot)? else {
             return Ok(());
@@ -2232,6 +2303,22 @@ impl<'a> Walk<'a> {
             Ownership::Live { moved } => {
                 if let Some(at) = moved.has_strict_prefix_of(self.budget, path)? {
                     return self.move_error(span, at, "the containing part was already moved");
+                }
+                if self.linear_parts_moved(moved, status.ty, path)? {
+                    if moved.has_strict_descendant(self.budget, path)? {
+                        let residue = self.make_drop(slot, status)?;
+                        let mut drops = empty_drop_list(self.budget)?;
+                        push_drop(self.budget, &mut drops, residue)?;
+                        self.drops.set(self.budget, span, drops)?;
+                    }
+                    let status = self
+                        .state
+                        .get_mut(self.budget, slot)?
+                        .expect("known live slot");
+                    let Ownership::Live { moved } = &mut status.ownership else {
+                        return Err(self.budget.stop_error(CompilerError::Invalidated));
+                    };
+                    return moved.remove_below(self.budget, path);
                 }
                 let removed = {
                     let status = self

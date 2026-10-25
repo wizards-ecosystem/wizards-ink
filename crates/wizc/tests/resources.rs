@@ -135,6 +135,34 @@ fn an_inout_field_whose_root_a_later_argument_moves_is_refused() {
     );
 }
 
+/// Assignment may replace a value once every linear part of it was moved,
+/// at the root, through a field and as a tuple target; a part still live is
+/// `resource-overwritten` (spec 12).
+#[test]
+fn a_value_whose_linear_parts_moved_can_be_replaced() {
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_value_whose_linear_parts_moved_can_be_replaced-01.wzi"
+        ),
+        "closed b1\nbox b2 2\nclosed i1\ninner i2 2\nclosed t1\ntuple t2 3 4\nclosed t2\n\
+         closed k\nclosed i2\nclosed b2\n",
+        None,
+    );
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_value_whose_linear_parts_moved_can_be_replaced-02.wzi"
+        ),
+        "closed i1\nclosed k\n",
+        Some("panic: no ledger for stop\n"),
+    );
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/resources/a_value_whose_linear_parts_moved_can_be_replaced-03.wzi"
+        )),
+        ["resource-overwritten", "resource-overwritten"]
+    );
+}
+
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }
