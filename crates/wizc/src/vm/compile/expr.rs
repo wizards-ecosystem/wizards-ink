@@ -355,9 +355,7 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::Closure(dst, body, captures), span);
             }
             ExprKind::Hole => {
-                let expected = self.checked.tables(module).expr_tys.get(&expr).cloned();
-                let text =
-                    crate::interp::eval::hole_message(&self.checked.world, expected.as_ref());
+                let text = crate::interp::eval::hole_message(self.checked.tables(module), expr);
                 let pool = self.program.intern_string(&text);
                 let reg = self.temp();
                 self.emit(Op::Str(reg, pool), span);

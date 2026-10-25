@@ -194,7 +194,7 @@ impl<'a> Walk<'a> {
             if !checker.call_type_args(expr)?.is_empty() {
                 checker.error("type-application-value", span, "explicit type arguments apply to a directly resolved generic callable, not a stored function value")?;
             }
-            let callee = if matches!(checker.shallow(&callee)?, Ty::Var(_)) {
+            let callee = if checker.hole_open(&callee)? {
                 let params = checker.fresh_many(args.len())?;
                 let ret = checker.fresh()?;
                 let row = checker.fresh_row()?;

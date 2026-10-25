@@ -15,6 +15,10 @@ impl Checker<'_> {
     pub(super) fn mark(&mut self, ty: &Ty) -> CheckResult<()> {
         self.u.mark_in(ty, self.budget, &self.resources.unifier)
     }
+    pub(super) fn settle_uninhabited(&mut self, ty: &Ty) -> CheckResult<()> {
+        self.u
+            .settle_uninhabited_in(ty, self.budget, &self.resources.unifier)
+    }
     pub(super) fn unify(&mut self, left: &Ty, right: &Ty) -> CheckResult<Result<(), (Ty, Ty)>> {
         self.u
             .unify_in(left, right, self.budget, &self.resources.unifier)
@@ -260,6 +264,36 @@ impl Checker<'_> {
         self.obligations
             .push_set_element(ty, span, self.budget, &mut self.resources.obligations)
     }
+    pub(super) fn push_operator_obligation(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        operator: obligations::Operator,
+    ) -> CheckResult<()> {
+        self.obligations.push_operator(
+            ty,
+            span,
+            operator,
+            self.budget,
+            &mut self.resources.obligations,
+        )
+    }
+
+    pub(super) fn push_unreached_obligation(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        message: &'static str,
+    ) -> CheckResult<()> {
+        self.obligations.push_unreached(
+            ty,
+            span,
+            message,
+            self.budget,
+            &mut self.resources.obligations,
+        )
+    }
+
     pub(super) fn push_bound_obligation(
         &mut self,
         ty: Ty,

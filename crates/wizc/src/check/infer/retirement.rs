@@ -102,7 +102,7 @@ impl Retirement for BodyCtx {
 
 impl Retirement for Hole {
     fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
-        record(budget, [&self.ty])
+        record(budget, [&self.ty as &dyn Retirement, &self.expected])
     }
 }
 

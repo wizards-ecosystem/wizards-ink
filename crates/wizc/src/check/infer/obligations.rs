@@ -32,6 +32,83 @@ pub(super) enum Requirement {
         interface: InterfaceId,
         why: String,
     },
+    /// An operator applied to what only a hole produces so far: its operand
+    /// type has to be one the operator takes once the hole is settled.
+    Operator(Operator),
+    /// A use that needed its operand's type before anything but a hole had
+    /// given it one. It stands while nothing else does; otherwise the type
+    /// came too late, and this is the message saying so.
+    Unreached(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Operator {
+    Arithmetic { plus: bool },
+    Bitwise(&'static str),
+    Negate,
+    Flip,
+}
+
+impl Operator {
+    pub(super) fn accepts(self, ty: &Ty) -> bool {
+        match self {
+            Self::Arithmetic { .. } => {
+                matches!(ty, Ty::Int | Ty::Float | Ty::Fixed(_) | Ty::Raw(_))
+            }
+            Self::Bitwise(_) | Self::Flip => matches!(ty, Ty::Int | Ty::Fixed(_)),
+            Self::Negate => match ty {
+                Ty::Fixed(kind) => kind.signed(),
+                _ => matches!(ty, Ty::Int | Ty::Float | Ty::Raw(_)),
+            },
+        }
+    }
+
+    /// The diagnostic code and message for an operand type the operator does
+    /// not take.
+    pub(super) fn refusal(
+        self,
+        budget: &dyn Budget,
+        ty: &Ty,
+        shown: &str,
+    ) -> Result<(&'static str, String), CompilerError> {
+        Ok(match self {
+            Self::Arithmetic { plus: true } if matches!(ty, Ty::Str) => (
+                "no-string-plus",
+                copy_text(
+                    budget,
+                    "`+` is numeric: combine strings with interpolation: \"{a}{b}\"",
+                )?,
+            ),
+            Self::Arithmetic { .. } => (
+                "numeric-op",
+                format_text(
+                    budget,
+                    format_args!("arithmetic works on numeric types, not {shown}"),
+                )?,
+            ),
+            Self::Bitwise(spelling) => (
+                "numeric-op",
+                format_text(
+                    budget,
+                    format_args!("`{spelling}` works on integer types, not {shown}"),
+                )?,
+            ),
+            Self::Negate => (
+                "numeric-op",
+                format_text(
+                    budget,
+                    format_args!("`-` negates a signed integer or a float, not {shown}"),
+                )?,
+            ),
+            Self::Flip => (
+                "numeric-op",
+                format_text(
+                    budget,
+                    format_args!("`~` flips the bits of an integer, not {shown}"),
+                )?,
+            ),
+        })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,7 +134,10 @@ impl Requirement {
             Self::Discarded => Phase::Discarded,
             Self::Interpolation(_) => Phase::Interpolation,
             Self::MapKey | Self::SetElement => Phase::HashMembership,
-            Self::Bound { .. } | Self::Interface { .. } => Phase::Bounds,
+            Self::Bound { .. }
+            | Self::Interface { .. }
+            | Self::Operator(_)
+            | Self::Unreached(_) => Phase::Bounds,
         }
     }
 }
@@ -203,6 +283,32 @@ impl Obligations {
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
         self.push_with(ty, span, budget, capacity, || Ok(Requirement::SetElement))
+    }
+
+    pub(super) fn push_operator(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        operator: Operator,
+        budget: &dyn Budget,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        self.push_with(ty, span, budget, capacity, || {
+            Ok(Requirement::Operator(operator))
+        })
+    }
+
+    pub(super) fn push_unreached(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        message: &'static str,
+        budget: &dyn Budget,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        self.push_with(ty, span, budget, capacity, || {
+            Ok(Requirement::Unreached(message))
+        })
     }
 
     pub(super) fn push_bound(
@@ -444,6 +550,27 @@ impl Context<'_> {
                 if let Some(spec) = format
                     && let Some(diagnostic) = self.check_format(&ty, spec, span)?
                 {
+                    self.append(&mut diagnostics, diagnostic)?;
+                }
+            }
+            Requirement::Operator(operator) => {
+                if !matches!(ty, Ty::Never | Ty::Error) && !operator.accepts(&ty) {
+                    let named = WithParams {
+                        names: self.world,
+                        params: self.names,
+                    };
+                    let shown = display_prepaid_in(&ty, &named, self.budget)?;
+                    let diagnostic = shown.retire_in(self.budget, |shown| {
+                        let (code, message) = operator.refusal(self.budget, &ty, shown)?;
+                        self.error(code, span, message)
+                    })?;
+                    self.append(&mut diagnostics, diagnostic)?;
+                }
+            }
+            Requirement::Unreached(message) => {
+                if !matches!(ty, Ty::Never | Ty::Error) {
+                    let diagnostic =
+                        self.error("cannot-infer", span, copy_text(self.budget, message)?)?;
                     self.append(&mut diagnostics, diagnostic)?;
                 }
             }

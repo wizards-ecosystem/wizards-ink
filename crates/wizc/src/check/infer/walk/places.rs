@@ -117,6 +117,7 @@ Ok(())
         write: bool,
         span: Span,
     ) -> CheckResult<()> {
+        let open = checker.hole_open(&base_ty)?;
         let mut container = checker.shallow(&base_ty)?;
         match &mut container {
             Ty::List(_) | Ty::Bytes => {
@@ -200,6 +201,7 @@ Ok(())
             }
             Ty::Never => self.result(materialize::never_type(self.budget)?)?,
             Ty::Error => self.result(materialize::error_type(self.budget)?)?,
+            Ty::Var(_) if open => self.result(checker.unreached(&base_ty, span)?)?,
             Ty::Var(_) => {
                 checker.error(
                     "cannot-infer",

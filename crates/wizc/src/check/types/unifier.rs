@@ -78,6 +78,7 @@ impl MarkPlan {
         materializer: &M,
         storage: &UnifierStorage,
         discovered: Result<(), M::Error>,
+        settled: fn() -> Ty,
     ) -> Result<(), M::Error> {
         let count = self.variables.len();
         let prepared = (|| {
@@ -122,7 +123,7 @@ impl MarkPlan {
             return Err(error);
         }
         for variable in self.variables {
-            unifier.publish_prepared_binding(variable, Some(Ty::Error));
+            unifier.publish_prepared_binding(variable, Some(settled()));
         }
         Ok(())
     }
@@ -626,6 +627,7 @@ impl Unifier {
         ty: &Ty,
         materializer: &M,
         storage: &UnifierStorage,
+        settled: fn() -> Ty,
     ) -> Result<(), M::Error> {
         let mut pending = PrepaidWorkspace::new_for(materializer)?;
         let mut plan = MarkPlan::new_for(materializer)?;
@@ -643,7 +645,7 @@ impl Unifier {
             Ok(())
         })();
         let discovered = pending.finish(materializer, discovered);
-        plan.publish(self, materializer, storage, discovered)
+        plan.publish(self, materializer, storage, discovered, settled)
     }
 
     pub(super) fn size_exceeds_with<M: Producer>(

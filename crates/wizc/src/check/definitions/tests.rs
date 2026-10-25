@@ -2592,6 +2592,7 @@ fn direct_assembly_fixture() -> DirectAssemblyFixture {
         expr: ExprId(0),
         span: Span::new(3, 4),
         ty: Ty::Float,
+        expected: Some("Float".to_string()),
     });
     let mut expected = ModuleTables::default();
     expected.expr_tys.extend(published.expr_tys.clone());

@@ -292,6 +292,9 @@ pub struct Hole {
     pub expr: ast::ExprId,
     pub span: crate::span::Span,
     pub ty: types::Ty,
+    /// The type text its warning and its run-time panic both say, when
+    /// anything pinned it down.
+    pub expected: Option<String>,
 }
 
 /// One name a body introduces: a `let`, a `var`, a parameter, or a pattern

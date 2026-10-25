@@ -1,0 +1,7 @@
+fn n() -> Int {
+    ???[0]
+}
+
+fn main() uses io {
+    print("{n()}")
+}

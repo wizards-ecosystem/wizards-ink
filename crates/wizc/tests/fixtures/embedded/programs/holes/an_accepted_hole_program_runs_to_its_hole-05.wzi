@@ -1,0 +1,15 @@
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn n() -> Int {
+    var s = 0
+    for x in ??? {
+        s += twice(x)
+    }
+    s
+}
+
+fn main() uses io {
+    print("{n()}")
+}

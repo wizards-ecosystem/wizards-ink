@@ -1,0 +1,11 @@
+fn n() -> Int {
+    var s = 0
+    for x in ??? {
+        s += x.len()
+    }
+    s
+}
+
+fn main() uses io {
+    print("{n()}")
+}

@@ -1,0 +1,7 @@
+fn add() -> Int {
+    ??? + ???
+}
+
+fn main() uses io {
+    print("{add()}")
+}

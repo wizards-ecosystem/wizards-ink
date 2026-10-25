@@ -243,7 +243,8 @@ impl Patterns<'_, '_> {
                     span,
                 )?;
             }
-            (Ty::Error | Ty::Never, _, _) | (Ty::Var(_), _, true) => {
+            // A plain name bound to a value that never arrives is still typed: Never.
+            (Ty::Error, _, _) | (Ty::Never, _, true) | (Ty::Never, Some(_), _) | (Ty::Var(_), _, true) => {
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             }
             (_, None, false) => self.bind_name(
@@ -524,7 +525,7 @@ impl Patterns<'_, '_> {
             Ty::Enum(found, ref targs) if found == enm => {
                 self.bind_variant_pattern(PatternInput { pat, shared }, enm, targs, variant, args)?;
             }
-            Ty::Var(_) => {
+            Ty::Var(_) if self.checker.hole_open(expected)? => {
                 let budget = self.checker.budget;
                 let targs = self
                     .checker
@@ -605,7 +606,7 @@ impl Patterns<'_, '_> {
                     span,
                 )?;
             }
-            Ty::Var(_) => {
+            Ty::Var(_) if self.checker.hole_open(expected)? => {
                 let budget = self.checker.budget;
                 let targs = self
                     .checker

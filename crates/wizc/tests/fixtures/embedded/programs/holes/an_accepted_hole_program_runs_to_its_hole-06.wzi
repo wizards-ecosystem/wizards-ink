@@ -1,0 +1,5 @@
+fn main() uses io {
+    for x in ??? {
+        print("{x}")
+    }
+}
