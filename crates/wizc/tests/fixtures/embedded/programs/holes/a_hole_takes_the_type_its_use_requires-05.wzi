@@ -1,0 +1,11 @@
+fn total() -> Int {
+    var sum = 0
+    for x in ??? {
+        sum += x
+    }
+    sum
+}
+
+fn main() uses io {
+    print("{total()}")
+}

@@ -227,6 +227,75 @@ fn a_hole_never_cascades() {
     assert!(!session.checked.has_errors());
 }
 
+const UNPINNED: &str = "nothing here says what `???` should be: annotate it, or fill in enough around it that the compiler can tell";
+
+#[test]
+fn a_hole_takes_the_type_its_use_requires() {
+    // A pattern, an operator, a call and a loop each say something about the
+    // value they are handed; a hole there is that, not a mismatch.
+    let cases = [
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-01.wzi"
+            ),
+            "`???` here is Option<Int>",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-02.wzi"
+            ),
+            "`???` here is Option<Int>",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-03.wzi"
+            ),
+            UNPINNED,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-04.wzi"
+            ),
+            "`???` here is fn(Int) -> Int",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-05.wzi"
+            ),
+            UNPINNED,
+        ),
+    ];
+    for (source, message) in cases {
+        let session = session(source);
+        let found = session.diagnostics().unwrap();
+        let shown: Vec<(&str, &str)> = found
+            .iter()
+            .map(|e| (e.diagnostic.code, e.diagnostic.message.as_str()))
+            .collect();
+        assert_eq!(shown, vec![("hole", message)], "{source}");
+        assert!(!session.checked.has_errors(), "{source}");
+    }
+    let mistaken = session(include_str!(
+        "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-06.wzi"
+    ));
+    let found = mistaken.diagnostics().unwrap();
+    let shown: Vec<(&str, &str)> = found
+        .iter()
+        .map(|e| (e.diagnostic.code, e.diagnostic.message.as_str()))
+        .collect();
+    // And a hole is no cover for a real mistake beside it.
+    assert_eq!(
+        shown,
+        vec![
+            ("hole", "`???` here is Int"),
+            (
+                "type-mismatch",
+                "this expression has type String, but Int is required here"
+            ),
+        ]
+    );
+}
+
 #[test]
 fn a_hole_nothing_pins_down_says_so() {
     let unpinned = session(include_str!(
@@ -433,6 +502,30 @@ fn a_hole_the_run_reaches_says_what_belonged_there() {
     assert_eq!(
         wizc::interp::eval::hole_message(world, Some(&wizc::check::types::Ty::Int)),
         "reached a hole: `???` here has to be Int"
+    );
+}
+
+#[test]
+fn a_reached_hole_says_what_its_warning_says() {
+    let session = session(include_str!(
+        "fixtures/embedded/programs/holes/a_reached_hole_says_what_its_warning_says-01.wzi"
+    ));
+    let found = session.diagnostics().unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].diagnostic.message, "`???` here is Result<Int, _>");
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let mut out = Vec::new();
+    let failure = wizc::interp::run_main(
+        &session.checked,
+        &units,
+        Vec::new(),
+        wizc::interp::eval::TEST_SEED,
+        &mut out,
+    )
+    .unwrap_err();
+    assert!(
+        failure.contains("reached a hole: `???` here has to be Result<Int, _>"),
+        "{failure}"
     );
 }
 

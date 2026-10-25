@@ -1,0 +1,14 @@
+enum AppError {
+    Usage(String)
+}
+
+fn lift<E: ConvertsTo<AppError>>(result: Result<Int, E>) -> Result<Int, AppError> {
+    Ok(try result)
+}
+
+fn main() uses io {
+    match lift(???) {
+        Ok(n) => print("{n}")
+        Err(_) => print("failed")
+    }
+}

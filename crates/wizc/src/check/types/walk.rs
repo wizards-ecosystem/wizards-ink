@@ -651,7 +651,9 @@ pub(super) fn write_to<M: Producer>(
                 Ty::Str => materializer.append(out.as_mut(), &mut text_capacity, "String")?,
                 Ty::Bytes => materializer.append(out.as_mut(), &mut text_capacity, "Bytes")?,
                 Ty::Never => materializer.append(out.as_mut(), &mut text_capacity, "Never")?,
-                Ty::Error => materializer.append(out.as_mut(), &mut text_capacity, "{error}")?,
+                Ty::Error => {
+                    materializer.append(out.as_mut(), &mut text_capacity, names.unsettled())?
+                }
                 Ty::Var(_) => materializer.append(out.as_mut(), &mut text_capacity, "_")?,
                 Ty::Param(index) => {
                     materializer.work(1)?;

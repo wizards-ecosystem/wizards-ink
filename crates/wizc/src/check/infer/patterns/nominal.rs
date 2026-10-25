@@ -524,6 +524,34 @@ impl Patterns<'_, '_> {
             Ty::Enum(found, ref targs) if found == enm => {
                 self.bind_variant_pattern(PatternInput { pat, shared }, enm, targs, variant, args)?;
             }
+            Ty::Var(_) => {
+                let budget = self.checker.budget;
+                let targs = self
+                    .checker
+                    .fresh_many(self.checker.world.enum_info(enm).generics as usize)?;
+                let result = (|| {
+                    let found = materialize::enum_type(
+                        budget,
+                        enm,
+                        materialize::copy_tys(budget, &targs)?,
+                    )?;
+                    let result = self.checker.unify_at(
+                        &found,
+                        expected,
+                        variant.span,
+                        "this variant pattern",
+                    );
+                    retire::finish(budget, found, result)?;
+                    self.bind_variant_pattern(
+                        PatternInput { pat, shared },
+                        enm,
+                        &targs,
+                        variant,
+                        args,
+                    )
+                })();
+                retire::finish(budget, targs, result)?;
+            }
             Ty::Error | Ty::Never => {
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?
             }
@@ -576,6 +604,31 @@ impl Patterns<'_, '_> {
                     args,
                     span,
                 )?;
+            }
+            Ty::Var(_) => {
+                let budget = self.checker.budget;
+                let targs = self
+                    .checker
+                    .fresh_many(self.checker.world.struct_info(structure).generics as usize)?;
+                let result = (|| {
+                    let found = materialize::struct_type(
+                        budget,
+                        structure,
+                        materialize::copy_tys(budget, &targs)?,
+                    )?;
+                    let result =
+                        self.checker
+                            .unify_at(&found, expected, span, "this struct pattern");
+                    retire::finish(budget, found, result)?;
+                    self.bind_struct_pattern(
+                        PatternInput { pat, shared },
+                        structure,
+                        &targs,
+                        args,
+                        span,
+                    )
+                })();
+                retire::finish(budget, targs, result)?;
             }
             Ty::Error | Ty::Never => {
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?

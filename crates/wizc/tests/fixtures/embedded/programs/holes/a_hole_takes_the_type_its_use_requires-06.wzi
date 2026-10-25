@@ -1,0 +1,8 @@
+fn flip() -> Int {
+    let n: Int = -???
+    n + "one"
+}
+
+fn main() uses io {
+    print("{flip()}")
+}

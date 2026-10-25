@@ -1,0 +1,7 @@
+fn flip() -> Int {
+    -???
+}
+
+fn main() uses io {
+    print("{flip()}")
+}
