@@ -158,6 +158,7 @@ Ok(())
 
     /// With `open`, only a hole typed the first argument and the call is never reached.
     fn overload_error_arguments(&mut self, state: Overload, open: Option<Ty>) -> CheckResult<()> {
+        let unreached = open.is_some();
         let done = state.first.map(|index| state.call.args[index].value);
         let mut args = Vec::new();
         let mut capacity = 0;
@@ -187,7 +188,11 @@ Ok(())
 
             Ok(())
         })?;
-        self.ignored_arguments(args)?;
+        if unreached {
+            self.unreached_arguments(args)?;
+        } else {
+            self.ignored_arguments(args)?;
+        }
 
         Ok(())
     }
@@ -482,7 +487,7 @@ Ok(())
             }
             if checker.hole_open(&first_ty)? {
                 walk.result(checker.unreached(&first_ty, span)?)?;
-                walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
+                walk.unreached_arguments(materialize::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }
             if !checker.is_resolved(&first_ty)? {

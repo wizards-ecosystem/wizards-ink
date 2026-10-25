@@ -322,6 +322,31 @@ fn a_hole_takes_the_type_its_use_requires() {
             ("hole", UNPINNED.to_string()),
         ]
     );
+    // The arguments of a call only a hole reaches are still checked.
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-10.wzi"
+        )),
+        vec![
+            ("hole", UNPINNED.to_string()),
+            (
+                "unknown-name",
+                "cannot find `nope`. Did you mean `None`?".to_string()
+            ),
+        ]
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-11.wzi"
+        )),
+        vec![
+            ("hole", UNPINNED.to_string()),
+            (
+                "pattern-type",
+                "`Nope` names no variant or struct in scope".to_string()
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -734,6 +759,27 @@ fn an_accepted_hole_program_runs_to_its_hole() {
             ),
             "reached a hole: `???` here has to be Int",
             2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-24.wzi"
+            ),
+            unpinned,
+            12,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-25.wzi"
+            ),
+            unpinned,
+            10,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-26.wzi"
+            ),
+            unpinned,
+            18,
         ),
         (
             include_str!(

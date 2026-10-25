@@ -700,6 +700,35 @@ impl Unifier {
         pending.finish(materializer, result)
     }
 
+    pub(super) fn open_only_where_with<M: Producer>(
+        &self,
+        ty: &Ty,
+        materializer: &M,
+        mut open: impl FnMut(u32) -> Result<bool, M::Error>,
+    ) -> Result<bool, M::Error> {
+        let mut pending = PrepaidWorkspace::new_for(materializer)?;
+        let result = (|| {
+            let mut free = false;
+            pending.frame(materializer, || ty)?;
+            while !pending.is_empty() {
+                materializer.work(1)?;
+                let ty = pending
+                    .pop(materializer)?
+                    .expect("a pending open type");
+                let ty = self.shallow_ref_with(ty, materializer)?;
+                if let Ty::Var(var) = ty {
+                    if !open(*var)? {
+                        return Ok(false);
+                    }
+                    free = true;
+                }
+                schedule_read_children(materializer, &mut pending, ty)?;
+            }
+            Ok(free)
+        })();
+        pending.finish(materializer, result)
+    }
+
     pub(super) fn occurs_with<M: Producer>(
         &self,
         var: u32,
