@@ -238,7 +238,9 @@ with `internal bytecode invariant failed ... ownership declarations agree with t
 payloads`. `let upload = uploads.receive() ?? break` in the writer and
 `let upload = match prepared { ... _ => return Err(...) }` in `build` both hit it. The
 program uses `while let` and a match whose arms produce the result instead; the defect is
-open and is not fixed by this change.
+open and is not fixed by this change. On 2026-10-24 commit `8ebc78ba` fixed it, with the
+`a_diverging_arm_leaves_the_bound_resource_linear` fixtures in
+[resources.rs](../../crates/wizc/tests/resources.rs); the program keeps its rewrite.
 
 The README procedure was run once with a debug `wzi` built from this change, from a fresh
 directory holding the four dependency files and empty `artifacts/` and `releases/`:

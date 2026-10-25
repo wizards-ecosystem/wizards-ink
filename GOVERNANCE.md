@@ -69,7 +69,10 @@ One integrator owns `main`: the owner, or a contributor the owner names in
 [docs/lanes.md](docs/lanes.md). Only the integrator updates `main`, once a day, by merging
 reviewed pull requests after the merge tier passes on the combined tree
 ([CONTRIBUTING.md](CONTRIBUTING.md#handing-work-to-main)). The integrator merges, resolves
-conflicts and returns a failing branch to its author, and decides nothing the owner decides.
+conflicts and returns a failing branch to its author, and decides nothing the owner decides,
+except the M1 declarations
+[ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)
+delegates to it as release delegate.
 
 ## Releases and publication
 

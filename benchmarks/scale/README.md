@@ -4,7 +4,9 @@ This directory measures compiler latency, query work, process resident memory an
 concurrent clients as projects grow, the evidence
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) asks for.
 The runner reports every published threshold miss; it does not declare a roadmap row
-held. The owner makes that declaration from retained evidence.
+held. A declaration makes that judgment from retained evidence: the owner's, or for M1
+the release delegate's under
+[ADR-0167](../../docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md).
 
 ## Thresholds
 

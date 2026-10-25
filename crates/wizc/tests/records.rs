@@ -206,8 +206,8 @@ fn every_owner_decision_has_one_current_record() {
 
 const ROW_STATUS: [&str; 2] = ["held", "open"];
 
-/// The dated records the research index labels an owner declaration, as the
-/// roadmap spells their paths.
+/// The dated records the research index labels a declaration, as the roadmap
+/// spells their paths.
 fn declaration_records(index: &str) -> BTreeSet<String> {
     let mut records = BTreeSet::new();
     for line in index.lines() {

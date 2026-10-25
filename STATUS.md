@@ -31,7 +31,7 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 | Numerics and bytes | `Int8` to `Uint128` with exact contextual literals, the bit operators, raw `Float32` and `Float64`, and `Bytes` with copy-on-write slices, endian access, checked UTF-8 and byte file I/O, on the tree walker, VM and native tier | 128-bit arithmetic, raw `%` and byte operations run through attributed VM fallback inside native code; portable bytecode v1 refuses the domains; no network byte I/O exists |
 | Tree walker | The reference interpreter | Shared non-concurrent subset only; it refuses concurrency explicitly |
 | Bytecode VM | The default runner for `run` and `test` | Where structured concurrency lives |
-| Independent semantic checks | Mathematical integer expectations and bounded Core references cover calls, control, snapshot captures, owner delivery, cleanup and suspension. Structural, initialization, ownership and borrow validation surrounds ownership optimization. Pointwise primitive facts check typed operands, annotations, returns and ordered call seating. Debug source, memory-rewrite and native preparation/join inspections and a finite complete-native arithmetic/control domain are implemented and tested | [Selected conformance and sensitivity evidence](docs/research/semantic-oracles-2026-09-05.md) and [pass contracts](docs/design/compiler-architecture.md#pass-contracts); unknown projected and producer-classified representations remain a trust boundary. The references admit named finite subsets; suspension observations certify a bounded protocol, and translation checks do not prove arbitrary native code. Every oracle test passed in the merge tier at `3b2fea43`; G-023 awaits its declaration |
+| Independent semantic checks | Mathematical integer expectations and bounded Core references cover calls, control, snapshot captures, owner delivery, cleanup and suspension. Structural, initialization, ownership and borrow validation surrounds ownership optimization. Pointwise primitive facts check typed operands, annotations, returns and ordered call seating. Debug source, memory-rewrite and native preparation/join inspections and a finite complete-native arithmetic/control domain are implemented and tested | [Selected conformance and sensitivity evidence](docs/research/semantic-oracles-2026-09-05.md) and [pass contracts](docs/design/compiler-architecture.md#pass-contracts); unknown projected and producer-classified representations remain a trust boundary. The references admit named finite subsets; suspension observations certify a bounded protocol, and translation checks do not prove arbitrary native code. Every oracle test passed in the merge tier at `3b2fea43`; G-023's declaration waits for the combined candidate's merge tier and unattended runs |
 | Interfaces | Explicit `interface` and `conform` declarations, coherent conditional conformance, UFCS requirements and authority ceilings; the eight interface crucibles run on the applicable backends; `try` converts a differing error through its one `ConvertsTo` conformance on the `Err` path | [Implementation and tests](docs/research/explicit-interfaces-2026-10-02.md); G-046 remains open pending its hold dependencies and declaration |
 | Effects | Rank-1 inference across the call graph; `uses` checked both ways; stored and returned function types carry effect rows ordered by inclusion, and a value is held to the row it flows into | Parameter callbacks stay capture-polymorphic; `wzi fix` does not write rows |
 | Authority | Compiler-computed report; whole-program `--allow` and `--deny-all` narrowing at launch, for `run`, `test` and `repl`; the root `Caps` it authorizes handed to `fn main(caps: Caps)` | Attenuation, scoped grants, capability-taking primitives, and package approval are M2 work |
@@ -58,7 +58,7 @@ restrictions; hosted platform qualification remains open.
 
 ## Implemented but experimental or incomplete
 
-M1's feature implementations are ahead of its qualification and owner declarations.
+M1's feature implementations are ahead of its qualification and declarations.
 The [completion order](ROADMAP.md#m1-completion-order) retains every remaining gate.
 Integrated on `main` and passing the merge tier: the `read` parameter mode and its
 cleanup/default argument checks, the WZA-010 indexed and keyed place repair, the WZA-014
@@ -75,7 +75,7 @@ run and is requalified with the other tasks at the candidate.
 The quiet-host measurements, exact-candidate unattended qualification and declarations
 remain outstanding. Under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) the integrator declares M1 rows as release
 delegate. G-135 is part of the declaration packet; the four standing rows retain their
-later delivery stages. G-030 holds on the study's executable answer keys; the six-reader
+later delivery stages. G-030's acceptance is the study's executable answer keys; the six-reader
 study is G-136, a Gate 2 item ([ADR-0166](docs/decisions/0166-the-reader-study-gates-the-public-preview.md)), and no predictability result is claimed
 until it holds.
 

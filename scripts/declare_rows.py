@@ -63,6 +63,16 @@ def roadmap_rows(text: str) -> dict[str, tuple[int, list[str]]]:
     return rows
 
 
+def milestone_rows(text: str, milestone: str) -> set[str]:
+    rows, inside = set(), False
+    for line in text.split("\n"):
+        if line.startswith("### "):
+            inside = line.startswith(f"### {milestone}:")
+        elif inside and line.startswith("| G-"):
+            rows.add(lanes.cells(line)[0])
+    return rows
+
+
 def readiness_defects(batch: list[str], roadmap: str) -> list[str]:
     try:
         statuses = lanes.read_roadmap(roadmap)
@@ -134,6 +144,31 @@ DECLARERS = {
         "[ADR-0167](../decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)"
     ),
 }
+POSSESSIVE = {"owner": "The owner's", "release-delegate": "The release delegate's"}
+ACCEPTANCE = {
+    "owner": "",
+    "release-delegate": " The delegate accepts responsibility for it, and the owner may reopen it.",
+}
+SCOPE = {"release-delegate": "M1"}
+
+
+def scope_defects(batch: list[str], roadmap: str, declarer: str) -> list[str]:
+    milestone = SCOPE.get(declarer)
+    if milestone is None:
+        return []
+    within = milestone_rows(roadmap, milestone)
+    return [
+        f"{row} is not an {milestone} row, and the {declarer} declares only {milestone} rows"
+        for row in batch
+        if row not in within
+    ]
+
+
+def declarer_of(text: str) -> str:
+    for declarer, who in DECLARERS.items():
+        if f"{who} declared " in text:
+            return declarer
+    raise DeclareError("the record names no declarer")
 
 
 def draft(
@@ -147,7 +182,7 @@ def draft(
     who = DECLARERS[declarer]
     batch = sorted(set(batch))
     roadmap = read(root / "ROADMAP.md")
-    defects = readiness_defects(batch, roadmap)
+    defects = readiness_defects(batch, roadmap) + scope_defects(batch, roadmap, declarer)
     if defects:
         raise DeclareError("\n".join(defects))
     revision = resolve_revision(root, reference)
@@ -188,7 +223,7 @@ def draft(
     )
     text = f"""# Milestone and gate declarations, {day}
 
-{who} declared {listed(batch)} held on {day}. This record is the evidence behind that
+{who} declared {listed(batch)} held on {day}.{ACCEPTANCE[declarer]} This record is the evidence behind that
 declaration under the release rule in [GOVERNANCE.md](../../GOVERNANCE.md): it binds one
 source revision to the jobs the rows require, the retained evidence, the known limitations,
 the compatibility promise, the artifacts, and the public wording. It is evidence, not law.
@@ -249,8 +284,9 @@ def apply(root: Path, record: Path) -> list[str]:
     )
     if not batch:
         raise DeclareError(f"{record} declares no rows")
+    declarer = declarer_of(text)
     roadmap = read(root / "ROADMAP.md")
-    defects = readiness_defects(batch, roadmap)
+    defects = readiness_defects(batch, roadmap) + scope_defects(batch, roadmap, declarer)
     if defects:
         raise DeclareError("\n".join(defects))
 
@@ -268,7 +304,7 @@ def apply(root: Path, record: Path) -> list[str]:
         raise DeclareError(f"{INDEX} has no declaration row to insert beside")
     index.insert(
         at,
-        f"| [{name}]({name}) | declaration | The declaration of {listed(batch)} | "
+        f"| [{name}]({name}) | declaration | {POSSESSIVE[declarer]} declaration of {listed(batch)} | "
         f"{listed(batch)} {'is' if len(batch) == 1 else 'are'} held at `{revision[:7]}`; "
         "the record states the evidence and limitations |",
     )

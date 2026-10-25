@@ -7,7 +7,7 @@ against fixed executable answer keys. It fixes who may take part, how sessions r
 is recorded, when a wrong answer counts as a material misconception, and what a
 misconception obliges the project to do before the row is signed off.
 
-The row cannot start until G-055 holds
+The row cannot start until G-030 holds
 ([ADR-0149](../../docs/decisions/0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md)).
 These materials may be prepared and piloted before then; no counted session runs before
 then.
