@@ -220,8 +220,18 @@ fn calls_that_run_the_general_plan_say_why() {
     assert_eq!(
         general,
         [
-            ("measured", "value.size()", Some("size"), Some("requirement")),
-            ("main", "relay(ch, [1], [2])", Some("relay"), Some("declined")),
+            (
+                "measured",
+                "value.size()",
+                Some("size"),
+                Some("requirement")
+            ),
+            (
+                "main",
+                "relay(ch, [1], [2])",
+                Some("relay"),
+                Some("declined")
+            ),
         ]
     );
     let text = wizc::memory::render(&report);
@@ -235,7 +245,10 @@ fn calls_that_run_the_general_plan_say_why() {
         text.contains("runs the general plan of `relay`: the checker declined its Copy plan"),
         "{text}"
     );
-    assert!(text.contains("it is not a call site and has no line"), "{text}");
+    assert!(
+        text.contains("it is not a call site and has no line"),
+        "{text}"
+    );
 }
 
 #[test]

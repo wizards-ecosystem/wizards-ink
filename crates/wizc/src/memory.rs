@@ -158,21 +158,22 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
         }
         let copy = program.copy_of.contains_key(&BodyId(body_index as u32));
         let mut decisions = Vec::new();
-        let mut add = |kind, path: u32, span, callee, crossing, reason| -> Result<(), ExplainError> {
-            decisions.push(Decision {
-                kind,
-                place: session.text_of(index, span)?,
-                hops: program.paths[path as usize]
-                    .iter()
-                    .filter(|proj| !matches!(proj, Proj::Slice(..)))
-                    .count(),
-                callee,
-                crossing,
-                reason,
-                at: session.location_of(index, span)?,
-            });
-            Ok(())
-        };
+        let mut add =
+            |kind, path: u32, span, callee, crossing, reason| -> Result<(), ExplainError> {
+                decisions.push(Decision {
+                    kind,
+                    place: session.text_of(index, span)?,
+                    hops: program.paths[path as usize]
+                        .iter()
+                        .filter(|proj| !matches!(proj, Proj::Slice(..)))
+                        .count(),
+                    callee,
+                    crossing,
+                    reason,
+                    at: session.location_of(index, span)?,
+                });
+                Ok(())
+            };
         for (pc, (op, span)) in body.code.iter().zip(&body.spans).enumerate() {
             match op {
                 Op::Call(_, Callee::Builtin(id), start, 2, _)
@@ -267,7 +268,9 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                         mode: OperandMode::Copy | OperandMode::Move,
                     },
                 )
-                | Op::TupleWrite(_, path, _, _, _) => add("written", *path, *span, None, None, None)?,
+                | Op::TupleWrite(_, path, _, _, _) => {
+                    add("written", *path, *span, None, None, None)?
+                }
                 _ => {}
             }
         }
@@ -407,7 +410,9 @@ pub fn render(report: &[FnMemory]) -> String {
                     "runs the general plan of `{callee}`: the dictionary names its implementation at run time"
                 ),
                 ("general", Some(callee)) => {
-                    format!("runs the general plan of `{callee}`: the checker declined its Copy plan")
+                    format!(
+                        "runs the general plan of `{callee}`: the checker declined its Copy plan"
+                    )
                 }
                 ("sliced", _) => {
                     "a window over shared storage, which it keeps alive while it lives".to_string()
