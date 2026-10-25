@@ -26,6 +26,7 @@ fn main() uses io {
     let ch: Channel<Ledger> = channel(1)
     ch.send(open("a"))
     ch.close()
+    print("the channel is closed")
     match ch.receive() {
         Some(l) => close(hold(l))
         None => {}
