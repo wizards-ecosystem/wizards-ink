@@ -1,0 +1,19 @@
+fn main() uses io {
+    let r = Ledger(name: "r")
+    var i = 0
+    loop {
+        i += 1
+        if i > 3 {
+            break
+        }
+        close(r)
+        panic(
+            if i < 10 {
+                continue
+            } else {
+                "stop"
+            },
+        )
+    }
+    print("after")
+}

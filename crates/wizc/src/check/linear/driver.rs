@@ -25,8 +25,8 @@ pub(super) struct ClosureState<'a> {
     pub(super) block_slot_capacity: u64,
     pub(super) loop_floors: Vec<(usize, usize)>,
     pub(super) loop_floor_capacity: u64,
-    pub(super) break_states: Vec<loops::BreakGroup<'a>>,
-    pub(super) break_state_capacity: u64,
+    pub(super) loop_exits: Vec<loops::LoopExits<'a>>,
+    pub(super) loop_exit_capacity: u64,
     pub(super) closing: Option<StructId>,
     pub(super) spawned: Option<(ExprId, u32)>,
     pub(super) body: Span,
@@ -38,6 +38,7 @@ pub(super) struct MatchState<'a> {
     entry: State<'a>,
     merged: Option<State<'a>>,
     flow: Flow,
+    entry_flow: Flow,
 }
 
 pub(super) struct BlockState<'a> {
@@ -60,7 +61,7 @@ pub(super) enum Frame<'a> {
     Unwind(Span),
     Drops(Span),
     Maybe(ExprId, Use),
-    Rejoin(State<'a>),
+    Rejoin(State<'a>, Flow),
     Arguments(ExprId, &'a [ast::Arg]),
     PreCall(ExprId),
     Writebacks(ExprId),
@@ -77,6 +78,7 @@ pub(super) enum Frame<'a> {
     IfElse {
         entry: State<'a>,
         else_branch: Option<ExprId>,
+        flow: Flow,
     },
     IfJoin {
         then_state: State<'a>,
@@ -121,6 +123,7 @@ pub(super) enum Frame<'a> {
     LoopBody {
         kind: &'a ast::LoopKind,
         span: Span,
+        entry: Option<State<'a>>,
     },
     LoopFinish(loops::LoopState<'a>),
 }
@@ -168,7 +171,6 @@ impl<'a> Work<'a> {
     }
 
     pub(super) fn aggregate(&mut self, values: &[ExprId]) -> Result<()> {
-        self.push(|| Frame::Flow(Flow::Normal))?;
         for expr in values.iter().rev() {
             self.push(|| Frame::Consume(*expr))?;
         }
@@ -214,11 +216,13 @@ impl<'a> Walk<'a> {
                     if own {
                         self.own_result(expr, work.flow)?;
                     }
+                    // A `Never` expression or a hole never completes; a `break` or
+                    // `continue` inside it already left its state with its loop.
                     self.budget.lookup(4)?;
                     if !work.flow.diverges()
-                        && matches!(self.tables.expr_tys.get(&expr), Some(Ty::Never))
+                        && crate::check::never_yields(self.tables, self.ast, expr)
                     {
-                        work.flow = Flow::Return;
+                        work.flow = Flow::Diverged;
                     }
                 }
                 Frame::Flow(flow) => work.flow = flow,
@@ -248,10 +252,14 @@ impl<'a> Walk<'a> {
                 Frame::Drops(span) => self.record_drops(span, 0)?,
                 Frame::Maybe(expr, usage) => {
                     let entry = self.state.copy_in(self.budget)?;
-                    work.push(|| Frame::Rejoin(entry))?;
+                    let flow = work.flow;
+                    work.push(|| Frame::Rejoin(entry, flow))?;
                     work.push(|| Frame::Expr(expr, usage))?;
                 }
-                Frame::Rejoin(entry) => self.rejoin(entry)?,
+                Frame::Rejoin(entry, flow) => {
+                    self.rejoin(entry, work.flow)?;
+                    work.flow = flow;
+                }
                 Frame::PreCall(expr) => {
                     self.check_access(expr)?;
                     self.check_update(expr)?;
@@ -302,7 +310,6 @@ impl<'a> Walk<'a> {
                     args,
                     optional,
                 } => {
-                    work.push(|| Frame::Flow(Flow::Normal))?;
                     work.push(|| Frame::Writebacks(expr))?;
                     if self.receiver_reads(expr)? && self.read_loan(base)? {
                         work.push(|| Frame::EndReadLoan)?;
@@ -314,7 +321,8 @@ impl<'a> Walk<'a> {
                     }
                     if optional {
                         let state = self.state.copy_in(self.budget)?;
-                        work.push(|| Frame::Rejoin(state))?;
+                        let flow = work.flow;
+                        work.push(|| Frame::Rejoin(state, flow))?;
                     }
                     work.push(|| Frame::Arguments(expr, args))?;
                 }
@@ -323,13 +331,22 @@ impl<'a> Walk<'a> {
                     else_branch,
                 } => {
                     let entry = self.state.copy_in(self.budget)?;
-                    work.push(|| Frame::IfElse { entry, else_branch })?;
+                    let flow = work.flow;
+                    work.push(|| Frame::IfElse {
+                        entry,
+                        else_branch,
+                        flow,
+                    })?;
                     work.push(|| Frame::Consume(then_branch))?;
                     work.push(|| Frame::Expr(then_branch, Use::Value))?;
                 }
-                Frame::IfElse { entry, else_branch } => {
+                Frame::IfElse {
+                    entry,
+                    else_branch,
+                    flow,
+                } => {
                     let then_state = std::mem::replace(&mut self.state, entry);
-                    let then_flow = work.flow;
+                    let then_flow = std::mem::replace(&mut work.flow, flow);
                     work.push(|| Frame::IfJoin {
                         then_state,
                         then_flow,
@@ -337,8 +354,6 @@ impl<'a> Walk<'a> {
                     if let Some(branch) = else_branch {
                         work.push(|| Frame::Consume(branch))?;
                         work.push(|| Frame::Expr(branch, Use::Value))?;
-                    } else {
-                        work.push(|| Frame::Flow(Flow::Normal))?;
                     }
                 }
                 Frame::IfJoin {
@@ -347,19 +362,22 @@ impl<'a> Walk<'a> {
                 } => work.flow = self.join(then_state, then_flow, work.flow)?,
                 Frame::Match(arms) => {
                     let entry = self.state.copy_in(self.budget)?;
+                    let entry_flow = work.flow;
                     work.push(|| {
                         Frame::MatchNext(MatchState {
                             arms,
                             next: 0,
                             entry,
                             merged: None,
-                            flow: Flow::Return,
+                            flow: Flow::Diverged,
+                            entry_flow,
                         })
                     })?;
                 }
                 Frame::MatchNext(mut state) => {
                     if let Some(arm) = state.arms.get(state.next) {
                         state.next += 1;
+                        work.flow = state.entry_flow;
                         self.set_state(state.entry.copy_in(self.budget)?)?;
                         self.open_block()?;
                         self.bind_pattern(arm.pat)?;
@@ -430,7 +448,6 @@ impl<'a> Walk<'a> {
                     self.bind_pattern(target)?;
                     self.consume_result(value)?;
                     self.discard_pattern(target, span)?;
-                    work.flow = Flow::Normal;
                 }
                 Frame::Assignment {
                     target,
@@ -449,7 +466,6 @@ impl<'a> Walk<'a> {
                         self.record_unwind(span)?;
                         self.record_assign_unwinds(target)?;
                     }
-                    work.flow = Flow::Normal;
                 }
                 Frame::AssignTarget {
                     target,
@@ -474,10 +490,11 @@ impl<'a> Walk<'a> {
                     }
                 }
                 Frame::Loop { kind, span } => self.start_loop(kind, span, &mut work)?,
-                Frame::LoopBody { kind, span } => self.start_loop_body(kind, span, &mut work)?,
+                Frame::LoopBody { kind, span, entry } => {
+                    self.start_loop_body(kind, span, entry, &mut work)?
+                }
                 Frame::LoopFinish(state) => {
-                    self.finish_loop(state, work.flow)?;
-                    work.flow = Flow::Normal;
+                    work.flow = self.finish_loop(state, work.flow)?;
                 }
             }
         }

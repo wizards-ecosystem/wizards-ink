@@ -1,0 +1,64 @@
+fn int_if(c: Bool) -> Int {
+    let r = if c { 1 } else { panic("int") }
+    r
+}
+
+fn bool_or(c: Bool) -> Bool {
+    let ok = c || panic("bool")
+    ok
+}
+
+fn float_match(n: Int) -> Float {
+    let r = match n {
+        0 => 1.5
+        _ => panic("float")
+    }
+    r
+}
+
+fn byte_if(c: Bool) -> Uint8 {
+    let r: Uint8 = if c { 7 } else { panic("byte") }
+    r
+}
+
+fn f32_if(c: Bool) -> Float32 {
+    let r: Float32 = if c { Float32(2.0) } else { panic("f32") }
+    r
+}
+
+fn f64_if(c: Bool) -> Float64 {
+    let r: Float64 = if c { Float64(3.0) } else { panic("f64") }
+    r
+}
+
+fn unit_if(c: Bool) uses io {
+    let r: () = if c { print("unit") } else { panic("unit") }
+    r
+}
+
+fn opt_int(o: Int?) -> Int {
+    let r = o ?? panic("none")
+    r
+}
+
+fn block_arm(n: Int) -> Int {
+    let r = match n {
+        0 => n
+        _ => {
+            let m = n + 1
+            panic("block {m}")
+        }
+    }
+    r
+}
+
+fn pick<T>(c: Bool, x: T) -> T {
+    if c { x } else { panic("no") }
+}
+
+fn main() uses io {
+    print("{int_if(true)} {bool_or(true)} {float_match(0)} {byte_if(true)}")
+    print("{f32_if(true)} {f64_if(true)} {opt_int(Some(4))} {block_arm(0)}")
+    unit_if(true)
+    print("{pick(true, 9)}")
+}

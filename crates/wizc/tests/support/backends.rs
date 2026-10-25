@@ -3,10 +3,12 @@
 
 use wizc::{interp, project, vm};
 
-/// What one launch of `main` printed and the panic it ended with, if any.
+/// What one launch of `main` printed, its exit status, and the panic it ended
+/// with, if any.
 #[derive(Debug, PartialEq)]
 pub struct Launched {
     pub stdout: String,
+    pub code: u8,
     pub failure: Option<String>,
 }
 
@@ -58,6 +60,7 @@ pub fn launch_everywhere_with(
             "tree",
             Launched {
                 stdout: tree.stdout,
+                code: outcome.code,
                 failure: outcome.failure,
             },
         ));
@@ -67,6 +70,7 @@ pub fn launch_everywhere_with(
             "VM",
             Launched {
                 stdout: bytecode.stdout,
+                code: outcome.code,
                 failure: outcome.failure,
             },
         ));
@@ -90,6 +94,7 @@ pub fn launch_everywhere_with(
                 "native",
                 Launched {
                     stdout: machine.stdout,
+                    code: outcome.code,
                     failure: outcome.failure,
                 },
             ));
@@ -100,9 +105,13 @@ pub fn launch_everywhere_with(
     .expect("the backends finish")
 }
 
-/// Every backend prints `expected`, line for line, and ends as `failure` says.
+/// Every backend prints `expected`, line for line, and ends as `failure` says,
+/// with the status the tree walker ends with.
 pub fn assert_everywhere(source: &str, expected: &str, failure: Option<&str>) {
-    for (backend, launched) in launch_everywhere(source) {
+    let launched = launch_everywhere(source);
+    let status = launched[0].1.code;
+    for (backend, launched) in launched {
+        assert_eq!(launched.code, status, "{backend}");
         assert_eq!(launched.failure.as_deref(), failure, "{backend}");
         let lines: Vec<_> = launched.stdout.lines().collect();
         let wanted: Vec<_> = expected.lines().collect();

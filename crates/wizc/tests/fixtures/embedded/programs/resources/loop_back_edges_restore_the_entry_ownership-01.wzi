@@ -1,0 +1,12 @@
+fn gate(l: Ledger, n: Int) -> Bool uses io {
+    close(l)
+    n < 2
+}
+
+fn main() uses io {
+    let r = Ledger(name: "r")
+    var i = 0
+    while gate(r, i) {
+        i += 1
+    }
+}

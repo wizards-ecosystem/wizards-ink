@@ -16,11 +16,17 @@ impl<'a> Compiler<'a> {
         while self.work.len() > boundary {
             match self.work.pop().expect("a compilation continuation") {
                 Step::Expr(expr, dst) => {
-                    let scalar = self
-                        .tables(self.module())
-                        .expr_tys
-                        .get(&expr)
-                        .and_then(scalar_type);
+                    let module = self.module();
+                    let ty = self.tables(module).expr_tys.get(&expr);
+                    let scalar = ty.and_then(scalar_type);
+                    if crate::check::never_yields(self.tables(module), self.ast(module), expr) {
+                        let node = self.ast(module).expr(expr);
+                        let call = matches!(
+                            node.kind,
+                            ExprKind::Call { .. } | ExprKind::MethodCall { .. }
+                        );
+                        self.end_diverging(dst, node.span, call);
+                    }
                     self.set_scalar_hint(dst, scalar);
                     *self.frame().result_contexts.entry(dst).or_default() += 1;
                     self.defer(move |compiler| {
@@ -39,6 +45,24 @@ impl<'a> Compiler<'a> {
                 Step::Then(next) => next(self, ()),
             }
         }
+    }
+
+    /// After a diverging expression is compiled: a call that returns `Never`
+    /// gets a terminator, and `dst` keeps the ownership the paths that do write
+    /// it declare, since this one writes no value.
+    pub(super) fn end_diverging(&mut self, dst: Reg, span: Span, terminate: bool) {
+        let declared = self
+            .frame()
+            .ownership
+            .get(dst as usize)
+            .copied()
+            .unwrap_or(OwnershipClass::None);
+        self.defer(move |compiler| {
+            if terminate {
+                compiler.emit(Op::Unreachable, span);
+            }
+            compiler.note_ownership(dst, declared);
+        });
     }
 
     pub(super) fn defer(&mut self, next: impl FnOnce(&mut Self) + 'a) {

@@ -1,0 +1,19 @@
+interface Sized {
+    fn size(value: Self) -> Int
+}
+
+conform Int to Sized {
+    fn size(value: Int) -> Int {
+        value
+    }
+}
+
+fn sized<T: Sized>(v: T) -> Int {
+    v.size()
+}
+
+fn main() uses io {
+    print("start")
+    let n = sized(???)
+    print("{n}")
+}

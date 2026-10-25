@@ -3,12 +3,12 @@ use super::*;
 use crate::check::transaction::retire::{self, Retirement, add, admit};
 use crate::compiler_control::materialize::reserve_vec;
 
-pub(super) struct BreakGroup<'a> {
+pub(super) struct StateList<'a> {
     states: Vec<State<'a>>,
     capacity: u64,
 }
 
-impl<'a> BreakGroup<'a> {
+impl<'a> StateList<'a> {
     fn new(budget: &dyn Budget) -> Result<Self> {
         budget.nodes(1)?;
         let states = owned_vec(budget)?;
@@ -42,14 +42,40 @@ impl<'a> BreakGroup<'a> {
     }
 
     fn finish(self, budget: &dyn Budget) -> Result<()> {
-        assert!(self.states.is_empty(), "settled linear break group");
+        assert!(self.states.is_empty(), "settled linear loop exit states");
         retire::finish(budget, self, Ok(()))
     }
 }
 
-impl Retirement for BreakGroup<'_> {
+impl Retirement for StateList<'_> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
         add(budget, 1, self.states.retirement_work_in(budget)?)
+    }
+}
+
+/// What a loop's passes leave: the state at each `break`, toward its exit,
+/// and at each `continue`, toward its back-edge.
+pub(super) struct LoopExits<'a> {
+    pub(super) breaks: StateList<'a>,
+    pub(super) continues: StateList<'a>,
+}
+
+impl<'a> LoopExits<'a> {
+    fn new(budget: &dyn Budget) -> Result<Self> {
+        Ok(Self {
+            breaks: StateList::new(budget)?,
+            continues: StateList::new(budget)?,
+        })
+    }
+}
+
+impl Retirement for LoopExits<'_> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        add(
+            budget,
+            self.breaks.retirement_work_in(budget)?,
+            self.continues.retirement_work_in(budget)?,
+        )
     }
 }
 
@@ -59,25 +85,26 @@ pub(super) struct LoopState<'a> {
     binder: bool,
     iterator: Option<u32>,
     before: State<'a>,
+    /// A `for` loop may exit at its iteration check with the state it entered.
     zero_run: bool,
 }
 
 impl<'a> Walk<'a> {
-    fn push_break_group(&mut self, group: BreakGroup<'a>) -> Result<()> {
+    fn push_loop_exits(&mut self, group: LoopExits<'a>) -> Result<()> {
         self.budget.work(1)?;
         let required = self
-            .break_states
+            .loop_exits
             .len()
             .checked_add(1)
             .ok_or_else(|| self.budget.overflow_error())?;
         reserve_vec(
             self.budget,
-            &mut self.break_states,
-            &mut self.break_state_capacity,
+            &mut self.loop_exits,
+            &mut self.loop_exit_capacity,
             required,
         )?;
         self.budget.poll()?;
-        self.break_states.push(group);
+        self.loop_exits.push(group);
         Ok(())
     }
 
@@ -87,14 +114,21 @@ impl<'a> Walk<'a> {
         span: Span,
         work: &mut Work<'a>,
     ) -> Result<()> {
-        let header = match kind {
+        let (header, entry) = match kind {
             ast::LoopKind::Iter {
                 inout, iterable, ..
-            } => Some((*iterable, if *inout { Use::Borrow } else { Use::Value })),
-            ast::LoopKind::While { condition, .. } => Some((*condition, Use::Value)),
-            ast::LoopKind::Infinite { .. } => None,
+            } => (
+                Some((*iterable, if *inout { Use::Borrow } else { Use::Value })),
+                None,
+            ),
+            // The condition runs on every pass, so the back-edge checks it with the body.
+            ast::LoopKind::While { condition, .. } => (
+                Some((*condition, Use::Value)),
+                Some(self.state.copy_in(self.budget)?),
+            ),
+            ast::LoopKind::Infinite { .. } => (None, None),
         };
-        work.push(|| Frame::LoopBody { kind, span })?;
+        work.push(|| Frame::LoopBody { kind, span, entry })?;
         if let Some((expr, usage)) = header {
             work.push(|| Frame::Expr(expr, usage))?;
         }
@@ -105,6 +139,7 @@ impl<'a> Walk<'a> {
         &mut self,
         kind: &'a ast::LoopKind,
         span: Span,
+        entry: Option<State<'a>>,
         work: &mut Work<'a>,
     ) -> Result<()> {
         let (body, binder, iterator, inout) = match kind {
@@ -150,7 +185,10 @@ impl<'a> Walk<'a> {
         {
             self.consume_result(*iterable)?;
         }
-        let before = self.state.copy_in(self.budget)?;
+        let before = match entry {
+            Some(entry) => entry,
+            None => self.state.copy_in(self.budget)?,
+        };
         let continue_floor = self.block_starts.len();
         if let Some(pattern) = binder {
             self.open_block()?;
@@ -167,14 +205,19 @@ impl<'a> Walk<'a> {
             &mut self.loop_floor_capacity,
             || (floor, continue_floor),
         )?;
-        self.push_break_group(BreakGroup::new(self.budget)?)?;
+        let mut exits = LoopExits::new(self.budget)?;
+        if matches!(kind, ast::LoopKind::While { .. }) {
+            let exit = self.state.copy_in(self.budget)?;
+            exits.breaks.push(self.budget, exit)?;
+        }
+        self.push_loop_exits(exits)?;
         let state = LoopState {
             span,
             body,
             binder: binder.is_some(),
             iterator: iterator.map(|(slot, _, _)| slot),
             before,
-            zero_run: !matches!(kind, ast::LoopKind::Infinite { .. }),
+            zero_run: matches!(kind, ast::LoopKind::Iter { .. }),
         };
         work.push(|| Frame::LoopFinish(state))?;
         work.push(|| Frame::Consume(body))?;
@@ -182,7 +225,9 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    pub(super) fn finish_loop(&mut self, state: LoopState<'a>, flow: Flow) -> Result<()> {
+    /// Checks every pass's back-edge against the loop's entry, joins its exits,
+    /// and returns the flow after it: a loop with no exit never ends.
+    pub(super) fn finish_loop(&mut self, state: LoopState<'a>, flow: Flow) -> Result<Flow> {
         let LoopState {
             span,
             body,
@@ -199,63 +244,85 @@ impl<'a> Walk<'a> {
         budgeted_truncate(self.budget, &mut self.loop_floors, floor, 3)?;
         self.budget.work(1)?;
         self.budget.poll()?;
-        let mut breaks = self
-            .break_states
+        let LoopExits {
+            mut breaks,
+            mut continues,
+        } = self
+            .loop_exits
             .pop()
             .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
         if binder {
             self.leave_block(flow, self.expr_span(body)?, None)?;
         }
-        let repeatable = matches!(flow, Flow::Normal | Flow::Continue);
-        let entry_exit = zero_run || (!repeatable && breaks.is_empty());
-        let mut post = entry_exit
-            .then(|| before.copy_in(self.budget))
-            .transpose()?;
+        let ends = flow == Flow::Normal;
+        let exits = zero_run || !breaks.is_empty();
+        let mut post = zero_run.then(|| before.copy_in(self.budget)).transpose()?;
         let mut flagged = owned_vec(self.budget)?;
         let mut flagged_capacity = 0;
-        if repeatable {
-            let mut after = before.copy_in(self.budget)?;
-            for index in 0..before.len() {
-                self.budget.work(1)?;
-                let Some(status) = before.status_at(index) else {
-                    continue;
-                };
-                let Ownership::Live {
+        let mut restored = false;
+        for index in 0..before.len() {
+            self.budget.work(1)?;
+            let Some(status) = before.status_at(index) else {
+                continue;
+            };
+            let budget = self.budget;
+            let passes = ends
+                .then_some(&self.state)
+                .into_iter()
+                .chain(&continues.states);
+            match &status.ownership {
+                Ownership::Live {
                     moved: before_moved,
-                } = &status.ownership
-                else {
-                    continue;
-                };
-                let moved = match self.state.status_at(index).map(|status| &status.ownership) {
-                    Some(Ownership::Moved { at }) | Some(Ownership::Maybe { at }) => Some(*at),
-                    Some(Ownership::Live { moved }) => {
-                        moved.change_from(self.budget, before_moved, status.name)?
+                } => {
+                    let mut moved = None;
+                    for pass in passes {
+                        budget.work(1)?;
+                        moved = match pass.status_at(index).map(|status| &status.ownership) {
+                            Some(Ownership::Moved { at }) | Some(Ownership::Maybe { at }) => {
+                                Some(*at)
+                            }
+                            Some(Ownership::Live { moved }) => {
+                                moved.change_from(budget, before_moved, status.name)?
+                            }
+                            _ => None,
+                        };
+                        if moved.is_some() {
+                            break;
+                        }
                     }
-                    _ => None,
-                };
-                let Some(moved) = moved else {
-                    continue;
-                };
-                let slot = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
-                let next = Ownership::moved(self.budget, moved)?;
-                after
-                    .get_mut(self.budget, slot)?
-                    .expect("loop entry slot")
-                    .replace_ownership(self.budget, next)?;
-                push_scalar(self.budget, &mut flagged, &mut flagged_capacity, || {
-                    (slot, moved)
-                })?;
-                self.report_fixit(
-                    "resource-moved-in-loop",
-                    moved,
-                    "this linear value is moved inside a loop, so the next turn would move it again",
-                    "move it after the loop, or create it inside the loop",
-                )?;
+                    let Some(moved) = moved else {
+                        continue;
+                    };
+                    let slot = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+                    push_scalar(self.budget, &mut flagged, &mut flagged_capacity, || {
+                        (slot, moved)
+                    })?;
+                    self.report_fixit(
+                        "resource-moved-in-loop",
+                        moved,
+                        "this linear value is moved inside a loop, so the next turn would move it again",
+                        "move it after the loop, or create it inside the loop",
+                    )?;
+                }
+                Ownership::Moved { .. } => {
+                    for pass in passes {
+                        budget.work(1)?;
+                        restored |= matches!(
+                            pass.status_at(index).map(|status| &status.ownership),
+                            Some(Ownership::Live { .. })
+                        );
+                    }
+                }
+                _ => {}
             }
-            post = Some(match post {
-                Some(entry) => merge(self.budget, entry, after)?,
-                None => after,
-            });
+        }
+        if restored {
+            self.report_fixit(
+                "resource-overwritten",
+                span,
+                "this loop gives a value back to a place moved before it, so the next turn would overwrite that value",
+                "give the value back after the loop, or move it out again before the turn ends",
+            )?;
         }
         while let Some(mut break_state) = breaks.pop(self.budget)? {
             for index in 0..break_state.len() {
@@ -273,13 +340,13 @@ impl<'a> Walk<'a> {
             });
         }
         breaks.finish(self.budget)?;
-        let Some(mut post) = post else {
-            retire::finish(self.budget, flagged, Ok(()))?;
-            return retire::finish(
-                self.budget,
-                before,
-                Err(self.budget.stop_error(CompilerError::Invalidated)),
-            );
+        while let Some(pass) = continues.pop(self.budget)? {
+            pass.finish(self.budget)?;
+        }
+        continues.finish(self.budget)?;
+        let mut post = match post {
+            Some(post) => post,
+            None => before.copy_in(self.budget)?,
         };
         for (slot, at) in &flagged {
             self.budget.work(1)?;
@@ -297,6 +364,6 @@ impl<'a> Walk<'a> {
         if iterator.is_some() {
             self.leave_block(Flow::Normal, span, None)?;
         }
-        Ok(())
+        Ok(if exits { Flow::Normal } else { Flow::Diverged })
     }
 }

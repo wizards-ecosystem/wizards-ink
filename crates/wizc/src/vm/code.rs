@@ -325,6 +325,9 @@ pub enum Op {
     /// The element at an index: a list item, or a `(key, value)` pair.
     IterElem(Reg, Operand, Reg),
     Panic(Reg),
+    /// Ends a path its types prove never continues: it follows a call whose
+    /// result is `Never`, so no instruction ever reaches it.
+    Unreachable,
 
     // ---- structured concurrency ----
     /// Starts the thunk in `src` on a new green thread, attached to the
@@ -751,19 +754,6 @@ impl Program {
 
     pub fn body(&self, id: BodyId) -> &Body {
         &self.bodies[id.0 as usize]
-    }
-
-    /// Whether `op` ends its path through the body: neither the next
-    /// instruction nor any target follows it.
-    pub(crate) fn halts(&self, op: Op) -> bool {
-        match op {
-            Op::Return(_) | Op::Panic(_) => true,
-            Op::Call(_, Callee::Builtin(id), ..) => matches!(
-                self.builtins[id.0 as usize].kind,
-                Builtin::Exit | Builtin::Panic
-            ),
-            _ => false,
-        }
     }
 
     pub(crate) fn intern_string(&mut self, text: &str) -> u32 {

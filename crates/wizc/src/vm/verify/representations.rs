@@ -69,7 +69,7 @@ fn successors(body: &Body, pc: usize) -> Vec<usize> {
         Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
             vec![pc + 1, target as usize]
         }
-        Op::Return(_) | Op::Panic(_) => Vec::new(),
+        Op::Return(_) | Op::Panic(_) | Op::Unreachable => Vec::new(),
         _ => vec![pc + 1],
     }
 }
@@ -152,6 +152,7 @@ fn result(program: &Program, body: &Body, state: &State, pc: usize) -> u32 {
         | Op::JumpIfIntGe(..)
         | Op::Return(..)
         | Op::Panic(..)
+        | Op::Unreachable
         | Op::ScopeEnter
         | Op::ScopeExit => UNKNOWN,
     }

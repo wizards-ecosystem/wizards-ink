@@ -513,6 +513,8 @@ fn lower_instruction(
         {
             I::Nop
         }
+        // The image has no terminator for it; the `Never` call before it never returns.
+        Op::Unreachable => I::Nop,
         Op::Panic(src) => I::Call {
             dst: src,
             callee: Callee::Builtin(Builtin::Panic),
@@ -718,7 +720,8 @@ fn instruction_name(instruction: Op) -> &'static str {
         | Op::JumpIfFalse(..)
         | Op::JumpIfTrue(..)
         | Op::Return(..)
-        | Op::Panic(..) => "portable instruction",
+        | Op::Panic(..)
+        | Op::Unreachable => "portable instruction",
         Op::Assign(..)
         | Op::Store(..)
         | Op::ReadPath(..)

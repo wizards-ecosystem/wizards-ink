@@ -18,7 +18,7 @@ pub(crate) struct OwnershipFlow {
     entries: Vec<(usize, Vec<OwnershipClass>)>,
 }
 
-fn block_starts(program: &Program, body: &Body) -> Vec<usize> {
+fn block_starts(body: &Body) -> Vec<usize> {
     let mut starts = std::collections::BTreeSet::from([0]);
     for (pc, op) in body.code.iter().enumerate() {
         if matches!(
@@ -28,10 +28,12 @@ fn block_starts(program: &Program, body: &Body) -> Vec<usize> {
                 | Op::JumpIfTrue(..)
                 | Op::JumpIfIntGe(..)
                 | Op::IncrementInt(..)
-        ) || program.halts(*op)
-        {
+                | Op::Return(..)
+                | Op::Panic(..)
+                | Op::Unreachable
+        ) {
             starts.extend(
-                ownership_successors(program, &body.code, pc)
+                successors(&body.code, pc)
                     .into_iter()
                     .filter(|&next| next < body.code.len()),
             );
@@ -45,7 +47,7 @@ fn block_starts(program: &Program, body: &Body) -> Vec<usize> {
 
 impl OwnershipFlow {
     pub(crate) fn new(program: &Program, body: &Body) -> Self {
-        let starts = block_starts(program, body);
+        let starts = block_starts(body);
         let mut states = vec![None; starts.len()];
         let mut initial = vec![OwnershipClass::None; body.registers as usize];
         for (slot, param) in body.params.iter().enumerate() {
@@ -62,7 +64,7 @@ impl OwnershipFlow {
             if end == 0 {
                 continue;
             }
-            for next in ownership_successors(program, &body.code, end - 1) {
+            for next in successors(&body.code, end - 1) {
                 if next >= body.code.len() {
                     continue;
                 }
@@ -546,7 +548,7 @@ pub(crate) fn annotate_disposition(
             bindings.insert(event.reg, program.body(id).params.len() + event.pc + 1);
         }
     }
-    let starts = block_starts(program, program.body(id));
+    let starts = block_starts(program.body(id));
     let body = &program.bodies[id.0 as usize];
     let mut states = vec![None::<PhysicalState>; starts.len()];
     states[0] = Some(PhysicalState::initial(body));
@@ -571,7 +573,7 @@ pub(crate) fn annotate_disposition(
         if end == 0 {
             continue;
         }
-        for successor in ownership_successors(program, &body.code, end - 1) {
+        for successor in successors(&body.code, end - 1) {
             if successor >= body.code.len() {
                 continue;
             }
@@ -779,7 +781,7 @@ pub(crate) fn annotate_vacancies(
             if end == 0 {
                 continue;
             }
-            for next in ownership_successors(program, &body.code, end - 1) {
+            for next in successors(&body.code, end - 1) {
                 if next >= body.code.len() {
                     continue;
                 }
@@ -1471,6 +1473,7 @@ fn borrow_call_arguments(
                     | Op::IncrementInt(..)
                     | Op::Return(_)
                     | Op::Panic(_)
+                    | Op::Unreachable
                     | Op::Call(..)
                     | Op::CallDefault(..)
                     | Op::ConstRef(..)
@@ -1692,6 +1695,7 @@ fn insert_releases(
             | Op::IncrementInt(_, _)
             | Op::Return(_)
             | Op::Panic(_)
+            | Op::Unreachable
             | Op::Release(_)
             | Op::Cleanup(..) => {}
             _ => {
@@ -1984,23 +1988,13 @@ fn union(into: &mut [bool], from: &[bool]) {
     }
 }
 
-/// Ownership follows the verifier's edges, so nothing follows a halting call;
-/// liveness keeps `successors`, whose extra edge only adds live registers.
-fn ownership_successors(program: &Program, code: &[Op], pc: usize) -> Vec<usize> {
-    if program.halts(code[pc]) {
-        Vec::new()
-    } else {
-        successors(code, pc)
-    }
-}
-
 fn successors(code: &[Op], pc: usize) -> Vec<usize> {
     match code[pc] {
         Op::Jump(target) | Op::IncrementInt(_, target) => vec![target as usize],
         Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
             vec![pc + 1, target as usize]
         }
-        Op::Return(_) | Op::Panic(_) => Vec::new(),
+        Op::Return(_) | Op::Panic(_) | Op::Unreachable => Vec::new(),
         _ => vec![pc + 1],
     }
 }
@@ -2174,7 +2168,7 @@ fn flow(
             def_reg(dst);
         }
 
-        Op::Jump(_) | Op::ScopeEnter | Op::ScopeExit => {}
+        Op::Jump(_) | Op::ScopeEnter | Op::ScopeExit | Op::Unreachable => {}
         Op::IncrementInt(reg, _) => {
             use_reg(reg);
             def_reg(reg);

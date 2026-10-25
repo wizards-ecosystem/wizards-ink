@@ -192,7 +192,8 @@ impl Checker<'_> {
                         )?;
                         materialize::error_type
                     }
-                    Ty::Error | Ty::Never => materialize::error_type,
+                    Ty::Never => materialize::never_type,
+                    Ty::Error => materialize::error_type,
                     Ty::Var(_) => {
                         self.error(
                             "cannot-infer",
@@ -231,7 +232,8 @@ impl Checker<'_> {
             BitAnd | BitOr | BitXor | Shl | Shr => match self.shallow(lhs_ty)? {
                 Ty::Int => materialize::int_type,
                 Ty::Fixed(kind) => return materialize::integer_type(self.budget, kind),
-                Ty::Error | Ty::Never => materialize::error_type,
+                Ty::Never => materialize::never_type,
+                Ty::Error => materialize::error_type,
                 Ty::Var(_) => {
                     self.error(
                         "cannot-infer",
@@ -550,7 +552,8 @@ impl Checker<'_> {
                     }
                 }
             }
-            Ty::Error | Ty::Never => materialize::error_type(self.budget)?,
+            Ty::Never => materialize::never_type(self.budget)?,
+            Ty::Error => materialize::error_type(self.budget)?,
             other => {
                 let shown = display_prepaid_in(&self.resolve(&other)?, self.world, self.budget)?;
                 shown.retire_in(self.budget, |shown| {

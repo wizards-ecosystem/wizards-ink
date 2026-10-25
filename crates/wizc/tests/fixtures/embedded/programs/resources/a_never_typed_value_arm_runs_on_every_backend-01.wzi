@@ -1,0 +1,12 @@
+fn go(n: Int) -> Int {
+    let r = match n {
+        0 => n
+        _ => panic("outer {n}")
+    }
+    r
+}
+
+fn main() uses io {
+    print("{go(0)}")
+    print("{go(1)}")
+}

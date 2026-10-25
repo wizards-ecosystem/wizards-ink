@@ -1145,7 +1145,7 @@ impl BodyVerifier<'_> {
                     "a format index names an existing spec",
                 )?;
             }
-            Op::ScopeEnter | Op::ScopeExit => {}
+            Op::ScopeEnter | Op::ScopeExit | Op::Unreachable => {}
             Op::Assign(..)
             | Op::Load(..)
             | Op::Store(..)

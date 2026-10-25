@@ -567,6 +567,9 @@ impl Machine<'_, '_> {
                 optional,
                 ..
             } => {
+                if !self.interp.tables(module).call_res.contains_key(&expr) {
+                    return self.unresolved_call(expr);
+                }
                 let field_call = self
                     .interp
                     .tables(module)
@@ -598,6 +601,9 @@ impl Machine<'_, '_> {
             }
             ast::ExprKind::Call { callee, args, .. } => {
                 let res = self.interp.tables(module).call_res.get(&expr).cloned();
+                if res.is_none() && !self.interp.tables(module).name_res.contains_key(&callee) {
+                    return self.unresolved_call(expr);
+                }
                 if let Some(res) = res
                     && !matches!(res.target, CallTarget::Value)
                 {
@@ -734,6 +740,19 @@ impl Machine<'_, '_> {
             }
         }
         Action::Value(Value::str(state.text))
+    }
+
+    /// A call the checker could not resolve, because an operand never yields a
+    /// value: its operands run up to that one, and the call never does.
+    fn unresolved_call(&mut self, expr: ExprId) -> Action {
+        let module = self.module();
+        let operands = crate::check::diverging_operands(
+            self.interp.tables(module),
+            self.interp.ast(module),
+            expr,
+        )
+        .expect("a checked call is resolved unless an operand diverges");
+        self.start_aggregate(operands, AggregateKind::Tuple)
     }
 
     fn start_aggregate(&mut self, elems: Vec<ExprId>, kind: AggregateKind) -> Action {

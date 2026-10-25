@@ -4,20 +4,24 @@ use crate::vm::code::{Mode as OperandMode, Operand, Root};
 impl<'a> Compiler<'a> {
     pub(super) fn expr_inner(&mut self, expr: ExprId, dst: Reg) {
         let module = self.module();
-        let ty = self.tables(module).expr_tys.get(&expr);
-        // A diverging expression writes no value, so the arms that do declare `dst`.
-        if !matches!(ty, Some(Ty::Never)) {
-            let ownership = ty
-                .map(|ty| {
-                    self.ownership_class(
-                        module,
-                        ty,
-                        &self.frames.last().expect("an expression body").param_bounds,
-                    )
-                })
-                .unwrap_or(OwnershipClass::None);
-            self.note_ownership(dst, ownership);
+        if let Some(operands) =
+            crate::check::diverging_operands(self.tables(module), self.ast(module), expr)
+        {
+            return self.diverging_operands(expr, operands, dst);
         }
+        let ownership = self
+            .tables(module)
+            .expr_tys
+            .get(&expr)
+            .map(|ty| {
+                self.ownership_class(
+                    module,
+                    ty,
+                    &self.frames.last().expect("an expression body").param_bounds,
+                )
+            })
+            .unwrap_or(OwnershipClass::None);
+        self.note_ownership(dst, ownership);
         let span = self.ast(module).expr(expr).span;
         let kind = self.ast(module).expr(expr).kind.clone();
         match kind {
@@ -506,6 +510,17 @@ impl<'a> Compiler<'a> {
                     }),
                 );
             }
+        }
+    }
+
+    /// Evaluates the operands up to the one that never yields a value and ends
+    /// the path there: the operation needing their values never runs.
+    fn diverging_operands(&mut self, expr: ExprId, operands: Vec<ExprId>, dst: Reg) {
+        let span = self.ast(self.module()).expr(expr).span;
+        self.end_diverging(dst, span, true);
+        for operand in operands.into_iter().rev() {
+            let reg = self.ownership().linear_temp(operand).unwrap_or(dst);
+            self.schedule_expr(operand, reg);
         }
     }
 }

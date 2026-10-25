@@ -5463,7 +5463,7 @@ fn scalar_closure_plan(
 fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
     fn terminal_tail(body: &Body, pc: usize) -> bool {
         let mut message = match body.code[pc] {
-            Op::Panic(_) => return true,
+            Op::Panic(_) | Op::Unreachable => return true,
             Op::Str(dst, _) => dst,
             _ => return false,
         };
@@ -8635,7 +8635,7 @@ fn compile_body(
                     leaders[target as usize] = true;
                     leaders[pc + 1] = true;
                 }
-                Op::Return(_) | Op::Panic(_) => {
+                Op::Return(_) | Op::Panic(_) | Op::Unreachable => {
                     if let Some(leader) = leaders.get_mut(pc + 1) {
                         *leader = true;
                     }

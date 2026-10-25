@@ -209,7 +209,8 @@ impl<'a> Walk<'a> {
                                 materialize::integer_type(checker.budget, kind)?
                             }
                             Ty::Raw(kind) => materialize::raw_type(checker.budget, kind)?,
-                            Ty::Error | Ty::Never => materialize::error_type(checker.budget)?,
+                            Ty::Never => materialize::never_type(checker.budget)?,
+                            Ty::Error => materialize::error_type(checker.budget)?,
                             other => {
                                 let shown = checker.show(&other)?;
                                 shown.retire_in(checker.budget, |shown| {
@@ -227,7 +228,8 @@ impl<'a> Walk<'a> {
                         UnOp::BitNot => match checker.shallow(&ty)? {
                             Ty::Int => materialize::int_type(checker.budget)?,
                             Ty::Fixed(kind) => materialize::integer_type(checker.budget, kind)?,
-                            Ty::Error | Ty::Never => materialize::error_type(checker.budget)?,
+                            Ty::Never => materialize::never_type(checker.budget)?,
+                            Ty::Error => materialize::error_type(checker.budget)?,
                             other => {
                                 let shown = checker.show(&other)?;
                                 shown.retire_in(checker.budget, |shown| {

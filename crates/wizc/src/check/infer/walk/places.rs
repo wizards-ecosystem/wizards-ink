@@ -198,7 +198,8 @@ Ok(())
 })?;
                 self.infer(index, None)?;
             }
-            Ty::Error | Ty::Never => self.result(materialize::error_type(self.budget)?)?,
+            Ty::Never => self.result(materialize::never_type(self.budget)?)?,
+            Ty::Error => self.result(materialize::error_type(self.budget)?)?,
             Ty::Var(_) => {
                 checker.error(
                     "cannot-infer",

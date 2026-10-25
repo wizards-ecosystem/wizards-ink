@@ -105,9 +105,12 @@ Using the value never silently copies it. The following are rejected:
 
 Branches must agree on which places remain live. Using a value that may have been moved is
 an error at the use; each branch's remaining leaves are cleaned up when that branch exits.
-A branch of type `Never`, such as a `return`, a `panic` or an `exit`, never reaches the
-join, so it takes no part in that agreement: what it leaves live is closed by the exit it
-takes.
+A branch that leaves the function, through a `return` or a call of type `Never` such as
+`panic` or `exit`, never reaches the join and takes no part in that agreement; that exit
+closes what it leaves live. This follows where control goes, not the branch's type: a
+block that panics before its last statement leaves too. A branch that ends in `break` or
+`continue` carries its state to the loop's exit or to its next pass, and must agree with
+every other path that arrives there.
 
 ## Every exit cleans up
 
@@ -209,6 +212,12 @@ Moving a resource declared outside a loop is `resource-moved-in-loop`, because t
 would move it again. Creating and consuming one inside the body is fine, and `break` or
 `continue` closes it on the way out, and only it: a jump leaves the loop, not the
 function, so what was live above the loop is still live afterwards.
+
+Every turn must end with each place declared outside the loop as the turn found it, at the
+end of the body and at every `continue`, and a `while` condition belongs to the turn it
+starts. Giving a value back to a place moved before the loop is `resource-overwritten`,
+because the next turn would overwrite it; give it back after the loop instead. A `loop`
+ends only at a `break`, so what follows it sees the state of its breaks alone.
 
 ## Unwind implementation
 

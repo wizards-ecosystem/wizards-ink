@@ -52,29 +52,19 @@ type WritebackDrops = HashMap<(ExprId, u32), Vec<Drop>>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Flow {
     Normal,
-    Continue,
-    Break,
-    /// Leaves the function: a `return`, or a `Never` expression such as a panic or an exit.
-    Return,
+    /// Control never reaches what follows: the path left the function, or
+    /// ended a loop pass whose state its loop recorded at the `break` or
+    /// `continue`.
+    Diverged,
 }
 
 impl Flow {
     fn diverges(self) -> bool {
-        self != Self::Normal
+        self == Self::Diverged
     }
 
     fn join(self, other: Self) -> Self {
-        let rank = |flow| match flow {
-            Self::Normal => 0,
-            Self::Continue => 1,
-            Self::Break => 2,
-            Self::Return => 3,
-        };
-        if rank(self) <= rank(other) {
-            self
-        } else {
-            other
-        }
+        if self.diverges() { other } else { self }
     }
 }
 
@@ -753,8 +743,8 @@ struct Walk<'a> {
     closing: Option<StructId>,
     loop_floors: Vec<(usize, usize)>,
     loop_floor_capacity: u64,
-    break_states: Vec<loops::BreakGroup<'a>>,
-    break_state_capacity: u64,
+    loop_exits: Vec<loops::LoopExits<'a>>,
+    loop_exit_capacity: u64,
     comparison_loans: Vec<ExprId>,
     comparison_loan_capacity: u64,
     read_loans: Vec<ExprId>,
@@ -809,8 +799,8 @@ impl<'a> Walk<'a> {
             closing: None,
             loop_floors: owned_vec(budget)?,
             loop_floor_capacity: 0,
-            break_states: owned_vec(budget)?,
-            break_state_capacity: 0,
+            loop_exits: owned_vec(budget)?,
+            loop_exit_capacity: 0,
             comparison_loans: owned_vec(budget)?,
             comparison_loan_capacity: 0,
             read_loans: owned_vec(budget)?,
@@ -877,7 +867,7 @@ impl<'a> Walk<'a> {
         assert!(self.block_starts.is_empty(), "settled linear blocks");
         assert!(self.block_slots.is_empty(), "settled linear block slots");
         assert!(self.loop_floors.is_empty(), "settled linear loops");
-        assert!(self.break_states.is_empty(), "settled linear break states");
+        assert!(self.loop_exits.is_empty(), "settled linear loop exits");
         assert!(self.comparison_loans.is_empty(), "settled comparison loans");
         retire::finish(self.budget, self.comparison_loans, Ok(()))?;
         assert!(self.read_loans.is_empty(), "settled read loans");
@@ -886,7 +876,7 @@ impl<'a> Walk<'a> {
         retire::finish(self.budget, self.block_starts, Ok(()))?;
         retire::finish(self.budget, self.block_slots, Ok(()))?;
         retire::finish(self.budget, self.loop_floors, Ok(()))?;
-        retire::finish(self.budget, self.break_states, Ok(()))?;
+        retire::finish(self.budget, self.loop_exits, Ok(()))?;
         Ok(observed)
     }
 
@@ -1166,16 +1156,16 @@ impl<'a> Walk<'a> {
         std::mem::swap(&mut self.block_starts, &mut outer.block_starts);
         std::mem::swap(&mut self.block_slots, &mut outer.block_slots);
         std::mem::swap(&mut self.loop_floors, &mut outer.loop_floors);
-        std::mem::swap(&mut self.break_states, &mut outer.break_states);
+        std::mem::swap(&mut self.loop_exits, &mut outer.loop_exits);
         outer.state.finish(self.budget)?;
         retire::finish(self.budget, outer.block_starts, Ok(()))?;
         retire::finish(self.budget, outer.block_slots, Ok(()))?;
         retire::finish(self.budget, outer.loop_floors, Ok(()))?;
-        retire::finish(self.budget, outer.break_states, Ok(()))?;
+        retire::finish(self.budget, outer.loop_exits, Ok(()))?;
         self.block_start_capacity = outer.block_start_capacity;
         self.block_slot_capacity = outer.block_slot_capacity;
         self.loop_floor_capacity = outer.loop_floor_capacity;
-        self.break_state_capacity = outer.break_state_capacity;
+        self.loop_exit_capacity = outer.loop_exit_capacity;
         self.closing = outer.closing;
         self.spawned = outer.spawned;
         self.body = outer.body;
@@ -1766,7 +1756,12 @@ impl<'a> Walk<'a> {
         )
     }
 
-    fn rejoin(&mut self, entry: State<'a>) -> Result<()> {
+    /// Joins a path that may not run with the entry it skips from; a path
+    /// that diverged reaches nothing, so the entry stands alone.
+    fn rejoin(&mut self, entry: State<'a>, flow: Flow) -> Result<()> {
+        if flow.diverges() {
+            return self.set_state(entry);
+        }
         let empty = State::new(self.budget)?;
         let taken = std::mem::replace(&mut self.state, empty);
         let joined = merge(self.budget, entry, taken)?;

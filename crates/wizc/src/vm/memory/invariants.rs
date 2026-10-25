@@ -143,7 +143,7 @@ pub(super) fn insertion(body: &Body, before: BeforeInsertion<'_>, mapping: &[u32
         }
         if !matches!(
             op,
-            Op::Jump(_) | Op::IncrementInt(..) | Op::Return(_) | Op::Panic(_)
+            Op::Jump(_) | Op::IncrementInt(..) | Op::Return(_) | Op::Panic(_) | Op::Unreachable
         ) && original[at + 1] != pc + 1
         {
             return false;

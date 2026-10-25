@@ -1,0 +1,12 @@
+struct P {
+    a: Int
+}
+
+fn f() -> Int {
+    let p: P = P(a: 1)
+    (return p.a).a
+}
+
+fn main() uses io {
+    print("{f()}")
+}

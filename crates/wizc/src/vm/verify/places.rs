@@ -874,7 +874,7 @@ impl Places {
                 }
                 self.overwrite(dst);
             }
-            Op::ScopeEnter => {}
+            Op::ScopeEnter | Op::Unreachable => {}
             Op::ScopeExit => self.shared(slots, site)?,
             Op::Assign(..)
             | Op::Load(..)
