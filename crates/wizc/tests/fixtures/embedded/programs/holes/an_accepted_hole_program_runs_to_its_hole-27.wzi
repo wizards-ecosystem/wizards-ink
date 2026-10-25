@@ -1,0 +1,7 @@
+fn main() uses io {
+    for r in ??? {
+        match r {
+            Range(start: s, end: _, inclusive: _) => print("{s}")
+        }
+    }
+}

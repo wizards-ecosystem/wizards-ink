@@ -1,0 +1,7 @@
+pub fn total(xs: List<Int>, n: Int) -> Int {
+    xs.len() + n
+}
+
+pub fn total(xs: List<String>, n: Int) -> Int {
+    xs.len() + n
+}

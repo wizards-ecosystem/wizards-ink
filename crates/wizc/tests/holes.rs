@@ -347,7 +347,7 @@ fn a_hole_takes_the_type_its_use_requires() {
             ),
         ]
     );
-    // A hole inside a value that runs leaves the call around it reached.
+    // A value whose type mentions a hole's type does not make the call around it unreached.
     assert_eq!(
         reported(include_str!(
             "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-12.wzi"
@@ -370,6 +370,83 @@ fn a_hole_takes_the_type_its_use_requires() {
             (
                 "cannot-infer",
                 "the type here isn't known yet: add an annotation".to_string()
+            ),
+        ]
+    );
+    // A hole after the argument that selects the overload is checked against
+    // the overload it selects.
+    let pinned = vec![
+        (
+            "type-mismatch",
+            "this expression has type Int, but String is required here".to_string(),
+        ),
+        ("hole", "`???` here is Int".to_string()),
+    ];
+    let modules = vec![
+        project::analyze_source(
+            "stats",
+            "stats.wzi",
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-14.wzi"
+            )
+            .to_string(),
+        )
+        .unwrap(),
+        project::analyze_source(
+            "main",
+            "main.wzi",
+            include_str!(
+                "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-15.wzi"
+            )
+            .to_string(),
+        )
+        .unwrap(),
+    ];
+    let qualified: Vec<_> = Session::from_modules(modules, 1)
+        .unwrap()
+        .diagnostics()
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.diagnostic.code, e.diagnostic.message))
+        .collect();
+    assert_eq!(qualified, pinned);
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-16.wzi"
+        )),
+        pinned
+    );
+    let receiver =
+        include_str!("fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-17.wzi");
+    let with_hole = reported(receiver);
+    assert_eq!(
+        with_hole.iter().filter(|(code, _)| *code == "hole").count(),
+        1,
+        "{with_hole:?}"
+    );
+    let ordinary: Vec<_> = with_hole
+        .into_iter()
+        .filter(|(code, _)| *code != "hole")
+        .collect();
+    assert_eq!(ordinary, reported(&receiver.replace("???", "2")));
+    assert!(
+        ordinary.iter().any(|(code, _)| *code == "cannot-infer"),
+        "{ordinary:?}"
+    );
+    // A type name is not a pattern: its variants are.
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-18.wzi"
+        )),
+        vec![
+            ("hole", UNPINNED.to_string()),
+            (
+                "pattern-type",
+                "`Option` is a type: match one of its variants, `Option.Variant`".to_string()
+            ),
+            (
+                "pattern-type",
+                "`Shape` is a type: match one of its variants, `Shape.Variant(...)`".to_string()
             ),
         ]
     );
@@ -403,18 +480,19 @@ fn ordinary_code_keeps_its_diagnostics() {
         )),
         vec!["cannot-infer", "cannot-infer"]
     );
-    let unknown: Vec<_> = reported(include_str!(
-        "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-04.wzi"
-    ))
-    .into_iter()
-    .filter(|(code, _)| *code == "pattern-type")
-    .map(|(_, message)| message)
-    .collect();
     assert_eq!(
-        unknown,
-        [
-            "`Nope` names no variant or struct in scope",
-            "`Nada` names no variant or struct in scope"
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-04.wzi"
+        )),
+        vec![
+            (
+                "pattern-type",
+                "`Nope` names no variant or struct in scope".to_string()
+            ),
+            (
+                "pattern-type",
+                "`Nada` names no variant or struct in scope".to_string()
+            ),
         ]
     );
 }
@@ -820,6 +898,13 @@ fn an_accepted_hole_program_runs_to_its_hole() {
             ),
             unpinned,
             18,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-27.wzi"
+            ),
+            unpinned,
+            2,
         ),
         (
             include_str!(

@@ -1,0 +1,12 @@
+fn total(xs: List<Int>, n: Int) -> Int {
+    xs.len() + n
+}
+
+fn total(xs: List<String>, n: Int) -> Int {
+    xs.len() + n
+}
+
+fn main() uses io {
+    let s: String = total([1, 2], ???)
+    print(s)
+}
