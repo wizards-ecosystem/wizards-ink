@@ -85,7 +85,12 @@ RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {
     "compiler-memory": ("target/compiler-memory-gate", ("*.json",)),
     "fuzz": (
         "target/fuzz-matrix",
-        ("execution.json", "targets/*/afl-output/default/fuzzer_stats"),
+        (
+            "execution.json",
+            "targets/*/afl-output/default/fuzzer_stats",
+            "targets/*/afl-output/default/crashes/id*",
+            "targets/*/afl-output/default/hangs/id*",
+        ),
     ),
     "miri": ("target", ("miri-scope.lcov",)),
 }

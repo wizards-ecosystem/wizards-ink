@@ -105,6 +105,9 @@ class NightlyTests(unittest.TestCase):
             "execution.json",
             "targets/lexer/afl-output/default/fuzzer_stats",
             "targets/lexer/afl-output/default/queue/id-0",
+            "targets/lexer/afl-output/default/crashes/id-0",
+            "targets/lexer/afl-output/default/crashes/README.txt",
+            "targets/lexer/afl-output/default/hangs/id-1",
             "build/debug/lexer",
         )
         write = (
@@ -119,7 +122,12 @@ class NightlyTests(unittest.TestCase):
         retained = {name for name in self.manifest(jobs)["files"] if name.startswith("fuzz/")}
         self.assertEqual(
             retained,
-            {"fuzz/execution.json", "fuzz/targets/lexer/afl-output/default/fuzzer_stats"},
+            {
+                "fuzz/execution.json",
+                "fuzz/targets/lexer/afl-output/default/fuzzer_stats",
+                "fuzz/targets/lexer/afl-output/default/crashes/id-0",
+                "fuzz/targets/lexer/afl-output/default/hangs/id-1",
+            },
         )
 
     def test_a_failing_job_retains_no_report_from_an_earlier_run(self):
