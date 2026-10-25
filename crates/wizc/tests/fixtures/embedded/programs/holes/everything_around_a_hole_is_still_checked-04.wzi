@@ -11,11 +11,7 @@ fn close(l: Ledger) {
 fn main() {
     let l = Ledger(name: "a")
     let c = true
-    let v = if c {
-        ???
-    } else {
-        ???
-    }
+    let v = if c { ??? } else { ??? }
     close(l)
     close(l)
 }

@@ -562,7 +562,12 @@ fn everything_around_a_hole_is_still_checked() {
         reported(include_str!(
             "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-04.wzi"
         )),
-        vec![unused("v"), unpinned.clone(), unpinned.clone(), moved.clone()]
+        vec![
+            unused("v"),
+            unpinned.clone(),
+            unpinned.clone(),
+            moved.clone()
+        ]
     );
     assert_eq!(
         reported(include_str!(

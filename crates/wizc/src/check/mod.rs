@@ -404,7 +404,11 @@ pub(crate) fn never_yields(tables: &ModuleTables, ast: &ast::Module, expr: ast::
 }
 
 /// Whether `expr` never yields only because a hole's value reaches it, not by control flow.
-pub(crate) fn unreached_by_hole(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
+pub(crate) fn unreached_by_hole(
+    tables: &ModuleTables,
+    ast: &ast::Module,
+    expr: ast::ExprId,
+) -> bool {
     use ast::ExprKind;
     let mut pending = vec![expr];
     while let Some(expr) = pending.pop() {
