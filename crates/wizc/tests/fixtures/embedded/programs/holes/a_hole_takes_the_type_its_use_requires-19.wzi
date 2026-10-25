@@ -1,0 +1,20 @@
+struct Circle {
+    r: Int
+}
+
+struct Square {
+    side: Int
+}
+
+fn area(c: Circle, scale: Int) -> Int {
+    c.r * scale
+}
+
+fn area(s: Square, scale: Int) -> Int {
+    s.side * scale
+}
+
+fn main() uses io {
+    let n = ???.area(2)
+    print("{n}")
+}

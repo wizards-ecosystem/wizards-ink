@@ -387,8 +387,7 @@ fn a_hole_takes_the_type_its_use_requires() {
             ),
         ]
     );
-    // A hole after the argument that selects the overload is checked against
-    // the overload it selects.
+    // A hole after the selecting argument is checked against the overload it selects.
     let pinned = vec![
         (
             "type-mismatch",
@@ -414,10 +413,10 @@ fn a_hole_takes_the_type_its_use_requires() {
         )),
         pinned
     );
-    let receiver = include_str!(
+    let unknown_first = include_str!(
         "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-17.wzi"
     );
-    let with_hole = reported(receiver);
+    let with_hole = reported(unknown_first);
     assert_eq!(
         with_hole.iter().filter(|(code, _)| *code == "hole").count(),
         1,
@@ -427,10 +426,16 @@ fn a_hole_takes_the_type_its_use_requires() {
         .into_iter()
         .filter(|(code, _)| *code != "hole")
         .collect();
-    assert_eq!(ordinary, reported(&receiver.replace("???", "2")));
+    assert_eq!(ordinary, reported(&unknown_first.replace("???", "2")));
     assert!(
         ordinary.iter().any(|(code, _)| *code == "cannot-infer"),
         "{ordinary:?}"
+    );
+    assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-19.wzi"
+        )),
+        vec![("hole", UNPINNED.to_string())]
     );
     // A type name is not a pattern: its variants are.
     assert_eq!(

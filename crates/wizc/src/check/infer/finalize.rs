@@ -456,8 +456,7 @@ impl Checker<'_> {
         Ok(false)
     }
 
-    /// Whether a call is never reached before it is resolved: the operand that
-    /// selects its candidate has a type only a hole could give, or diverges.
+    /// An overloaded call is unreached if its selecting operand has a hole's type or diverges.
     pub(super) fn unreached_call(
         &mut self,
         selecting: ExprId,
