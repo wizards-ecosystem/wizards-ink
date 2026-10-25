@@ -1512,21 +1512,21 @@ impl<'a> Walk<'a> {
             )?;
             return path.finish(self.budget);
         }
-        if read {
-            self.report_fixit(
-                "read-param-moved",
-                span,
-                "a `read` parameter belongs to the caller and cannot be given away",
-                "pass it on to another `read` parameter, or take it by value if this function is meant to consume it",
-            )?;
-            return path.finish(self.budget);
-        }
         if self.in_guard {
             self.report_fixit(
                 "resource-moved-in-guard",
                 span,
                 "a `match` guard cannot move a linear value: it runs on arms that are not taken",
                 "test something that does not consume it, and move it inside the arm",
+            )?;
+            return path.finish(self.budget);
+        }
+        if read {
+            self.report_fixit(
+                "read-param-moved",
+                span,
+                "a `read` parameter belongs to the caller and cannot be given away",
+                "pass it on to another `read` parameter, or take it by value if this function is meant to consume it",
             )?;
             return path.finish(self.budget);
         }
@@ -1733,6 +1733,77 @@ impl<'a> Walk<'a> {
                     && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(pat)
                 {
                     self.declare(*slot, self.ast.pat(*pat).span, ty)?;
+                }
+            }
+            Ok(())
+        })();
+        retire::finish(self.budget, nodes, result)
+    }
+
+    /// The scrutinee owns its value until an arm takes it: after the arm's
+    /// guard, if it has one.
+    fn bind_arm(&mut self, scrutinee: ExprId, pat: ast::PatId) -> Result<()> {
+        self.consume_result(scrutinee)?;
+        let nodes = collect::pattern_nodes(self.budget, self.ast, pat)?;
+        let result = (|| {
+            for pat in &nodes {
+                self.budget.work(1)?;
+                self.budget.lookup(4)?;
+                self.budget.lookup(4)?;
+                if let Some(ty) = self.linear_pat(*pat)?
+                    && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(pat)
+                {
+                    if matches!(
+                        self.state
+                            .get(self.budget, *slot)?
+                            .map(|status| &status.ownership),
+                        Some(Ownership::Read)
+                    ) {
+                        let status = Status::new(
+                            self.budget,
+                            self.ast.pat(*pat).span,
+                            ty,
+                            Ownership::live(self.budget)?,
+                        )?;
+                        self.state.remove(self.budget, *slot)?;
+                        self.state.insert(self.budget, *slot, status)?;
+                    } else {
+                        self.declare(*slot, self.ast.pat(*pat).span, ty)?;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        retire::finish(self.budget, nodes, result)?;
+        self.discard_pattern(pat, self.ast.pat(pat).span)
+    }
+
+    /// A guard reads the arm's bindings as views of the scrutinee it has not
+    /// taken yet.
+    fn bind_guard_views(&mut self, pat: ast::PatId) -> Result<()> {
+        let nodes = collect::pattern_nodes(self.budget, self.ast, pat)?;
+        let result = (|| {
+            for pat in &nodes {
+                self.budget.work(1)?;
+                self.budget.lookup(4)?;
+                self.budget.lookup(4)?;
+                if let Some(ty) = self.linear_pat(*pat)?
+                    && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(pat)
+                    && !matches!(self.ast.pat(*pat).kind, ast::PatKind::Wildcard(_))
+                {
+                    let status = Status::new(
+                        self.budget,
+                        self.ast.pat(*pat).span,
+                        ty,
+                        Ownership::read(self.budget)?,
+                    )?;
+                    self.state.insert(self.budget, *slot, status)?;
+                    push_scalar(
+                        self.budget,
+                        &mut self.block_slots,
+                        &mut self.block_slot_capacity,
+                        || *slot,
+                    )?;
                 }
             }
             Ok(())

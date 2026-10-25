@@ -33,6 +33,7 @@ pub(super) struct ClosureState<'a> {
 }
 
 pub(super) struct MatchState<'a> {
+    scrutinee: ExprId,
     arms: &'a [ast::MatchArm],
     next: usize,
     entry: State<'a>,
@@ -82,10 +83,14 @@ pub(super) enum Frame<'a> {
         then_state: State<'a>,
         then_flow: Flow,
     },
-    Match(&'a [ast::MatchArm]),
+    Match(ExprId, &'a [ast::MatchArm]),
     MatchNext(MatchState<'a>),
     MatchAfter(MatchState<'a>),
-    Guard(bool),
+    Guard {
+        outer: bool,
+        scrutinee: ExprId,
+        pat: ast::PatId,
+    },
     BlockNext(BlockState<'a>),
     LeaveBlock(Span),
     Closure {
@@ -339,10 +344,11 @@ impl<'a> Walk<'a> {
                     then_state,
                     then_flow,
                 } => work.flow = self.join(then_state, then_flow, work.flow)?,
-                Frame::Match(arms) => {
+                Frame::Match(scrutinee, arms) => {
                     let entry = self.state.copy_in(self.budget)?;
                     work.push(|| {
                         Frame::MatchNext(MatchState {
+                            scrutinee,
                             arms,
                             next: 0,
                             entry,
@@ -356,17 +362,23 @@ impl<'a> Walk<'a> {
                         state.next += 1;
                         self.set_state(state.entry.copy_in(self.budget)?)?;
                         self.open_block()?;
-                        self.bind_pattern(arm.pat)?;
-                        self.discard_pattern(arm.pat, self.ast.pat(arm.pat).span)?;
+                        let scrutinee = state.scrutinee;
                         let body_span = self.expr_span(arm.body)?;
                         work.push(|| Frame::MatchAfter(state))?;
                         work.push(|| Frame::LeaveBlock(body_span))?;
                         work.push(|| Frame::Consume(arm.body))?;
                         work.push(|| Frame::Expr(arm.body, Use::Value))?;
                         if let Some(guard) = arm.guard {
+                            self.bind_guard_views(arm.pat)?;
                             let outer = std::mem::replace(&mut self.in_guard, true);
-                            work.push(|| Frame::Guard(outer))?;
+                            work.push(|| Frame::Guard {
+                                outer,
+                                scrutinee,
+                                pat: arm.pat,
+                            })?;
                             work.push(|| Frame::Expr(guard, Use::Value))?;
+                        } else {
+                            self.bind_arm(scrutinee, arm.pat)?;
                         }
                     } else {
                         let chosen = match state.merged.take() {
@@ -377,6 +389,7 @@ impl<'a> Walk<'a> {
                             None => state.entry,
                         };
                         self.set_state(chosen)?;
+                        self.consume_result(state.scrutinee)?;
                         work.flow = state.flow;
                     }
                 }
@@ -391,7 +404,14 @@ impl<'a> Walk<'a> {
                     }
                     work.push(|| Frame::MatchNext(state))?;
                 }
-                Frame::Guard(outer) => self.in_guard = outer,
+                Frame::Guard {
+                    outer,
+                    scrutinee,
+                    pat,
+                } => {
+                    self.in_guard = outer;
+                    self.bind_arm(scrutinee, pat)?;
+                }
                 Frame::BlockNext(mut state) => {
                     if work.flow.diverges() {
                         self.leave_block(work.flow, state.span, None)?;

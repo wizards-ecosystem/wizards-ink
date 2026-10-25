@@ -4,7 +4,52 @@ use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::vm;
 
+#[path = "support/backends.rs"]
+#[allow(dead_code)]
+mod backends;
+
 const LEDGER: &str = include_str!("fixtures/embedded/programs/resources/module-01.wzi");
+
+/// The tree walker, the VM and the native tier each print exactly `expected`
+/// and end with a panic starting `panic`, or with none.
+fn everywhere(body: &str, expected: &str, panic: Option<&str>) {
+    for (backend, launched) in backends::launch_everywhere(&format!("{LEDGER}{body}")) {
+        assert_eq!(launched.stdout, expected, "{backend}");
+        match panic {
+            Some(panic) => assert!(
+                launched
+                    .failure
+                    .as_deref()
+                    .is_some_and(|failure| failure.starts_with(panic)),
+                "{backend}: {:?}",
+                launched.failure
+            ),
+            None => assert_eq!(launched.failure, None, "{backend}"),
+        }
+    }
+}
+
+/// A guard runs before its arm takes the scrutinee, so a `return`, `break`,
+/// `continue` or failing `try` inside it, or a panic below it, closes the
+/// whole scrutinee once, rest and wildcard parts included (spec 12).
+#[test]
+fn a_guard_exit_closes_the_untaken_scrutinee_once() {
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_guard_exit_closes_the_untaken_scrutinee_once-01.wzi"
+        ),
+        "closed returned\n7\nclosed tried\nErr(\"bad\")\nclosed b\nclosed a\nclosed keep\n8\n\
+         closed wild\n9\nclosed loop1\nclosed loop2\nclosed turn1\nclosed turn2\nclosed turn3\nend\n",
+        None,
+    );
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_guard_exit_closes_the_untaken_scrutinee_once-02.wzi"
+        ),
+        "closed b\nclosed a\nclosed keep\n",
+        Some("panic: guard failed on a\n"),
+    );
+}
 
 #[test]
 fn generic_builtin_masks_preserve_unconstrained_and_fixed_resource_leaves() {

@@ -1,0 +1,83 @@
+struct Pair {
+    a: Ledger
+    b: Ledger
+}
+
+fn passes(ok: Bool) -> Result<Bool, String> {
+    if ok { Ok(true) } else { Err("bad") }
+}
+
+fn returns(n: Int) -> Int uses io {
+    match Ledger(name: "returned") {
+        l if (n > 0 || return 7) => {
+            close(l)
+            1
+        }
+        l => {
+            close(l)
+            2
+        }
+    }
+}
+
+fn tries(ok: Bool) -> Result<Int, String> uses io {
+    match Ledger(name: "tried") {
+        l if try passes(ok) => {
+            close(l)
+            Ok(1)
+        }
+        l => {
+            close(l)
+            Ok(2)
+        }
+    }
+}
+
+fn rest(n: Int) -> Int uses io {
+    let keep = Ledger(name: "keep")
+    match Pair(a: Ledger(name: "a"), b: Ledger(name: "b")) {
+        Pair(a: x, ..) if (n > 0 || return 8) => {
+            close(x)
+            1
+        }
+        Pair(a: x, b: y) => {
+            close(y)
+            close(x)
+            2
+        }
+    }
+}
+
+fn wild(n: Int) -> Int uses io {
+    match Ledger(name: "wild") {
+        _ if (n > 0 || return 9) => 1
+        l => {
+            close(l)
+            2
+        }
+    }
+}
+
+fn main() uses io {
+    print("{returns(0)}")
+    print("{tries(false)}")
+    print("{rest(0)}")
+    print("{wild(0)}")
+    var i = 0
+    loop {
+        i += 1
+        match Ledger(name: "loop{i}") {
+            l if (i < 2 || break) => close(l)
+            l => close(l)
+        }
+    }
+    var j = 0
+    while j < 3 {
+        j += 1
+        match Ledger(name: "turn{j}") {
+            l if (j != 2 || continue) => close(l)
+            l => close(l)
+        }
+    }
+    print("end")
+}
