@@ -13,7 +13,9 @@
   superseded by [ADR-0080](0080-uses-projects-nominal-captures.md); the merge-driver
   algorithm is refined by [ADR-0103](0103-uses-merge-is-base-aware.md); mutating iteration
   is completed by
-  [ADR-0106](0106-mutating-iteration-is-an-exclusive-element-projection.md)
+  [ADR-0106](0106-mutating-iteration-is-an-exclusive-element-projection.md); a bare
+  function type on an `inout` parameter has a fixed row under
+  [ADR-0169](0169-an-inout-function-parameter-has-a-fixed-row.md)
 
 > The historical `Float` and canonical-NaN text below is superseded. `Float` is finite
 > under [ADR-0058](0058-float-is-total.md), and its equality and order follow
