@@ -215,7 +215,10 @@ impl Patterns<'_, '_> {
         let prelude_type = match self.checker.world.prelude_module {
             Some(prelude) => {
                 self.checker.budget.lookup(name.text.len() as u64)?;
-                self.checker.world.declared_type(prelude, &name.text).is_some()
+                self.checker
+                    .world
+                    .declared_type(prelude, &name.text)
+                    .is_some()
             }
             None => false,
         };
