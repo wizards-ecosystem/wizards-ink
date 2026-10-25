@@ -240,6 +240,12 @@ fn reported(source: &str) -> Vec<(&'static str, String)> {
         .collect()
 }
 
+fn no_variant(name: &str) -> String {
+    format!(
+        "`{name}` names no variant or struct in scope: write a binding in lowercase, or a variant as `Type.Variant`"
+    )
+}
+
 fn reported_beside(name: &str, module: &str, main: &str) -> Vec<(&'static str, String)> {
     let modules = vec![
         project::analyze_source(name, &format!("{name}.wzi"), module.to_string()).unwrap(),
@@ -354,10 +360,7 @@ fn a_hole_takes_the_type_its_use_requires() {
         )),
         vec![
             ("hole", UNPINNED.to_string()),
-            (
-                "pattern-type",
-                "`Nope` names no variant or struct in scope".to_string()
-            ),
+            ("pattern-type", no_variant("Nope")),
         ]
     );
     // A value whose type mentions a hole's type does not make the call around it unreached.
@@ -382,7 +385,8 @@ fn a_hole_takes_the_type_its_use_requires() {
             ("hole", "`???` here is List<_>".to_string()),
             (
                 "cannot-infer",
-                "the type here isn't known yet: add an annotation".to_string()
+                "the type here isn't known yet, so `total` can't be resolved: annotate it"
+                    .to_string()
             ),
         ]
     );
@@ -445,11 +449,13 @@ fn a_hole_takes_the_type_its_use_requires() {
             ("hole", UNPINNED.to_string()),
             (
                 "pattern-type",
-                "`Option` is a type: match one of its variants, `Option.Variant`".to_string()
+                "`Option` is a type: match one of its variants, `Option.Some(...)` or `Option.None`"
+                    .to_string()
             ),
             (
                 "pattern-type",
-                "`Shape` is a type: match one of its variants, `Shape.Variant(...)`".to_string()
+                "`Shape` is a type: match one of its variants, `Shape.Circle(...)` or `Shape.Dot`"
+                    .to_string()
             ),
         ]
     );
@@ -488,16 +494,14 @@ fn ordinary_code_keeps_its_diagnostics() {
             "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-04.wzi"
         )),
         vec![
-            (
-                "pattern-type",
-                "`Nope` names no variant or struct in scope".to_string()
-            ),
-            (
-                "pattern-type",
-                "`Nada` names no variant or struct in scope".to_string()
-            ),
+            ("pattern-type", no_variant("Nope")),
+            ("pattern-type", no_variant("Nada")),
         ]
     );
+    let diverging = reported(include_str!(
+        "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-07.wzi"
+    ));
+    assert!(diverging.is_empty(), "{diverging:?}");
     assert_eq!(
         reported_beside(
             "geo",
@@ -917,6 +921,13 @@ fn an_accepted_hole_program_runs_to_its_hole() {
             ),
             unpinned,
             2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-28.wzi"
+            ),
+            unpinned,
+            18,
         ),
         (
             include_str!(

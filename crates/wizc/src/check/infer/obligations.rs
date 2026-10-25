@@ -35,15 +35,14 @@ pub(super) enum Requirement {
     /// An operator applied to what only a hole produces so far: its operand
     /// type has to be one the operator takes once the hole is settled.
     Operator(Operator),
-    /// A use that needed its operand's type before anything but a hole had
-    /// given it one. It stands while nothing else does; otherwise the type
-    /// came too late, and this is the message saying so.
-    Unreached(&'static str),
+    /// Reported only when the operand's type resolves to something other than `Never` or `Error`.
+    Unreached(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Operator {
     Arithmetic { plus: bool },
+    CompoundAssign,
     Bitwise(&'static str),
     Negate,
     Flip,
@@ -52,7 +51,7 @@ pub(super) enum Operator {
 impl Operator {
     pub(super) fn accepts(self, ty: &Ty) -> bool {
         match self {
-            Self::Arithmetic { .. } => {
+            Self::Arithmetic { .. } | Self::CompoundAssign => {
                 matches!(ty, Ty::Int | Ty::Float | Ty::Fixed(_) | Ty::Raw(_))
             }
             Self::Bitwise(_) | Self::Flip => matches!(ty, Ty::Int | Ty::Fixed(_)),
@@ -84,6 +83,13 @@ impl Operator {
                 format_text(
                     budget,
                     format_args!("arithmetic works on numeric types, not {shown}"),
+                )?,
+            ),
+            Self::CompoundAssign => (
+                "numeric-op",
+                format_text(
+                    budget,
+                    format_args!("compound assignment is numeric: this target is {shown}"),
                 )?,
             ),
             Self::Bitwise(spelling) => (
@@ -153,7 +159,7 @@ impl Retirement for Requirement {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         budget.work(1)?;
         match self {
-            Self::Bound { why, .. } | Self::Interface { why, .. } => {
+            Self::Bound { why, .. } | Self::Interface { why, .. } | Self::Unreached(why) => {
                 add(budget, 1, why.retirement_work_in(budget)?)
             }
             _ => Ok(1),
@@ -302,12 +308,15 @@ impl Obligations {
         &mut self,
         ty: Ty,
         span: Span,
-        message: &'static str,
+        message: &str,
         budget: &dyn Budget,
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
+        budget.nodes(1)?;
         self.push_with(ty, span, budget, capacity, || {
-            Ok(Requirement::Unreached(message))
+            Ok(Requirement::Unreached(try_admit_fixed(budget, || {
+                copy_text(budget, message)
+            })?))
         })
     }
 

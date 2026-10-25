@@ -174,7 +174,7 @@ impl Fixture {
             Requirement::Unreached(message) => self.obligations.push_unreached(
                 ty,
                 span,
-                message,
+                &message,
                 &self.control,
                 &mut self.obligation_capacity,
             ),

@@ -310,7 +310,7 @@ impl Checker<'_> {
         &mut self,
         ty: Ty,
         span: Span,
-        message: &'static str,
+        message: &str,
     ) -> CheckResult<()> {
         self.obligations.push_unreached(
             ty,
@@ -400,7 +400,7 @@ impl Checker<'_> {
             Requirement::Unreached(message) => self.obligations.push_unreached(
                 ty,
                 span,
-                message,
+                &message,
                 self.budget,
                 &mut self.resources.obligations,
             ),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::materialize::append_format;
 
 impl Patterns<'_, '_> {
     pub(super) fn bind_path_pattern(
@@ -279,18 +280,8 @@ impl Patterns<'_, '_> {
             }
             _ if uppercase && let Some(TypeDef::Enum(enm)) = named => {
                 if !self.checker.sealed_enum(enm, name.span)? {
-                    let call = if args.is_some() { "(...)" } else { "" };
-                    self.checker.error(
-                        "pattern-type",
-                        name.span,
-                        format_text(
-                            self.checker.budget,
-                            format_args!(
-                                "`{0}` is a type: match one of its variants, `{0}.Variant{call}`",
-                                name.text
-                            ),
-                        )?,
-                    )?;
+                    let message = self.type_name_pattern(enm, &name.text)?;
+                    self.checker.error("pattern-type", name.span, message)?;
                 }
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             }
@@ -300,7 +291,10 @@ impl Patterns<'_, '_> {
                     name.span,
                     format_text(
                         self.checker.budget,
-                        format_args!("`{}` names no variant or struct in scope", name.text),
+                        format_args!(
+                            "`{}` names no variant or struct in scope: write a binding in lowercase, or a variant as `Type.Variant`",
+                            name.text
+                        ),
                     )?,
                 )?;
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
@@ -377,6 +371,44 @@ impl Patterns<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    fn type_name_pattern(&self, enm: EnumId, name: &str) -> CheckResult<String> {
+        let budget = self.checker.budget;
+        let variants = &self.checker.world.enum_info(enm).variants;
+        if variants.is_empty() {
+            return format_text(
+                budget,
+                format_args!(
+                    "`{name}` is a type with no variants: no value reaches this arm, so remove it"
+                ),
+            );
+        }
+        let mut message = String::new();
+        let mut capacity = 0;
+        append_format(
+            budget,
+            &mut message,
+            &mut capacity,
+            format_args!("`{name}` is a type: match one of its variants, "),
+        )?;
+        for (index, (variant, payload)) in variants.iter().enumerate() {
+            budget.work(1)?;
+            let separator = match index {
+                0 => "",
+                index if index + 1 == variants.len() => " or ",
+                _ => ", ",
+            };
+            let qualified = self.variant_qualification(enm, variant)?;
+            let call = if payload.is_empty() { "" } else { "(...)" };
+            append_format(
+                budget,
+                &mut message,
+                &mut capacity,
+                format_args!("{separator}`{qualified}{call}`"),
+            )?;
+        }
+        Ok(message)
     }
 
     fn variant_qualification(&self, enm: EnumId, variant: &str) -> CheckResult<String> {

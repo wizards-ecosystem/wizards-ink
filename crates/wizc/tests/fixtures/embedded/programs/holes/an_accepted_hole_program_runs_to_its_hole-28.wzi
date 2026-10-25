@@ -1,0 +1,21 @@
+struct Circle {
+    r: Int
+}
+
+struct Square {
+    side: Int
+}
+
+fn area(c: Circle) -> Int {
+    c.r * c.r * 3
+}
+
+fn area(s: Square) -> Int {
+    s.side * s.side
+}
+
+fn main() uses io {
+    for c in ??? {
+        print("{area(c)}")
+    }
+}

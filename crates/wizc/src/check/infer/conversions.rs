@@ -102,7 +102,7 @@ impl Checker<'_> {
                             "cannot-infer",
                             pending.span,
                             "the error type here can't be inferred, and `try` needs it to \
-                             convert into the function's error type: add an annotation",
+                             convert into the function's error type: annotate it",
                         )?;
                     }
                     return Ok(());

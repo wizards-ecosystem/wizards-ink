@@ -7,6 +7,15 @@ use crate::compiler_control::materialize::{
 };
 use std::hash::Hash;
 
+pub(super) const UNKNOWN_HERE: &str = "the type here isn't known yet: annotate it";
+pub(super) const UNKNOWN_ITERABLE: &str = "what this loop iterates isn't known yet: annotate it";
+
+#[derive(Clone, Copy)]
+pub(super) enum UnresolvedCall<'a> {
+    Function(&'a str),
+    Method(&'a str),
+}
+
 #[derive(Clone, Copy)]
 enum UfcsSuggestionSource<'a> {
     Local(&'a ValueDef),
@@ -461,20 +470,35 @@ impl Checker<'_> {
         Ok(false)
     }
 
-    /// An overloaded call is unreached if its selecting operand has a hole's type or diverges.
+    /// An overloaded call is unreached if its selecting operand has a hole's type, is `Never`, or diverges.
     pub(super) fn unreached_call(
         &mut self,
         selecting: ExprId,
         first: &Ty,
+        call: UnresolvedCall<'_>,
         span: Span,
     ) -> CheckResult<Option<Ty>> {
         if self.hole_open(first)? {
-            return self.unreached(first, span).map(Some);
+            let message = self.unresolved_call(call)?;
+            return self.unreached(first, span, &message).map(Some);
         }
-        if crate::check::diverges(&self.tables, self.ast, selecting) {
+        if matches!(self.shallow(first)?, Ty::Never)
+            || crate::check::diverges(&self.tables, self.ast, selecting)
+        {
             return materialize::never_type(self.budget).map(Some);
         }
         Ok(None)
+    }
+
+    pub(super) fn unresolved_call(&self, call: UnresolvedCall<'_>) -> CheckResult<String> {
+        let (subject, name) = match call {
+            UnresolvedCall::Function(name) => ("the type here", name),
+            UnresolvedCall::Method(name) => ("the receiver's type", name),
+        };
+        format_text(
+            self.budget,
+            format_args!("{subject} isn't known yet, so `{name}` can't be resolved: annotate it"),
+        )
     }
 
     /// Works out how a call to a function with interface bounds meets each of
@@ -545,7 +569,7 @@ impl Checker<'_> {
                                 self.budget,
                                 format_args!(
                                     "the type here can't be inferred, and `{}` needs it to \
-                                     choose a conformance to `{interface}`: add an annotation",
+                                     choose a conformance to `{interface}`: annotate it",
                                     info.name
                                 ),
                             )?,
@@ -737,7 +761,7 @@ impl Checker<'_> {
                     self.error(
                         "cannot-infer",
                         span,
-                        "the type here can't be inferred: add an annotation",
+                        "the type here can't be inferred: annotate it",
                     )?;
                 }
                 // Reported once: every later use of the same value is settled.
