@@ -2670,7 +2670,9 @@ fn the_tree_walker_refuses_a_scope_with_what_was_live_before_it() {
 /// Leaving a scope on any exit, a child's failure included, retires its
 /// children, closing what an unstarted task captured and the results no join
 /// took, after the scope's own locals and before the owners that were live
-/// when it opened (spec 11).
+/// when it opened (spec 11). A deadlock met while it waits is suppressed on the
+/// primary once, and a cancelled child a later close unblocks closes the result
+/// it never delivered.
 #[test]
 fn a_scope_retires_its_children_before_older_owners() {
     let order = "closed local\nclosed captured\nclosed a\n";
@@ -2743,20 +2745,30 @@ fn a_scope_retires_its_children_before_older_owners() {
             "waiting\nclosed result\n",
             "suppressed panic: every task is blocked",
         ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-09.wzi"
+            ),
+            "waiting\nclosed local\nclosed result\nclosed a\n",
+            "suppressed panic: every task is blocked",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-10.wzi"
+            ),
+            "waiting\nclosed local\nsending\nreceived\nclosed late\n",
+            "suppressed panic: every task is blocked",
+        ),
     ] {
         let runs = vm_and_native(backends::launch_everywhere(source));
         for (backend, launched) in &runs {
             let failure = launched.failure.as_deref().unwrap_or_default();
-            assert!(failure.contains(suppressed), "{backend}: {failure}");
+            assert_eq!(
+                failure.matches(suppressed).count(),
+                1,
+                "{backend}: {failure}"
+            );
         }
         ended_as(runs, expected, 1, "panic: parent\n");
     }
-    ended_as(
-        vm_and_native(backends::launch_everywhere(include_str!(
-            "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-09.wzi"
-        ))),
-        "waiting\nclosed local\nclosed result\nclosed a\n",
-        1,
-        "panic: every task is blocked",
-    );
 }

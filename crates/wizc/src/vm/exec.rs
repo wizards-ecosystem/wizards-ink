@@ -505,7 +505,7 @@ impl ScopeResult {
 /// which keeps both the order cancellation walks and the memory bounded.
 struct Scope {
     owner: TaskKey,
-    /// The frame whose unwinding retires this scope, until a deadlock leaves it to task exit.
+    /// The frame whose unwinding retires it; a deadlock leaves it to the task's last frame.
     frame: Option<usize>,
     /// The owners that frame held on entry, which it closes only after the scope.
     entry: Vec<Reg>,
@@ -2189,6 +2189,13 @@ impl<'a> Vm<'a> {
                         .push(*failure);
                 }
             }
+            if self.frames.len() == 1 {
+                match self.retire_detached_scope(site) {
+                    Some(true) => continue,
+                    Some(false) => return Ok(None),
+                    None => {}
+                }
+            }
             let base = self.frames.last().expect("frame being unwound").base;
             if self
                 .frames
@@ -2325,12 +2332,58 @@ impl<'a> Vm<'a> {
             }
         }
         let current = self.current;
-        let open = &mut self.task_mut(current).open;
-        let at = open
+        let at = self
+            .task(current)
+            .open
             .iter()
             .rposition(|open| *open == scope)
             .expect("an unwound scope is open");
-        open.remove(at);
+        self.leave_unwound_scope(at);
+        let results = self.scope_mut(scope).exit_results();
+        self.free_scope(scope);
+        self.close_unwound_results(results);
+        true
+    }
+
+    /// Before a task's last frame goes, waits again for a scope a deadlock
+    /// detached and closes what its children delivered since. A scope whose
+    /// children still cannot run leaves the task unfreed, its deadlock already
+    /// reported. `None` means there is no such scope, `Some(false)` that the
+    /// thread parked.
+    fn retire_detached_scope(&mut self, site: Site) -> Option<bool> {
+        let current = self.current;
+        let at = self
+            .task(current)
+            .open
+            .iter()
+            .rposition(|scope| self.scope(*scope).frame.is_none())?;
+        let scope = self.task(current).open[at];
+        if self.scope(scope).live > 0 && self.runnable() {
+            if let Err(failure) = self.park(Some(WaitReason::Scope(scope)), site) {
+                self.unwind
+                    .as_mut()
+                    .expect("active unwind")
+                    .primary
+                    .suppressed
+                    .push(*failure);
+                return Some(true);
+            }
+            return Some(false);
+        }
+        self.leave_unwound_scope(at);
+        if self.scope(scope).live == 0 {
+            let results = self.scope_mut(scope).exit_results();
+            self.free_scope(scope);
+            self.close_unwound_results(results);
+        }
+        Some(true)
+    }
+
+    /// Takes the open scope at `at` off the unwinding task, suppressing the
+    /// failure it stored on the primary.
+    fn leave_unwound_scope(&mut self, at: usize) {
+        let current = self.current;
+        let scope = self.task_mut(current).open.remove(at);
         let failure = self.scope_mut(scope).failure.take();
         let unwind = self.unwind.as_mut().expect("active unwind");
         // The shield counts the scopes open when the unwind began.
@@ -2340,10 +2393,6 @@ impl<'a> Vm<'a> {
         if let Some(failure) = failure {
             unwind.primary.suppressed.push(*failure);
         }
-        let results = self.scope_mut(scope).exit_results();
-        self.free_scope(scope);
-        self.close_unwound_results(results);
-        true
     }
 
     /// Closes the results an unwound scope left before the frame's next owner.
@@ -3273,6 +3322,16 @@ impl<'a> Vm<'a> {
                 self.frames[index].pc = target as usize;
             }
             Op::Return(src) => {
+                let frame = &self.frames[index];
+                if frame.caller_base == usize::MAX
+                    && frame.persistent_slots.is_none()
+                    && self.current != 0
+                    && self.task(self.current).cancelling
+                    && !self.cleanup_shielded()
+                {
+                    // A cancelled child delivers no result, so its frame closes it.
+                    return Err(self.cancellation(Site { module, span }));
+                }
                 let is_writeback = self
                     .program
                     .body(body)

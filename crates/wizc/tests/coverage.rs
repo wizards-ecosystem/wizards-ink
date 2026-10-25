@@ -349,6 +349,56 @@ fn cleanup_reports_actual_normal_unwind_and_delivery_lifecycle() {
     }
 }
 
+/// A `close` that fails before taking its argument apart queues the
+/// argument's field closes at a declared cleanup boundary of its own body.
+#[test]
+fn a_failing_close_cleans_its_argument_fields_at_a_declared_boundary() {
+    let source = include_str!(
+        "fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-07.wzi"
+    );
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = vm::compile(&checked, &units).unwrap();
+    let profile = ExecutionProfile::default();
+    let mut driver = SimulationDriver::with_profile(47, profile);
+    let (failure, report) = {
+        let mut machine = Vm::new_with_profile(&program, &checked, &mut driver, profile).unwrap();
+        machine.enable_coverage().unwrap();
+        let failure = machine.call_named_fn(checked.main_fn().unwrap()).err();
+        (failure, machine.take_coverage(&units).unwrap().unwrap())
+    };
+    driver.finish();
+    assert_eq!(driver.stdout, "closing o\nclosed inner 1\n");
+    assert_eq!(
+        failure.map(|failure| failure.message),
+        Some("before".into())
+    );
+    assert!(
+        report.origin_errors.is_empty(),
+        "{:?}",
+        report.origin_errors
+    );
+    assert!(report.cleanup_complete, "{:?}", report.cleanups);
+    let field = report
+        .cleanups
+        .iter()
+        .find(|cleanup| cleanup.mode == vm::coverage::CleanupMode::Unwind)
+        .expect("the argument's field close");
+    assert!(field.entered && field.completed && field.failed.is_none());
+    assert!(
+        report.failures.iter().any(|site| site.kind == "cleanup"
+            && site.body == field.anchor.body
+            && site.bindings.contains(&field.anchor.pc)),
+        "{:?}",
+        field.anchor
+    );
+}
+
 #[test]
 fn scheduler_child_cancellation_and_depth_checkpoints_keep_actual_origins() {
     for source in [
