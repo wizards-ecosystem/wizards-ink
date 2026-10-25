@@ -1,5 +1,5 @@
 resource Waiter {
-    ch: Channel<Int>,
+    ch: Channel<Int>
     name: String
 }
 

@@ -36,7 +36,7 @@ fn profile(maximum: u32) -> ExecutionProfile {
 
 fn cause(cause: &FailureCause) -> Cause {
     match cause {
-        FailureCause::Panic => Cause::Panic,
+        FailureCause::Panic | FailureCause::Deadlock => Cause::Panic,
         FailureCause::Cancellation => Cause::Cancellation,
         FailureCause::Termination(code) => Cause::Termination(*code),
         FailureCause::ResourceLimit(limit) => Cause::Depth {
