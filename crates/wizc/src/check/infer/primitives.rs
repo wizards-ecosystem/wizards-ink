@@ -363,6 +363,20 @@ impl Checker<'_> {
                 self.budget,
                 &mut self.resources.obligations,
             ),
+            Requirement::Operator(operator) => self.obligations.push_operator(
+                ty,
+                span,
+                operator,
+                self.budget,
+                &mut self.resources.obligations,
+            ),
+            Requirement::Unreached(message) => self.obligations.push_unreached(
+                ty,
+                span,
+                message,
+                self.budget,
+                &mut self.resources.obligations,
+            ),
         }
     }
     pub(super) fn push_diagnostic(

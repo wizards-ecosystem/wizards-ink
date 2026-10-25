@@ -162,6 +162,20 @@ impl Fixture {
                 &self.control,
                 &mut self.obligation_capacity,
             ),
+            Requirement::Operator(operator) => self.obligations.push_operator(
+                ty,
+                span,
+                operator,
+                &self.control,
+                &mut self.obligation_capacity,
+            ),
+            Requirement::Unreached(message) => self.obligations.push_unreached(
+                ty,
+                span,
+                message,
+                &self.control,
+                &mut self.obligation_capacity,
+            ),
         };
         result.unwrap()
     }
