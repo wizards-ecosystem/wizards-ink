@@ -1,4 +1,8 @@
+struct Kept {
+    f: fn() -> Int
+}
+
 pub fn answer(f: fn() -> Int) -> Int {
-    let _ = f
+    let _ = Kept(f: f)
     1
 }

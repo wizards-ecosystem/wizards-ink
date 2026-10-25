@@ -1658,23 +1658,6 @@ nothing honest to print for a running thread.
 See docs/spec/08-strings.md and docs/spec/10-traits.md.",
     ),
     (
-        "escaping-fn-param",
-        "\
-A non-escaping closure captured a variable it then mutated, or an escaping one
-tried to.
-
-A closure a function only *calls* may capture enclosing `var`s and write through
-them. A closure that is stored, returned, or kept for later captures copies, and
-writing to a copy would never be visible anywhere, so it is an error rather than
-a silent no-op.
-
-For long-lived state, take and return values instead:
-
-    fn(state: State, event: Event) -> State
-
-See docs/spec/05-functions.md.",
-    ),
-    (
         "const-expr",
         "\
 This expression cannot appear in a `const`.

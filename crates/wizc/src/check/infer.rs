@@ -433,7 +433,6 @@ struct CaptureInfo {
     key: CaptureKey,
     ty: Ty,
     mutability: Mutability,
-    is_fn_param: bool,
 }
 
 /// What a capture carries: a name the closure mentions, or one of the
@@ -708,7 +707,6 @@ inference_checker! {
         flows: Append<flows::PendingFlow> => Appended,
         row_checks: Append<flows::PendingRowCheck> => Appended,
         const_mode: bool => Cloned,
-        allow_fn_param: bool => Cloned,
         scope_depth: u32 => Cloned,
         probes: Probes => Probed,
     }
@@ -770,7 +768,6 @@ impl<'a> Checker<'a> {
             row_checks: Append::default(),
             scope_depth: 0,
             const_mode: false,
-            allow_fn_param: false,
             probes,
         })
     }

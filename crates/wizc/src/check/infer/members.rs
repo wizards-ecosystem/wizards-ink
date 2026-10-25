@@ -49,22 +49,6 @@ impl Checker<'_> {
                 if let NameRes::Fn(id) = res {
                     self.refuse_fn_value(id, None, name, span)?;
                 }
-                if !self.allow_fn_param
-                    && let Some((_, _, _, true, _)) = self.lookup_local(name)?
-                {
-                    self.error(
-                        "escaping-fn-param",
-                        span,
-                        format_text(
-                            self.budget,
-                            format_args!(
-                                "`{name}` is a function parameter without a row: call it or \
-                             pass it along; storing or returning it needs the authority it may \
-                             have written into its type, as `fn() uses io`"
-                            ),
-                        )?,
-                    )?;
-                }
                 self.insert_name_res(expr, res)?;
                 ty
             }

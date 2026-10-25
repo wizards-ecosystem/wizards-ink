@@ -2,7 +2,7 @@ use super::*;
 use crate::check::transaction::retire::{self, Retirement, add, finish};
 use crate::compiler_control::materialize::{Prepaid, RetirementPermit, text_eq};
 
-pub(super) type LocalLookup = (NameRes, Ty, bool, bool, bool);
+pub(super) type LocalLookup = (NameRes, Ty, bool, bool);
 
 struct BindingSpec<'a> {
     name: &'a str,
@@ -856,7 +856,6 @@ impl Checker<'_> {
                 key: CaptureKey::Dictionary(bound),
                 ty,
                 mutability: Mutability::Declared,
-                is_fn_param: false,
             })?;
         }
         Ok(())
@@ -891,17 +890,8 @@ impl Checker<'_> {
         let local = &self.bodies[level].locals[slot as usize];
         let ty = self.copy_ty(&local.ty)?;
         let assignable = local.assignable;
-        // A parameter whose type writes its row is bounded by it, so it may be kept.
-        let is_fn_param = local.is_param
-            && matches!(self.shallow(&local.ty)?, Ty::Fn(_, _, ref row) if !matches!(row, Row::Uses(_)));
         if level == top {
-            return Ok(Some((
-                NameRes::Local(slot),
-                ty,
-                assignable,
-                is_fn_param,
-                false,
-            )));
+            return Ok(Some((NameRes::Local(slot), ty, assignable, false)));
         }
         let mut all_nonescaping = true;
         for body in &self.bodies[level + 1..=top] {
@@ -956,7 +946,6 @@ impl Checker<'_> {
                         key: CaptureKey::Name(copy_text(budget, name)?),
                         ty: ty.copy_in(budget)?,
                         mutability,
-                        is_fn_param,
                     })
                 })?;
                 at
@@ -967,7 +956,6 @@ impl Checker<'_> {
             NameRes::Capture(index),
             ty,
             mutability == Mutability::Yes,
-            is_fn_param,
             true,
         )))
     }

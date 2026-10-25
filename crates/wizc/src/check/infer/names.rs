@@ -40,7 +40,7 @@ impl Checker<'_> {
         }
         Ok(self
             .lookup_local(name)?
-            .map(|(res, ty, _, _, _)| Resolved::Value(res, ty)))
+            .map(|(res, ty, _, _)| Resolved::Value(res, ty)))
     }
 
     fn resolve_nonlocal_name(&mut self, name: &str) -> CheckResult<Resolved> {

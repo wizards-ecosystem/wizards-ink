@@ -169,10 +169,8 @@ impl<'a> Walk<'a> {
                 walk.result(checker.const_call_error(span)?)?;
                 return Ok(());
             }
-            let saved = std::mem::replace(&mut checker.allow_fn_param, true);
-            walk.next(move |checker, walk| {
+            walk.next(move |_, walk| {
                 let ty = walk.take()?;
-                checker.allow_fn_param = saved;
                 walk.value_call(expr, ty, args, span)?;
 
                 Ok(())

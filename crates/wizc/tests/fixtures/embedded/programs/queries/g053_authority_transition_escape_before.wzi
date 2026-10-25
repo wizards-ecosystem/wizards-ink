@@ -1,3 +1,7 @@
+struct Kept {
+    f: fn() -> Int
+}
+
 pub fn answer(f: fn() -> Int) -> Int {
     1
 }

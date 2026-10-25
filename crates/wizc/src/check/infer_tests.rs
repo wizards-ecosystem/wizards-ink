@@ -332,7 +332,6 @@ pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
             checker.visible_from = Some(20);
             checker.bindings_start = 1;
             checker.const_mode = true;
-            checker.allow_fn_param = true;
             checker.scope_depth = 1;
         }
         _ => unreachable!(),
