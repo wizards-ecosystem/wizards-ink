@@ -533,7 +533,7 @@ value to that declaration.
 | `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). **Shipped.** |
 | `wzi add <pkg>` | Add dependency with capability-diff approval |
 | `wzi audit` | Effect/capability/unsafe deltas across dependency updates |
-| `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. **Shipped**, reporting what the engine decides today: which places are ownership-threaded rather than copied, how many hops of a path each write uniquifies, which slices keep their source's storage alive, how each channel send and spawned capture crosses to another task, and which calls run their callee's general ownership plan rather than its Copy plan, and why. |
+| `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. **Shipped**, reporting what the engine decides today: which places are ownership-threaded rather than copied, how many hops of a path each write uniquifies, which slices keep their source's storage alive, how each channel send and spawned capture crosses to another task, and which requirement calls and which calls to a function whose Copy plan the checker declined run the callee's general ownership plan. |
 
 `wzi build` publishes only a new destination through the shared output transaction. Its
 random create-new stage is synchronized before a no-clobber link, cleanup verifies the

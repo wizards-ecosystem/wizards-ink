@@ -285,11 +285,12 @@ and names each place that is threaded rather than copied, each path write and th
 it uniquifies, and how each channel send and each spawned task's capture crosses: moves
 because its type forbids a copy, moves unless something else shares it, or is copied.
 It also names every list or `Bytes` slice as a window that keeps its source's storage
-alive, and every call that runs its callee's general plan rather than the Copy plan, with
-the reason: a requirement call, whose implementation the dictionary names at run time, or
-a call with `Copy` type arguments to a function whose Copy plan the checker declined. A
-resource's `close` that cleanup calls also runs the general plan, but it is not a call site,
-so the report says so once instead of listing it. `wzi run --observations` reports a `crossed` event for every committed send, spawned
+alive, and two kinds of call that run the callee's general plan rather than its Copy plan:
+a requirement call, whose implementation the dictionary names at run time, and a call with
+`Copy` type arguments to a function whose Copy plan the checker declined. A resource's
+`close` that cleanup calls also runs the general plan, but it is not a call site, so the
+text report says so once instead of listing it; the JSON carries no such line. `wzi run
+--observations` reports a `crossed` event for every committed send, spawned
 capture and task result, with its site and whether it moved or was copied, beside the
 scheduling and host events of [tooling.md](tooling.md#runtime-observations). It reports
 a `copyOnWrite` event for every copy of shared storage, with the copying instruction's
