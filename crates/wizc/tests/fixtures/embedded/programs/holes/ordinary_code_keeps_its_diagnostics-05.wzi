@@ -1,0 +1,8 @@
+pub opaque enum Token {
+    Word(String)
+    End
+}
+
+pub fn end() -> Token {
+    Token.End
+}

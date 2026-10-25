@@ -1,0 +1,12 @@
+import geo
+import geo.Token
+
+fn describe(t: Token) -> Int {
+    match t {
+        Token => 0
+    }
+}
+
+fn main() uses io {
+    print("{describe(geo.end())}")
+}

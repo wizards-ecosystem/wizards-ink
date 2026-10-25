@@ -277,19 +277,21 @@ impl Patterns<'_, '_> {
             (Ty::Error, _, _) => {
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             }
-            _ if uppercase && matches!(named, Some(TypeDef::Enum(_))) => {
-                let call = if args.is_some() { "(...)" } else { "" };
-                self.checker.error(
-                    "pattern-type",
-                    name.span,
-                    format_text(
-                        self.checker.budget,
-                        format_args!(
-                            "`{0}` is a type: match one of its variants, `{0}.Variant{call}`",
-                            name.text
-                        ),
-                    )?,
-                )?;
+            _ if uppercase && let Some(TypeDef::Enum(enm)) = named => {
+                if !self.checker.sealed_enum(enm, name.span)? {
+                    let call = if args.is_some() { "(...)" } else { "" };
+                    self.checker.error(
+                        "pattern-type",
+                        name.span,
+                        format_text(
+                            self.checker.budget,
+                            format_args!(
+                                "`{0}` is a type: match one of its variants, `{0}.Variant{call}`",
+                                name.text
+                            ),
+                        )?,
+                    )?;
+                }
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             }
             _ if unknown => {

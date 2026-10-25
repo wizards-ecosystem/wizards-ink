@@ -241,6 +241,20 @@ fn reported(source: &str) -> Vec<(&'static str, String)> {
         .collect()
 }
 
+fn reported_beside(name: &str, module: &str, main: &str) -> Vec<(&'static str, String)> {
+    let modules = vec![
+        project::analyze_source(name, &format!("{name}.wzi"), module.to_string()).unwrap(),
+        project::analyze_source("main", "main.wzi", main.to_string()).unwrap(),
+    ];
+    Session::from_modules(modules, 1)
+        .unwrap()
+        .diagnostics()
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.diagnostic.code, e.diagnostic.message))
+        .collect()
+}
+
 #[test]
 fn a_hole_takes_the_type_its_use_requires() {
     // A pattern, an operator, a call and a loop each say something about the
@@ -382,34 +396,18 @@ fn a_hole_takes_the_type_its_use_requires() {
         ),
         ("hole", "`???` here is Int".to_string()),
     ];
-    let modules = vec![
-        project::analyze_source(
+    assert_eq!(
+        reported_beside(
             "stats",
-            "stats.wzi",
             include_str!(
                 "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-14.wzi"
-            )
-            .to_string(),
-        )
-        .unwrap(),
-        project::analyze_source(
-            "main",
-            "main.wzi",
+            ),
             include_str!(
                 "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-15.wzi"
-            )
-            .to_string(),
-        )
-        .unwrap(),
-    ];
-    let qualified: Vec<_> = Session::from_modules(modules, 1)
-        .unwrap()
-        .diagnostics()
-        .unwrap()
-        .into_iter()
-        .map(|e| (e.diagnostic.code, e.diagnostic.message))
-        .collect();
-    assert_eq!(qualified, pinned);
+            ),
+        ),
+        pinned
+    );
     assert_eq!(
         reported(include_str!(
             "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-16.wzi"
@@ -495,6 +493,21 @@ fn ordinary_code_keeps_its_diagnostics() {
                 "`Nada` names no variant or struct in scope".to_string()
             ),
         ]
+    );
+    assert_eq!(
+        reported_beside(
+            "geo",
+            include_str!(
+                "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-05.wzi"
+            ),
+            include_str!(
+                "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-06.wzi"
+            ),
+        ),
+        vec![(
+            "sealed-representation",
+            "`geo.Token` has a sealed representation outside module `geo`: use its public operations; public operations that return it: `geo.end`".to_string()
+        )]
     );
 }
 
