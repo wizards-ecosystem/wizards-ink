@@ -71,6 +71,7 @@ pub(super) struct Walker<'a> {
 }
 
 impl<'a> Walker<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         budget: &'a dyn Budget,
         report: bool,

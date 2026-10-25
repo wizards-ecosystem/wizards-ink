@@ -30,8 +30,8 @@ impl Checker<'_> {
         self.u.resolve_in(ty, self.budget)
     }
 
-    pub(super) fn resolve_prepaid(&self, ty: &Ty) -> CheckResult<PrepaidTy> {
-        self.u.resolve_prepaid_in(ty, self.budget)
+    pub(super) fn resolve_settled_prepaid(&self, ty: &Ty) -> CheckResult<PrepaidTy> {
+        self.u.resolve_settled_prepaid_in(ty, self.budget)
     }
     pub(super) fn known(&self, ty: &Ty) -> CheckResult<Ty> {
         self.u.known_in(ty, self.budget)

@@ -371,9 +371,7 @@ pub(in crate::check) fn check_const_body_recording_in(
     checker.const_mode = false;
     checker.settle_constant_rows()?;
     // A constant has the type it is declared with, whose rows may be wider than its value's.
-    let resolved = checker
-        .u
-        .resolve_settled_prepaid_in(annotation.as_ref().unwrap_or(&ty), budget)?;
+    let resolved = checker.resolve_settled_prepaid(annotation.as_ref().unwrap_or(&ty))?;
     checker.pop_body()?;
     Ok((resolved, checker.finish()?))
 }
