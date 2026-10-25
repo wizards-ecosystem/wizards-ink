@@ -308,7 +308,6 @@ enum TaskState {
     Ready(Saved),
     Blocked(Saved, WaitReason),
     Waiting(Saved, WaitReason),
-    Exiting(TaskExit),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -815,7 +814,7 @@ impl<'a> Vm<'a> {
                 TaskState::ReadyStart(pending) => bodies.push(pending.body.0),
                 #[cfg(not(target_family = "wasm"))]
                 TaskState::ReadyNative(pending) => bodies.push(pending.body.0),
-                TaskState::Running | TaskState::Exiting(_) => {}
+                TaskState::Running => {}
             }
         }
         bodies
@@ -6009,9 +6008,12 @@ impl<'a> Vm<'a> {
     }
 
     fn root_parked(&self) -> bool {
-        self.tasks.first().and_then(Option::as_ref).is_some_and(|root| {
-            matches!(root.state, TaskState::Blocked(..) | TaskState::Waiting(..))
-        })
+        self.tasks
+            .first()
+            .and_then(Option::as_ref)
+            .is_some_and(|root| {
+                matches!(root.state, TaskState::Blocked(..) | TaskState::Waiting(..))
+            })
     }
 
     /// An unwinding task parked in a wait for its own scope, none of whose
@@ -6708,10 +6710,13 @@ impl<'a> Vm<'a> {
 
     /// Takes a finished thread out of its scope's ledger and wakes whoever is
     /// waiting on that scope.
-    fn retire_from_scope(&mut self, key: TaskKey) -> Option<TaskKey> {
-        let (scope, slot) = self
+    fn retire_from_scope(&mut self, key: TaskKey) {
+        let Some((scope, slot)) = self
             .task_by_key(key)
-            .and_then(|task| Some((task.scope?, task.child_slot)))?;
+            .and_then(|task| Some((task.scope?, task.child_slot)))
+        else {
+            return;
+        };
         let entry = self.scope_mut(scope);
         entry.live -= 1;
         entry.children[slot] = None;
@@ -6724,15 +6729,6 @@ impl<'a> Vm<'a> {
         if empty {
             self.wake(owner, WaitToken::Scope(scope));
             self.wake(owner, WaitToken::ScopeFailure(scope));
-            Some(owner)
-        } else {
-            None
-        }
-    }
-
-    fn retire(&mut self, key: TaskKey) {
-        if let Some(owner) = self.retire_from_scope(key) {
-            self.try_finish_exit(owner);
         }
     }
 
@@ -6767,7 +6763,7 @@ impl<'a> Vm<'a> {
         for joiner in joiners {
             self.wake(joiner, WaitToken::Join(key));
         }
-        self.retire(key);
+        self.retire_from_scope(key);
         self.free_task(id);
     }
 
@@ -6861,7 +6857,7 @@ impl<'a> Vm<'a> {
             let Some(task) = self.task_by_key(key) else {
                 continue;
             };
-            if matches!(task.state, TaskState::Exiting(_)) || task.cancelling {
+            if task.cancelling {
                 continue;
             }
             let scopes = task.open.clone();
@@ -6968,51 +6964,26 @@ impl<'a> Vm<'a> {
     }
 
     fn start_exit(&mut self, id: usize, exit: TaskExit) {
-        self.cancel_open_children(id);
-        let key = self.task(id).key;
-        self.task_mut(id).state = TaskState::Exiting(exit);
-        self.try_finish_exit(key);
-    }
-
-    fn try_finish_exit(&mut self, mut key: TaskKey) {
-        loop {
-            let Some(task) = self.task_by_key(key) else {
-                return;
-            };
-            if !matches!(task.state, TaskState::Exiting(_)) {
-                return;
+        debug_assert!(
+            self.task(id).open.is_empty(),
+            "an unwind leaves every scope it opened"
+        );
+        match exit {
+            TaskExit::Root(primary) => self.root_failure = Some(primary),
+            TaskExit::GlobalRoot => {
+                let mut primary = self.global_exit.take().expect("a primary exit request");
+                primary.suppressed.append(&mut self.global_suppressed);
+                self.root_failure = Some(primary);
             }
-            debug_assert!(task.open.is_empty(), "an unwind leaves every scope it opened");
-
-            let id = key.slot as usize;
-            let state = std::mem::replace(&mut self.task_mut(id).state, TaskState::Running);
-            let TaskState::Exiting(exit) = state else {
-                unreachable!("an exiting task stays exiting until its children retire")
-            };
-            match exit {
-                TaskExit::Root(primary) => {
-                    self.root_failure = Some(primary);
-                    return;
+            TaskExit::Child => {
+                let key = self.task(id).key;
+                self.task(id).handle.set_cancelled();
+                let joiners = std::mem::take(&mut self.task_mut(id).joiners);
+                for joiner in joiners {
+                    self.wake(joiner, WaitToken::Join(key));
                 }
-                TaskExit::GlobalRoot => {
-                    let mut primary = self.global_exit.take().expect("a primary exit request");
-                    primary.suppressed.append(&mut self.global_suppressed);
-                    self.root_failure = Some(primary);
-                    return;
-                }
-                TaskExit::Child => {
-                    self.task(id).handle.set_cancelled();
-                    let joiners = std::mem::take(&mut self.task_mut(id).joiners);
-                    for joiner in joiners {
-                        self.wake(joiner, WaitToken::Join(key));
-                    }
-                    let owner = self.retire_from_scope(key);
-                    self.free_task(id);
-                    let Some(owner) = owner else {
-                        return;
-                    };
-                    key = owner;
-                }
+                self.retire_from_scope(key);
+                self.free_task(id);
             }
         }
     }
@@ -9044,7 +9015,7 @@ mod tests {
     }
 
     #[test]
-    fn deep_task_trees_cancel_and_retire_without_host_recursion() {
+    fn deep_task_trees_cancel_without_host_recursion() {
         let modules = project::with_prelude(vec![
             project::analyze_source("main", "main.wzi", "fn main() {}".to_string()).unwrap(),
         ])
@@ -9118,18 +9089,6 @@ mod tests {
                 .iter()
                 .all(|task| task.as_ref().is_some_and(|task| task.cancelling))
         );
-
-        for task in vm.tasks[1..].iter_mut().flatten() {
-            task.state = TaskState::Exiting(TaskExit::Child);
-        }
-        vm.try_finish_exit(TaskKey {
-            slot: DEPTH as u32,
-            generation: 0,
-        });
-
-        assert!(vm.tasks[1..].iter().all(Option::is_none));
-        assert_eq!(vm.scope(0).live, 0);
-        assert!(vm.scopes[1..].iter().all(Option::is_none));
     }
     #[test]
     fn cancellation_aborts_call_consultations_without_panic_credit() {
