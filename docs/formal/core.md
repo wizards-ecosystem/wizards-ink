@@ -340,9 +340,12 @@ another `read` parameter. A read root is neither mutable nor an owner for cleanu
 `[S-BIND]` A binding checks its initializer, matches the irrefutable binding pattern, and
 adds its structural leaves to `L`. Assignment requires a mutable/inout root, checks the
 right side before writing, and marks the assigned aggregate live. A linear assignment
-target must be the exact moved place being restored; a live target, a borrowed target, or
-an ancestor with only some moved descendants is rejected rather than implicitly
-abandoned. Branches join only when their live/moved shapes agree; a diverging branch does
+target must have every linear leaf of its current value moved: the exact moved place, or
+an ancestor whose unmoved leaves are all non-linear, which the write discards
+([ADR-0168](../decisions/0168-a-value-whose-linear-parts-moved-may-be-replaced.md)).
+Leaves are enumerated through structs and tuples; any other linear component counts as
+moved only when a move at it or above it is recorded. A target with a live linear leaf, a
+borrowed target, or a read root is rejected rather than implicitly abandoned. Branches join only when their live/moved shapes agree; a diverging branch does
 not constrain the continuing branch.
 
 `[S-CONTROL]` `if` requires `Bool`; `match` checks each reachable guard as `Bool` and each

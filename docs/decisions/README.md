@@ -178,6 +178,7 @@ decision instead.
 | [0165](0165-list-any-stops-at-the-first-match.md) | `List.any` visits Copy elements from left to right and stops at the first matching predicate result |
 | [0166](0166-the-reader-study-gates-the-public-preview.md) | The six-reader predictability study moves to G-136 at the public preview; M1's G-030 holds on its executable keys |
 | [0167](0167-the-integrator-declares-m1-rows-as-release-delegate.md) | The integrator is the named release delegate for M1 row, stage and milestone declarations, on the owner's evidence bar |
+| [0168](0168-a-value-whose-linear-parts-moved-may-be-replaced.md) | An assignment may replace a value once every linear part of it moved; its non-linear residue is discarded |
 
 ## Researched and not taken
 

@@ -189,10 +189,16 @@ and a replacement for a linear field is `resource-overwritten`: the base's live 
 that field would otherwise be discarded. If a replacement fails, panics, or is cancelled,
 the base the update already took is cleaned like any other intermediate.
 
-Assignment may restore the exact linear place that was moved. It cannot overwrite a live
-linear place or replace an ancestor when only some descendants were moved: consume or
-explicitly abandon every live part first. This keeps normal-path cleanup written down and
-prevents replacing one missing field from silently discarding a live sibling.
+Assignment may restore a linear place once every linear part of its current value was
+moved: the moved place itself, or an ancestor whose remaining parts are only non-linear
+data, which the replacement discards
+([ADR-0168](../decisions/0168-a-value-whose-linear-parts-moved-may-be-replaced.md)). A
+part counts as moved through ordinary structs and tuples field by field; an enum, a
+collection or a type parameter not known to be `Copy` counts only when it was moved whole.
+Assignment cannot overwrite a live linear place or an ancestor that still holds one
+(`resource-overwritten`): consume or explicitly abandon every live linear part first. This
+keeps normal-path cleanup written down and prevents a replacement from silently
+discarding a live sibling.
 
 Abandoning an aggregate recursively closes its live resource leaves in deterministic
 reverse order: fields/payloads back to front, lists/deques back to front, and maps in
