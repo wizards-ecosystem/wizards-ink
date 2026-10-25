@@ -1,0 +1,32 @@
+resource Note {
+    name: String
+}
+
+fn close(n: Note) uses io {
+    match n {
+        Note(name: n) => print("closed {n}")
+    }
+}
+
+fn wait(ch: Channel<Int>) -> Int uses io {
+    let _n = Note(name: "child")
+    for i in 0..50000 {
+        let _ = i
+    }
+    match ch.receive() {
+        Some(v) => v
+        None => 0
+    }
+}
+
+fn main() uses io {
+    let ch: Channel<Int> = channel(0)
+    let back: Channel<Int> = channel(0)
+    let _outer = Note(name: "outer")
+    scope {
+        let _t = spawn wait(ch)
+        let _local = Note(name: "local")
+        let _ = back.receive()
+        print("received")
+    }
+}

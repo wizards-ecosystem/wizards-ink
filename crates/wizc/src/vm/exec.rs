@@ -405,6 +405,8 @@ struct Task {
     handle: SchedulerTaskHandle,
     cancelling: bool,
     global_cancel: bool,
+    /// A deadlock woke it from a scope-failure wait; it takes the deadlock on resuming.
+    deadlocked: bool,
 }
 
 struct PreparedTask {
@@ -714,6 +716,7 @@ impl<'a> Vm<'a> {
                 )))),
                 cancelling: false,
                 global_cancel: false,
+                deadlocked: false,
             })],
             task_generations: vec![0],
             free_tasks: BTreeSet::new(),
@@ -2189,13 +2192,6 @@ impl<'a> Vm<'a> {
                         .push(*failure);
                 }
             }
-            if self.frames.len() == 1 {
-                match self.retire_detached_scope(site) {
-                    Some(true) => continue,
-                    Some(false) => return Ok(None),
-                    None => {}
-                }
-            }
             let base = self.frames.last().expect("frame being unwound").base;
             if self
                 .frames
@@ -2235,6 +2231,14 @@ impl<'a> Vm<'a> {
                     cursor.leaves = leaves;
                     cursor.arg = 0;
                     continue;
+                }
+            }
+            // The last frame waits for its detached scopes once its owners are clean.
+            if self.frames.len() == 1 {
+                match self.retire_detached_scope(site) {
+                    Some(true) => continue,
+                    Some(false) => return Ok(None),
+                    None => {}
                 }
             }
             let (target_depth, resume) = {
@@ -2314,16 +2318,19 @@ impl<'a> Vm<'a> {
     /// owners. `false` means the thread parked.
     fn retire_unwound_scope(&mut self, scope: usize, site: Site) -> bool {
         if self.scope(scope).live > 0 {
-            match self.park(Some(WaitReason::Scope(scope)), site) {
+            let parked = if self.runnable() {
+                self.park(Some(WaitReason::Scope(scope)), site)
+            } else {
+                Err(self.deadlock(site))
+            };
+            match parked {
                 Ok(()) => return false,
                 // Every task is blocked, so no child retires.
                 Err(failure) => {
-                    self.unwind
-                        .as_mut()
-                        .expect("active unwind")
-                        .primary
-                        .suppressed
-                        .push(*failure);
+                    attach_failure(
+                        &mut self.unwind.as_mut().expect("active unwind").primary,
+                        *failure,
+                    );
                     self.scope_mut(scope).frame = None;
                     let results = self.scope_mut(scope).finished_results();
                     self.close_unwound_results(results);
@@ -2346,9 +2353,8 @@ impl<'a> Vm<'a> {
     /// Before a task's last frame goes, waits again for a scope a deadlock
     /// detached while any task can run. Children that still cannot run pass
     /// to the scope whose child this task is, so its owner waits for them and
-    /// takes their failures; the root has no such scope, and the machine
-    /// ends. `None` means there is no detached scope, `Some(false)` that the
-    /// thread parked.
+    /// takes their failures; the root leaves them with their scope. `None`
+    /// means there is no detached scope, `Some(false)` that the thread parked.
     fn retire_detached_scope(&mut self, site: Site) -> Option<bool> {
         let current = self.current;
         let at = self
@@ -2359,28 +2365,27 @@ impl<'a> Vm<'a> {
         let scope = self.task(current).open[at];
         if self.scope(scope).live > 0 && self.runnable() {
             if let Err(failure) = self.park(Some(WaitReason::Scope(scope)), site) {
-                self.unwind
-                    .as_mut()
-                    .expect("active unwind")
-                    .primary
-                    .suppressed
-                    .push(*failure);
+                attach_failure(
+                    &mut self.unwind.as_mut().expect("active unwind").primary,
+                    *failure,
+                );
                 return Some(true);
             }
             return Some(false);
         }
         self.leave_unwound_scope(at);
-        if self.scope(scope).live > 0
-            && let Some(parent) = self.task(current).scope
-        {
+        if self.scope(scope).live > 0 {
+            let Some(parent) = self.task(current).scope else {
+                return Some(true);
+            };
             self.hand_over_children(scope, parent);
         }
         self.free_left_scope(scope);
         Some(true)
     }
 
-    /// Moves the living children of scope `from`, and the results it keeps
-    /// for them, to scope `to`.
+    /// Moves the living children of scope `from`, with every result it keeps,
+    /// to scope `to`.
     fn hand_over_children(&mut self, from: usize, to: usize) {
         for child in self.scope(from).living_children() {
             let target = self.scope_mut(to);
@@ -2419,7 +2424,7 @@ impl<'a> Vm<'a> {
             unwind.shield_depth -= 1;
         }
         if let Some(failure) = failure {
-            unwind.primary.suppressed.push(*failure);
+            attach_failure(&mut unwind.primary, *failure);
         }
     }
 
@@ -3357,7 +3362,12 @@ impl<'a> Vm<'a> {
                     && self.task(self.current).cancelling
                     && !self.cleanup_shielded()
                 {
-                    let (anchor, site) = (frame.observed_anchor, Site { module, span });
+                    let site = Site { module, span };
+                    let anchor = self.coverage.as_ref().map(|_| super::coverage::CodeAnchor {
+                        body: body.0,
+                        pc: Some(pc as u32),
+                    });
+                    self.frames[index].observed_anchor = anchor;
                     self.cancellation_checkpoint(site, anchor);
                     // A cancelled child delivers no result, so its frame closes it.
                     return Err(self.cancellation(site));
@@ -3822,7 +3832,7 @@ impl<'a> Vm<'a> {
             | Op::ReadPath(..)
             | Op::Some(..)
             | Op::IterElem(..) => unreachable!("verified operand domain"),
-            Op::Unreachable => unreachable!("a call typed `Never` never returns"),
+            Op::Unreachable => unreachable!("a diverging operand never continues"),
         }
         Ok(None)
     }
@@ -5885,8 +5895,9 @@ impl<'a> Vm<'a> {
     }
 
     fn park(&mut self, reason: Option<WaitReason>, site: Site) -> Trap<()> {
-        if reason.is_some() && !self.runnable() {
-            return Err(self.raise_boxed(site.module, site.span, DEADLOCK.to_string()));
+        // Only the root, or a task the root cannot be woken for, deadlocks here.
+        if reason.is_some() && !self.runnable() && (self.current == 0 || !self.root_parked()) {
+            return Err(self.deadlock(site));
         }
         let kind = match &reason {
             Some(reason) => crate::runtime::observations::Kind::Parked {
@@ -5921,7 +5932,7 @@ impl<'a> Vm<'a> {
             let Some(task) = self.tasks[id].as_mut() else {
                 unreachable!("the ready queue contains only live tasks")
             };
-            let cancelling = task.cancelling;
+            let (cancelling, deadlocked) = (task.cancelling, task.deadlocked);
             let task_state = std::mem::replace(&mut task.state, TaskState::Running);
             self.current = id;
             let key = self.current_key();
@@ -5954,9 +5965,9 @@ impl<'a> Vm<'a> {
                 continue;
             }
             let shielded = cancelling && self.cleanup_shielded();
-            // A task woken into cancellation inside a handoff takes it at that
-            // operation, which hands back what the operation still owns.
-            if cancelling && !shielded && self.parked_in_handoff() {
+            // A task woken into cancellation or a deadlock inside a handoff takes
+            // it at that operation, which hands back what the operation still owns.
+            if (deadlocked || cancelling && !shielded) && self.parked_in_handoff() {
                 return Ok(());
             }
             let mut anchor = None;
@@ -5970,7 +5981,10 @@ impl<'a> Vm<'a> {
                 anchor = frame.observed_anchor;
             }
             let site = self.current_site(site);
-            if self.cancellation_checkpoint(site, anchor) {
+            if deadlocked {
+                self.task_mut(id).deadlocked = false;
+                self.begin_unwind(self.deadlock(site));
+            } else if self.cancellation_checkpoint(site, anchor) {
                 self.begin_unwind(self.cancellation(site));
             }
             return Ok(());
@@ -5978,17 +5992,67 @@ impl<'a> Vm<'a> {
         if self.root_failure.is_some() {
             return Ok(());
         }
-        // The root receives the deadlock wherever it waits ([R-DEADLOCK]).
-        if let Some(root) = self
-            .tasks
-            .first()
-            .and_then(Option::as_ref)
-            .map(|task| task.key)
-            && self.abandon_wait(root)
-        {
+        // Nothing can run, so a wait that may end by deadlock runs again: an
+        // unwinding owner's wait for its scope first, then the root's wait.
+        if let Some(owner) = self.stuck_owner() {
+            self.abandon_wait(owner);
             return self.schedule(site);
         }
-        Err(self.raise_boxed(site.module, site.span, DEADLOCK.to_string()))
+        if let Some(root) = self.tasks.first_mut().and_then(Option::as_mut) {
+            // A root held by a failed scope takes the deadlock where it resumes.
+            if let TaskState::Waiting(saved, WaitReason::ScopeFailure(_)) = &root.state
+                && saved.unwind.is_none()
+            {
+                root.deadlocked = true;
+            }
+            let root = root.key;
+            if self.abandon_wait(root) {
+                return self.schedule(site);
+            }
+        }
+        Err(self.deadlock(site))
+    }
+
+    fn root_parked(&self) -> bool {
+        self.tasks.first().and_then(Option::as_ref).is_some_and(|root| {
+            matches!(root.state, TaskState::Blocked(..) | TaskState::Waiting(..))
+        })
+    }
+
+    /// An unwinding task parked in a wait for its own scope, none of whose
+    /// descendants is also one.
+    fn stuck_owner(&self) -> Option<TaskKey> {
+        let owners: Vec<TaskKey> = self
+            .tasks
+            .iter()
+            .skip(1)
+            .flatten()
+            .filter(|task| match &task.state {
+                TaskState::Blocked(saved, WaitReason::Scope(_))
+                | TaskState::Waiting(saved, WaitReason::ScopeFailure(_)) => saved
+                    .unwind
+                    .as_ref()
+                    .is_some_and(|unwind| unwind.waiting.is_none()),
+                _ => false,
+            })
+            .map(|task| task.key)
+            .collect();
+        owners.iter().copied().find(|owner| {
+            !owners
+                .iter()
+                .any(|other| other != owner && self.descends_from(*other, *owner))
+        })
+    }
+
+    fn descends_from(&self, task: TaskKey, ancestor: TaskKey) -> bool {
+        let mut at = task;
+        while let Some(scope) = self.task_by_key(at).and_then(|task| task.scope) {
+            at = self.scope(scope).owner;
+            if at == ancestor {
+                return true;
+            }
+        }
+        false
     }
 
     /// Records one cancellation checkpoint of the current task; `true` when
@@ -6443,6 +6507,7 @@ impl<'a> Vm<'a> {
             handle: handle.clone(),
             cancelling: false,
             global_cancel: false,
+            deadlocked: false,
         });
         let s = self.scope_mut(scope);
         s.keep_result(ScopeResult { handle, linear });
@@ -6578,6 +6643,9 @@ impl<'a> Vm<'a> {
     /// its owner at the owner's *next* checkpoint, not only at scope exit, so
     /// a thread parked somewhere else still learns about it.
     fn pending_failure(&mut self, site: Site) -> Option<Box<Panic>> {
+        if std::mem::take(&mut self.task_mut(self.current).deadlocked) {
+            return Some(self.deadlock(site));
+        }
         let anchor = self.frames.last().and_then(|frame| frame.observed_anchor);
         if self.cancellation_checkpoint(site, anchor) {
             return Some(self.cancellation(site));
@@ -6916,56 +6984,28 @@ impl<'a> Vm<'a> {
             let Some(task) = self.task_by_key(key) else {
                 return;
             };
-            if !matches!(task.state, TaskState::Exiting(_))
-                || task.open.iter().any(|scope| self.scope(*scope).live > 0)
-            {
+            if !matches!(task.state, TaskState::Exiting(_)) {
                 return;
             }
+            debug_assert!(task.open.is_empty(), "an unwind leaves every scope it opened");
 
             let id = key.slot as usize;
-            let scopes = std::mem::take(&mut self.task_by_key_mut(key).expect("a live task").open);
-            let mut failures = Vec::new();
-            for scope in scopes.into_iter().rev() {
-                if let Some(failure) = self.scope_mut(scope).failure.take() {
-                    failures.push(failure);
-                }
-                // Unwinding closed every result delivered while a frame could close it.
-                drop(self.scope_mut(scope).exit_results());
-                self.free_scope(scope);
-            }
             let state = std::mem::replace(&mut self.task_mut(id).state, TaskState::Running);
             let TaskState::Exiting(exit) = state else {
                 unreachable!("an exiting task stays exiting until its children retire")
             };
-            let global_cancel = self.task(id).global_cancel;
             match exit {
-                TaskExit::Root(mut primary) => {
-                    for failure in failures {
-                        primary.suppressed.push(*failure);
-                    }
+                TaskExit::Root(primary) => {
                     self.root_failure = Some(primary);
                     return;
                 }
                 TaskExit::GlobalRoot => {
-                    for failure in failures {
-                        self.suppress_global(*failure);
-                    }
                     let mut primary = self.global_exit.take().expect("a primary exit request");
                     primary.suppressed.append(&mut self.global_suppressed);
                     self.root_failure = Some(primary);
                     return;
                 }
                 TaskExit::Child => {
-                    let parent = self.task(id).scope.expect("a spawned task has a scope");
-                    if global_cancel {
-                        for failure in failures {
-                            self.suppress_global(*failure);
-                        }
-                    } else {
-                        for failure in failures {
-                            Self::append_failure(&mut self.scope_mut(parent).failure, failure);
-                        }
-                    }
                     self.task(id).handle.set_cancelled();
                     let joiners = std::mem::take(&mut self.task_mut(id).joiners);
                     for joiner in joiners {
@@ -6984,7 +7024,7 @@ impl<'a> Vm<'a> {
 
     fn append_failure(primary: &mut Option<Box<Panic>>, failure: Box<Panic>) {
         match primary {
-            Some(primary) => primary.suppressed.push(*failure),
+            Some(primary) => attach_failure(primary, *failure),
             None => *primary = Some(failure),
         }
     }
@@ -7317,10 +7357,43 @@ impl<'a> Vm<'a> {
         })
     }
 
+    fn deadlock(&self, site: Site) -> Box<Panic> {
+        let mut panic = self.raise_boxed(site.module, site.span, DEADLOCK.to_string());
+        panic.cause = FailureCause::Deadlock;
+        panic
+    }
+
     fn cancellation(&self, site: Site) -> Box<Panic> {
         let mut panic = self.raise_boxed(site.module, site.span, "task cancelled".to_string());
         panic.cause = FailureCause::Cancellation;
         panic
+    }
+}
+
+fn carries_deadlock(failure: &Panic) -> bool {
+    failure.cause.is_deadlock() || failure.suppressed.iter().any(carries_deadlock)
+}
+
+/// Suppresses `failure` on `primary`; a failure chain reports the deadlock once.
+fn attach_failure(primary: &mut Panic, mut failure: Panic) {
+    if carries_deadlock(primary) {
+        drop_deadlock(&mut failure);
+        if failure.cause.is_deadlock() {
+            primary.suppressed.append(&mut failure.suppressed);
+            return;
+        }
+    }
+    primary.suppressed.push(failure);
+}
+
+fn drop_deadlock(failure: &mut Panic) {
+    for mut cause in std::mem::take(&mut failure.suppressed) {
+        drop_deadlock(&mut cause);
+        if cause.cause.is_deadlock() {
+            failure.suppressed.append(&mut cause.suppressed);
+        } else {
+            failure.suppressed.push(cause);
+        }
     }
 }
 
@@ -9035,6 +9108,7 @@ mod tests {
                 )))),
                 cancelling: false,
                 global_cancel: false,
+                deadlocked: false,
             }));
             vm.task_generations.push(0);
             vm.ready_queued.push(false);

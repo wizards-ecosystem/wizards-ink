@@ -426,7 +426,9 @@ impl Collector {
     ) {
         let outcome = match cause {
             None => "clear",
-            Some(crate::execution::FailureCause::Panic) => "failed",
+            Some(
+                crate::execution::FailureCause::Panic | crate::execution::FailureCause::Deadlock,
+            ) => "failed",
             Some(_) => "aborted",
         };
         self.observe_details(

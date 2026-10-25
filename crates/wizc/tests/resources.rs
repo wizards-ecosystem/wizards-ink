@@ -2670,10 +2670,11 @@ fn the_tree_walker_refuses_a_scope_with_what_was_live_before_it() {
 /// Leaving a scope on any exit, a child's failure included, retires its
 /// children, closing what an unstarted task captured and the results no join
 /// took, after the scope's own locals and before the owners that were live
-/// when it opened (spec 11). A deadlock met while it waits is suppressed on the
-/// primary once, and a cancelled child a later close unblocks closes the result
-/// it never delivered. A child its scope's task cannot wait for passes to the
-/// scope above, whose owner waits for it and reports its failure.
+/// when it opened (spec 11). A failure reports a deadlock met while it waits
+/// once, and a cancelled child a later close unblocks closes the result it
+/// never delivered. A child its scope's task cannot wait for passes to the
+/// scope above, whose owner waits for it and reports its failure; the root
+/// receives the deadlock at the wait it is parked in.
 #[test]
 fn a_scope_retires_its_children_before_older_owners() {
     let order = "closed local\nclosed captured\nclosed a\n";
@@ -2792,23 +2793,141 @@ fn a_scope_retires_its_children_before_older_owners() {
         }
         ended_as(runs, expected, 1, "panic: parent\n");
     }
-    let runs = vm_and_native(backends::launch_everywhere(include_str!(
-        "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-14.wzi"
-    )));
-    for (backend, launched) in &runs {
-        let failure = launched.failure.as_deref().unwrap_or_default();
-        for suppressed in ["suppressed panic: mid\n", "suppressed panic: late\n"] {
-            assert_eq!(
-                failure.matches(suppressed).count(),
-                1,
-                "{backend}: {failure}"
-            );
+    for (source, profile, expected, failure) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-14.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting
+closed local
+sending
+",
+            "panic: every task is blocked: the program cannot make progress
+  --> main.wzi:62:5
+  in main at main.wzi:59:1
+suppressed panic: mid
+  --> main.wzi:55:9
+suppressed panic: late
+  --> main.wzi:29:13
+",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-15.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting
+closed local
+sending
+closed boxed
+received
+",
+            "panic: every task is blocked: the program cannot make progress
+  --> main.wzi:74:5
+  in main at main.wzi:69:1
+suppressed panic: mid
+  --> main.wzi:65:9
+",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-16.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting
+",
+            "panic: every task is blocked: the program cannot make progress
+  --> main.wzi:41:9
+  in main at main.wzi:34:1
+suppressed panic: child
+  --> main.wzi:24:5
+",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-17.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting
+closed child
+closed outer
+",
+            "panic: every task is blocked: the program cannot make progress
+  --> main.wzi:25:5
+  in main at main.wzi:22:1
+",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-18.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting free
+waiting stuck
+sending
+received free
+",
+            "panic: every task is blocked: the program cannot make progress
+  --> main.wzi:58:5
+  in main at main.wzi:55:1
+suppressed panic: boom
+  --> main.wzi:52:5
+suppressed panic: sent
+  --> main.wzi:25:13
+",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-19.wzi"
+            ),
+            depth(16),
+            "waiting
+closed local
+sending
+",
+            "panic: every task is blocked: the program cannot make progress
+  --> main.wzi:66:5
+  in main at main.wzi:63:1
+suppressed resource limit reached: guest-call-depth (limit 16, attempted 17)
+  --> main.wzi:49:28
+suppressed panic: late
+  --> main.wzi:29:13
+",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-20.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "closed local
+closed child
+closed outer
+",
+            "panic: every task is blocked: the program cannot make progress
+  --> main.wzi:28:22
+  in main at main.wzi:22:1
+",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-21.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "closed local
+closed child
+closed outer
+",
+            "panic: every task is blocked: the program cannot make progress
+  --> main.wzi:29:17
+  in main at main.wzi:22:1
+",
+        ),
+    ] {
+        for (backend, launched) in vm_and_native(backends::launch_everywhere_with(source, profile)) {
+            assert_eq!(launched.stdout, expected, "{backend}: {:?}", launched.failure);
+            assert_eq!(launched.code, 1, "{backend} status");
+            assert_eq!(launched.failure.as_deref(), Some(failure), "{backend}");
         }
     }
-    ended_as(
-        runs,
-        "waiting\nclosed local\nsending\n",
-        1,
-        "panic: every task is blocked",
-    );
 }

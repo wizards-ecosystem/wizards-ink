@@ -79,7 +79,7 @@ impl Panic {
                             };
                         }
                         FailureCause::Termination(code) => value["code"] = json!(code),
-                        FailureCause::Panic | FailureCause::Cancellation => {}
+                        FailureCause::Panic | FailureCause::Deadlock | FailureCause::Cancellation => {}
                     }
                     values.push(value);
                 }

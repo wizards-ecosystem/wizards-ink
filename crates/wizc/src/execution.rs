@@ -157,6 +157,8 @@ impl fmt::Display for ResourceLimit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FailureCause {
     Panic,
+    /// The panic every task being blocked raises ([R-DEADLOCK]).
+    Deadlock,
     Cancellation,
     Termination(u8),
     ResourceLimit(ResourceLimit),
@@ -165,7 +167,7 @@ pub enum FailureCause {
 impl FailureCause {
     pub const fn kind(&self) -> &'static str {
         match self {
-            Self::Panic => "panic",
+            Self::Panic | Self::Deadlock => "panic",
             Self::Cancellation => "cancellation",
             Self::Termination(_) => "termination",
             Self::ResourceLimit(_) => "resource-limit",
@@ -181,6 +183,10 @@ impl FailureCause {
 
     pub const fn is_cancellation(&self) -> bool {
         matches!(self, Self::Cancellation)
+    }
+
+    pub const fn is_deadlock(&self) -> bool {
+        matches!(self, Self::Deadlock)
     }
 }
 
