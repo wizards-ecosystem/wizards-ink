@@ -670,6 +670,20 @@ fn fixed_width_values_move_like_int_on_every_backend() {
     );
 }
 
+/// 128-bit pattern constants and compound results are values, not scalar slots.
+#[test]
+fn wide_integers_match_and_update_in_place_on_every_backend() {
+    backends::assert_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/scalar_oracle/wide_integers_match_and_update_in_place-01.wzi"
+        ),
+        "zero negative small large\n\
+         340282366920938463463374607431768211455\n\
+         340282366920938463463374607431768211454\n",
+        None,
+    );
+}
+
 /// A module-level value computes in its annotated domain when it is first
 /// read, and traps there like any other arithmetic.
 #[test]
