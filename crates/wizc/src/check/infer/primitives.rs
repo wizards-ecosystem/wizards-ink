@@ -155,8 +155,7 @@ impl Checker<'_> {
         };
         producer.publish(|| (expr, ty))
     }
-    /// A fresh type for what a use only a hole reaches is handed: it is open
-    /// through the hole, and settles with it.
+    /// A fresh variable that is open through a hole and settles with it.
     pub(super) fn hole_root(&mut self, expr: ExprId) -> CheckResult<Ty> {
         let ty = self.fresh()?;
         let root = match self.copy_ty(&ty) {
@@ -168,7 +167,7 @@ impl Checker<'_> {
             Err(error) => Err(reject_owner(self.budget, ty, error)),
         }
     }
-    pub(super) fn push_hole_root(&mut self, expr: ExprId, root: Ty) -> CheckResult<()> {
+    fn push_hole_root(&mut self, expr: ExprId, root: Ty) -> CheckResult<()> {
         let prepared = match self
             .hole_roots
             .prepare_push_in(self.budget, &mut self.resources.hole_roots)

@@ -212,6 +212,29 @@ impl Patterns<'_, '_> {
                 return Ok(());
             }
         }
+        let prelude_type = match self.checker.world.prelude_module {
+            Some(prelude) => {
+                self.checker.budget.lookup(name.text.len() as u64)?;
+                self.checker
+                    .world
+                    .declared_type(prelude, &name.text)
+                    .is_some()
+            }
+            None => false,
+        };
+        let names_scrutinee = match &scrut {
+            Ty::Struct(id, _) => text_eq(
+                self.checker.budget,
+                &self.checker.world.struct_info(*id).name,
+                &name.text,
+            )?,
+            _ => false,
+        };
+        let unknown = variants.is_empty()
+            && structure.is_none()
+            && !prelude_type
+            && !names_scrutinee
+            && (uppercase || args.is_some());
         match (&scrut, args, uppercase) {
             // Bare name, no args: a variant of the scrutinee's enum, else a binding.
             (Ty::Enum(id, _), None, false) if matches!(self.mode, Mode::Match) => {
@@ -246,19 +269,26 @@ impl Patterns<'_, '_> {
             (Ty::Error, _, _) => {
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             }
-            (Ty::Never, _, true) | (Ty::Never, Some(_), _) | (Ty::Var(_), _, true) => {
-                let message = if structure.is_some() && args.is_none() {
-                    format_text(
-                        self.checker.budget,
-                        format_args!("`{}` is a struct pattern and needs `(...)`", name.text),
-                    )?
-                } else {
+            _ if unknown => {
+                self.checker.error(
+                    "pattern-type",
+                    name.span,
                     format_text(
                         self.checker.budget,
                         format_args!("`{}` names no variant or struct in scope", name.text),
-                    )?
-                };
-                self.checker.error("pattern-type", name.span, message)?;
+                    )?,
+                )?;
+                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            }
+            (Ty::Never | Ty::Var(_), None, true) => {
+                self.checker.error(
+                    "pattern-type",
+                    name.span,
+                    format_text(
+                        self.checker.budget,
+                        format_args!("`{}` is a struct pattern and needs `(...)`", name.text),
+                    )?,
+                )?;
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             }
             (_, None, false) => self.bind_name(

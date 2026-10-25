@@ -1,0 +1,15 @@
+enum Shape {
+    Circle(Int)
+    Dot
+}
+
+fn main() uses io {
+    let s = Shape.Dot
+    let n = match s {
+        Nope(v) => v
+        Nada => 0
+        Shape.Circle(r) => r
+        Shape.Dot => 1
+    }
+    print("{n}")
+}

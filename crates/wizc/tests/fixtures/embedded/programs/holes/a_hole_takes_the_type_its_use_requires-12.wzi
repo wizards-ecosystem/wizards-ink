@@ -1,0 +1,15 @@
+fn total(xs: List<Int>) -> Int {
+    xs.len()
+}
+
+fn total(xs: List<String>) -> Int {
+    xs.len()
+}
+
+fn main() uses io {
+    var xs = []
+    if false {
+        xs.push(???)
+    }
+    print("{total(xs)}")
+}
