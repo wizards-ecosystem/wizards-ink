@@ -3,8 +3,7 @@ struct Pair {
     b: Ledger
 }
 
-fn absorb(l: inout Ledger, n: Int) uses io {
-}
+fn absorb(l: inout Ledger, n: Int) uses io {}
 
 fn eat(p: Pair) -> Int uses io {
     match p {

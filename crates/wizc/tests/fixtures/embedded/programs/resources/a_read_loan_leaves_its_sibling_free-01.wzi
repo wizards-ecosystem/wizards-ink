@@ -27,7 +27,10 @@ fn main() uses io {
     peek_take(moved.a, moved.b)
     var bumped = Pair(a: Ledger(name: "a2"), b: Ledger(name: "b2"))
     peek_bump(bumped.a, &bumped.b)
-    let nested = Outer(p: Pair(a: Ledger(name: "a3"), b: Ledger(name: "b3")), c: Ledger(name: "c3"))
+    let nested = Outer(
+        p: Pair(a: Ledger(name: "a3"), b: Ledger(name: "b3")),
+        c: Ledger(name: "c3"),
+    )
     peek_pair(nested.p, nested.c)
     let method = Pair(a: Ledger(name: "a4"), b: Ledger(name: "b4"))
     method.a.peek_take(method.b)
