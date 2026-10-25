@@ -964,3 +964,112 @@ fn snapshots_refuse_borrow_and_nonempty_source_places() {
         ));
     }
 }
+
+const COPY_PLANS: &str = "fn pick<T>(xs: List<T>, extra: T? = None) -> Int {\n\
+     let count = fn(ys: List<T>) -> Int { ys.len() }\n\
+     count(xs)\n\
+     }\n\
+     fn main() {\n let _ = pick([1])\n}\n";
+
+fn refused(program: &Program) -> &'static str {
+    match verify_program(program) {
+        Err(ExecutionError::InvalidBytecode { invariant, .. }) => invariant,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The closure instruction of `body`, with its pc and target.
+fn closure_op(program: &Program, body: BodyId) -> (usize, BodyId) {
+    program
+        .body(body)
+        .code
+        .iter()
+        .enumerate()
+        .find_map(|(pc, op)| match *op {
+            Op::Closure(_, target, _) => Some((pc, target)),
+            _ => None,
+        })
+        .expect("the body creates a closure")
+}
+
+#[test]
+fn a_closure_and_a_default_run_the_plan_of_their_creator() {
+    let program = compile_source(COPY_PLANS);
+    assert_eq!(verify_program(&program), Ok(()));
+    let copy = *program
+        .copy_of
+        .keys()
+        .find(|body| program.body(**body).name == "pick")
+        .expect("pick has a Copy body");
+    let general = program.copy_of[&copy];
+    let (general_pc, general_closure) = closure_op(&program, general);
+    let (copy_pc, copy_closure) = closure_op(&program, copy);
+    assert_ne!(general_closure, copy_closure);
+    for (body, pc, target) in [
+        (general, general_pc, copy_closure),
+        (copy, copy_pc, general_closure),
+    ] {
+        let mut changed = compile_source(COPY_PLANS);
+        let Op::Closure(dst, _, captures) = changed.bodies[body.0 as usize].code[pc] else {
+            unreachable!()
+        };
+        changed.bodies[body.0 as usize].code[pc] = Op::Closure(dst, target, captures);
+        assert_eq!(
+            refused(&changed),
+            "a closure runs the plan of the body that creates it"
+        );
+    }
+    let main = (0..program.bodies().len())
+        .map(|index| BodyId(index as u32))
+        .find(|body| program.body(*body).name == "main")
+        .unwrap();
+    let (pc, default) = program
+        .body(main)
+        .code
+        .iter()
+        .enumerate()
+        .find_map(|(pc, op)| match *op {
+            Op::CallDefault(_, default) => Some((pc, default)),
+            _ => None,
+        })
+        .expect("main fills a default");
+    assert!(program.copy_of.contains_key(&default));
+    let mut changed = compile_source(COPY_PLANS);
+    let Op::CallDefault(dst, _) = changed.bodies[main.0 as usize].code[pc] else {
+        unreachable!()
+    };
+    changed.bodies[main.0 as usize].code[pc] = Op::CallDefault(dst, program.copy_of[&default]);
+    assert_eq!(
+        refused(&changed),
+        "a default runs the plan of the call it fills"
+    );
+}
+
+#[test]
+fn a_copy_closure_map_names_its_site_and_its_general_body() {
+    let program = compile_source(COPY_PLANS);
+    let (&site, &copy) = program
+        .copy_closure_bodies
+        .iter()
+        .next()
+        .expect("a Copy closure");
+    let mut moved = compile_source(COPY_PLANS);
+    let other = program.copy_of[&copy];
+    moved.copy_closure_bodies.insert(site, BodyId(0));
+    moved.copy_of.insert(BodyId(0), other);
+    assert_ne!(
+        program.body(BodyId(0)).site,
+        Some((crate::check::types::ModuleId(site.0), site.1))
+    );
+    assert_eq!(
+        refused(&moved),
+        "a Copy closure map agrees with its body's site"
+    );
+    let mut unplanned = compile_source(COPY_PLANS);
+    let elsewhere = *program.fns.iter().find(|body| **body != other).unwrap();
+    unplanned.copy_of.insert(copy, elsewhere);
+    assert_eq!(
+        refused(&unplanned),
+        "a Copy closure body is planned from its site's general body"
+    );
+}

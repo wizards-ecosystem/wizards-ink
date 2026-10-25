@@ -222,17 +222,18 @@ fn missing_metadata_and_native_coverage_refuse_before_guest_execution() {
     assert!(driver.stdout.is_empty());
 }
 
-/// Runs both tests of the Copy-call fixture under coverage, entering the Copy body
-/// where the compiler chose it or, for the control, never.
 fn copy_call_report(copy: bool) -> (Report, Program, BodyId) {
     let source = include_str!("../../../tests/fixtures/embedded/programs/coverage/copy_calls.wzi");
     let modules = crate::project::with_prelude(vec![
         crate::project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
     ])
     .unwrap();
-    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    let mut checked = crate::project::check_modules(&modules, 0).unwrap();
+    if !copy {
+        checked.drop_copy_plan();
+    }
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let mut program = super::super::compile(&checked, &units).unwrap();
+    let program = super::super::compile(&checked, &units).unwrap();
     let pick = checked
         .world
         .fns
@@ -240,12 +241,7 @@ fn copy_call_report(copy: bool) -> (Report, Program, BodyId) {
         .position(|info| info.name == "pick")
         .unwrap();
     let general = program.fns[pick];
-    assert!(program.copy_fns[pick].is_some());
-    if !copy {
-        for body in &mut program.bodies {
-            body.copy_calls.clear();
-        }
-    }
+    assert_eq!(program.copy_fns[pick].is_some(), copy);
     let mut driver = crate::runtime::SimulationDriver::new(1);
     let report = {
         let mut vm = super::super::Vm::new(&program, &checked, &mut driver).unwrap();
@@ -257,33 +253,64 @@ fn copy_call_report(copy: bool) -> (Report, Program, BodyId) {
     (report, program, general)
 }
 
+/// The general bodies of `pick`, its default and its closure, which every plan shares.
+fn picked(program: &Program, general: BodyId, body: u32) -> bool {
+    let info = program.body(BodyId(body));
+    info.module == program.body(general).module
+        && program.general_body(BodyId(body)).0 == body
+        && !info.name.starts_with("test ")
+}
+
+/// Branch outcomes of `pick`'s bodies, keyed by body span and pc, which both
+/// programs share although their body ids differ.
+fn branch_outcomes(
+    report: &Report,
+    program: &Program,
+    general: BodyId,
+) -> Vec<(Span, u32, bool, bool)> {
+    let mut outcomes: Vec<_> = report
+        .sites
+        .iter()
+        .filter(|site| picked(program, general, site.body) && site.branch)
+        .map(|site| {
+            (
+                program.body(BodyId(site.body)).span,
+                site.pc,
+                site.counts.taken > 0,
+                site.counts.not_taken > 0,
+            )
+        })
+        .collect();
+    outcomes.sort_by_key(|(span, pc, ..)| (span.start, span.end, *pc));
+    outcomes
+}
+
+/// The run without Copy plans is the control: a Copy body declares no sites,
+/// and what runs there counts for the general body's sites. Callers are left
+/// out of the comparison, since a caller that enters a Copy body compiles its
+/// default arguments with the Copy plan's classes.
 #[test]
 fn a_copy_body_counts_for_its_general_body_and_declares_nothing() {
     let (copied, program, general) = copy_call_report(true);
-    let (control, _, _) = copy_call_report(false);
+    let (control, plain, plain_general) = copy_call_report(false);
+    assert!(plain.copy_of.is_empty());
     assert_eq!(copied.total_instructions, control.total_instructions);
     assert_eq!(copied.total_branch_outcomes, control.total_branch_outcomes);
+    let declared = |report: &Report, program: &Program, general: BodyId| {
+        let mut kinds: Vec<_> = report
+            .failures
+            .iter()
+            .filter(|site| picked(program, general, site.body))
+            .map(|site| (program.body(BodyId(site.body)).span, site.kind.clone()))
+            .collect();
+        kinds.sort_by(|left, right| {
+            (left.0.start, left.0.end, &left.1).cmp(&(right.0.start, right.0.end, &right.1))
+        });
+        kinds
+    };
     assert_eq!(
-        copied
-            .failure_kinds
-            .iter()
-            .map(|kind| kind.declared)
-            .collect::<Vec<_>>(),
-        control
-            .failure_kinds
-            .iter()
-            .map(|kind| kind.declared)
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        copied.total_instructions,
-        program
-            .bodies()
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| program.general_body(BodyId(*index as u32)).0 == *index as u32)
-            .map(|(_, body)| body.code.len())
-            .sum::<usize>()
+        declared(&copied, &program, general),
+        declared(&control, &plain, plain_general)
     );
     assert!(
         copied
@@ -291,71 +318,49 @@ fn a_copy_body_counts_for_its_general_body_and_declares_nothing() {
             .iter()
             .all(|site| site.body == program.general_body(BodyId(site.body)).0)
     );
-    let module = program.body(general).module;
-    let picked = |body: u32| {
-        let info = program.body(BodyId(body));
-        info.module == module
-            && program.general_body(BodyId(body)).0 == body
-            && !info.name.starts_with("test ")
-    };
-    let covered = |report: &Report| {
-        report
-            .sites
-            .iter()
-            .filter(|site| picked(site.body) && site.branch)
-            .map(|site| {
-                (
-                    site.body,
-                    site.pc,
-                    site.counts.taken > 0,
-                    site.counts.not_taken > 0,
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    let branches = covered(&copied);
-    assert_eq!(branches, covered(&control));
-    let closure = program
+    let branches = branch_outcomes(&copied, &program, general);
+    assert_eq!(branches, branch_outcomes(&control, &plain, plain_general));
+    let closure = *program
         .closure_bodies
         .values()
-        .find(|body| program.body(**body).module == module)
+        .find(|body| program.body(**body).module == program.body(general).module)
         .unwrap();
-    assert!(
-        branches
-            .iter()
-            .any(|(body, _, taken, not_taken)| *body == closure.0 && *taken && *not_taken),
-        "{branches:?}"
-    );
-    assert!(
-        branches
-            .iter()
-            .any(|(body, _, taken, not_taken)| *body == general.0 && *taken && *not_taken),
-        "{branches:?}"
-    );
+    for body in [general, closure] {
+        let span = program.body(body).span;
+        assert!(
+            branches
+                .iter()
+                .any(|(at, _, taken, not_taken)| *at == span && *taken && *not_taken),
+            "{branches:?}"
+        );
+    }
     assert!(
         program
             .copy_of
             .values()
             .any(|body| program.body(*body).name == "default")
     );
-    assert!(program.copy_of.values().any(|body| body == closure));
+    assert!(program.copy_of.values().any(|body| *body == closure));
     let source = include_str!("../../../tests/fixtures/embedded/programs/coverage/copy_calls.wzi");
-    let lines = |report: &Report| {
+    let lines = |report: &Report, program: &Program, general: BodyId| {
         report
             .sites
             .iter()
-            .filter(|site| picked(site.body) && site.counts.executions > 0)
+            .filter(|site| picked(program, general, site.body) && site.counts.executions > 0)
             .map(|site| source[..site.span.start as usize].matches('\n').count() + 1)
             .collect::<std::collections::BTreeSet<_>>()
     };
-    assert_eq!(lines(&copied), lines(&control));
-    let panicked = |report: &Report| {
+    assert_eq!(
+        lines(&copied, &program, general),
+        lines(&control, &plain, plain_general)
+    );
+    let panicked = |report: &Report, general: BodyId| {
         report
             .failures
             .iter()
             .filter(|site| site.body == general.0 && site.kind == "panic" && site.counts.failed())
             .count()
     };
-    assert_eq!(panicked(&copied), 1);
-    assert_eq!(panicked(&copied), panicked(&control));
+    assert_eq!(panicked(&copied, general), 1);
+    assert_eq!(panicked(&control, plain_general), 1);
 }

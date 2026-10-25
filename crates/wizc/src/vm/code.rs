@@ -566,6 +566,8 @@ pub struct Program {
     pub(crate) copy_closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
     /// Each body planned for `Copy` type arguments, and the general body it was planned from.
     pub(crate) copy_of: std::collections::HashMap<BodyId, BodyId>,
+    /// The function each parameter default body, of either plan, belongs to.
+    pub(crate) default_fns: std::collections::HashMap<BodyId, FnId>,
     pub(crate) tests: Vec<BodyId>,
     pub(crate) consts: Vec<BodyId>,
     pub(crate) strings: Vec<String>,
@@ -595,6 +597,7 @@ impl Default for Program {
             copy_fns: Vec::new(),
             copy_closure_bodies: std::collections::HashMap::new(),
             copy_of: std::collections::HashMap::new(),
+            default_fns: std::collections::HashMap::new(),
             tests: Vec::new(),
             consts: Vec::new(),
             strings: Vec::new(),

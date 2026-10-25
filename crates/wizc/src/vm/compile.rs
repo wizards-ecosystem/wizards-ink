@@ -1332,13 +1332,17 @@ impl<'a> Compiler<'a> {
         if let Some(general) = general {
             self.program.copy_of.insert(id, general);
         }
+        let lexical_fn = self.lexical_fns.get(&(module, bounds_key)).copied();
+        if let Some(function) = lexical_fn {
+            self.program.default_fns.insert(id, function);
+        }
         self.pending.push(Pending::Body {
             id,
             module,
             body: expr,
             bounds_key,
             params: 0,
-            lexical_fn: self.lexical_fns.get(&(module, bounds_key)).copied(),
+            lexical_fn,
             copy_variant,
         });
         id
