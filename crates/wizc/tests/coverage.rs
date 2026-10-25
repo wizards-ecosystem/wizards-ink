@@ -409,7 +409,7 @@ fn a_failing_close_cleans_its_argument_fields_at_a_declared_boundary() {
 }
 
 /// A cancelled child that reaches its last return takes the cancellation
-/// there, at a cancellation boundary that counts the failure.
+/// there, at a cancellation boundary of its body that counts the failure.
 #[test]
 fn a_cancelled_child_fails_its_cancellation_boundary_at_its_last_return() {
     let (program, failure, report, stdout) = covered_main(include_str!(
@@ -417,23 +417,29 @@ fn a_cancelled_child_fails_its_cancellation_boundary_at_its_last_return() {
     ));
     assert!(stdout.ends_with("received\nclosed late\n"), "{stdout}");
     assert_eq!(failure.as_deref(), Some("parent"));
-    let at_return = |site: &vm::coverage::SemanticSite| {
-        site.bindings.iter().flatten().any(|pc| {
-            matches!(
-                program.bodies()[site.body as usize].code[*pc as usize],
-                vm::code::Op::Return(_)
-            )
-        })
-    };
+    let hold = program
+        .bodies()
+        .iter()
+        .position(|body| body.name == "hold")
+        .expect("the child's body") as u32;
+    let returns: Vec<_> = program.bodies()[hold as usize]
+        .code
+        .iter()
+        .enumerate()
+        .filter(|(_, op)| matches!(op, vm::code::Op::Return(_)))
+        .map(|(pc, _)| Some(pc as u32))
+        .collect();
     assert!(
+        report.failures.iter().any(|site| site.kind == "cancellation"
+            && site.body == hold
+            && site.counts.failed_boundaries > 0
+            && site.bindings.iter().any(|pc| returns.contains(pc))),
+        "{:?}",
         report
             .failures
             .iter()
-            .any(|site| site.kind == "cancellation"
-                && site.counts.failed_boundaries > 0
-                && at_return(site)),
-        "{:?}",
-        report.failures
+            .filter(|site| site.body == hold && site.kind == "cancellation")
+            .collect::<Vec<_>>()
     );
 }
 

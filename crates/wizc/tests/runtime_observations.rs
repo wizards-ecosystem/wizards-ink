@@ -362,7 +362,10 @@ fn a_cancelled_child_records_its_cancellation_at_its_last_return() {
             == Kind::CancellationCheckpoint {
                 outcome: Checkpoint::Delivered,
             }
-            && event.observation.task.is_some_and(|task| task.slot != 0)
+            && event
+                .observation
+                .site
+                .is_some_and(|site| enclosing_function(source, site.span.start) == Some("hold"))
     }));
 }
 
