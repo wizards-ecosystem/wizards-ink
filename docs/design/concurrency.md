@@ -101,9 +101,11 @@ fn dashboard(id: Int) -> Page uses net {
 
 - `spawn expr` starts the expression on a new green thread and returns a
   `Task<T>`; `task.join()` suspends until the value is ready.
-- `scope { }` is the structure: **no task outlives its scope**. Leaving the scope,
-  normally or by early return or an abnormal signal, first guarantees every child task has
-  completed, failed, or been cancelled. Leaks are impossible by construction.
+- `scope { }` is the structure: **no task outlives the scope that owns it**. Leaving the
+  scope, normally or by early return or an abnormal signal, first guarantees every child
+  task has completed, failed, or been cancelled; a child that still cannot run when its
+  owner has finished unwinding under deadlock passes to the scope above
+  ([spec 11](../spec/11-concurrency.md)). Leaks are impossible by construction.
 - A task's result belongs to its scope, so no handle outlives it either: the scope closes
   every result no join took as it leaves, and a handle the checker sees leave the scope
   is `task-escapes-scope`.

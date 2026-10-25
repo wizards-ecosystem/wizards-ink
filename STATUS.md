@@ -69,11 +69,10 @@ function declarations (WZA-005, WZA-006), G-055's refusal diagnostics, the appro
 and LC211 adopted `List.any`: all ten comparison families and the full catalogue ran
 again at `6dfa832f`, before the WZA-005, WZA-006 and WZA-014 compiler changes, and 130 of
 150 tasks remain qualified. WZA-011 is repaired on `main`: a direct call whose type arguments are all `Copy` runs
-the callee's Copy plan, so a shared list passes and slices there without a copy
-([cost model](docs/design/memory.md#cost-model)); a call through an interface
-requirement, a `close` that cleanup calls, and a function whose Copy plan the checker
-declined still run the general plan. LC271 passes outside a qualification
-run and is requalified with the other tasks at the candidate.
+the callee's Copy plan, so a shared list passes and slices there without a copy; the
+calls that still run the general plan are the [cost model's](docs/design/memory.md#cost-model).
+LC271 passes outside a qualification run; it is a premium task, so the requalification
+at the candidate re-runs it and leaves it unqualified.
 The quiet-host measurements, exact-candidate unattended qualification and declarations
 remain outstanding. Under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) the integrator declares M1 rows as release
 delegate. G-135 is part of the declaration packet; the four standing rows retain their

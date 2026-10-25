@@ -79,9 +79,9 @@ laptop.
 
 ## Rationale
 
-A threshold is a promise about a machine. Naming the machine that is actually quiet,
-pinned and unattended keeps the promise checkable, and the ratio rule keeps the bar where
-the owner set it instead of letting a slower host lower it quietly.
+A threshold can be checked only against a named machine. Naming the one that is quiet,
+pinned and unattended makes every retained number comparable with the next, and the ratio
+rule keeps the bar where the owner set it instead of letting a slower host lower it.
 
 ## Revisit if
 

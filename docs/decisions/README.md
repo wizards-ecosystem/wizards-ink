@@ -179,8 +179,8 @@ decision instead.
 | [0166](0166-the-reader-study-gates-the-public-preview.md) | The six-reader predictability study moves to G-136 at the public preview; M1's G-030 holds on its executable keys |
 | [0167](0167-the-integrator-declares-m1-rows-as-release-delegate.md) | The integrator is the named release delegate for M1 row, stage and milestone declarations, on the owner's evidence bar |
 | [0168](0168-a-value-whose-linear-parts-moved-may-be-replaced.md) | An assignment may replace a value once every linear part of it moved; its non-linear residue is discarded |
-| [0169](0169-an-inout-function-parameter-has-a-fixed-row.md) | A bare function type on an `inout` parameter has the empty row, like a field: the callee's writes are held to it and a call through the slot exercises it |
-| [0170](0170-a-close-takes-its-argument-apart-and-never-closes-it-again.md) | A resource's own `close` consumes its argument only with its constructor pattern, a failing `close` cleans its argument field by field, and a scope retires its children between its body's owners and older ones |
+| [0169](0169-an-inout-function-parameter-has-a-fixed-row.md) | A bare function type on an `inout` parameter has the empty row, like a field: the callee's writes are held to it and a call through the slot exercises it; a constant or default argument holds the function values it takes to the rows of their positions |
+| [0170](0170-a-close-takes-its-argument-apart-and-never-closes-it-again.md) | A resource's own `close` consumes its argument only with its constructor pattern, a failing `close` cleans its argument field by field, and a scope retires its children between its body's owners and older ones; a child that still cannot run when its owner finishes unwinding passes to the scope above |
 | [0171](0171-quiet-host-measurements-run-on-the-laptop-runner.md) | Quiet-host measurements, the memory gate and the retention soak run on the laptop runner, which is the reference machine for every published threshold; a bound a slower host misses is re-based by a measured ratio, never by estimate |
 
 ## Researched and not taken

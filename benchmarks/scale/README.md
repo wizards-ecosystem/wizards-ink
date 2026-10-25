@@ -13,9 +13,11 @@ the release delegate's under
 Two tiers, decided by the owner on 2026-09-06. Tier A is G-028's own acceptance and opens
 the M1 surface batch; Tier B gates the Foundation Baseline and funds finer checker
 invalidation and the type interning ADR-0121 names. Every number is a bound on one sample
-on the reference machine of the retained record (the laptop runner since [ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)), and a threshold is met only by a
-retained `gate-<date>.json`. A bound the laptop misses only because it is slower than the
-desktop is re-based by a measured host ratio in a superseding record, never by estimate
+on the reference machine of the retained record: the laptop runner since
+[ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md),
+the owner's desktop in the records before it. A threshold is met only by a retained
+`gate-<date>.json`. A bound the laptop misses only because it is slower than that desktop
+is re-based by a measured host ratio in a superseding record, never by estimate
 ([ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)).
 
 | Tier | Size | Cold open | No-op edit | One-token edit | Hover | Completion | Rename | Cancellation |
@@ -131,7 +133,7 @@ type and candidates; the known rename target must return actual edits.
 ```powershell
 ./benchmarks/scale/run.ps1
 ./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out C:/scratch/scale-qualified.json
-pwsh ./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out benchmarks/scale/gate-2026-10-26.json
+pwsh ./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out benchmarks/scale/gate-<date>.json
 ./benchmarks/scale/run.ps1 -Lines 1000 -Shapes regular,irregular,holes,selfhost -Repeats 2 -Clients 2 -Out C:/scratch/scale-smoke.json
 ```
 
@@ -141,7 +143,7 @@ size for each shape, and runs the fixed rehearsal once. `-TargetDir`, `-Jobs`,
 options are rejected. The Rust example also accepts a historical positional line count
 or `--lines`, plus `--shape`, `--repeats`, `--clients`, `--repository` and the flag
 `--input-checkpoint`. Repeats must be
-1–1000 and clients 1–64. `--repository` supplies the real rehearsal's source root.
+1 to 1000 and clients 1 to 64. `--repository` supplies the real rehearsal's source root.
 
 Every record retains the command, release binary hash, compiler-input hashes before and
 after, commit, dirty state, declared profile, accounting version, toolchain, host and

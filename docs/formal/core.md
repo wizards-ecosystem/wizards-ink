@@ -1016,14 +1016,17 @@ including the failure `[R-CHILD-FAIL]` delivers. The owners the body acquired ar
 first, newest first. Then the owner waits for every child to retire (an abrupt signal has
 already cancelled the live ones under `[R-UNWIND]`), marks every child handle exited,
 abandons the results no join took under `[R-DROP]` in spawn order, and frees the scope;
-nested scopes retire innermost first. Only then are the owners live at scope entry cleaned, newest first, when the exit
-leaves them too. A scope that a cleanup plan's `close` opens delivers its children's
+nested scopes retire innermost first. Only then are the owners live at scope entry
+cleaned, newest first, when the exit leaves them too. A scope that a cleanup plan's
+`close` opens delivers its children's
 failures to that `close` like any scope, and `[R-UNWIND]` suppresses the resulting
 failure on the primary; a failure stored by a scope the unwind retires before delivering
 it is appended to the primary's suppressed list. If `[R-DEADLOCK]` fires while an
 unwinding owner waits for its children, its panic is appended to the primary's suppressed
-list, and the results already delivered are still abandoned at this point before the
-older owners are cleaned. Before the owner's last frame finishes unwinding it waits for
+list once per failure: a failure that is or already carries the deadlock gains no second
+copy, and a child's failure attached to it brings none; the results already delivered are
+still abandoned at this point before the older owners are cleaned. Before the owner's
+last frame finishes unwinding it waits for
 those children again while any task can run. Children that still cannot run pass, with
 their results, to the scope whose child the owner is; that scope's owner waits for them
 like its own children and receives their failures, and the detached scope is freed. At
@@ -1076,10 +1079,12 @@ one owner and one cleanup.
 
 `[R-DEADLOCK]` If `result` is absent, no task is runnable/current, at least one nonretired
 task is blocked, and no driver reply is pending, the root receives panic
-`every task is blocked: the program cannot make progress`. A root parked in a wait is
-woken and receives it at the operation it waits in, so its unwind runs before the machine
-reports. Its unwind may itself unblock cleanup work; the machine reports only after that
-unwind reaches quiescence.
+`every task is blocked: the program cannot make progress`. When nothing can run, every
+unwinding owner parked for its own children is woken first and its wait ends under
+`[R-SCOPE]`; then a root parked in a wait is woken and receives the panic at the operation
+it waits in, or at its next step when it is held under `[R-CHILD-FAIL]`, so its unwind runs
+before the machine reports. Its unwind may itself unblock cleanup work; the machine
+reports only after that unwind reaches quiescence.
 
 ### 6.4 Process termination
 

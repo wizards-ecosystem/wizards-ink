@@ -3,7 +3,9 @@
 - Status: accepted
 - Date: 2026-10-25
 - Amends: [ADR-0018](0018-research-pass-refinements.md) ("Effects": a bare `fn(A) -> B`
-  in a parameter position is implicitly effect-polymorphic)
+  in a parameter position is implicitly effect-polymorphic); [spec 05](../spec/05-functions.md),
+  [spec 13](../spec/13-effects.md) and [Core](../formal/core.md) in which positions are
+  forwarded and in the row of a constant
 
 ## Problem
 
@@ -33,6 +35,13 @@ writes and calls through the slot in one body.
 declares the slot `inout fn(String) uses io`, lends it by `&` and as a receiver, and prints
 the same lines on the tree walker, the VM and the native tier.
 
+[`a_constant_or_default_holds_its_values_to_their_rows-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/effects/a_constant_or_default_holds_its_values_to_their_rows-01.wzi)
+stores `shout` in bare function positions of a constant and of a default argument,
+directly and through a struct, and each of the four writes is refused with
+`escaping-effectful-fn`; [`-02`](../../crates/wizc/tests/fixtures/embedded/programs/effects/a_constant_or_default_holds_its_values_to_their_rows-02.wzi) reaches the same refusal through another
+module's constant. [`-03`](../../crates/wizc/tests/fixtures/embedded/programs/effects/a_constant_or_default_holds_its_values_to_their_rows-03.wzi) writes the row on the field and prints through
+the constant and the default on the tree walker, the VM and the native tier.
+
 ## Decision
 
 A bare function type at the top of an `inout` parameter's type means the empty row, like a
@@ -42,7 +51,13 @@ callee writes into the slot is held to it (`escaping-effectful-fn` when it does 
 call through the slot exercises the row, and a local lent to the slot by `&` or as a
 receiver may afterwards hold any function the row admits. A slot that must hold an
 effectful function writes its row, `inout fn(String) uses io`. By-value and `read`
-parameters keep ADR-0018's forwarding unchanged.
+parameters keep ADR-0018's forwarding unchanged. A constant is stored data as well: its
+type is settled before any body reads it; written with an annotation the constant has that
+type, and written without one each row in its type is the join of the rows of the function
+values its initializer holds. A constant's initializer and a default argument hold each
+function value to the row of the position it flows into, so an effectful function stored
+in a bare position of either is `escaping-effectful-fn`, and a call through a constant or a
+default exercises the row it carries.
 
 ## Rejected
 
@@ -69,12 +84,16 @@ parameters keep ADR-0018's forwarding unchanged.
 
 M1, pre-baseline under [ADR-0126](0126-stability-is-earned-in-stages.md). A program that
 wrote an effectful function into a bare `inout` slot is now refused with
-`escaping-effectful-fn` and is fixed by writing the row on the parameter.
+`escaping-effectful-fn` and is fixed by writing the row on the parameter. A constant or
+default argument that stored an effectful function in a bare position is refused the same
+way and is fixed by writing the row on that position.
 
 ## Acceptance
 
-`an_inout_function_slot_keeps_its_row` in `crates/wizc/tests/effects.rs`, with the three
-programs above.
+`an_inout_function_slot_keeps_its_row`, `a_constant_or_default_holds_its_values_to_their_rows`,
+`a_constant_callable_exercises_its_row` and
+`a_constant_callable_runs_in_cleanup_conversion_and_tasks` in `crates/wizc/tests/effects.rs`,
+with the programs above.
 
 ## Rationale
 

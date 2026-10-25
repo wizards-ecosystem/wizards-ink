@@ -5,9 +5,11 @@
 - Supersedes: [ADR-0025](0025-resource-cleanup.md) (Consequences: what a `close` must do
   with its own argument)
 - Amends: [spec 11](../spec/11-concurrency.md) and [spec 12](../spec/12-resources.md), and
-  [Core](../formal/core.md) `[R-UNWIND]` and `[R-SCOPE]`, adding `[S-CLOSE]`
-- Extends: [ADR-0163](0163-a-scope-owns-its-childrens-leftover-results.md) (where a scope's
-  exit sits in its frame's cleanup order)
+  [Core](../formal/core.md) `[R-UNWIND]`, `[R-SCOPE]`, `[R-CANCEL]` and `[R-DEADLOCK]`,
+  adding `[S-CLOSE]`; [ADR-0163](0163-a-scope-owns-its-childrens-leftover-results.md) in
+  where a scope's exit sits in its frame's cleanup order, where an unwinding owner waits for
+  its children, and which scope owns a child that still cannot run when its owner has
+  finished unwinding
 
 ## Problem
 
@@ -32,6 +34,13 @@ inside, and an unwinding frame closed all its owners before its last frame waite
 children. An owner that was live before a `scope` was therefore closed ahead of the
 captures and results of the scope's children, against the reverse ownership order every
 other exit follows.
+
+Three more gaps sat in the same unwind. A child blocked for good when its owner's last
+frame finished was left in a scope nothing owned, so a failure it raised later, woken by
+that owner's remaining cleanup, reached no one and its result was closed by no task. The
+deadlock was raised in whichever task parked last, so a root parked in a wait never ran its
+unwind before the machine reported. And no rule said where a cancelled task that reaches
+its last return before any checkpoint takes the cancellation.
 
 ## Program
 
@@ -83,7 +92,18 @@ failing `try`, a panic, a resource limit, cancellation, `exit` and a child's fai
 body's owners close first, then the scope waits for its children and closes what they
 left and the results no `join` took, then the older owners close. A deadlock met while a
 scope waits for its children is suppressed on the failure that started the unwind and
-reported once, and the results already delivered are still closed on the way out.
+reported once: a failure that is or already carries the deadlock gains no second copy from
+a later wait of its own or from a child's failure attached to it, and the results already
+delivered are still closed on the way out. When nothing can run, every unwinding owner
+parked for its own children is woken and its wait ends; then a root parked in a wait is
+woken and receives the deadlock at the operation it waits in, or at its next step when it
+is held for a child's failure, so its unwind runs before the machine reports. Before an
+unwinding owner's last frame finishes it waits for its children again while any task can
+run; children that still cannot run pass, with their results, to the scope whose child the
+owner is, which owns them from then on and receives their failures, and at the root they
+are left only when nothing can run at all. A cancelled task that reaches its last return
+before a checkpoint receives the cancellation there, and its own unwind cleans the result
+it never delivered.
 
 ## Rejected
 
@@ -101,6 +121,9 @@ reported once, and the results already delivered are still closed on the way out
   hands its argument to a helper or a container still re-enters through implicit cleanup;
   the checker can see every such move, so a run-time guard would turn a compile-time
   error into a failure in production.
+- **Leave a child that still cannot run in a scope nothing owns.** A failure it raises
+  later reaches no one and its result is closed by no task; except at the root, a scope
+  above is always there to own it.
 
 ## Interactions
 
@@ -114,8 +137,11 @@ reported once, and the results already delivered are still closed on the way out
 - Authority: none beyond the effects row.
 - Concurrency: a scope's exit is placed in its frame's reverse ownership order on every
   exit, which [ADR-0163](0163-a-scope-owns-its-childrens-leftover-results.md) left
-  unstated for named exits and unwinds. A child failure inside a scope that a `close`
-  opens during an unwind fails that `close` and is suppressed on the primary.
+  unstated for named exits and unwinds; its wait on an owner's own unwind moves from the
+  last frame to the frame that opened the scope, and a child that still cannot run when
+  its owner finishes passes to the scope above, the one case in which a task outlives the
+  scope that started it. A child failure inside a scope that a `close` opens during an
+  unwind fails that `close` and is suppressed on the primary.
 - Tooling: none. The diagnostic code is unchanged; its messages say which move handed the
   argument back.
 - Native and component boundaries: the native tier and the VM agree on every program

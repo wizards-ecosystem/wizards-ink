@@ -21,12 +21,13 @@ scope { ... }
 ```
 
 `scope` is an expression whose value is the value of its block. It is the structure that
-makes concurrency safe: **no task outlives the scope that started it**. Leaving the scope
-(by running off the end, by `return`, by `break` or `continue` out of it, or by a panic)
-first waits for every task the scope started to have finished, failed, or been
-cancelled, and then closes every result of those tasks that no `join` took. There is no
-way to leak a running task, because there is no way to leave the scope while one is still
-running.
+makes concurrency safe: **no task outlives the scope that owns it**, and every task is
+owned. Leaving the scope (by running off the end, by `return`, by `break` or `continue`
+out of it, or by a panic) first waits for every task the scope started to have finished,
+failed, or been cancelled, and then closes every result of those tasks that no `join`
+took. There is no way to leak a running task: a scope is left while one is still alive
+only when nothing in the program can run at all, and that task then passes to the scope
+above, as the end of this section says.
 
 A scope retires its children between its body's owners and the owners older than the
 scope ([chapter 12](12-resources.md#every-exit-cleans-up)). On every exit (running off the
@@ -35,14 +36,14 @@ cancellation, `exit`, or a child's failure) the owners the scope's body acquired
 closed first, newest first. Then the children retire: the scope waits for every one of
 them, a task cancelled before it started closes what it took, and the results no `join`
 took are closed. Only after that are the owners that were live when the scope opened
-closed, newest first, when the exit leaves them too. A child's failure is no exception:
+closed, newest first, when the exit leaves them too. A child's failure keeps this order:
 the checkpoint that delivers it starts the owner's unwind, and the results are closed in
 this same position, after the body's owners. If every task blocks while a scope waits for
 its children on the way out, the deadlock is suppressed on the failure that started the
-unwind, once for each wait it ends, and the results the children already delivered are
-still closed before the older owners. If a task's children still cannot run when the task
-itself finishes unwinding, they pass to the scope that started that task, whose owner
-waits for them and reports their failures.
+unwind and reported once, and the results the children already delivered are still
+closed before the older owners. If a task's children still cannot run when the task
+itself finishes unwinding, they pass to the scope that started that task, which owns
+them from then on: its owner waits for them and reports their failures.
 
 ## `spawn`
 
