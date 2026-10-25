@@ -411,13 +411,15 @@ fn counted(
     (output, counters)
 }
 
-/// Every path a Copy instantiation takes (a direct call, a closure it creates,
-/// a parameter default, a `try` conversion and a task it spawns) shares the
-/// list instead of copying it, on every backend that runs the path; without
-/// the Copy plans each slice copies the list.
+/// Every path a Copy instantiation slices a list on (a direct call, a closure it
+/// creates, a task it spawns and a `try` conversion, one template each) shares
+/// the list, on every backend that runs the path; without the Copy plans each
+/// path's slice copies the list once per iteration. A parameter default is a
+/// constant expression and never touches a list, so its path is about ownership
+/// classes agreeing, which the verifier and the resource tests check, not cost.
 #[test]
 fn every_copy_path_shares_its_list_and_the_general_plan_copies_it() {
-    let templates: [(&str, &[Backend]); 3] = [
+    let templates: [(&str, &[Backend]); 4] = [
         (
             include_str!(
                 "../../../tests/fixtures/embedded/templates/resources/copy_instantiations_share_their_list_through_generic_calls-01.wzi"
@@ -436,6 +438,12 @@ fn every_copy_path_shares_its_list_and_the_general_plan_copies_it() {
             ),
             &[Backend::Vm, Backend::Native],
         ),
+        (
+            include_str!(
+                "../../../tests/fixtures/embedded/templates/resources/copy_instantiations_share_their_list_through_generic_calls-04.wzi"
+            ),
+            &[Backend::Vm, Backend::Tree, Backend::Native],
+        ),
     ];
     for (index, (template, backends)) in templates.into_iter().enumerate() {
         for &backend in backends {
@@ -443,7 +451,6 @@ fn every_copy_path_shares_its_list_and_the_general_plan_copies_it() {
                 let (out, counters) = counted(template, count, backend, true);
                 let expected = match index {
                     0 => count * count + count,
-                    1 => 3 * count,
                     _ => count,
                 };
                 assert_eq!(out, format!("{expected}\n"), "{index} {backend:?}");
@@ -464,7 +471,7 @@ fn every_copy_path_shares_its_list_and_the_general_plan_copies_it() {
                 );
             }
             let (_, control) = counted(template, 32, backend, false);
-            assert!(control.cow_clones >= 32, "{index} {backend:?}: {control:?}");
+            assert_eq!(control.cow_clones, 32, "{index} {backend:?}: {control:?}");
         }
     }
 }

@@ -1182,6 +1182,9 @@ fn copy_calls_agree_with_the_native_tier() {
     let tasks = include_str!(
         "fixtures/embedded/templates/resources/copy_instantiations_share_their_list_through_generic_calls-03.wzi"
     );
+    let conversions = include_str!(
+        "fixtures/embedded/templates/resources/copy_instantiations_share_their_list_through_generic_calls-04.wzi"
+    );
     for (source, expected, failure) in [
         (
             format!(
@@ -1215,7 +1218,8 @@ fn copy_calls_agree_with_the_native_tier() {
             Some("too many"),
         ),
         (template.replace("COUNT", "64"), "4160\n", None),
-        (paths.replace("COUNT", "64"), "192\n", None),
+        (paths.replace("COUNT", "64"), "64\n", None),
+        (conversions.replace("COUNT", "64"), "64\n", None),
         (tasks.replace("COUNT", "64"), "64\n", None),
         (
             format!(
