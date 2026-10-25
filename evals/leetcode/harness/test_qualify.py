@@ -284,6 +284,32 @@ class QualificationTests(unittest.TestCase):
         result = self.build()
         self.assertEqual(result["all150Dispositions"][0]["currentVerification"], "timeout")
 
+    def test_premium_exclusion_leaves_the_local_outcome_to_the_catalogue(self):
+        codec = self.write(self.suite / "problems/lc0271_encode_and_decode_strings.wzi", "fn main() {}\n")
+        self.json(self.suite / "problems/catalog.json", {"problems": [
+            dict(id=1, title="Two Sum", category="arrays", wizzy_scope="in"),
+            dict(id=271, title="Encode and Decode Strings", category="strings", wizzy_scope="in")]})
+        self.json(self.suite / "problems/manifest.json", {"problems": [
+            dict(id=1, file=self.source.name, present=True), dict(id=271, file=codec.name, present=True)]})
+        inputs = qualify.execution_inputs("arrays")
+        builds = dict(json.loads(self.build_path.read_text()), input_bindings=inputs)
+        self.json(self.build_path, builds)
+        self.json(self.run_path, dict(self.receipt, input_bindings=inputs, build_receipt=qualify.binding(self.build_path)))
+        self.catalogue["selection"].append("problems/" + codec.name)
+        self.catalogue["records"].append(dict(self.catalogue["records"][0], file=codec.name,
+                                              source_sha256=evidence.sha256(codec)))
+        for outcome in ("pass", "timeout"):
+            self.catalogue["records"][1]["outcome"] = outcome
+            self.json(self.catalogue_path, self.catalogue)
+            with self.subTest(outcome=outcome):
+                result = self.build()
+                codec_row = result["all150Dispositions"][1]
+                self.assertEqual(codec_row["currentVerification"], outcome)
+                self.assertFalse(codec_row["qualified"])
+                self.assertEqual(codec_row["reason"], "The primary statement is premium-only and unverified, "
+                                                      "so no original contract can be bound")
+                self.assertEqual(result["counts"]["qualified"], 1)
+
     def test_review_requires_each_current_concrete_source_and_reports_its_filename(self):
         review = dict(id=1, file="problems/" + self.source.name, source_sha256=self.row["source_sha256"],
                       verdict="accept", drivers=self.drivers,

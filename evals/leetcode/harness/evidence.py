@@ -7,12 +7,19 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 
 SUITE = Path(__file__).resolve().parent.parent
 REPO = SUITE.parent.parent
-DEFAULT_WZI = REPO / "target" / "release" / ("wzi.exe" if os.name == "nt" else "wzi")
+
+
+def cargo_binary(target, name):
+    return target / "release" / (name + ".exe" if sys.platform == "win32" else name)
+
+
+DEFAULT_WZI = cargo_binary(REPO / "target", "wzi")
 
 
 def sha256(path):

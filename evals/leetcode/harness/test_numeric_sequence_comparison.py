@@ -216,7 +216,7 @@ class NumericOracles(unittest.TestCase):
 
 
 class RunnerBoundaries(unittest.TestCase):
-    def build_completion_control(self, final_inputs):
+    def build_completion_control(self, final_inputs, platform=sys.platform):
         tool = {"path": sys.executable, "sha256": comparison.sha256(sys.executable), "version": {}}
         process = {"exit": 0, "timeout": False, "error": None, "panic": False,
                    "stdout": '{"GOARCH":"amd64"}', "stderr": "", "seconds": 0.0}
@@ -228,11 +228,12 @@ class RunnerBoundaries(unittest.TestCase):
                 (observer / name).write_text("synthetic build control", encoding="utf-8")
             def dispatch(command, timeout):
                 if "build" in command:
-                    binary = root / "target" / "release" / "wizzy-array-observer.exe"
+                    binary = root / "target" / "release" / ("wizzy-array-observer.exe" if platform == "win32" else "wizzy-array-observer")
                     binary.parent.mkdir(parents=True, exist_ok=True)
                     binary.write_bytes(b"synthetic binary; no compiler invoked")
                 return dict(process)
             patches.enter_context(patch.dict(os.environ, {}, clear=True))
+            patches.enter_context(patch.object(sys, "platform", platform))
             patches.enter_context(patch.object(comparison, "REPO", root))
             patches.enter_context(patch.object(comparison, "SUITE", root))
             patches.enter_context(patch.object(comparison, "ARRAYS", root / "arrays"))
@@ -263,6 +264,15 @@ class RunnerBoundaries(unittest.TestCase):
         self.assertIsNone(error)
         self.assertTrue(record["comparison_inputs_stable"])
         self.assertEqual(calls, 2)
+
+    def test_observer_binary_takes_the_cargo_name_of_each_platform(self):
+        for platform, name in (("win32", "wizzy-array-observer.exe"), ("linux", "wizzy-array-observer")):
+            with self.subTest(platform=platform):
+                record, error, _ = self.build_completion_control({"initial": "same"}, platform)
+                self.assertIsNone(error)
+                observer = next(row for row in record["builds"] if row["name"] == "wizzy-observe")
+                self.assertEqual(Path(observer["binary"]).name, name)
+                self.assertTrue(observer["pass"])
 
     def test_matrix_family_keeps_numeric_inputs_and_native_boundary(self):
         comparison.family_oracle("matrix-numeric-algorithms")
