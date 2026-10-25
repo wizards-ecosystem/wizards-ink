@@ -1525,6 +1525,46 @@ fn a_default_from_another_module_is_charged_to_its_caller() {
     }
 }
 
+#[test]
+fn an_initializer_cannot_exercise_authority() {
+    let main = include_str!(
+        "fixtures/embedded/programs/effects/an_initializer_cannot_exercise_authority-01.wzi"
+    );
+    let lib = include_str!(
+        "fixtures/embedded/programs/effects/an_initializer_cannot_exercise_authority-02.wzi"
+    );
+    assert_eq!(
+        refusals(main, &[("lib", lib)]),
+        [
+            (
+                "const-expr",
+                "a constant is evaluated before anything runs, so it cannot use io".to_string()
+            ),
+            (
+                "const-expr",
+                "a default argument is evaluated before the call, so it cannot use io".to_string()
+            ),
+        ]
+    );
+
+    let direct = include_str!(
+        "fixtures/embedded/programs/effects/an_initializer_cannot_exercise_authority-03.wzi"
+    );
+    assert_eq!(
+        refusals(direct, &[]),
+        [(
+            "const-expr",
+            "compile-time expressions can construct values but not call functions".to_string()
+        )]
+    );
+
+    let held = include_str!(
+        "fixtures/embedded/programs/effects/an_initializer_cannot_exercise_authority-04.wzi"
+    );
+    assert!(refusals(held, &[]).is_empty());
+    assert_eq!(run_everywhere(held, &[]), "x\n");
+}
+
 /// An `inout` function parameter has a fixed row (ADR-0169).
 #[test]
 fn an_inout_function_slot_keeps_its_row() {
