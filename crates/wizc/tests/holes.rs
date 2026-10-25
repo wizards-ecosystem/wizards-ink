@@ -416,8 +416,9 @@ fn a_hole_takes_the_type_its_use_requires() {
         )),
         pinned
     );
-    let receiver =
-        include_str!("fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-17.wzi");
+    let receiver = include_str!(
+        "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-17.wzi"
+    );
     let with_hole = reported(receiver);
     assert_eq!(
         with_hole.iter().filter(|(code, _)| *code == "hole").count(),
