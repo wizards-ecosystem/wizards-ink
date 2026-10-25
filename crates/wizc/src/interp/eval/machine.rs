@@ -2441,11 +2441,17 @@ impl Machine<'_, '_> {
                     }
                 }
                 ArgSource::Default(default) => {
-                    let module = match state.res.target {
-                        CallTarget::Fn(id) => self.interp.world().fn_info(id).module,
-                        _ => unreachable!("only named functions have default parameters"),
+                    let CallTarget::Fn(id) = state.res.target else {
+                        unreachable!("only named functions have default parameters")
                     };
-                    let frame = self.interp.new_frame(module, default);
+                    let copy = self.interp.checked.copy_call(
+                        self.module(),
+                        state.expr,
+                        self.frame().copy_variant.is_some(),
+                    );
+                    let module = self.interp.world().fn_info(id).module;
+                    let mut frame = self.interp.new_frame(module, default);
+                    frame.copy_variant = copy.then_some(id);
                     self.frames.push(frame);
                     self.conts.push(Cont::DefaultFrame(state));
                     return Action::Eval(default);
@@ -2840,6 +2846,14 @@ impl Machine<'_, '_> {
         let expr = self.interp.ast(closure.module).closure_expr(closure.site);
         let mut frame = self.interp.new_frame(closure.module, expr);
         frame.captures = closure.captures.clone();
+        if closure.copy {
+            frame.copy_variant = Some(
+                self.interp
+                    .checked
+                    .copy_owner(closure.module, expr)
+                    .expect("a Copy closure belongs to a Copy plan"),
+            );
+        }
         let param_count = args.len() as u32;
         for (index, value) in args.into_iter().enumerate() {
             self.interp.write_slot(&mut frame, index as u32, value);

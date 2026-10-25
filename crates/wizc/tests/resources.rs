@@ -53,6 +53,23 @@ fn a_wildcard_abandons_what_it_discards_when_it_binds() {
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
+const DICTIONARY_AFTER_RESOURCE: &str = "a 2\nb 3\na 1003\nb 12\na 4\nb 6\nclosed o\na 1\n\
+     b Err(Wrapped(\"w\"))\nclosed p\na 1\nb 3\nclosed q\na 1\nb    8\na 1\nb 5 7\na held\nb 3\n\
+     closed held\na 3\nb 3\na 1\nb <Pair(a: 1, b: 2)> 3 [9]\n";
+
+/// A dictionary built into a register that a consumed resource temporary used
+/// earlier declares its own class instead of keeping the resource's: each
+/// trigger pair (a consumption in a hole, then a dictionary call) and each
+/// non-trigger pair runs in its own function.
+#[test]
+fn a_dictionary_reuses_a_resource_argument_register() {
+    let (out, panic) = run_both(include_str!(
+        "fixtures/embedded/programs/resources/a_dictionary_reuses_a_resource_argument_register-01.wzi"
+    ));
+    assert!(panic.is_empty(), "{panic}");
+    assert_eq!(out, DICTIONARY_AFTER_RESOURCE);
+}
+
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }
@@ -1667,6 +1684,15 @@ fn generic_calls_close_resource_lists_once() {
         "names 3 3 b\nclosed second\nclosed first\nledgers 2\nrelayed 1\nclosed right\n\
          closed left\nwindow 1\nclosed wrapped\nclosure 1\nclosed middle\nclosed relayed\n"
     );
+    let closures_and_defaults = include_str!(
+        "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-06.wzi"
+    );
+    assert!(copy_calls(closures_and_defaults) > 0);
+    assert_eq!(
+        output(closures_and_defaults),
+        "names 1 2 3\nclosed second\nclosed first\nledgers 1\nclosed extra\nclosed kept\n\
+         padded 2\nclosed alone\ndefaulted 1\n"
+    );
     for (source, expected) in [
         (
             include_str!(
@@ -1679,6 +1705,18 @@ fn generic_calls_close_resource_lists_once() {
                 "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-03.wzi"
             ),
             "closed held\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-07.wzi"
+            ),
+            "names 1\nclosed held\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-08.wzi"
+            ),
+            "names 1\nclosed second\nclosed first\nclosed held\n",
         ),
     ] {
         assert!(copy_calls(source) > 0);
@@ -1704,6 +1742,18 @@ fn generic_calls_close_resource_lists_once() {
             ),
             "closed held\n",
         ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-09.wzi"
+            ),
+            "names 1\nclosed deep\nclosed held\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-10.wzi"
+            ),
+            "closed held\n",
+        ),
     ] {
         assert!(copy_calls(source) > 0);
         let (out, panic) = run_both_with_profile(source, Some(profile));
@@ -1717,13 +1767,19 @@ fn generic_calls_close_resource_lists_once() {
 
 #[test]
 fn cancellation_closes_resources_around_a_copy_frame() {
-    let source = include_str!(
-        "fixtures/embedded/programs/resources/cancellation_closes_resources_around_a_copy_frame-01.wzi"
-    );
-    assert!(copy_calls(source) > 0);
-    let (out, panic) = run_vm(source);
-    assert_eq!(out, "closed held second\nclosed held first\n");
-    assert!(panic.starts_with("panic: child failed\n"), "{panic}");
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/resources/cancellation_closes_resources_around_a_copy_frame-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/resources/cancellation_closes_resources_around_a_copy_frame-02.wzi"
+        ),
+    ] {
+        assert!(copy_calls(source) > 0);
+        let (out, panic) = run_vm(source);
+        assert_eq!(out, "closed held second\nclosed held first\n");
+        assert!(panic.starts_with("panic: child failed\n"), "{panic}");
+    }
 }
 
 fn counted(source: &str, use_vm: bool) -> (String, wizc::memory::RuntimeCounters) {

@@ -1,7 +1,8 @@
 //! A generic function's ownership plan again, as if every type parameter had
-//! `Copy`: what monomorphizing a Copy instantiation would plan. A direct call
-//! whose type arguments are all `Copy` runs it; every other path runs the
-//! general plan, which holds for every instantiation.
+//! `Copy`: what monomorphizing a Copy instantiation would plan. A direct call or
+//! `try` conversion whose type arguments are all `Copy` runs it, and so do the
+//! parameter defaults it evaluates and the closures and tasks its frames create.
+//! Every other path runs the general plan, which holds for every instantiation.
 
 use crate::ast::{self, ExprId, ExprKind, PatId, StmtKind};
 use crate::compiler_control::CompilerError;
@@ -14,7 +15,7 @@ use super::traits::{Trait, TraitSet};
 use super::transaction::retire::{self, FixedRetirement, Retirement, Transferred, TransferredVec};
 use super::types::{FnId, ModuleId};
 use super::world::{FnInfo, STD_MODULES, World};
-use super::{ArgSource, CallTarget, ModuleReferences, ModuleTables};
+use super::{CallTarget, ModuleReferences, ModuleTables};
 
 #[cfg(test)]
 mod tests;
@@ -25,7 +26,9 @@ const VARIANT_SHELL_RETIREMENT_WORK: u64 = 3;
 
 pub(super) struct Plan {
     variants: Vec<Variant>,
+    owners: Vec<Owner>,
     calls: Vec<Call>,
+    declined: Vec<Declined>,
 }
 
 struct Variant {
@@ -35,6 +38,8 @@ struct Variant {
     /// Sorted `linear_exprs` keys this plan treats as `Copy`.
     exprs: Vec<ExprId>,
     pats: Vec<PatId>,
+    /// The function body, its parameter defaults and its closures, sorted.
+    bodies: Vec<ExprId>,
     output: AnalysisResult,
 }
 
@@ -47,16 +52,6 @@ struct Call {
     from_variant: bool,
 }
 
-impl FixedRetirement for Call {
-    const RETIREMENT_WORK: u64 = 1;
-}
-
-impl Retirement for Call {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
-        retire::record(budget, [])
-    }
-}
-
 impl Retirement for Variant {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
         retire::record(
@@ -67,6 +62,7 @@ impl Retirement for Variant {
                 &self.bounds,
                 &self.exprs,
                 &self.pats,
+                &self.bodies,
                 &self.output,
             ],
         )
@@ -75,7 +71,15 @@ impl Retirement for Variant {
 
 impl Retirement for Plan {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
-        retire::record(budget, [&self.variants as &dyn Retirement, &self.calls])
+        retire::record(
+            budget,
+            [
+                &self.variants as &dyn Retirement,
+                &self.owners,
+                &self.calls,
+                &self.declined,
+            ],
+        )
     }
 }
 
@@ -92,6 +96,7 @@ impl std::fmt::Debug for Plan {
                     .collect::<Vec<_>>(),
             )
             .field("calls", &self.calls)
+            .field("declined", &self.declined)
             .finish()
     }
 }
@@ -107,6 +112,18 @@ impl Plan {
     pub(super) fn bounds(&self, function: FnId) -> Option<&[TraitSet]> {
         self.variant(function)
             .map(|variant| variant.bounds.as_slice())
+    }
+
+    /// The function whose Copy plan covers this body: its own, a default's or a closure's.
+    pub(super) fn owner(&self, module: ModuleId, body: ExprId) -> Option<FnId> {
+        owner(&self.owners, module, body)
+            .map(|owner| self.variants[owner.variant as usize].function)
+    }
+
+    pub(super) fn declined(&self) -> impl Iterator<Item = (ModuleId, ExprId, Decline)> + '_ {
+        self.declined
+            .iter()
+            .map(|declined| (declined.module, declined.at, declined.reason))
     }
 
     pub(super) fn copy_call(&self, module: ModuleId, call: ExprId, from_variant: bool) -> bool {
@@ -229,11 +246,7 @@ pub(super) fn build(
 ) -> Result<Transferred<Plan>> {
     budget.work(1)?;
     budget.nodes(1)?;
-    let mut variants = TransferredVec::new(budget)?;
-    let mut calls = match TransferredVec::new(budget) {
-        Ok(calls) => calls,
-        Err(error) => return Err(variants.finish().reject_in(budget, error)),
-    };
+    let mut parts = Parts::new(budget)?;
     let result = (|| {
         if !super::replacement::admits_plans(budget, modules, fallback, tables)? {
             return Ok(());
@@ -246,42 +259,118 @@ pub(super) fn build(
             if references.as_slice().len() != tables.len() {
                 return Err(budget.stop_error(CompilerError::Invalidated));
             }
-            collect_variants(budget, world, references.as_slice(), tables, &mut variants)?;
+            let Parts {
+                variants,
+                owners,
+                calls,
+                declined,
+            } = &mut parts;
+            collect_variants(
+                budget,
+                world,
+                references.as_slice(),
+                tables,
+                variants,
+                declined,
+            )?;
+            collect_owners(budget, variants.as_slice(), owners)?;
             collect_calls(
                 budget,
                 world,
                 references.as_slice(),
                 tables,
                 variants.as_slice(),
-                &mut calls,
+                owners.as_slice(),
+                calls,
+                declined,
             )
         })();
         references.finish(budget, collected)?;
-        budget.sort(
-            u64::try_from(calls.as_slice().len()).map_err(|_| budget.overflow_error())?,
-            0,
-        )?;
-        calls
+        for entries in [
+            parts.calls.as_slice().len(),
+            parts.declined.as_slice().len(),
+        ] {
+            budget.sort(
+                u64::try_from(entries).map_err(|_| budget.overflow_error())?,
+                0,
+            )?;
+        }
+        budget.poll()?;
+        parts
+            .calls
             .as_mut_slice()
             .sort_unstable_by_key(|entry| (entry.module.0, entry.call.0, entry.from_variant));
-        budget.poll()
+        parts
+            .declined
+            .as_mut_slice()
+            .sort_unstable_by_key(|entry| (entry.module.0, entry.at.0));
+        Ok(())
     })();
     if let Err(error) = result {
-        let error = calls.finish().reject_in(budget, error);
-        return Err(variants.finish().reject_in(budget, error));
+        return Err(parts.reject(budget, error));
     }
-    let (variants, calls) = (variants.finish(), calls.finish());
     let producer = match retire::prepare_transfer_with::<Plan>(budget, 1) {
         Ok(producer) => producer,
-        Err(error) => {
-            let error = calls.reject_in(budget, error);
-            return Err(variants.reject_in(budget, error));
-        }
+        Err(error) => return Err(parts.reject(budget, error)),
     };
+    let Parts {
+        variants,
+        owners,
+        calls,
+        declined,
+    } = parts;
     producer.create(|| Plan {
-        variants: variants.into_inner(),
-        calls: calls.into_inner(),
+        variants: variants.finish().into_inner(),
+        owners: owners.finish().into_inner(),
+        calls: calls.finish().into_inner(),
+        declined: declined.finish().into_inner(),
     })
+}
+
+/// The lists a plan is built in, retired together when construction stops.
+struct Parts {
+    variants: TransferredVec<Variant>,
+    owners: TransferredVec<Owner>,
+    calls: TransferredVec<Call>,
+    declined: TransferredVec<Declined>,
+}
+
+impl Parts {
+    fn new(budget: &dyn Budget) -> Result<Self> {
+        let variants = TransferredVec::new(budget)?;
+        let owners = match TransferredVec::new(budget) {
+            Ok(owners) => owners,
+            Err(error) => return Err(variants.finish().reject_in(budget, error)),
+        };
+        let calls = match TransferredVec::new(budget) {
+            Ok(calls) => calls,
+            Err(error) => {
+                let error = owners.finish().reject_in(budget, error);
+                return Err(variants.finish().reject_in(budget, error));
+            }
+        };
+        let declined = match TransferredVec::new(budget) {
+            Ok(declined) => declined,
+            Err(error) => {
+                let error = calls.finish().reject_in(budget, error);
+                let error = owners.finish().reject_in(budget, error);
+                return Err(variants.finish().reject_in(budget, error));
+            }
+        };
+        Ok(Self {
+            variants,
+            owners,
+            calls,
+            declined,
+        })
+    }
+
+    fn reject(self, budget: &dyn Budget, error: CompilerError) -> CompilerError {
+        let error = self.declined.finish().reject_in(budget, error);
+        let error = self.calls.finish().reject_in(budget, error);
+        let error = self.owners.finish().reject_in(budget, error);
+        self.variants.finish().reject_in(budget, error)
+    }
 }
 
 fn table_index(budget: &dyn Budget, module: ModuleId, tables: usize) -> Result<Option<usize>> {
@@ -297,6 +386,7 @@ fn collect_variants(
     modules: &[(String, &ast::Module)],
     tables: &[ModuleTables],
     variants: &mut TransferredVec<Variant>,
+    declined: &mut TransferredVec<Declined>,
 ) -> Result<()> {
     for (id, info) in world.fns.iter().enumerate() {
         budget.work(1)?;
@@ -312,8 +402,18 @@ fn collect_variants(
             continue;
         }
         let function = FnId(u32::try_from(id).map_err(|_| budget.overflow_error())?);
-        if let Some(variant) = variant(budget, world, modules, tables, index, function, info)? {
-            variants.push(budget, variant)?;
+        match variant(budget, world, modules, tables, index, function, info)? {
+            Ok(variant) => variants.push(budget, variant)?,
+            Err(Some(reason)) => push(
+                budget,
+                declined,
+                Declined {
+                    module: info.module,
+                    at: info.body,
+                    reason,
+                },
+            )?,
+            Err(None) => {}
         }
     }
     Ok(())
@@ -339,6 +439,73 @@ fn assumed_bounds(budget: &dyn Budget, bounds: &[TraitSet]) -> Result<Transferre
     }
 }
 
+/// A function's Copy plan, or why it has none: declined, or not needed because no
+/// entry of the function is linear only through a type parameter.
+type Planned = std::result::Result<Transferred<Variant>, Option<Decline>>;
+
+/// The scratch one function's Copy plan is built in.
+struct Entries {
+    exprs: TransferredVec<ExprId>,
+    pats: TransferredVec<PatId>,
+    bodies: TransferredVec<ExprId>,
+}
+
+impl Entries {
+    fn new(budget: &dyn Budget) -> Result<Self> {
+        let exprs = TransferredVec::new(budget)?;
+        let pats = match TransferredVec::new(budget) {
+            Ok(pats) => pats,
+            Err(error) => return Err(exprs.finish().reject_in(budget, error)),
+        };
+        let bodies = match TransferredVec::new(budget) {
+            Ok(bodies) => bodies,
+            Err(error) => {
+                let error = pats.finish().reject_in(budget, error);
+                return Err(exprs.finish().reject_in(budget, error));
+            }
+        };
+        Ok(Self {
+            exprs,
+            pats,
+            bodies,
+        })
+    }
+
+    fn sort(&mut self, budget: &dyn Budget) -> Result<()> {
+        for entries in [
+            self.exprs.as_slice().len(),
+            self.pats.as_slice().len(),
+            self.bodies.as_slice().len(),
+        ] {
+            budget.sort(
+                u64::try_from(entries).map_err(|_| budget.overflow_error())?,
+                4,
+            )?;
+        }
+        budget.poll()?;
+        self.exprs
+            .as_mut_slice()
+            .sort_unstable_by_key(|expr| expr.0);
+        self.pats.as_mut_slice().sort_unstable_by_key(|pat| pat.0);
+        self.bodies
+            .as_mut_slice()
+            .sort_unstable_by_key(|body| body.0);
+        Ok(())
+    }
+
+    fn reject(self, budget: &dyn Budget, error: CompilerError) -> CompilerError {
+        let error = self.bodies.finish().reject_in(budget, error);
+        let error = self.pats.finish().reject_in(budget, error);
+        self.exprs.finish().reject_in(budget, error)
+    }
+
+    fn retire(self, budget: &dyn Budget) -> Result<()> {
+        let result = self.bodies.finish().finish_in(budget, Ok(()));
+        let result = self.pats.finish().finish_in(budget, result);
+        self.exprs.finish().finish_in(budget, result)
+    }
+}
+
 fn variant(
     budget: &dyn Budget,
     world: &World,
@@ -347,42 +514,28 @@ fn variant(
     index: usize,
     function: FnId,
     info: &FnInfo,
-) -> Result<Option<Transferred<Variant>>> {
+) -> Result<Planned> {
     let bounds = assumed_bounds(budget, &info.bounds)?;
-    let mut exprs = match TransferredVec::new(budget) {
-        Ok(exprs) => exprs,
+    let mut entries = match Entries::new(budget) {
+        Ok(entries) => entries,
         Err(error) => return Err(bounds.reject_in(budget, error)),
     };
-    let mut pats = match TransferredVec::new(budget) {
-        Ok(pats) => pats,
-        Err(error) => {
-            let error = exprs.finish().reject_in(budget, error);
-            return Err(bounds.reject_in(budget, error));
-        }
-    };
     let specialized = (|| {
-        let complete = copied_entries(
+        if let Some(reason) = copied_entries(
             budget,
             world,
             modules[index].1,
             &tables[index],
             info,
             bounds.as_ref(),
-            &mut exprs,
-            &mut pats,
-        )?;
-        if !complete || (exprs.as_slice().is_empty() && pats.as_slice().is_empty()) {
-            return Ok(None);
+            &mut entries,
+        )? {
+            return Ok(Err(reason));
         }
-        for entries in [exprs.as_slice().len(), pats.as_slice().len()] {
-            budget.sort(
-                u64::try_from(entries).map_err(|_| budget.overflow_error())?,
-                4,
-            )?;
+        if entries.exprs.as_slice().is_empty() && entries.pats.as_slice().is_empty() {
+            return Ok(Ok(None));
         }
-        budget.poll()?;
-        exprs.as_mut_slice().sort_unstable_by_key(|expr| expr.0);
-        pats.as_mut_slice().sort_unstable_by_key(|pat| pat.0);
+        entries.sort(budget)?;
         let output = linear::analyze_assuming_copy(
             budget,
             world,
@@ -392,24 +545,24 @@ fn variant(
             bounds.as_ref(),
         )?;
         if output.is_clean() {
-            Ok(Some(output))
+            Ok(Ok(Some(output)))
         } else {
             retire::finish(budget, output, Ok(()))?;
-            Ok(None)
+            Ok(Err(Decline::Unplanned))
         }
     })();
-    let (exprs, pats) = (exprs.finish(), pats.finish());
     let output = match specialized {
-        Ok(Some(output)) => output,
-        Ok(None) => {
-            let result = pats.finish_in(budget, Ok(()));
-            let result = exprs.finish_in(budget, result);
+        Ok(Ok(Some(output))) => output,
+        Ok(declined) => {
+            let result = entries.retire(budget);
             bounds.finish_in(budget, result)?;
-            return Ok(None);
+            return Ok(match declined {
+                Err(reason) => Err(Some(reason)),
+                Ok(_) => Err(None),
+            });
         }
         Err(error) => {
-            let error = pats.reject_in(budget, error);
-            let error = exprs.reject_in(budget, error);
+            let error = entries.reject(budget, error);
             return Err(bounds.reject_in(budget, error));
         }
     };
@@ -418,30 +571,32 @@ fn variant(
             Ok(producer) => producer,
             Err(error) => {
                 let error = retire::reject_owner(budget, output, error);
-                let error = pats.reject_in(budget, error);
-                let error = exprs.reject_in(budget, error);
+                let error = entries.reject(budget, error);
                 return Err(bounds.reject_in(budget, error));
             }
         };
+    let Entries {
+        exprs,
+        pats,
+        bodies,
+    } = entries;
     producer
         .create(|| Variant {
             function,
             module: info.module,
             bounds: bounds.into_inner(),
-            exprs: exprs.into_inner(),
-            pats: pats.into_inner(),
+            exprs: exprs.finish().into_inner(),
+            pats: pats.finish().into_inner(),
+            bodies: bodies.finish().into_inner(),
             output,
         })
-        .map(Some)
+        .map(Ok)
 }
 
-/// Records the linear entries of a function's body and parameters that the
-/// Copy bounds make non-linear, and whether every node is one this plan can
-/// specialize: a closure, a task or a rejected node keeps the general plan.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one definition's walk reads its checked tables and fills both entry lists"
-)]
+/// Records the bodies a function's Copy plan covers (its own, its parameter
+/// defaults' and every closure's they create), the linear entries the Copy
+/// bounds make non-linear there, and why the plan is declined if a node is one
+/// the checker rejected.
 fn copied_entries(
     budget: &dyn Budget,
     world: &World,
@@ -449,138 +604,128 @@ fn copied_entries(
     tables: &ModuleTables,
     info: &FnInfo,
     bounds: &[TraitSet],
-    exprs: &mut TransferredVec<ExprId>,
-    pats: &mut TransferredVec<PatId>,
-) -> Result<bool> {
-    let mut complete = true;
-    let mut visit = |node: Node<'_>| {
+    entries: &mut Entries,
+) -> Result<Option<Decline>> {
+    let mut visitor = Visitor {
+        budget,
+        world,
+        ast,
+        tables,
+        module: info.module,
+        bounds,
+        entries,
+        closures: TransferredVec::new(budget)?,
+        rejected: false,
+    };
+    let result = (|| {
+        push(budget, &mut visitor.entries.bodies, info.body)?;
+        walk_body(budget, ast, info.body, |node| visitor.visit(node))?;
+        for param in &info.params {
+            budget.work(1)?;
+            walk(budget, ast, Node::Pat(param.pattern), |node| {
+                visitor.visit(node)
+            })?;
+            if let Some(default) = param.default {
+                push(budget, &mut visitor.entries.bodies, default)?;
+                walk(budget, ast, Node::Expr(default), |node| visitor.visit(node))?;
+            }
+        }
+        while let Some(closure) = super::replacement::pop(budget, &mut visitor.closures)? {
+            push(budget, &mut visitor.entries.bodies, closure)?;
+            walk_body(budget, ast, closure, |node| visitor.visit(node))?;
+            if let Some(ExprKind::Closure { params, .. }) =
+                ast.exprs.get(closure.0 as usize).map(|expr| &expr.kind)
+            {
+                for param in params {
+                    budget.work(1)?;
+                    walk(budget, ast, Node::Pat(param.pattern), |node| {
+                        visitor.visit(node)
+                    })?;
+                }
+            }
+        }
+        Ok(())
+    })();
+    let rejected = visitor.rejected;
+    visitor.closures.finish().finish_in(budget, result)?;
+    Ok(rejected.then_some(Decline::Unchecked))
+}
+
+struct Visitor<'a> {
+    budget: &'a dyn Budget,
+    world: &'a World,
+    ast: &'a ast::Module,
+    tables: &'a ModuleTables,
+    module: ModuleId,
+    bounds: &'a [TraitSet],
+    entries: &'a mut Entries,
+    closures: TransferredVec<ExprId>,
+    rejected: bool,
+}
+
+impl Visitor<'_> {
+    fn visit(&mut self, node: Node<'_>) -> Result<bool> {
+        let budget = self.budget;
         match node {
             Node::Expr(expr) => {
-                let Some(value) = ast.exprs.get(expr.0 as usize) else {
-                    complete = false;
+                let Some(value) = self.ast.exprs.get(expr.0 as usize) else {
+                    self.rejected = true;
                     return Ok(false);
                 };
-                if matches!(
-                    value.kind,
-                    ExprKind::Closure { .. }
-                        | ExprKind::Spawn(_)
-                        | ExprKind::Scope { .. }
-                        | ExprKind::Missing(_)
-                ) {
-                    complete = false;
-                    return Ok(false);
+                match value.kind {
+                    ExprKind::Missing(_) => {
+                        self.rejected = true;
+                        return Ok(false);
+                    }
+                    ExprKind::Closure { .. } => push(budget, &mut self.closures, expr)?,
+                    _ => {}
                 }
                 budget.lookup(4)?;
-                if let Some(ty) = tables.linear_exprs.get(&expr)
-                    && !world.is_linear_in(budget, info.module, ty, bounds)?
+                if let Some(ty) = self.tables.linear_exprs.get(&expr)
+                    && !self
+                        .world
+                        .is_linear_in(budget, self.module, ty, self.bounds)?
                 {
-                    push(budget, exprs, expr)?;
+                    push(budget, &mut self.entries.exprs, expr)?;
                 }
             }
             Node::Pat(pat) => {
-                let Some(pattern) = ast.pats.get(pat.0 as usize) else {
-                    complete = false;
+                let Some(pattern) = self.ast.pats.get(pat.0 as usize) else {
+                    self.rejected = true;
                     return Ok(false);
                 };
                 if matches!(pattern.kind, ast::PatKind::Missing(_)) {
-                    complete = false;
+                    self.rejected = true;
                     return Ok(false);
                 }
                 budget.lookup(4)?;
-                if let Some(ty) = tables.linear_pats.get(&pat)
-                    && !world.is_linear_in(budget, info.module, ty, bounds)?
+                if let Some(ty) = self.tables.linear_pats.get(&pat)
+                    && !self
+                        .world
+                        .is_linear_in(budget, self.module, ty, self.bounds)?
                 {
-                    push(budget, pats, pat)?;
+                    push(budget, &mut self.entries.pats, pat)?;
                 }
             }
             Node::Stmt(stmt) => {
                 if let StmtKind::RejectedFunction(_) = stmt.kind {
-                    complete = false;
+                    self.rejected = true;
                     return Ok(false);
                 }
             }
         }
         Ok(true)
-    };
-    walk_body(budget, ast, info.body, &mut visit)?;
-    for param in &info.params {
-        budget.work(1)?;
-        walk(budget, ast, Node::Pat(param.pattern), &mut visit)?;
     }
-    Ok(complete)
 }
 
-/// The direct calls that enter their callee's Copy plan. A call that fills a parameter
-/// from its default keeps the general plan: the default runs in a general frame of its own.
+/// The direct calls and `try` conversions that enter their callee's Copy plan,
+/// and the requirement calls, which run whichever implementation their
+/// dictionary names and so never do.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one pass over every body reads the plan's variants and owners and fills both lists"
+)]
 fn collect_calls(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &[ModuleTables],
-    variants: &[Variant],
-    calls: &mut TransferredVec<Call>,
-) -> Result<()> {
-    if variants.is_empty() {
-        return Ok(());
-    }
-    let mut owners = TransferredVec::new(budget)?;
-    let result = (|| {
-        for (index, variant) in variants.iter().enumerate() {
-            budget.work(1)?;
-            let function = world
-                .fns
-                .get(variant.function.0 as usize)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-            push(
-                budget,
-                &mut owners,
-                Owner {
-                    module: variant.module,
-                    body: function.body,
-                    variant: u32::try_from(index).map_err(|_| budget.overflow_error())?,
-                },
-            )?;
-        }
-        budget.sort(
-            u64::try_from(owners.as_slice().len()).map_err(|_| budget.overflow_error())?,
-            8,
-        )?;
-        budget.poll()?;
-        owners
-            .as_mut_slice()
-            .sort_unstable_by_key(|owner| (owner.module.0, owner.body.0));
-        collect_module_calls(
-            budget,
-            world,
-            modules,
-            tables,
-            variants,
-            owners.as_slice(),
-            calls,
-        )
-    })();
-    owners.finish().finish_in(budget, result)
-}
-
-/// A Copy plan's body, by module and body expression.
-#[derive(Clone, Copy)]
-struct Owner {
-    module: ModuleId,
-    body: ExprId,
-    variant: u32,
-}
-
-impl FixedRetirement for Owner {
-    const RETIREMENT_WORK: u64 = 1;
-}
-
-impl Retirement for Owner {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
-        retire::record(budget, [])
-    }
-}
-
-fn collect_module_calls(
     budget: &dyn Budget,
     world: &World,
     modules: &[(String, &ast::Module)],
@@ -588,6 +733,7 @@ fn collect_module_calls(
     variants: &[Variant],
     owners: &[Owner],
     calls: &mut TransferredVec<Call>,
+    declined: &mut TransferredVec<Declined>,
 ) -> Result<()> {
     for (index, table) in tables.iter().enumerate() {
         budget.work(1)?;
@@ -605,17 +751,15 @@ fn collect_module_calls(
                 continue;
             };
             budget.lookup(8)?;
-            let own = owners
-                .binary_search_by_key(&(module.0, body.0), |owner| (owner.module.0, owner.body.0))
-                .ok()
-                .map(|found| variants[owners[found].variant as usize].bounds.as_slice());
+            let own = owner(owners, module, body)
+                .map(|owner| variants[owner.variant as usize].bounds.as_slice());
             walk_body(budget, ast, body, |node| {
                 let Node::Expr(expr) = node else {
                     return Ok(true);
                 };
                 if !matches!(
                     ast.exprs.get(expr.0 as usize).map(|value| &value.kind),
-                    Some(ExprKind::Call { .. } | ExprKind::MethodCall { .. })
+                    Some(ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::Try(_))
                 ) {
                     return Ok(true);
                 }
@@ -623,15 +767,22 @@ fn collect_module_calls(
                 let Some(res) = table.call_res.get(&expr) else {
                     return Ok(true);
                 };
-                let CallTarget::Fn(callee) = res.target else {
-                    return Ok(true);
-                };
-                for source in &res.args {
-                    budget.work(1)?;
-                    if matches!(source, ArgSource::Default(_)) {
+                let callee = match res.target {
+                    CallTarget::Fn(callee) => callee,
+                    CallTarget::Requirement { .. } => {
+                        push(
+                            budget,
+                            declined,
+                            Declined {
+                                module,
+                                at: expr,
+                                reason: Decline::Requirement,
+                            },
+                        )?;
                         return Ok(true);
                     }
-                }
+                    _ => return Ok(true),
+                };
                 budget.work(1)?;
                 if variants
                     .binary_search_by_key(&callee, |variant| variant.function)
@@ -679,3 +830,85 @@ fn collect_module_calls(
     }
     Ok(())
 }
+
+fn owner(owners: &[Owner], module: ModuleId, body: ExprId) -> Option<&Owner> {
+    owners
+        .binary_search_by_key(&(module.0, body.0), |owner| (owner.module.0, owner.body.0))
+        .ok()
+        .map(|found| &owners[found])
+}
+
+/// The bodies each Copy plan covers, sorted by module and body expression.
+fn collect_owners(
+    budget: &dyn Budget,
+    variants: &[Variant],
+    owners: &mut TransferredVec<Owner>,
+) -> Result<()> {
+    for (index, variant) in variants.iter().enumerate() {
+        for body in &variant.bodies {
+            budget.work(1)?;
+            push(
+                budget,
+                owners,
+                Owner {
+                    module: variant.module,
+                    body: *body,
+                    variant: u32::try_from(index).map_err(|_| budget.overflow_error())?,
+                },
+            )?;
+        }
+    }
+    budget.sort(
+        u64::try_from(owners.as_slice().len()).map_err(|_| budget.overflow_error())?,
+        8,
+    )?;
+    budget.poll()?;
+    owners
+        .as_mut_slice()
+        .sort_unstable_by_key(|owner| (owner.module.0, owner.body.0));
+    Ok(())
+}
+
+/// A body a Copy plan covers, by module and body expression.
+#[derive(Clone, Copy, Debug)]
+struct Owner {
+    module: ModuleId,
+    body: ExprId,
+    variant: u32,
+}
+
+/// Why a function, or a call, runs the general plan for every instantiation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decline {
+    /// The function holds a node the checker rejected or could not read.
+    Unchecked,
+    /// Planning the function for `Copy` reported a diagnostic or needed a temporary
+    /// the general plan does not have.
+    Unplanned,
+    /// A requirement call runs the implementation its dictionary names, which
+    /// the call site does not know.
+    Requirement,
+}
+
+/// A function body or a call that declined its Copy plan, and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Declined {
+    module: ModuleId,
+    at: ExprId,
+    reason: Decline,
+}
+
+macro_rules! fixed_retirement {
+    ($($ty:ty),* $(,)?) => {$(
+        impl FixedRetirement for $ty {
+            const RETIREMENT_WORK: u64 = 1;
+        }
+        impl Retirement for $ty {
+            fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+                retire::record(budget, [])
+            }
+        }
+    )*};
+}
+
+fixed_retirement!(Call, Owner, Declined);

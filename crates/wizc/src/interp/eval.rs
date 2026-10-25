@@ -563,6 +563,7 @@ impl<'a> Interp<'a> {
             module,
             site: self.ast(module).closure_id(expr),
             captures,
+            copy: frame.copy_variant.is_some(),
         }))
     }
 

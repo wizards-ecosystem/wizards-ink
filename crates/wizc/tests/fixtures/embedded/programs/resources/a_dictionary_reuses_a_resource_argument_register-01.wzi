@@ -1,0 +1,193 @@
+interface Sized {
+    fn size(value: Self) -> Int
+}
+
+interface Weigh {
+    fn weigh(value: read Self) -> Int
+}
+
+interface Finish {
+    fn finish(value: Self) -> Int
+}
+
+conform Int to Sized {
+    fn size(value: Int) -> Int {
+        value
+    }
+}
+
+struct Pair<T> {
+    a: T
+    b: T
+}
+
+conform Pair<T: Sized> to Sized {
+    fn size(p: Pair<T>) -> Int {
+        p.a.size() + p.b.size()
+    }
+}
+
+conform Int to Weigh {
+    fn weigh(n: read Int) -> Int {
+        n * 2
+    }
+}
+
+conform Ledger to Finish {
+    fn finish(l: Ledger) -> Int {
+        match l {
+            Ledger(name: n) => n.byte_count()
+        }
+    }
+}
+
+struct Bad {
+    why: String
+}
+
+enum AppError {
+    Wrapped(String)
+}
+
+conform Bad to ConvertsTo<AppError> {
+    fn convert(b: Bad) -> AppError {
+        AppError.Wrapped(b.why)
+    }
+}
+
+struct Countdown {
+    left: Int
+}
+
+conform Countdown to Iterator<Int> {
+    fn next(c: inout Countdown) -> Int? {
+        if c.left == 0 {
+            return None
+        }
+        c.left -= 1
+        Some(c.left)
+    }
+}
+
+struct Boxed {
+    v: Int
+}
+
+fn take(l: Ledger) -> Int {
+    match l {
+        Ledger(name: n) => n.byte_count()
+    }
+}
+
+fn count(xs: List<Ledger>) -> Int uses io {
+    xs.len()
+}
+
+fn generic_count<T>(xs: List<T>) -> Int {
+    xs.len()
+}
+
+fn count_opt<T>(o: T?) -> Int {
+    if o.is_some() { 1 } else { 0 }
+}
+
+fn id<T>(x: T) -> T {
+    x
+}
+
+fn sized<T: Sized + Copy>(v: T) -> Int {
+    v.size()
+}
+
+fn sized2<T: Sized + Weigh + Copy>(v: T) -> Int {
+    v.size() + v.weigh()
+}
+
+fn finished<T: Finish>(v: T) -> Int {
+    v.finish() + 1000
+}
+
+fn lift<E: ConvertsTo<AppError>>(r: Result<Int, E>) -> Result<Int, AppError> {
+    Ok(try r + 1)
+}
+
+fn drain<I: Iterator<Int>>(it: inout I) -> Int {
+    var t = 0
+    while let Some(v) = it.next() {
+        t += v
+    }
+    t
+}
+
+fn shown<T: Show>(x: T) -> String {
+    "<{x}>"
+}
+
+fn nested_dictionary() uses io {
+    print("a {take(Ledger(name: "aa"))}")
+    print("b {sized(Pair(a: 1, b: 2))}")
+}
+
+fn two_bounds() uses io {
+    print("a {finished(Ledger(name: "abc"))}")
+    print("b {sized2(4)}")
+}
+
+fn explicit_type_argument() uses io {
+    print("a {take(id(Ledger(name: "abcd")))}")
+    print("b {sized<Int>(6)}")
+}
+
+fn conversion() uses io {
+    print("a {count_opt(Some(Ledger(name: "o")))}")
+    let bad: Result<Int, Bad> = Err(Bad(why: "w"))
+    print("b {lift(bad)}")
+}
+
+fn iterator_bound() uses io {
+    print("a {count([Ledger(name: "p")])}")
+    var it = Countdown(left: 3)
+    print("b {drain(&it)}")
+}
+
+fn generic_list_then_format_spec() uses io {
+    print("a {generic_count([Ledger(name: "q")])}")
+    print("b {sized(8):>4}")
+}
+
+fn struct_field_and_call_argument() uses io {
+    print("a {take(Ledger(name: "r"))}")
+    let boxed = Boxed(v: sized(5))
+    print("b {boxed.v} {id(sized(7))}")
+}
+
+fn field_read_then_dictionary() uses io {
+    let held = Ledger(name: "held")
+    print("a {held.name}")
+    print("b {sized(3)}")
+    close(held)
+}
+
+fn let_bound_then_dictionary() uses io {
+    let n = take(Ledger(name: "let"))
+    print("a {n}")
+    print("b {sized(3)}")
+}
+
+fn consumption_then_show_and_concrete() uses io {
+    print("a {take(Ledger(name: "s"))}")
+    print("b {shown(Pair(a: 1, b: 2))} {3.size()} {[sized(9)]}")
+}
+
+fn main() uses io {
+    nested_dictionary()
+    two_bounds()
+    explicit_type_argument()
+    conversion()
+    iterator_bound()
+    generic_list_then_format_spec()
+    struct_field_and_call_argument()
+    field_read_then_dictionary()
+    let_bound_then_dictionary()
+    consumption_then_show_and_concrete()
+}

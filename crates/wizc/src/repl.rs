@@ -56,6 +56,8 @@ pub struct Repl {
 #[derive(Debug)]
 struct RetainedClosureDecl {
     site: (crate::check::types::ModuleId, crate::ast::ClosureId),
+    /// Whether this is the site's body planned for `Copy` type arguments.
+    copy: bool,
     params: Vec<crate::vm::code::ParamDecl>,
     captures: Vec<crate::vm::code::CaptureDecl>,
 }
@@ -70,8 +72,12 @@ fn prepare_closure_declarations(
     for declaration in previous {
         meter.lookup(12)?;
         meter.work((declaration.params.len() + declaration.captures.len()) as u64)?;
-        let compatible = program
-            .closure_bodies
+        let bodies = if declaration.copy {
+            &program.copy_closure_bodies
+        } else {
+            &program.closure_bodies
+        };
+        let compatible = bodies
             .get(&(declaration.site.0.0, declaration.site.1))
             .is_some_and(|id| {
                 let body = program.body(*id);
@@ -89,11 +95,14 @@ fn prepare_closure_declarations(
         meter,
         declarations.as_mut(),
         &mut 0,
-        program.closure_bodies.len(),
+        program.closure_bodies.len() + program.copy_closure_bodies.len(),
     )?;
-    for body in program.bodies() {
+    for (index, body) in program.bodies().iter().enumerate() {
         meter.work(1)?;
         let Some(site) = body.site else { continue };
+        let copy = program
+            .copy_of
+            .contains_key(&crate::vm::code::BodyId(index as u32));
         meter.nodes(3)?;
         let owner = RetirementPermit::new(
             meter,
@@ -113,6 +122,7 @@ fn prepare_closure_declarations(
         }
         let declaration = owner.create(|| RetainedClosureDecl {
             site,
+            copy,
             params: params.into_inner(),
             captures: captures.into_inner(),
         });
@@ -2784,5 +2794,51 @@ mod tests {
         printed(&mut numbers, "let n = 5");
         assert!(rejected(&mut numbers, "    && true").contains("continues the entry before it"));
         assert_eq!(printed(&mut numbers, "-n"), "-5\n");
+    }
+
+    /// A generic function's closure has a body for each plan; the session keeps
+    /// both declarations and compares each against its own counterpart.
+    #[test]
+    fn a_generic_closure_keeps_both_plans_across_entries() {
+        let mut repl = Repl::new();
+        let feed = |repl: &mut Repl, lines: &[&str]| {
+            repl.feed(&lines.join(
+                "
+",
+            ))
+            .unwrap()
+        };
+        let apply = [
+            "fn apply<T>(x: T) -> T {",
+            "let g = fn(y: T) -> T { y }",
+            "g(x)",
+            "}",
+        ];
+        match feed(&mut repl, &apply) {
+            Answer::Quiet => {}
+            Answer::Rejected(report) => panic!("{}", report.text),
+            _ => panic!("a declaration answers nothing"),
+        }
+        let printed = |answer: Answer| match answer {
+            Answer::Printed(text) => text,
+            Answer::Rejected(report) => panic!("{}", report.text),
+            Answer::Panicked(text) => panic!("{text}"),
+            Answer::Quiet => panic!("nothing printed"),
+        };
+        assert_eq!(printed(feed(&mut repl, &["print(\"{apply(1)}\")"])), "1\n");
+        assert!(matches!(feed(&mut repl, &["let b = 2"]), Answer::Quiet));
+        assert_eq!(printed(feed(&mut repl, &["print(\"{apply(b)}\")"])), "2\n");
+        let redefined = [
+            "fn apply<T>(x: T) -> T {",
+            "let h = fn(y: T) -> T { y }",
+            "h(x)",
+            "}",
+        ];
+        match feed(&mut repl, &redefined) {
+            Answer::Rejected(report) => panic!("{}", report.text),
+            Answer::Panicked(text) => panic!("{text}"),
+            Answer::Quiet | Answer::Printed(_) => {}
+        }
+        assert_eq!(printed(feed(&mut repl, &["print(\"{b}\")"])), "2\n");
     }
 }

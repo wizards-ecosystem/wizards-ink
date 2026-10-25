@@ -1158,6 +1158,8 @@ pub struct ClosureValue {
     pub module: ModuleId,
     pub site: ClosureId,
     pub captures: Vec<Capture>,
+    /// Whether the frame that created it ran a Copy plan, which its body then runs too.
+    pub copy: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -3050,11 +3052,13 @@ mod tests {
                             module: ModuleId(0),
                             site: ClosureId::new(crate::ast::ItemId::Main, 0),
                             captures: vec![Capture::Snapshot(value)],
+                            copy: false,
                         })),
                         7 => Value::Closure(Heap::new(ClosureValue {
                             module: ModuleId(0),
                             site: ClosureId::new(crate::ast::ItemId::Main, 0),
                             captures: vec![Capture::Cell(Heap::new(RefCell::new(value)))],
+                            copy: false,
                         })),
                         8 => Value::Task(Heap::new(RefCell::new(TaskResult::Done(value)))),
                         _ => Value::Chan(Heap::new(RefCell::new(ChanState {

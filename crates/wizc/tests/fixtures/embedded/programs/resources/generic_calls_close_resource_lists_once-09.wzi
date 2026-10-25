@@ -1,0 +1,14 @@
+fn descend<T>(xs: List<T>, remaining: Int) -> Int {
+    let next = fn(ys: List<T>) -> Int { descend(ys, remaining - 1) }
+    if remaining > 0 {
+        return next(xs)
+    }
+    xs.len()
+}
+
+fn main() uses io {
+    let held = Ledger(name: "held")
+    print("names {descend(["a"], 10)}")
+    print("ledgers {descend([Ledger(name: "deep")], 5000)}")
+    print("unreached {held.name}")
+}

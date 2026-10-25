@@ -4469,6 +4469,7 @@ impl<'a> Vm<'a> {
             module,
             site,
             captures: captured,
+            copy: self.program.copy_of.contains_key(&body),
         }))
     }
 
@@ -5434,8 +5435,7 @@ impl<'a> Vm<'a> {
                 Ok(None)
             }
             Value::Closure(closure) => {
-                let key = (closure.module.0, closure.site);
-                let body = self.program.closure_bodies[&key];
+                let body = self.program.closure_target(&closure);
                 Rc::make_mut(&mut self.stack).push(StackEntry {
                     name: "fn(..)".to_string(),
                     module,
@@ -6051,8 +6051,7 @@ impl<'a> Vm<'a> {
         let Value::Closure(closure) = thunk else {
             unreachable!("`spawn` always lowers to a closure")
         };
-        let key = (closure.module.0, closure.site);
-        let body = self.program.closure_bodies[&key];
+        let body = self.program.closure_target(&closure);
         let captures = closure.captures.clone();
         for capture in &captures {
             match capture {

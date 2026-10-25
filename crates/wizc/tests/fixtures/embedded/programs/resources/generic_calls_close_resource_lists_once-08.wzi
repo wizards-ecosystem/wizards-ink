@@ -1,0 +1,17 @@
+fn checked<T>(xs: List<T>, limit: Int) -> Int {
+    let check =
+        fn(ys: List<T>) -> Int {
+            if ys.len() > limit {
+                panic("too many")
+            }
+            ys.len()
+        }
+    check(xs)
+}
+
+fn main() uses io {
+    let held = Ledger(name: "held")
+    print("names {checked(["a"], 5)}")
+    print("ledgers {checked([Ledger(name: "first"), Ledger(name: "second")], 1)}")
+    print("unreached {held.name}")
+}

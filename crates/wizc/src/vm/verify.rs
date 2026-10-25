@@ -123,15 +123,44 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
         "a function has at most one Copy body",
     )?;
     for (function, copy) in program.copy_fns.iter().enumerate() {
-        let Some(copy) = copy else {
-            continue;
-        };
+        if let Some(copy) = copy {
+            site.require(
+                program.copy_of.get(copy) == Some(&program.fns[function]),
+                "a function's Copy body is planned from its general body",
+            )?;
+        }
+    }
+    for (&(module, closure), body) in &program.copy_closure_bodies {
+        let copy = site.get(
+            &program.bodies,
+            body.0,
+            "a Copy closure map names an existing body",
+        )?;
+        site.require(
+            copy.site == Some((crate::check::types::ModuleId(module), closure)),
+            "a Copy closure map agrees with its body's site",
+        )?;
+        site.require(
+            program.copy_of.contains_key(body)
+                && program.copy_of.get(body) == program.closure_bodies.get(&(module, closure)),
+            "a Copy closure body is planned from its site's general body",
+        )?;
+    }
+    for (copy, general) in &program.copy_of {
+        site.require(
+            !program.copy_of.contains_key(general),
+            "a Copy body is planned from a general body",
+        )?;
         let copy = site.get(
             &program.bodies,
             copy.0,
             "a Copy body names an existing body",
         )?;
-        let general = &program.bodies[program.fns[function].0 as usize];
+        let general = site.get(
+            &program.bodies,
+            general.0,
+            "a Copy body's general body exists",
+        )?;
         let shape = |body: &Body| {
             (
                 body.params
@@ -331,10 +360,15 @@ impl BodyVerifier<'_> {
             self.reg(cell)?;
         }
         if let Some((module, closure)) = body.site {
+            let registered = match self.site.body.map(BodyId) {
+                Some(id) if self.program.copy_of.contains_key(&id) => {
+                    &self.program.copy_closure_bodies
+                }
+                _ => &self.program.closure_bodies,
+            };
             self.site.require(
                 module == body.module
-                    && self.program.closure_bodies.get(&(module.0, closure))
-                        == self.site.body.map(BodyId).as_ref(),
+                    && registered.get(&(module.0, closure)) == self.site.body.map(BodyId).as_ref(),
                 "a closure body is registered at its site",
             )?;
         }
@@ -640,6 +674,34 @@ impl BodyVerifier<'_> {
         )
     }
 
+    /// Whether the body being verified runs a Copy plan.
+    fn runs_copy_plan(&self) -> bool {
+        self.site
+            .body
+            .is_some_and(|body| self.program.copy_of.contains_key(&BodyId(body)))
+    }
+
+    /// A default body's plan is the plan of the next call to its function: its
+    /// Copy body only where that call enters the callee's Copy body.
+    fn default_plan_agrees(&self, default: BodyId) -> bool {
+        let Some(&function) = self.program.default_fns.get(&default) else {
+            return !self.program.copy_of.contains_key(&default);
+        };
+        let Some(pc) = self.site.pc else {
+            return false;
+        };
+        self.body.code[pc as usize..]
+            .iter()
+            .enumerate()
+            .find_map(|(offset, op)| match op {
+                Op::Call(_, Callee::Fn(callee), ..) if *callee == function => {
+                    Some(self.body.enters_copy(pc as usize + offset))
+                }
+                _ => None,
+            })
+            .is_some_and(|copy| copy == self.program.copy_of.contains_key(&default))
+    }
+
     fn body(&self, body: BodyId) -> Result<&Body, ExecutionError> {
         self.site.get(
             &self.program.bodies,
@@ -856,9 +918,13 @@ impl BodyVerifier<'_> {
                 )?;
                 self.window(start, pairs * 2)?;
             }
-            Op::Closure(dst, body, index) => {
+            Op::Closure(dst, target, index) => {
                 self.reg(dst)?;
-                let body = self.body(body)?;
+                self.site.require(
+                    self.program.copy_of.contains_key(&target) == self.runs_copy_plan(),
+                    "a closure runs the plan of the body that creates it",
+                )?;
+                let body = self.body(target)?;
                 self.site.require(
                     body.site.is_some(),
                     "a closure instruction names a body with a site",
@@ -1135,6 +1201,10 @@ impl BodyVerifier<'_> {
                 self.site.require(
                     self.body(body)?.params.is_empty(),
                     "a default body has no parameters",
+                )?;
+                self.site.require(
+                    self.default_plan_agrees(body),
+                    "a default runs the plan of the call it fills",
                 )?;
             }
             Op::Format(dst, src, spec) => {

@@ -267,7 +267,8 @@ impl<'a> Compiler<'a> {
                 }
             }
             ExprKind::Closure { .. } => {
-                let body = self.closure_body(module, expr);
+                let copy_variant = self.frames.last().expect("a closure body").copy_variant;
+                let body = self.closure_body(module, expr, copy_variant);
                 let info = self.tables(module).closures.get(&expr);
                 let escaping = info.map(|c| c.escaping).unwrap_or(false);
                 let capture_cells = info.map(|c| c.capture_cells.clone()).unwrap_or_default();

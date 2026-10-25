@@ -97,7 +97,7 @@ fn push<T: FixedRetirement + Retirement + Copy>(
     })
 }
 
-fn pop<T: Retirement + Copy>(
+pub(super) fn pop<T: Retirement + Copy>(
     budget: &dyn Budget,
     values: &mut TransferredVec<T>,
 ) -> Result<Option<T>> {
