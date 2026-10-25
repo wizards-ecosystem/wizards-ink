@@ -193,7 +193,10 @@ def draft(
         raise DeclareError(f"{record} already exists")
     targets = []
     for _, manifest in manifests:
-        target = root / RESEARCH / "artifacts" / f"{manifest.get('kind', 'evidence')}-{short}"
+        kind = manifest.get("kind", "evidence")
+        job_set = "+".join(job["name"] for job in manifest.get("jobs", []))
+        name = f"{kind}-{job_set}-{short}" if job_set else f"{kind}-{short}"
+        target = root / RESEARCH / "artifacts" / name
         if target.exists() or target in targets:
             raise DeclareError(f"{target} already exists")
         targets.append(target)
