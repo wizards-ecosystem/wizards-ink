@@ -291,6 +291,10 @@ class QualificationTests(unittest.TestCase):
             dict(id=271, title="Encode and Decode Strings", category="strings", wizzy_scope="in")]})
         self.json(self.suite / "problems/manifest.json", {"problems": [
             dict(id=1, file=self.source.name, present=True), dict(id=271, file=codec.name, present=True)]})
+        inputs = qualify.execution_inputs("arrays")
+        builds = dict(json.loads(self.build_path.read_text()), input_bindings=inputs)
+        self.json(self.build_path, builds)
+        self.json(self.run_path, dict(self.receipt, input_bindings=inputs, build_receipt=qualify.binding(self.build_path)))
         self.catalogue["selection"].append("problems/" + codec.name)
         self.catalogue["records"].append(dict(self.catalogue["records"][0], file=codec.name,
                                               source_sha256=evidence.sha256(codec)))
