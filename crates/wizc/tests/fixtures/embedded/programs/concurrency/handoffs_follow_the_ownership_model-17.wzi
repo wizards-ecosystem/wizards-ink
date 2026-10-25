@@ -22,10 +22,33 @@ fn boom() -> Int {
     panic("boom")
 }
 
+resource Party {
+    name: String
+}
+
+fn close(p: Party) uses io {
+    match p {
+        Party(name: name) => print("{name} unwinds")
+    }
+}
+
+fn leave(p: Party) {
+    match p {
+        Party(name: _) => {}
+    }
+}
+
 fn main() uses io {
     scope {
-        let t = spawn open("a")
+        let t = spawn {
+            let me = Party(name: "sender")
+            let l = open("a")
+            leave(me)
+            l
+        }
         let _ = spawn boom()
+        let me = Party(name: "receiver")
         close(hold(t.join()))
+        leave(me)
     }
 }

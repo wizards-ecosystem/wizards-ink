@@ -876,7 +876,10 @@ mod handoff_model {
             assert!(self.admits(event), "{self:?} does not admit {event:?}");
             match (self.state, event) {
                 (State::SenderOwned, Event::Commit) => self.state = State::InFlight,
-                (State::SenderOwned, Event::Reject) => self.retire(Owner::Sender),
+                (State::SenderOwned, Event::Reject) => {
+                    self.sender_live = false;
+                    self.retire(Owner::Sender);
+                }
                 (
                     State::SenderOwned,
                     Event::Cancel(Party::Sender) | Event::Panic(Party::Sender),
@@ -945,24 +948,82 @@ mod handoff_model {
             self.check();
         }
 
-        /// What a guest program can see of the run: the store is invisible.
-        pub fn observable(handoff: Handoff, events: &[Event]) -> Vec<State> {
+        /// Whether a failure of `party` is visible: the sender until its
+        /// commit, the receiver until it closes the value. A spawned
+        /// receiver runs only once it has taken the value.
+        fn observed(&self, party: Party) -> bool {
+            match party {
+                Party::Sender => self.state == State::SenderOwned,
+                Party::Receiver => match self.state {
+                    State::ReceiverOwned => true,
+                    _ if self.handoff == Handoff::SpawnArgument => false,
+                    State::Retired => self.closer != Some(Owner::Receiver),
+                    _ => true,
+                },
+            }
+        }
+
+        /// What a guest program can see of the run: ownership and its close,
+        /// each party that unwinds, the channel closing, and the run's
+        /// outcome. The store is invisible.
+        pub fn observable(handoff: Handoff, events: &[Event]) -> (Vec<Seen>, Outcome) {
             let mut machine = Self::new(handoff);
-            let mut seen = vec![machine.state];
+            let mut seen = vec![Seen::SenderOwns];
+            let mut outcome = Outcome::Finished;
             for &event in events {
+                let failing = match event {
+                    Event::Cancel(party) | Event::Panic(party) => Some(party),
+                    Event::Reject => Some(Party::Sender),
+                    _ => None,
+                }
+                .filter(|&party| machine.observed(party));
+                let before = machine.state;
                 machine.step(event);
-                if machine.state != *seen.last().expect("a state") {
-                    seen.push(machine.state);
+                match machine.state {
+                    State::ReceiverOwned if before != State::ReceiverOwned => {
+                        seen.push(Seen::ReceiverOwns);
+                    }
+                    State::Retired if before != State::Retired => seen.push(Seen::Retired),
+                    _ => {}
+                }
+                if event == Event::ChannelClose {
+                    seen.push(Seen::ChannelClosed);
+                }
+                seen.extend(failing.map(Seen::Unwound));
+                if outcome == Outcome::Finished {
+                    outcome = match event {
+                        Event::Panic(party) => Outcome::Panicked(party),
+                        Event::Cancel(_) => Outcome::Bystander,
+                        Event::Reject => Outcome::Rejected,
+                        _ => Outcome::Finished,
+                    };
                 }
             }
-            machine.quiesce();
-            if machine.state != *seen.last().expect("a state") {
-                seen.push(machine.state);
+            if machine.state != State::Retired {
+                seen.push(Seen::Retired);
             }
-            seen.retain(|state| *state != State::InFlight);
-            seen.dedup();
-            seen
+            machine.quiesce();
+            (seen, outcome)
         }
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Seen {
+        SenderOwns,
+        ReceiverOwns,
+        Retired,
+        Unwound(Party),
+        ChannelClosed,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Outcome {
+        Finished,
+        Panicked(Party),
+        /// A task outside the handoff panicked, and the cancellation it
+        /// caused is the run's first failure.
+        Bystander,
+        Rejected,
     }
 
     /// Every admitted interleaving up to `depth` events, followed by
@@ -1025,22 +1086,23 @@ fn the_handoff_model_keeps_one_owner_and_one_discharge_over_every_interleaving()
     }
 }
 
-/// Each fixture runs one interleaving of a handoff on the VM. What it prints,
-/// a sender's and a receiver's ownership and the one close, is what the model
-/// predicts a program can see of that interleaving.
+/// Each fixture runs one interleaving of a handoff on the VM. What it prints
+/// and how it ends, a sender's and a receiver's ownership, the one close, each
+/// party's guard closed as it unwinds and whose panic ended the run, is what
+/// the model predicts a program can see of that interleaving. No two claims
+/// for one handoff predict the same run.
 #[test]
 fn handoffs_follow_the_ownership_model() {
     use Event::*;
     use Handoff::*;
-    use handoff_model::{Event, Handoff, Machine, Party, State};
-    const FIXTURES: [(&str, Handoff, &[Event], &str); 24] = [
+    use handoff_model::{Event, Handoff, Machine, Outcome, Party, Seen};
+    const FIXTURES: [(&str, Handoff, &[Event]); 24] = [
         (
             include_str!(
                 "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-01.wzi"
             ),
             Rendezvous,
             &[Commit, Take, Close],
-            "",
         ),
         (
             include_str!(
@@ -1048,7 +1110,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             Rendezvous,
             &[Commit, Cancel(Party::Receiver)],
-            "panic: boom",
         ),
         (
             include_str!(
@@ -1056,7 +1117,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             Rendezvous,
             &[Cancel(Party::Sender)],
-            "panic: boom",
         ),
         (
             include_str!(
@@ -1064,7 +1124,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             Rendezvous,
             &[ChannelClose, Reject],
-            "panic: sent on a closed channel",
         ),
         (
             include_str!(
@@ -1072,7 +1131,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             Buffered,
             &[Commit, Take, Close],
-            "",
         ),
         (
             include_str!(
@@ -1080,7 +1138,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             Buffered,
             &[Commit, Abandon],
-            "",
         ),
         (
             include_str!(
@@ -1088,7 +1145,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             Buffered,
             &[ChannelClose, Reject],
-            "panic: sent on a closed channel",
         ),
         (
             include_str!(
@@ -1096,7 +1152,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             Buffered,
             &[Commit, Take, Panic(Party::Receiver)],
-            "panic: boom",
         ),
         (
             include_str!(
@@ -1104,7 +1159,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             Buffered,
             &[Commit, ChannelClose, Take, Close],
-            "",
         ),
         (
             include_str!(
@@ -1112,7 +1166,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             SpawnArgument,
             &[Commit, Take, Close],
-            "",
         ),
         (
             include_str!(
@@ -1120,7 +1173,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             SpawnArgument,
             &[Commit, Cancel(Party::Receiver)],
-            "panic: boom",
         ),
         (
             include_str!(
@@ -1128,7 +1180,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             SpawnArgument,
             &[Commit, Take, Panic(Party::Receiver)],
-            "panic: boom",
         ),
         (
             include_str!(
@@ -1136,7 +1187,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             TaskResult,
             &[Commit, Take, Close],
-            "",
         ),
         (
             include_str!(
@@ -1144,7 +1194,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             TaskResult,
             &[Commit, ScopeExit],
-            "",
         ),
         (
             include_str!(
@@ -1152,23 +1201,20 @@ fn handoffs_follow_the_ownership_model() {
             ),
             TaskResult,
             &[Commit, ScopeExit],
-            "",
         ),
         (
             include_str!(
                 "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-16.wzi"
             ),
             TaskResult,
-            &[Panic(Party::Sender)],
-            "panic: boom",
+            &[Panic(Party::Sender), Cancel(Party::Receiver)],
         ),
         (
             include_str!(
                 "fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-17.wzi"
             ),
             TaskResult,
-            &[Commit, Cancel(Party::Receiver), ScopeExit],
-            "panic: boom",
+            &[Commit, ScopeExit, Cancel(Party::Receiver)],
         ),
         (
             include_str!(
@@ -1176,7 +1222,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             Rendezvous,
             &[Commit, Panic(Party::Sender), Cancel(Party::Receiver)],
-            "panic: boom",
         ),
         (
             include_str!(
@@ -1184,7 +1229,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             Buffered,
             &[Cancel(Party::Sender)],
-            "panic: boom",
         ),
         (
             include_str!(
@@ -1192,7 +1236,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             Buffered,
             &[Panic(Party::Sender)],
-            "panic: boom",
         ),
         (
             include_str!(
@@ -1200,7 +1243,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             Buffered,
             &[Commit, Cancel(Party::Receiver), Abandon],
-            "panic: boom",
         ),
         (
             include_str!(
@@ -1208,7 +1250,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             SpawnArgument,
             &[Cancel(Party::Sender)],
-            "panic: boom",
         ),
         (
             include_str!(
@@ -1216,7 +1257,6 @@ fn handoffs_follow_the_ownership_model() {
             ),
             Rendezvous,
             &[Commit, Take, Cancel(Party::Receiver)],
-            "panic: boom",
         ),
         (
             include_str!(
@@ -1224,35 +1264,49 @@ fn handoffs_follow_the_ownership_model() {
             ),
             SpawnArgument,
             &[Commit, Take, Cancel(Party::Receiver)],
-            "panic: boom",
         ),
     ];
-    for (index, (source, handoff, events, panic)) in FIXTURES.into_iter().enumerate() {
+    for (later, (_, handoff, events)) in FIXTURES.iter().enumerate() {
+        for (earlier, (_, other, claimed)) in FIXTURES[..later].iter().enumerate() {
+            if handoff == other && events != claimed {
+                assert_ne!(
+                    Machine::observable(*handoff, events),
+                    Machine::observable(*handoff, claimed),
+                    "fixtures {:02} and {:02} claim different events that look alike",
+                    earlier + 1,
+                    later + 1
+                );
+            }
+        }
+    }
+    for (index, (source, handoff, events)) in FIXTURES.into_iter().enumerate() {
         let (out, failure) = run(source);
-        let observed: Vec<State> = out
+        let seen: Vec<Seen> = out
             .lines()
             .filter_map(|line| match line {
-                "sender owns a" => Some(State::SenderOwned),
-                "receiver owns a" => Some(State::ReceiverOwned),
-                "retired a" => Some(State::Retired),
+                "sender owns a" => Some(Seen::SenderOwns),
+                "receiver owns a" => Some(Seen::ReceiverOwns),
+                "retired a" => Some(Seen::Retired),
+                "sender unwinds" => Some(Seen::Unwound(Party::Sender)),
+                "receiver unwinds" => Some(Seen::Unwound(Party::Receiver)),
+                "the channel is closed" => Some(Seen::ChannelClosed),
                 _ => None,
             })
             .collect();
+        let outcome = match failure.lines().next() {
+            None => Outcome::Finished,
+            Some("panic: boom") => Outcome::Bystander,
+            Some("panic: sender fails") => Outcome::Panicked(Party::Sender),
+            Some("panic: receiver fails") => Outcome::Panicked(Party::Receiver),
+            Some("panic: sent on a closed channel") => Outcome::Rejected,
+            Some(_) => panic!("fixture {:02}: {failure}", index + 1),
+        };
         assert_eq!(
-            observed,
+            (seen, outcome),
             Machine::observable(handoff, events),
-            "fixture {:02}: {out}",
+            "fixture {:02}: {out}{failure}",
             index + 1
         );
-        if panic.is_empty() {
-            assert!(failure.is_empty(), "fixture {:02}: {failure}", index + 1);
-        } else {
-            assert!(
-                failure.starts_with(panic),
-                "fixture {:02}: {failure}",
-                index + 1
-            );
-        }
     }
 }
 

@@ -22,8 +22,28 @@ fn boom() -> Int {
     panic("boom")
 }
 
+resource Party {
+    name: String
+}
+
+fn close(p: Party) uses io {
+    match p {
+        Party(name: name) => print("{name} unwinds")
+    }
+}
+
+fn leave(p: Party) {
+    match p {
+        Party(name: _) => {}
+    }
+}
+
 fn main() uses io {
     let ch: Channel<Ledger> = channel(1)
+    let me = Party(name: "sender")
+    let l = open("a")
     ch.close()
-    ch.send(open("a"))
+    print("the channel is closed")
+    ch.send(l)
+    leave(me)
 }
