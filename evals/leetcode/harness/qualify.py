@@ -451,7 +451,7 @@ def build(runs, previous_path, reviews_path, authoring_path, catalogue_path, inp
             item["reason"] = "Out of scope by the catalogue's reviewed prediction: " + definition["scope_reason"]
         elif number in PREMIUM:
             item["reason"] = ("The primary statement is premium-only and unverified, so no original contract can be "
-                              "bound" + (" (the local codec program also times out under WZA-011)" if number == 271 else ""))
+                              "bound")
         else:
             item["reason"] = "Not authored in this refresh"
         if number in uncovered:
