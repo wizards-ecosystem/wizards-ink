@@ -102,7 +102,7 @@ pub(super) enum Frame<'a> {
     LeaveBlock(Span),
     Closure {
         body: ExprId,
-        outer: ClosureState<'a>,
+        outer: Box<ClosureState<'a>>,
         flow: Flow,
     },
     Spawn(bool),
@@ -460,7 +460,7 @@ impl<'a> Walk<'a> {
                 Frame::Closure { body, outer, flow } => {
                     self.consume_result(body)?;
                     self.leave_block(work.flow, self.expr_span(body)?, None)?;
-                    self.restore_outer(outer)?;
+                    self.restore_outer(*outer)?;
                     work.flow = flow;
                 }
                 Frame::Spawn(outer) => self.in_spawn = outer,

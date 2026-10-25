@@ -332,7 +332,7 @@ impl<'a> Walk<'a> {
                 let flow = std::mem::replace(&mut work.flow, Flow::Normal);
                 work.push(|| Frame::Closure {
                     body: *body,
-                    outer,
+                    outer: Box::new(outer),
                     flow,
                 })?;
                 work.push(|| Frame::Expr(*body, Use::Value))?;
