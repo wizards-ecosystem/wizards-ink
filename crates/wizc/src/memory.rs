@@ -11,8 +11,9 @@ use crate::vm::code::{CaptureSrc, Mode as OperandMode, Operand, OwnershipClass, 
 use serde::Serialize;
 
 use crate::api::{Location, Session};
+use crate::check::{CallTarget, Decline};
 use crate::interp::ModuleUnit;
-use crate::vm::code::{Callee, Op, Proj};
+use crate::vm::code::{BodyId, Callee, Op, Proj};
 
 pub use crate::interp::heap::RuntimeCounters;
 
@@ -40,14 +41,20 @@ pub struct Decision {
     /// `sliced`: a list or `Bytes` slice, a window that shares its source's
     /// storage and keeps all of it alive while the window lives.
     /// `sent`: a channel send's payload. `captured`: a value a spawned task
-    /// takes with it.
+    /// takes with it. `general`: a call that runs its callee's general
+    /// ownership plan, not the one planned for `Copy` type arguments.
     pub kind: &'static str,
     /// The place as it is written in the source.
     pub place: String,
     /// How many hops of the path are uniquified on the way to the leaf.
     pub hops: usize,
-    /// For a threaded argument, what it was handed to.
+    /// For a threaded argument, what it was handed to; for a general call,
+    /// what it calls.
     pub callee: Option<String>,
+    /// For a general call: `requirement` when it calls an interface
+    /// requirement, whose implementation the dictionary names at run time;
+    /// `declined` when the checker declined the callee's Copy plan.
+    pub reason: Option<&'static str>,
     /// For a crossing ([ADR-0132]): `move` when its type forbids a copy,
     /// `move-if-unshared` for a last use that moves unless something else
     /// shares its storage, `copy` when the sender keeps using it.
@@ -113,6 +120,31 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
         .filter(|(id, _)| world.is_derived(crate::check::types::FnId(*id as u32)))
         .map(|(_, body)| body.0 as usize)
         .collect();
+    let mut general: Vec<_> = session
+        .checked
+        .general_calls()
+        .filter_map(|(module, call, reason)| {
+            let index = session.index_of_module(module)?;
+            let callee = match session.checked.tables(module).call_res.get(&call)?.target {
+                CallTarget::Fn(id) => world.fn_info(id).name.clone(),
+                CallTarget::Requirement {
+                    interface,
+                    requirement,
+                    ..
+                } => world.interface_info(interface).requirements[requirement as usize]
+                    .name
+                    .clone(),
+                _ => return None,
+            };
+            let reason = match reason {
+                Decline::Requirement => "requirement",
+                Decline::Callee => "declined",
+                Decline::Unchecked | Decline::Unplanned => return None,
+            };
+            let span = session.modules[index].ast().expr(call).span;
+            Some((module, span, callee, reason))
+        })
+        .collect();
     let mut out = Vec::new();
     for (body_index, body) in program.bodies.iter().enumerate() {
         if world.is_prelude(body.module) || derived.contains(&body_index) {
@@ -124,21 +156,24 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
         if session.modules[index].is_standard() {
             continue;
         }
+        let copy = program.copy_of.contains_key(&BodyId(body_index as u32));
         let mut decisions = Vec::new();
-        let mut add = |kind, path: u32, span, callee, crossing| -> Result<(), ExplainError> {
-            decisions.push(Decision {
-                kind,
-                place: session.text_of(index, span)?,
-                hops: program.paths[path as usize]
-                    .iter()
-                    .filter(|proj| !matches!(proj, Proj::Slice(..)))
-                    .count(),
-                callee,
-                crossing,
-                at: session.location_of(index, span)?,
-            });
-            Ok(())
-        };
+        let mut add =
+            |kind, path: u32, span, callee, crossing, reason| -> Result<(), ExplainError> {
+                decisions.push(Decision {
+                    kind,
+                    place: session.text_of(index, span)?,
+                    hops: program.paths[path as usize]
+                        .iter()
+                        .filter(|proj| !matches!(proj, Proj::Slice(..)))
+                        .count(),
+                    callee,
+                    crossing,
+                    reason,
+                    at: session.location_of(index, span)?,
+                });
+                Ok(())
+            };
         for (pc, (op, span)) in body.code.iter().zip(&body.spans).enumerate() {
             match op {
                 Op::Call(_, Callee::Builtin(id), start, 2, _)
@@ -151,6 +186,7 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                             body.spans[seat],
                             None,
                             Some(crossing(body.result_ownership[seat], mode)),
+                            None,
                         )?;
                     }
                 }
@@ -178,6 +214,7 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                             place,
                             None,
                             Some(crossing(declaration.ownership, mode)),
+                            None,
                         )?;
                     }
                 }
@@ -200,7 +237,16 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                             writeback.span,
                             callee.clone(),
                             None,
+                            None,
                         )?;
+                    }
+                    if !copy
+                        && let Some(found) = general
+                            .iter()
+                            .position(|(module, at, ..)| *module == body.module && at == span)
+                    {
+                        let (_, at, callee, reason) = general.swap_remove(found);
+                        add("general", 0, at, Some(callee), None, Some(reason))?;
                     }
                 }
                 Op::ReadPath(_, Operand { place, .. })
@@ -209,7 +255,7 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                         Some(Proj::Slice(_))
                     ) =>
                 {
-                    add("sliced", place.path, *span, None, None)?
+                    add("sliced", place.path, *span, None, None, None)?
                 }
                 Op::WritePath(
                     Place { root: _, path },
@@ -222,7 +268,9 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                         mode: OperandMode::Copy | OperandMode::Move,
                     },
                 )
-                | Op::TupleWrite(_, path, _, _, _) => add("written", *path, *span, None, None)?,
+                | Op::TupleWrite(_, path, _, _, _) => {
+                    add("written", *path, *span, None, None, None)?
+                }
                 _ => {}
             }
         }
@@ -358,6 +406,14 @@ pub fn render(report: &[FnMemory]) -> String {
                 ("threaded", None) => "moved out and put back".to_string(),
                 ("sent", _) => format!("sent to another task, {crossed}"),
                 ("captured", _) => format!("taken by a spawned task, {crossed}"),
+                ("general", Some(callee)) if decision.reason == Some("requirement") => format!(
+                    "runs the general plan of `{callee}`: the dictionary names its implementation at run time"
+                ),
+                ("general", Some(callee)) => {
+                    format!(
+                        "runs the general plan of `{callee}`: the checker declined its Copy plan"
+                    )
+                }
                 ("sliced", _) => {
                     "a window over shared storage, which it keeps alive while it lives".to_string()
                 }
@@ -382,7 +438,11 @@ pub fn render(report: &[FnMemory]) -> String {
          side writes, and runtime observations count each crossing as a move or\n\
          a copy. A sliced value is made in O(1) and keeps its source's whole\n\
          storage alive while it lives; the runtime counters report the bytes a\n\
-         `Bytes` slice retains and the bytes a separating write copies.\n\n\
+         `Bytes` slice retains and the bytes a separating write copies. A general\n\
+         line is a call that runs its callee's general ownership plan rather than\n\
+         the one planned for `Copy` type arguments, so cleaning up a `List<T>`\n\
+         argument there is O(n); a resource's `close` that cleanup calls runs the\n\
+         general plan too, but it is not a call site and has no line.\n\n\
          WIR-M borrows read-only arguments, transfers last uses, and releases dead\n\
          registers on their exact CFG edge. Raw non-atomic headers answer uniqueness;\n\
          dead exact-type cells may be reused only by the same active frame; large\n\

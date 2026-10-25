@@ -1,0 +1,26 @@
+interface Sized {
+    fn size(value: Self) -> Int
+}
+
+conform Int to Sized {
+    fn size(value: Int) -> Int {
+        value
+    }
+}
+
+fn measured<T: Sized>(xs: List<T>, value: T) -> Int {
+    xs.len() + value.size()
+}
+
+fn relay<T: Transfer>(ch: Channel<List<T>>, first: List<T>, second: List<T>) {
+    var items = first
+    ch.send(items)
+    items = second
+    ch.send(items)
+}
+
+fn main() {
+    let ch: Channel<List<Int>> = channel(2)
+    relay(ch, [1], [2])
+    let _ = measured([1], 2)
+}

@@ -273,6 +273,7 @@ pub(super) fn build(
                 variants,
                 declined,
             )?;
+            sort_declined(budget, declined)?;
             collect_owners(budget, variants.as_slice(), owners)?;
             collect_calls(
                 budget,
@@ -286,25 +287,16 @@ pub(super) fn build(
             )
         })();
         references.finish(budget, collected)?;
-        for entries in [
-            parts.calls.as_slice().len(),
-            parts.declined.as_slice().len(),
-        ] {
-            budget.sort(
-                u64::try_from(entries).map_err(|_| budget.overflow_error())?,
-                0,
-            )?;
-        }
+        budget.sort(
+            u64::try_from(parts.calls.as_slice().len()).map_err(|_| budget.overflow_error())?,
+            0,
+        )?;
         budget.poll()?;
         parts
             .calls
             .as_mut_slice()
             .sort_unstable_by_key(|entry| (entry.module.0, entry.call.0, entry.from_variant));
-        parts
-            .declined
-            .as_mut_slice()
-            .sort_unstable_by_key(|entry| (entry.module.0, entry.at.0));
-        Ok(())
+        sort_declined(budget, &mut parts.declined)
     })();
     if let Err(error) = result {
         return Err(parts.reject(budget, error));
@@ -371,6 +363,18 @@ impl Parts {
         let error = self.owners.finish().reject_in(budget, error);
         self.variants.finish().reject_in(budget, error)
     }
+}
+
+fn sort_declined(budget: &dyn Budget, declined: &mut TransferredVec<Declined>) -> Result<()> {
+    budget.sort(
+        u64::try_from(declined.as_slice().len()).map_err(|_| budget.overflow_error())?,
+        0,
+    )?;
+    budget.poll()?;
+    declined
+        .as_mut_slice()
+        .sort_unstable_by_key(|entry| (entry.module.0, entry.at.0));
+    Ok(())
 }
 
 fn table_index(budget: &dyn Budget, module: ModuleId, tables: usize) -> Result<Option<usize>> {
@@ -719,8 +723,9 @@ impl Visitor<'_> {
 }
 
 /// The direct calls and `try` conversions that enter their callee's Copy plan,
-/// and the requirement calls, which run whichever implementation their
-/// dictionary names and so never do.
+/// the ones with `Copy` type arguments whose callee declined it, and the
+/// requirement calls, which run whichever implementation their dictionary
+/// names and so never do.
 #[allow(
     clippy::too_many_arguments,
     reason = "one pass over every body reads the plan's variants and owners and fills both lists"
@@ -735,6 +740,7 @@ fn collect_calls(
     calls: &mut TransferredVec<Call>,
     declined: &mut TransferredVec<Declined>,
 ) -> Result<()> {
+    let functions = declined.as_slice().len();
     for (index, table) in tables.iter().enumerate() {
         budget.work(1)?;
         let module = ModuleId(
@@ -784,12 +790,9 @@ fn collect_calls(
                     _ => return Ok(true),
                 };
                 budget.work(1)?;
-                if variants
+                let planned = variants
                     .binary_search_by_key(&callee, |variant| variant.function)
-                    .is_err()
-                {
-                    return Ok(true);
-                }
+                    .is_ok();
                 budget.lookup(4)?;
                 let (Some(args), Some(callee)) = (
                     table.call_type_args.get(&expr),
@@ -800,6 +803,18 @@ fn collect_calls(
                 if args.len() != callee.bounds.len() {
                     return Ok(true);
                 }
+                if !planned {
+                    budget.work(1)?;
+                    if declined.as_slice()[..functions]
+                        .binary_search_by_key(&(callee.module.0, callee.body.0), |entry| {
+                            (entry.module.0, entry.at.0)
+                        })
+                        .is_err()
+                    {
+                        return Ok(true);
+                    }
+                }
+                let mut general = false;
                 for (bounds, from_variant) in [(Some(&info.param_bounds[..]), false), (own, true)] {
                     let Some(bounds) = bounds else {
                         continue;
@@ -812,7 +827,8 @@ fn collect_calls(
                             break;
                         }
                     }
-                    if copied {
+                    general |= copied && !planned;
+                    if copied && planned {
                         push(
                             budget,
                             calls,
@@ -823,6 +839,17 @@ fn collect_calls(
                             },
                         )?;
                     }
+                }
+                if general {
+                    push(
+                        budget,
+                        declined,
+                        Declined {
+                            module,
+                            at: expr,
+                            reason: Decline::Callee,
+                        },
+                    )?;
                 }
                 Ok(true)
             })?;
@@ -888,6 +915,9 @@ pub enum Decline {
     /// A requirement call runs the implementation its dictionary names, which
     /// the call site does not know.
     Requirement,
+    /// A direct call whose type arguments are all `Copy` names a function
+    /// that declined its Copy plan.
+    Callee,
 }
 
 /// A function body or a call that declined its Copy plan, and why.
