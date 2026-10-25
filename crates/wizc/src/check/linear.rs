@@ -1939,17 +1939,14 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// A root that a later argument moved was already refused by
-    /// `check_access`, so only a live root takes part in writeback.
     fn owned_writeback_place(&self, expr: ExprId) -> Result<Option<(u32, Path)>> {
         let Some((root, path)) = self.place(expr)? else {
             return Ok(None);
         };
         if let PlaceRoot::Local(slot) = root
-            && self
-                .state
-                .get(self.budget, slot)?
-                .is_some_and(|status| matches!(status.ownership, Ownership::Live { .. }))
+            && self.state.get(self.budget, slot)?.is_some_and(|status| {
+                !matches!(status.ownership, Ownership::Borrowed | Ownership::Read)
+            })
         {
             return Ok(Some((slot, path)));
         }
@@ -1957,6 +1954,8 @@ impl<'a> Walk<'a> {
         Ok(None)
     }
 
+    /// A field place whose root a later argument moved is not taken or written
+    /// back; `check_access` already refused it.
     fn record_writebacks(&mut self, call: ExprId) -> Result<()> {
         self.budget.lookup(4)?;
         let Some(resolution) = self.tables.call_res.get(&call) else {
@@ -1985,6 +1984,8 @@ impl<'a> Walk<'a> {
             return Ok(());
         }
         let original = self.state.copy_in(self.budget)?;
+        let mut taken = owned_vec(self.budget)?;
+        let mut taken_capacity = 0;
         let result = (|| {
             for slot in &self.block_slots {
                 self.budget.work(1)?;
@@ -2002,32 +2003,30 @@ impl<'a> Walk<'a> {
             }
             for fact in &resolution.inout_sources {
                 self.budget.work(1)?;
-                if fact.mode == crate::check::InoutMode::Copy {
-                    continue;
-                }
-                if let Some(expr) =
-                    self.writeback_argument(call, resolution.args[fact.param as usize])?
+                let mut took = false;
+                if fact.mode != crate::check::InoutMode::Copy
+                    && let Some(expr) =
+                        self.writeback_argument(call, resolution.args[fact.param as usize])?
                     && let Some((slot, path)) = self.owned_writeback_place(expr)?
                 {
                     let span = self.expr_span(expr)?;
+                    let status = self
+                        .state
+                        .get_mut(self.budget, slot)?
+                        .expect("owned writeback");
                     if path.is_empty() {
                         let next = Ownership::moved(self.budget, span)?;
-                        self.state
-                            .get_mut(self.budget, slot)?
-                            .expect("owned writeback")
-                            .replace_ownership(self.budget, next)?;
+                        status.replace_ownership(self.budget, next)?;
                         path.finish(self.budget)?;
-                    } else {
-                        let status = self
-                            .state
-                            .get_mut(self.budget, slot)?
-                            .expect("owned writeback");
-                        let Ownership::Live { moved } = &mut status.ownership else {
-                            return Err(self.budget.stop_error(CompilerError::Invalidated));
-                        };
+                        took = true;
+                    } else if let Ownership::Live { moved } = &mut status.ownership {
                         moved.insert(self.budget, path, span)?;
+                        took = true;
+                    } else {
+                        path.finish(self.budget)?;
                     }
                 }
+                push_scalar(self.budget, &mut taken, &mut taken_capacity, || took)?;
             }
             let mut ordinal = 0u32;
             for source in &resolution.args {
@@ -2043,6 +2042,7 @@ impl<'a> Walk<'a> {
                     .ok_or_else(|| self.budget.overflow_error())?;
                 if resolution.inout_sources[(ordinal - 1) as usize].mode
                     == crate::check::InoutMode::Move
+                    && taken[(ordinal - 1) as usize]
                     && let Some((slot, path)) = self.owned_writeback_place(expr)?
                 {
                     let result = self.restore_path(slot, path.as_slice(), self.expr_span(expr)?);
@@ -2052,6 +2052,7 @@ impl<'a> Walk<'a> {
             }
             Ok(())
         })();
+        let result = retire::finish(self.budget, taken, result);
         match result {
             Ok(()) => self.set_state(original),
             Err(error) => retire::finish(self.budget, original, Err(error)),
