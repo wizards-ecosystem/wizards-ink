@@ -244,7 +244,10 @@ impl Patterns<'_, '_> {
                 )?;
             }
             // A plain name bound to a value that never arrives is still typed: Never.
-            (Ty::Error, _, _) | (Ty::Never, _, true) | (Ty::Never, Some(_), _) | (Ty::Var(_), _, true) => {
+            (Ty::Error, _, _)
+            | (Ty::Never, _, true)
+            | (Ty::Never, Some(_), _)
+            | (Ty::Var(_), _, true) => {
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             }
             (_, None, false) => self.bind_name(

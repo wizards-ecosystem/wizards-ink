@@ -1,6 +1,6 @@
 use super::*;
-use crate::check::transaction::retire;
 use crate::check::infer::obligations::Operator;
+use crate::check::transaction::retire;
 
 impl<'a> Walk<'a> {
     pub(super) fn expression(
@@ -199,8 +199,7 @@ impl<'a> Walk<'a> {
                 let mut refused = None;
                 if numeric_literal(&checker.ast.expr(operand).kind) {
                     hint = checker.literal_hint(expected.as_ref())?;
-                } else if let (true, Some(operator), Some(expected)) = (hole, operator, expected)
-                {
+                } else if let (true, Some(operator), Some(expected)) = (hole, operator, expected) {
                     let shape = checker.shallow(&expected)?;
                     if operator.accepts(&shape) {
                         hint = Some(expected);

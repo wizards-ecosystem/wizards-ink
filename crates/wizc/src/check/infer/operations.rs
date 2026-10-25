@@ -1,8 +1,8 @@
+use super::obligations::Operator;
 use super::*;
 use crate::check::transaction::retire;
 use crate::compiler_control::materialize::{append_text, text_eq};
 use crate::numeric::{Exact, FloatKind, IntKind};
-use super::obligations::Operator;
 
 impl Checker<'_> {
     /// An integer literal takes the integer domain its context names, and is

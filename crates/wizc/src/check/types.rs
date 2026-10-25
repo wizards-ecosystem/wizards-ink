@@ -611,12 +611,7 @@ impl Unifier {
     /// have written, and complains again. Errors are marks, not walls
     /// ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
     pub fn mark(&mut self, ty: &Ty) {
-        ordinary(self.mark_with(
-            ty,
-            &Ordinary,
-            &UnifierStorage::empty(),
-            || Ty::Error,
-        ));
+        ordinary(self.mark_with(ty, &Ordinary, &UnifierStorage::empty(), || Ty::Error));
     }
 
     pub(crate) fn mark_in(

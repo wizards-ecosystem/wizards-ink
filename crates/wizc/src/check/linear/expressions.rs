@@ -33,7 +33,10 @@ impl<'a> Walk<'a> {
             return Ok(());
         }
         work.push(|| {
-            Frame::AfterExpr(expr, matches!(usage, Use::Value | Use::Borrow | Use::Retire))
+            Frame::AfterExpr(
+                expr,
+                matches!(usage, Use::Value | Use::Borrow | Use::Retire),
+            )
         })?;
         match self.expr_kind(expr)? {
             ExprKind::Missing(children) => {
@@ -206,8 +209,7 @@ impl<'a> Walk<'a> {
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {
-                let usage =
-                    self.destructuring_use(*scrutinee, arms.iter().map(|arm| arm.pat))?;
+                let usage = self.destructuring_use(*scrutinee, arms.iter().map(|arm| arm.pat))?;
                 work.push(|| Frame::Match(*scrutinee, arms))?;
                 work.push(|| Frame::Expr(*scrutinee, usage))?;
             }

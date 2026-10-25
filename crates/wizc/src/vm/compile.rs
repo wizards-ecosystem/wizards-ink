@@ -2598,7 +2598,9 @@ fn main() {
                 let Some((_, Place { root, path })) = body.code.get(pc + 1).and_then(load) else {
                     continue;
                 };
-                if root != Root::Local(dictionary) || program.paths[path as usize] != [Proj::Field(0)] {
+                if root != Root::Local(dictionary)
+                    || program.paths[path as usize] != [Proj::Field(0)]
+                {
                     continue;
                 }
                 assert_eq!(body.result_ownership[pc], OwnershipClass::Counted);

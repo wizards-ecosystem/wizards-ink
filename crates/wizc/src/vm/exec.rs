@@ -26,9 +26,8 @@ use crate::interp::heap::{self, FrameContext, TaskContext};
 use crate::interp::value::{
     Capture, ChanSender, ChanState, ClosureValue, Heap, MapKey, TaskKey, TaskResult, Value,
     WzBytes, WzList, WzMap, WzSet, argument_plan, checked_float, cleanup_plan, cleanup_values,
-    compare_values,
-    drain_deferred, float_binary, format_value, iter_advance, iter_element, iter_len,
-    range_slice_bounds, render_display, slice_list, take_iter_element, values_equal,
+    compare_values, drain_deferred, float_binary, format_value, iter_advance, iter_element,
+    iter_len, range_slice_bounds, render_display, slice_list, take_iter_element, values_equal,
 };
 use crate::interp::{CallAdmission, Panic, StackEntry};
 use crate::span::Span;
@@ -2150,8 +2149,11 @@ impl<'a> Vm<'a> {
                     .expect("cursor")
                     .cursor
                     .anchor;
-                let observations =
-                    self.cleanup_observations(anchor, super::coverage::CleanupMode::Unwind, &leaves);
+                let observations = self.cleanup_observations(
+                    anchor,
+                    super::coverage::CleanupMode::Unwind,
+                    &leaves,
+                );
                 let cursor = &mut self
                     .unwind
                     .as_mut()

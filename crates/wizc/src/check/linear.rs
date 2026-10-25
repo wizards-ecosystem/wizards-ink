@@ -1239,7 +1239,13 @@ impl<'a> Walk<'a> {
                 .map(|status| &status.ownership),
             Some(Ownership::Live { .. })
         ) {
-            self.take_path(slot, Path::new(self.budget)?, self.expr_span(expr)?, false, false)?;
+            self.take_path(
+                slot,
+                Path::new(self.budget)?,
+                self.expr_span(expr)?,
+                false,
+                false,
+            )?;
         }
         Ok(())
     }

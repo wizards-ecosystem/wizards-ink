@@ -554,8 +554,9 @@ fn a_hole_the_run_reaches_says_what_belonged_there() {
 
 #[test]
 fn a_reached_hole_says_what_its_warning_says() {
-    let source =
-        include_str!("fixtures/embedded/programs/holes/a_reached_hole_says_what_its_warning_says-01.wzi");
+    let source = include_str!(
+        "fixtures/embedded/programs/holes/a_reached_hole_says_what_its_warning_says-01.wzi"
+    );
     assert_eq!(
         reported(source),
         vec![("hole", "`???` here is Result<Int, _>".to_string())]
@@ -728,8 +729,10 @@ fn an_accepted_hole_program_runs_to_its_hole() {
         "fixtures/embedded/programs/holes/an_accepted_hole_program_runs_to_its_hole-15.wzi"
     );
     assert_no_marked_types(unreached);
-    backends::assert_everywhere(unreached, "done
-", None);
+    backends::assert_everywhere(
+        unreached, "done
+", None,
+    );
 }
 
 fn assert_no_marked_types(source: &str) {
@@ -740,7 +743,12 @@ fn assert_no_marked_types(source: &str) {
             .expr_tys
             .iter()
             .map(|(expr, ty)| (ast.expr(*expr).span, ty))
-            .chain(tables.pat_tys.iter().map(|(pat, ty)| (ast.pat(*pat).span, ty)));
+            .chain(
+                tables
+                    .pat_tys
+                    .iter()
+                    .map(|(pat, ty)| (ast.pat(*pat).span, ty)),
+            );
         for (span, ty) in typed {
             let shown = wizc::check::types::display(ty, checked.world());
             assert!(
