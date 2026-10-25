@@ -379,9 +379,7 @@ impl Patterns<'_, '_> {
         if variants.is_empty() {
             return format_text(
                 budget,
-                format_args!(
-                    "`{name}` is a type with no variants: no value reaches this arm, so remove it"
-                ),
+                format_args!("`{name}` is a type with no variants: match it with `_`"),
             );
         }
         let mut message = String::new();
@@ -392,7 +390,12 @@ impl Patterns<'_, '_> {
             &mut capacity,
             format_args!("`{name}` is a type: match one of its variants, "),
         )?;
-        for (index, (variant, payload)) in variants.iter().enumerate() {
+        let listed = if variants.len() > 5 {
+            4
+        } else {
+            variants.len()
+        };
+        for (index, (variant, payload)) in variants.iter().take(listed).enumerate() {
             budget.work(1)?;
             let separator = match index {
                 0 => "",
@@ -406,6 +409,14 @@ impl Patterns<'_, '_> {
                 &mut message,
                 &mut capacity,
                 format_args!("{separator}`{qualified}{call}`"),
+            )?;
+        }
+        if listed < variants.len() {
+            append_format(
+                budget,
+                &mut message,
+                &mut capacity,
+                format_args!(" and {} more", variants.len() - listed),
             )?;
         }
         Ok(message)

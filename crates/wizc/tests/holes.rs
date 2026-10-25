@@ -541,6 +541,22 @@ fn ordinary_code_keeps_its_diagnostics() {
     ));
     assert!(diverging.is_empty(), "{diverging:?}");
     assert_eq!(
+        reported(include_str!(
+            "fixtures/embedded/programs/holes/ordinary_code_keeps_its_diagnostics-08.wzi"
+        )),
+        vec![
+            (
+                "pattern-type",
+                "`Void` is a type with no variants: match it with `_`".to_string()
+            ),
+            (
+                "pattern-type",
+                "`Day` is a type: match one of its variants, `Day.Mon`, `Day.Tue`, `Day.Wed`, `Day.Thu` and 2 more"
+                    .to_string()
+            ),
+        ]
+    );
+    assert_eq!(
         reported_beside(
             "geo",
             include_str!(
