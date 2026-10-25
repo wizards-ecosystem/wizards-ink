@@ -8,15 +8,18 @@ fn close(v: Vault) uses io {
     }
 }
 
-fn make(n: String) -> Vault {
-    Vault(name: n)
+fn make(ready: Channel<Int>) -> Vault {
+    ready.send(1)
+    Vault(name: "result")
 }
 
 fn victim(ch: Channel<Int>) -> Int uses io {
     let a = Vault(name: "a")
+    let ready: Channel<Int> = channel(1)
     scope {
-        let _r = spawn make("result")
+        let _r = spawn make(ready)
         let local = Vault(name: "local")
+        let _ = ready.receive()
         ch.send(1)
         for i in 0..50000 {
             let _ = i
