@@ -1525,6 +1525,50 @@ fn a_default_from_another_module_is_charged_to_its_caller() {
     }
 }
 
+const CALL_IN_CONSTANT: (&str, &str) = (
+    "const-expr",
+    "compile-time expressions can construct values but not call functions",
+);
+
+#[test]
+fn an_initializer_cannot_exercise_authority() {
+    let main = include_str!(
+        "fixtures/embedded/programs/effects/an_initializer_cannot_exercise_authority-01.wzi"
+    );
+    let lib = include_str!(
+        "fixtures/embedded/programs/effects/an_initializer_cannot_exercise_authority-02.wzi"
+    );
+    assert_eq!(
+        refusals(main, &[("lib", lib)]),
+        [CALL_IN_CONSTANT; 2].map(|(code, message)| (code, message.to_string()))
+    );
+
+    let direct = include_str!(
+        "fixtures/embedded/programs/effects/an_initializer_cannot_exercise_authority-03.wzi"
+    );
+    assert_eq!(
+        refusals(direct, &[]),
+        [CALL_IN_CONSTANT].map(|(code, message)| (code, message.to_string()))
+    );
+
+    let held = include_str!(
+        "fixtures/embedded/programs/effects/an_initializer_cannot_exercise_authority-04.wzi"
+    );
+    assert!(refusals(held, &[]).is_empty());
+    assert_eq!(run_everywhere(held, &[]), "x\n");
+}
+
+#[test]
+fn an_initializer_cannot_call_a_held_function() {
+    let pure = include_str!(
+        "fixtures/embedded/programs/effects/an_initializer_cannot_call_a_held_function-01.wzi"
+    );
+    assert_eq!(
+        refusals(pure, &[]),
+        [CALL_IN_CONSTANT; 2].map(|(code, message)| (code, message.to_string()))
+    );
+}
+
 /// An `inout` function parameter has a fixed row (ADR-0169).
 #[test]
 fn an_inout_function_slot_keeps_its_row() {

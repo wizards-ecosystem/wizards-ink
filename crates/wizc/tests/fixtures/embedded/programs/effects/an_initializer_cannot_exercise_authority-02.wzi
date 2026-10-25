@@ -1,0 +1,10 @@
+fn ask() -> Int uses io {
+    print("leaked")
+    1
+}
+
+let ask_ref = ask
+
+pub let n = ask_ref()
+
+pub fn greet(k: Int = ask_ref()) {}

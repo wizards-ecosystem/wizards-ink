@@ -154,6 +154,10 @@ impl<'a> Walk<'a> {
                         walk.result(materialize::error_type(walk.budget)?)?;
                         return Ok(());
                     }
+                    Resolved::Value(NameRes::Const(_), _) if checker.const_mode => {
+                        walk.result(checker.const_call_error(span)?)?;
+                        return Ok(());
+                    }
                     _ => {}
                 }
             }
