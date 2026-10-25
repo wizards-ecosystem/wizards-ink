@@ -579,7 +579,7 @@ impl<'a> Walk<'a> {
         self.commit(checker, state.scope)?;
         if state.candidates.len() > 1
             && let Some(never) = checker.unreached_call(
-                state.input.call.expr,
+                state.input.base,
                 &state.recv_ty,
                 state.input.call.span,
             )?

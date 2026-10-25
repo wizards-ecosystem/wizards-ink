@@ -418,7 +418,7 @@ pub(crate) fn diverging_operands(
 }
 
 /// Whether evaluating `expr` reaches, through operands at any depth, one that never yields.
-fn diverges(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
+pub(crate) fn diverges(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
     let mut pending = vec![expr];
     while let Some(expr) = pending.pop() {
         if never_yields(tables, ast, expr) {

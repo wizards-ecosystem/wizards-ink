@@ -226,10 +226,15 @@ Ok(())
                 )?;
                 return Ok(());
             }
+            let selecting = match &state.receiver {
+                Some((receiver, _)) => Some(*receiver),
+                None => state.first.map(|index| state.call.args[index].value),
+            };
             if matches!(
                 selected,
                 UfcsSelection::MultipleFunctions | UfcsSelection::MultipleBuiltins
-            ) && let Some(never) = checker.unreached_call(expr, &first_ty, span)?
+            ) && let Some(selecting) = selecting
+                && let Some(never) = checker.unreached_call(selecting, &first_ty, span)?
             {
                 self.overload_error_arguments(state, Some(never))?;
                 return Ok(());
@@ -257,8 +262,7 @@ Ok(())
                         )
                     }
                 })?;
-                self.commit(checker, state.scope)?;
-                self.result(materialize::error_type(self.budget)?)?;
+                self.overload_error_arguments(state, None)?;
                 return Ok(());
             }
             match selected {
@@ -319,8 +323,7 @@ Ok(())
                             ),
                         )?;
                     }
-                    self.commit(checker, state.scope)?;
-                    self.result(materialize::error_type(self.budget)?)?;
+                    self.overload_error_arguments(state, None)?;
                 }
                 UfcsSelection::Function(_) | UfcsSelection::MultipleFunctions => {
                     unreachable!("function candidates return before builtin selection")
@@ -489,7 +492,7 @@ Ok(())
                 walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }
-            if let Some(never) = checker.unreached_call(expr, &first_ty, span)? {
+            if let Some(never) = checker.unreached_call(args[first].value, &first_ty, span)? {
                 walk.result(never)?;
                 walk.unreached_arguments(materialize::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
