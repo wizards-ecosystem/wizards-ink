@@ -53,8 +53,6 @@ impl Retirement for StateList<'_> {
     }
 }
 
-/// What a loop's passes leave: the state at each `break`, toward its exit,
-/// and at each `continue`, toward its back-edge.
 pub(super) struct LoopExits<'a> {
     pub(super) breaks: StateList<'a>,
     pub(super) continues: StateList<'a>,
@@ -85,8 +83,8 @@ pub(super) struct LoopState<'a> {
     binder: bool,
     iterator: Option<u32>,
     before: State<'a>,
-    /// A `for` loop may exit at its iteration check with the state it entered.
     zero_run: bool,
+    restores: usize,
 }
 
 impl<'a> Walk<'a> {
@@ -114,6 +112,8 @@ impl<'a> Walk<'a> {
         span: Span,
         work: &mut Work<'a>,
     ) -> Result<()> {
+        self.open_loops += 1;
+        let restores = self.restores.len();
         let (header, entry) = match kind {
             ast::LoopKind::Iter {
                 inout, iterable, ..
@@ -121,14 +121,18 @@ impl<'a> Walk<'a> {
                 Some((*iterable, if *inout { Use::Borrow } else { Use::Value })),
                 None,
             ),
-            // The condition runs on every pass, so the back-edge checks it with the body.
             ast::LoopKind::While { condition, .. } => (
                 Some((*condition, Use::Value)),
                 Some(self.state.copy_in(self.budget)?),
             ),
             ast::LoopKind::Infinite { .. } => (None, None),
         };
-        work.push(|| Frame::LoopBody { kind, span, entry })?;
+        work.push(|| Frame::LoopBody {
+            kind,
+            span,
+            entry,
+            restores,
+        })?;
         if let Some((expr, usage)) = header {
             work.push(|| Frame::Expr(expr, usage))?;
         }
@@ -140,6 +144,7 @@ impl<'a> Walk<'a> {
         kind: &'a ast::LoopKind,
         span: Span,
         entry: Option<State<'a>>,
+        restores: usize,
         work: &mut Work<'a>,
     ) -> Result<()> {
         let (body, binder, iterator, inout) = match kind {
@@ -205,8 +210,9 @@ impl<'a> Walk<'a> {
             &mut self.loop_floor_capacity,
             || (floor, continue_floor),
         )?;
+        let entered = !work.flow.diverges();
         let mut exits = LoopExits::new(self.budget)?;
-        if matches!(kind, ast::LoopKind::While { .. }) {
+        if entered && matches!(kind, ast::LoopKind::While { .. }) {
             let exit = self.state.copy_in(self.budget)?;
             exits.breaks.push(self.budget, exit)?;
         }
@@ -217,7 +223,8 @@ impl<'a> Walk<'a> {
             binder: binder.is_some(),
             iterator: iterator.map(|(slot, _, _)| slot),
             before,
-            zero_run: matches!(kind, ast::LoopKind::Iter { .. }),
+            zero_run: entered && matches!(kind, ast::LoopKind::Iter { .. }),
+            restores,
         };
         work.push(|| Frame::LoopFinish(state))?;
         work.push(|| Frame::Consume(body))?;
@@ -225,8 +232,6 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// Checks every pass's back-edge against the loop's entry, joins its exits,
-    /// and returns the flow after it: a loop with no exit never ends.
     pub(super) fn finish_loop(&mut self, state: LoopState<'a>, flow: Flow) -> Result<Flow> {
         let LoopState {
             span,
@@ -235,6 +240,7 @@ impl<'a> Walk<'a> {
             iterator,
             before,
             zero_run,
+            restores,
         } = state;
         let floor = self
             .loop_floors
@@ -259,7 +265,6 @@ impl<'a> Walk<'a> {
         let mut post = zero_run.then(|| before.copy_in(self.budget)).transpose()?;
         let mut flagged = owned_vec(self.budget)?;
         let mut flagged_capacity = 0;
-        let mut restored = false;
         for index in 0..before.len() {
             self.budget.work(1)?;
             let Some(status) = before.status_at(index) else {
@@ -305,24 +310,27 @@ impl<'a> Walk<'a> {
                     )?;
                 }
                 Ownership::Moved { .. } => {
+                    let mut given_back = false;
                     for pass in passes {
                         budget.work(1)?;
-                        restored |= matches!(
+                        given_back |= matches!(
                             pass.status_at(index).map(|status| &status.ownership),
-                            Some(Ownership::Live { .. })
+                            Some(Ownership::Live { .. } | Ownership::Maybe { .. })
                         );
+                    }
+                    let slot = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+                    // An inner loop that reported this place already took its restores.
+                    if given_back && let Some(at) = self.take_restore(restores, slot)? {
+                        self.report_fixit(
+                            "resource-overwritten",
+                            at,
+                            "this gives a value back to a place moved before the loop, so the next turn would overwrite it",
+                            "give the value back after the loop, or move it out again before the turn ends",
+                        )?;
                     }
                 }
                 _ => {}
             }
-        }
-        if restored {
-            self.report_fixit(
-                "resource-overwritten",
-                span,
-                "this loop gives a value back to a place moved before it, so the next turn would overwrite that value",
-                "give the value back after the loop, or move it out again before the turn ends",
-            )?;
         }
         while let Some(mut break_state) = breaks.pop(self.budget)? {
             for index in 0..break_state.len() {
@@ -359,11 +367,34 @@ impl<'a> Walk<'a> {
         }
         retire::finish(self.budget, flagged, Ok(()))?;
         before.finish(self.budget)?;
+        self.open_loops -= 1;
+        if self.open_loops == 0 {
+            let retirement =
+                u64::try_from(self.restores.len()).map_err(|_| self.budget.overflow_error())?;
+            budgeted_truncate(self.budget, &mut self.restores, 0, retirement)?;
+        }
         self.set_state(post)?;
         self.record_unwind(span)?;
         if iterator.is_some() {
             self.leave_block(Flow::Normal, span, None)?;
         }
         Ok(if exits { Flow::Normal } else { Flow::Diverged })
+    }
+
+    fn take_restore(&mut self, floor: usize, slot: u32) -> Result<Option<Span>> {
+        self.budget
+            .work(u64::try_from(self.restores.len()).map_err(|_| self.budget.overflow_error())?)?;
+        self.budget.poll()?;
+        let mut first = None;
+        let mut index = 0;
+        self.restores.retain(|&(restored, at)| {
+            let taken = index >= floor && restored == slot;
+            index += 1;
+            if taken {
+                first.get_or_insert(at);
+            }
+            !taken
+        });
+        Ok(first)
     }
 }

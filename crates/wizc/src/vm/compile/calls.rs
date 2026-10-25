@@ -240,7 +240,7 @@ impl<'a> Compiler<'a> {
             pending,
         );
         let index = self.temp();
-        self.note_ownership(index, OwnershipClass::None);
+        self.note_ownership(index, OwnershipClass::Counted);
         {
             let operand = self.field_operand(dictionary, OperandMode::Copy, 0);
             self.emit_pending(Op::Load(index, operand), span, pending)

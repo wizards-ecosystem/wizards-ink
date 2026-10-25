@@ -47,9 +47,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    /// After a diverging expression is compiled: a call that returns `Never`
-    /// gets a terminator, and `dst` keeps the ownership the paths that do write
-    /// it declare, since this one writes no value.
+    /// `dst` keeps the class the paths that write it declare.
     pub(super) fn end_diverging(&mut self, dst: Reg, span: Span, terminate: bool) {
         let declared = self
             .frame()

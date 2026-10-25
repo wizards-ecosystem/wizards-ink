@@ -27,6 +27,9 @@ pub(super) struct ClosureState<'a> {
     pub(super) loop_floor_capacity: u64,
     pub(super) loop_exits: Vec<loops::LoopExits<'a>>,
     pub(super) loop_exit_capacity: u64,
+    pub(super) open_loops: usize,
+    pub(super) restores: Vec<(u32, Span)>,
+    pub(super) restore_capacity: u64,
     pub(super) closing: Option<StructId>,
     pub(super) spawned: Option<(ExprId, u32)>,
     pub(super) body: Span,
@@ -98,6 +101,7 @@ pub(super) enum Frame<'a> {
     Closure {
         body: ExprId,
         outer: ClosureState<'a>,
+        flow: Flow,
     },
     Spawn(bool),
     Statement(&'a ast::Stmt),
@@ -129,6 +133,7 @@ pub(super) enum Frame<'a> {
         kind: &'a ast::LoopKind,
         span: Span,
         entry: Option<State<'a>>,
+        restores: usize,
     },
     LoopFinish(loops::LoopState<'a>),
 }
@@ -221,8 +226,6 @@ impl<'a> Walk<'a> {
                     if own {
                         self.own_result(expr, work.flow)?;
                     }
-                    // A `Never` expression or a hole never completes; a `break` or
-                    // `continue` inside it already left its state with its loop.
                     self.budget.lookup(4)?;
                     if !work.flow.diverges()
                         && crate::check::never_yields(self.tables, self.ast, expr)
@@ -452,11 +455,11 @@ impl<'a> Walk<'a> {
                     }
                 }
                 Frame::LeaveBlock(span) => self.leave_block(work.flow, span, None)?,
-                Frame::Closure { body, outer } => {
+                Frame::Closure { body, outer, flow } => {
                     self.consume_result(body)?;
                     self.leave_block(work.flow, self.expr_span(body)?, None)?;
                     self.restore_outer(outer)?;
-                    work.flow = Flow::Normal;
+                    work.flow = flow;
                 }
                 Frame::Spawn(outer) => self.in_spawn = outer,
                 Frame::Statement(stmt) => self.start_stmt(stmt, &mut work)?,
@@ -510,9 +513,12 @@ impl<'a> Walk<'a> {
                     }
                 }
                 Frame::Loop { kind, span } => self.start_loop(kind, span, &mut work)?,
-                Frame::LoopBody { kind, span, entry } => {
-                    self.start_loop_body(kind, span, entry, &mut work)?
-                }
+                Frame::LoopBody {
+                    kind,
+                    span,
+                    entry,
+                    restores,
+                } => self.start_loop_body(kind, span, entry, restores, &mut work)?,
                 Frame::LoopFinish(state) => {
                     work.flow = self.finish_loop(state, work.flow)?;
                 }

@@ -52,9 +52,7 @@ type WritebackDrops = HashMap<(ExprId, u32), Vec<Drop>>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Flow {
     Normal,
-    /// Control never reaches what follows: the path left the function, or
-    /// ended a loop pass whose state its loop recorded at the `break` or
-    /// `continue`.
+    /// Nothing follows; a `break` or `continue` left its state with its loop.
     Diverged,
 }
 
@@ -748,6 +746,10 @@ struct Walk<'a> {
     loop_floor_capacity: u64,
     loop_exits: Vec<loops::LoopExits<'a>>,
     loop_exit_capacity: u64,
+    open_loops: usize,
+    /// Each place given back after being moved, while a loop is open.
+    restores: Vec<(u32, Span)>,
+    restore_capacity: u64,
     comparison_loans: Vec<ExprId>,
     comparison_loan_capacity: u64,
     read_loans: Vec<ExprId>,
@@ -807,6 +809,9 @@ impl<'a> Walk<'a> {
             loop_floor_capacity: 0,
             loop_exits: owned_vec(budget)?,
             loop_exit_capacity: 0,
+            open_loops: 0,
+            restores: owned_vec(budget)?,
+            restore_capacity: 0,
             comparison_loans: owned_vec(budget)?,
             comparison_loan_capacity: 0,
             read_loans: owned_vec(budget)?,
@@ -905,6 +910,8 @@ impl<'a> Walk<'a> {
         assert!(self.block_slots.is_empty(), "settled linear block slots");
         assert!(self.loop_floors.is_empty(), "settled linear loops");
         assert!(self.loop_exits.is_empty(), "settled linear loop exits");
+        assert!(self.restores.is_empty(), "settled linear loop restores");
+        retire::finish(self.budget, self.restores, Ok(()))?;
         assert!(self.comparison_loans.is_empty(), "settled comparison loans");
         retire::finish(self.budget, self.comparison_loans, Ok(()))?;
         assert!(self.read_loans.is_empty(), "settled read loans");
@@ -1204,15 +1211,19 @@ impl<'a> Walk<'a> {
         std::mem::swap(&mut self.block_slots, &mut outer.block_slots);
         std::mem::swap(&mut self.loop_floors, &mut outer.loop_floors);
         std::mem::swap(&mut self.loop_exits, &mut outer.loop_exits);
+        std::mem::swap(&mut self.restores, &mut outer.restores);
         outer.state.finish(self.budget)?;
         retire::finish(self.budget, outer.block_starts, Ok(()))?;
         retire::finish(self.budget, outer.block_slots, Ok(()))?;
         retire::finish(self.budget, outer.loop_floors, Ok(()))?;
         retire::finish(self.budget, outer.loop_exits, Ok(()))?;
+        retire::finish(self.budget, outer.restores, Ok(()))?;
         self.block_start_capacity = outer.block_start_capacity;
         self.block_slot_capacity = outer.block_slot_capacity;
         self.loop_floor_capacity = outer.loop_floor_capacity;
         self.loop_exit_capacity = outer.loop_exit_capacity;
+        self.open_loops = outer.open_loops;
+        self.restore_capacity = outer.restore_capacity;
         self.closing = outer.closing;
         self.spawned = outer.spawned;
         self.body = outer.body;
@@ -1920,8 +1931,6 @@ impl<'a> Walk<'a> {
         )
     }
 
-    /// Joins a path that may not run with the entry it skips from; a path
-    /// that diverged reaches nothing, so the entry stands alone.
     fn rejoin(&mut self, entry: State<'a>, flow: Flow) -> Result<()> {
         if flow.diverges() {
             return self.set_state(entry);
@@ -2372,7 +2381,16 @@ impl<'a> Walk<'a> {
                 self.state
                     .get_mut(self.budget, slot)?
                     .expect("known moved slot")
-                    .replace_ownership(self.budget, next)
+                    .replace_ownership(self.budget, next)?;
+                if self.open_loops == 0 {
+                    return Ok(());
+                }
+                push_scalar(
+                    self.budget,
+                    &mut self.restores,
+                    &mut self.restore_capacity,
+                    || (slot, span),
+                )
             }
             Ownership::Maybe { at } if path.is_empty() => self.move_error(
                 span,

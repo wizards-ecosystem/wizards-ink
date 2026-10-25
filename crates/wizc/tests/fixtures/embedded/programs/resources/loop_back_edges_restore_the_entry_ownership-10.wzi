@@ -1,0 +1,15 @@
+fn main() uses io {
+    var r = Ledger(name: "r0")
+    close(r)
+    var i = 0
+    loop {
+        i += 1
+        if i > 2 {
+            break
+        }
+        if i == 1 {
+            r = Ledger(name: "r{i}")
+        }
+    }
+    print("end")
+}

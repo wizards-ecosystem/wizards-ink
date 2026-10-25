@@ -1,0 +1,19 @@
+fn h(n: Int, f: fn() -> Int) -> Int {
+    n
+}
+
+fn f(c: Bool) -> Int uses io {
+    let r = Ledger(name: "r")
+    if c {
+        close(r)
+        let k = h(return 5, fn() -> Int { 1 })
+        print("{k}")
+    }
+    close(r)
+    0
+}
+
+fn main() uses io {
+    print("{f(true)}")
+    print("{f(false)}")
+}

@@ -1,0 +1,16 @@
+fn f(c: Bool) -> Int uses io {
+    let r = Ledger(name: "r")
+    if c {
+        close(r)
+        while (return 5) {
+            print("never")
+        }
+    }
+    close(r)
+    0
+}
+
+fn main() uses io {
+    print("{f(true)}")
+    print("{f(false)}")
+}
