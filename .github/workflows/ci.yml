@@ -47,7 +47,7 @@ jobs:
           tar -xzf actionlint.tar.gz -C "${HOME}/.local/bin" actionlint
           rm actionlint.tar.gz
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
       - run: actionlint
@@ -87,7 +87,7 @@ jobs:
       - run: cargo test --all-targets --locked
       # `--all-targets` excludes doctests, which go stale in silence without it.
       - run: cargo test --doc --locked
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
       - run: python -m unittest discover -s scripts -p "test_check_change_contract.py"
@@ -285,7 +285,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           key: compiler-memory
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
       - run: python scripts/compiler_memory_gate.py
@@ -322,7 +322,7 @@ jobs:
         with:
           key: fuzz-${{ matrix.target }}
           cache-targets: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
       - run: cargo install --locked --version 0.18.2 cargo-afl
@@ -360,7 +360,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           key: miri
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
       - name: every unsafe block in the gated files is reached by the scoped set
