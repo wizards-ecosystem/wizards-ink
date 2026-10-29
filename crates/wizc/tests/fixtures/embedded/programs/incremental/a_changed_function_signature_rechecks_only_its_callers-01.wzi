@@ -1,0 +1,16 @@
+fn answer() -> Int {
+    41
+}
+
+fn caller() -> Int {
+    let _ = answer()
+    2
+}
+
+fn independent() -> Int {
+    7
+}
+
+fn main() {
+    let _: Int = caller()
+}

@@ -1,0 +1,30 @@
+interface Touch {
+    fn touch(value: Self, n: Int) uses io
+}
+
+struct Record {
+    value: Int
+}
+
+fn ping(record: Record, n: Int) uses io {
+    if n > 0 {
+        record.touch(n - 1)
+    }
+}
+
+conform Record to Touch {
+    fn touch(value: Record, n: Int) uses io {
+        print("touched")
+        ping(value, n)
+    }
+}
+
+fn caller() uses io {
+    ping(Record(value: 1), 2)
+}
+
+fn independent() -> Int {
+    7
+}
+
+fn main() {}

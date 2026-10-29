@@ -867,24 +867,29 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
     retire::finish(&budget, right_identity, Ok(())).unwrap();
 }
 
-#[test]
-fn repeated_edits_retain_only_active_spare_and_explicit_client_results() {
+fn assert_repeated_edits_retain(source: impl Fn(u32) -> String, changed: &str, kept: &str) {
     use crate::api::Session;
     use crate::compiler_control::CompilerRequest;
     use std::sync::Arc;
-    let source = |value| {
-        format!("fn change() -> Int {{ {value} }}\nfn keep() -> Int {{ 7 }}\nfn main() {{}}\n")
+    let open = |text: String| {
+        Session::from_modules(
+            vec![project::analyze_source("main", "main.wzi", text).unwrap()],
+            0,
+        )
+        .unwrap()
     };
-    let mut session = Session::from_modules(
-        vec![project::analyze_source("main", "main.wzi", source(0)).unwrap()],
-        0,
-    )
-    .unwrap();
+    let mut session = open(source(0));
     let results = |session: &Session| {
         let request = CompilerRequest::new(CompilerProfile::default());
         let results = session.inference_results_with_request(&request).unwrap();
         request.try_publish().unwrap();
         results
+    };
+    let find = |results: &[InferenceResult], name: &str| {
+        results
+            .iter()
+            .position(|result| result.module == "main" && result.name == name)
+            .unwrap()
     };
     let first_client = results(&session);
     let second_client = results(&session);
@@ -894,20 +899,8 @@ fn repeated_edits_retain_only_active_spare_and_explicit_client_results() {
             .zip(&second_client)
             .all(|(left, right)| left.identity == right.identity)
     );
-    let keep = first_client
-        .iter()
-        .find(|result| result.module == "main" && result.name == "keep")
-        .unwrap()
-        .identity
-        .clone();
-    let original = Arc::downgrade(
-        &first_client
-            .iter()
-            .find(|result| result.module == "main" && result.name == "change")
-            .unwrap()
-            .identity
-            .result,
-    );
+    let kept_first = &first_client[find(&first_client, kept)];
+    let original = Arc::downgrade(&first_client[find(&first_client, changed)].identity.result);
     let mut displaced = Vec::new();
     let mut displaced_linearity = Vec::new();
     let mut displaced_effects = Vec::new();
@@ -920,38 +913,43 @@ fn repeated_edits_retain_only_active_spare_and_explicit_client_results() {
             session.semantic_query_counts().inference_executions - before.inference_executions,
             1
         );
-        let current = results(&session);
+        let fresh = open(source(edit));
         assert_eq!(
-            current
-                .iter()
-                .find(|result| result.module == "main" && result.name == "keep")
-                .unwrap()
-                .identity,
-            keep
+            session.checked.module_tables(),
+            fresh.checked.module_tables()
         );
-        displaced.push(Arc::downgrade(
-            &current
-                .iter()
-                .find(|result| result.module == "main" && result.name == "change")
-                .unwrap()
-                .identity
-                .result,
-        ));
-        let changed = current
-            .iter()
-            .find(|result| result.module == "main" && result.name == "change")
-            .unwrap();
+        assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+        assert_eq!(session.checked.effects().fns, fresh.checked.effects().fns);
+        let current = results(&session);
+        let kept_current = &current[find(&current, kept)];
+        assert_eq!(kept_current.identity, kept_first.identity);
+        assert!(kept_first.linearity_identity.is_some());
+        assert_eq!(
+            kept_current.linearity_identity,
+            kept_first.linearity_identity
+        );
+        assert!(kept_first.effect_identity.is_some());
+        assert_eq!(kept_current.effect_identity, kept_first.effect_identity);
+        assert!(kept_first.reach_identity.is_some());
+        assert_eq!(kept_current.reach_identity, kept_first.reach_identity);
+        assert!(kept_first.determinism_identity.is_some());
+        assert_eq!(
+            kept_current.determinism_identity,
+            kept_first.determinism_identity
+        );
+        let replaced = &current[find(&current, changed)];
+        displaced.push(Arc::downgrade(&replaced.identity.result));
         displaced_linearity.push(Arc::downgrade(
-            &changed.linearity_identity.as_ref().unwrap().result,
+            &replaced.linearity_identity.as_ref().unwrap().result,
         ));
         displaced_effects.push(Arc::downgrade(
-            &changed.effect_identity.as_ref().unwrap().result,
+            &replaced.effect_identity.as_ref().unwrap().result,
         ));
         displaced_reach.push(Arc::downgrade(
-            &changed.reach_identity.as_ref().unwrap().result,
+            &replaced.reach_identity.as_ref().unwrap().result,
         ));
         displaced_determinism.push(Arc::downgrade(
-            &changed.determinism_identity.as_ref().unwrap().result,
+            &replaced.determinism_identity.as_ref().unwrap().result,
         ));
         drop(current);
         for old in displaced.iter().take(displaced.len().saturating_sub(2)) {
@@ -987,6 +985,31 @@ fn repeated_edits_retain_only_active_spare_and_explicit_client_results() {
     assert!(original.upgrade().is_some());
     drop(second_client);
     assert!(original.upgrade().is_none());
+}
+
+#[test]
+fn repeated_edits_retain_only_active_spare_and_explicit_client_results() {
+    assert_repeated_edits_retain(
+        |value| {
+            format!("fn change() -> Int {{ {value} }}\nfn keep() -> Int {{ 7 }}\nfn main() {{}}\n")
+        },
+        "change",
+        "keep",
+    );
+}
+
+#[test]
+fn repeated_conformance_edits_retain_only_active_spare_and_explicit_client_results() {
+    assert_repeated_edits_retain(
+        |value| {
+            include_str!(
+                "../../../tests/fixtures/embedded/programs/incremental/unchanged_module_assembly-01.wzi"
+            )
+            .replace("value.value + 1", &format!("value.value + {value}"))
+        },
+        "measure",
+        "independent",
+    );
 }
 
 #[test]
