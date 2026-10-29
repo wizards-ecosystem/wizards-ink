@@ -82,6 +82,19 @@ try {
         throw "-RequireGate requires a clean source checkout"
     }
 
+    $cpu = if ($IsWindows) {
+        Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name
+    } elseif ($IsLinux) {
+        $model = Select-String -Path /proc/cpuinfo -Pattern '^model name\s*:\s*(.+)$' |
+            Select-Object -First 1
+        if (-not $model) {
+            throw "/proc/cpuinfo has no model name line, so the processor name is unknown"
+        }
+        $model.Matches[0].Groups[1].Value
+    } else {
+        throw "the processor name is read only on Windows and Linux"
+    }
+
     # Windows PowerShell turns anything a native command writes to stderr into
     # a terminating error while `Stop` is in force, and cargo reports progress
     # there, so a clean build looked like a failed one. The build is judged by
@@ -179,14 +192,6 @@ try {
             gate_1_5x = $wizzy -le 1.5 * $go
             counters = $caseSamples[-1].wizzy.counters
         }
-    }
-    $cpu = if ($IsWindows) {
-        Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name
-    } elseif ($IsLinux) {
-        (Select-String -Path /proc/cpuinfo -Pattern '^model name\s*:\s*(.+)$' |
-            Select-Object -First 1).Matches[0].Groups[1].Value
-    } else {
-        throw "the processor name is read only on Windows and Linux"
     }
     $workloads = foreach ($case in $cases) {
         [pscustomobject]@{

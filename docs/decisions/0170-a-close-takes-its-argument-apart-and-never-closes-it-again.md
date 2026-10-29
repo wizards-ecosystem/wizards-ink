@@ -118,8 +118,10 @@ operation it waits in, or at its next step when it is held for a child's failure
 unwind runs before the machine reports. Once an unwinding owner's last frame has closed
 its own owners, it waits for its children again while any task can run; children that
 still cannot run pass, with their results, to the scope whose child the
-owner is, which owns them from then on and receives their failures, and at the root they
-are left only when nothing can run at all. A cancelled task that reaches its last return
+owner is, which owns them from then on and receives their failures. At the root the owner
+first closes the results delivered to the scope while it still holds the scope and waits
+again if a close made a child runnable; the children are left only when nothing can run at
+all and no delivered result is left to close. A cancelled task that reaches its last return
 before a checkpoint receives the cancellation there, and its own unwind cleans the result
 it never delivered.
 
@@ -159,7 +161,9 @@ it never delivered.
   last frame to the frame that opened the scope, and a child that still cannot run when
   its owner finishes passes to the scope above, the one case in which a task outlives the
   scope that started it. A child failure inside a scope that a `close` opens during an
-  unwind fails that `close` and is suppressed on the primary.
+  unwind fails that `close` and is suppressed on the primary. The root's wait after closing
+  a delivered result cannot be reached in M1: a spawn result is `Transfer`, and no
+  `Transfer` value can wake a task, so its fixture arrives with `Shared<T>` and actors in M6.
 - Tooling: none. The diagnostic code is unchanged; its messages say which move handed the
   argument back.
 - Native and component boundaries: the native tier and the VM agree on every program
