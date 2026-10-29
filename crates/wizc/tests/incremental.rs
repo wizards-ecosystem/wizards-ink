@@ -450,9 +450,8 @@ fn a_reused_body_keeps_its_owed_holes_when_edits_shift_its_expression_ids() {
     let first = include_str!(
         "fixtures/embedded/programs/incremental/a_reused_body_keeps_its_owed_holes_when_edits_shift_its_expression_ids-01.wzi"
     );
-    let second = first.replace(
-        "    1\n",
-        "    let a = 1\n    let b = a + 2\n    b\n",
+    let second = include_str!(
+        "fixtures/embedded/programs/incremental/a_reused_body_keeps_its_owed_holes_when_edits_shift_its_expression_ids-02.wzi"
     );
     assert_ne!(first, second);
     let owed = |session: &Session| {
