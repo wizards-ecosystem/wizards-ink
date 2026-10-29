@@ -14746,7 +14746,6 @@ mod tests {
         depth.retire(root);
     }
 
-    /// The explicit residue retirement ends immediately before a jump target.
     #[derive(Clone, Copy, PartialEq)]
     enum Shuffle {
         Absent,
@@ -14760,6 +14759,7 @@ mod tests {
         }
     }
 
+    /// The explicit residue retirement ends immediately before a jump target.
     fn fused_projection_before_a_jump_target(
         shuffle: Shuffle,
         cell_source: bool,
@@ -15246,10 +15246,9 @@ mod tests {
             if case == "frame_reuse" {
                 assert_eq!(calls, [helpers.construct_project.as_u32()], "{case}");
             } else {
-                assert!(
-                    calls.contains(&helpers.list_push.as_u32()),
-                    "{case}: {calls:?}"
-                );
+                for helper in [helpers.list_push, helpers.list_write] {
+                    assert!(calls.contains(&helper.as_u32()), "{case}: {calls:?}");
+                }
             }
         }
     }
