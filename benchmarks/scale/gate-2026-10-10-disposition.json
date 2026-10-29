@@ -1,0 +1,23 @@
+{
+    "schema":  1,
+    "status":  "qualified",
+    "candidate":  "0476ae3906d1646cc5bc8468073ef04f7871c3f3",
+    "tree":  "9bb888862f5336324a6dbad0de8d750a5d3b832d",
+    "report_sha256":  "79a3a57a226031d40473473b4599e0fb1065671129c5794df7c4e03128409371",
+    "binary_sha256":  "55260107136956d05cbf610e00f4b0ba106a910136913c3002ff94a5afaf4609",
+    "host_conditions":  "Idle at start after a sustained settle interval; no foreign xtask process observed during build or measurement.",
+    "source_inputs_unchanged":  true,
+    "worktree_clean_before":  true,
+    "worktree_clean_after":  true,
+    "regular_tier_A_met":  true,
+    "regular_tier_A_failures":  [
+
+                                ],
+    "runs":  [
+                 "regular-100000",
+                 "irregular-100000",
+                 "holes-100000",
+                 "selfhost-100000"
+             ],
+    "claim":  "This run qualifies the current candidate against the Tier A regular-shape bounds and retains the wider four-shape observations. Row declaration remains owner-only."
+}

@@ -3,11 +3,51 @@
 Every number here is one sample from one machine, read from the retained records
 identified with its table. An external record is identified by its path and SHA-256.
 The method and the two published tiers are in [README.md](README.md#thresholds).
-The current October 10 record meets Tier A. A complete current Tier B record still
-awaits an uncontended host; the October 9 record retains its edit, completion and
-rename misses. No measurement declares
+The October 10 record meets Tier A on the desktop. On the laptop runner, the reference
+machine since
+[ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md),
+Tier A's cold-open bound is 7.41 s
+([ADR-0172](../../docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)).
+A complete current Tier B record still awaits an uncontended host; the October 9 record
+retains its edit, completion and rename misses. No measurement declares
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
 held; the owner makes that declaration.
+
+## 2026-10-29: the laptop runner's host ratio
+
+[ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)
+made the laptop runner the reference machine. Its first Tier A run, of the candidate
+`52e456e2` on 2026-10-29, met every Tier A bound but the 5 s cold open: regular 100K opened
+in 7.330 s (external record `quiet-52e456e2/scale/gate-2026-10-29.json` on the laptop,
+SHA-256 `c46d56387ab16569af1863a0d6e3b1a200848656b784a8387a6f52c2f82b78cc`). So the
+desktop's revision `0476ae39` was measured again on the laptop, and the ratio of the two
+cold opens re-bases that bound to 7.41 s on the laptop
+([ADR-0172](../../docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)).
+This record does not declare a roadmap row held.
+
+Host: The-Wizards-Wand, LMDE 6 (Linux 6.1), Intel Core i7-10510U (4 cores, 8 logical
+processors), 31 GB, `rustc 1.97.1`, release profile, PowerShell 7. The desktop record states
+"Idle at start after a sustained settle interval", so the laptop run started the same way:
+with the benchmark already built, it waited until no build, test or benchmark process ran
+and the one-minute load average was under 0.3, then three minutes more. It ran from
+14:54:06 to 14:55:57 UTC from a worktree that was clean before and after, with no other job
+on the laptop.
+
+| Regular 100,885 lines at `0476ae39` | Cold (s) | No-op (ms) | Edit (s) | Hover (ms) | Completion (s) | Rename (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| desktop, 2026-10-10 | 4.691 | 1.121 | 0.385 | 0.694 | 1.162 | 2.552 |
+| laptop, 2026-10-29 | 6.957 | 1.733 | 0.562 | 1.118 | 1.507 | 3.674 |
+| laptop over desktop | 1.483 | 1.546 | 1.459 | 1.611 | 1.296 | 1.440 |
+
+The cold-open ratio, 6.957065999 s over 4.691174300 s, is 1.48301; 5 s times that ratio is
+7.4151 s, published as 7.41 s. The laptop record is
+[gate-2026-10-29-0476ae39.json](gate-2026-10-29-0476ae39.json) (SHA-256
+`2710a88c15b3b4f89f162aa354bd35eb51bf62f124f72140300ed83ca0570193`); the desktop record is
+the one of 2026-10-10 below. An earlier laptop sample of `0476ae39`, started at 11:49:23 UTC
+the moment the candidate's run ended and without a settle interval, opened in 7.301 s; it
+is not used because its conditions were not the desktop record's (external record
+`quiet-52e456e2/ratio/gate-0476ae39-2026-10-29.json` on the laptop, SHA-256
+`986a5b8d13fbece5379aa8f191f8c6f42f4c4250c130c70080e8a0682691ebcd`).
 
 ## 2026-10-10: current compiler matrix
 
@@ -45,12 +85,11 @@ nearest-rank p50 is 0.4185284s; p95 and p99 both select the observed maximum,
 record separates submission backpressure, queue, service and response intervals; the
 session owner serves compiler requests serially.
 
-The retained external Tier A matrix is
-`build/overseer-m1-20261009/reports/final-scale-20261010/tier-A-quiet-final/gate-2026-10-10.json`
-(SHA-256 `79a3a57a226031d40473473b4599e0fb1065671129c5794df7c4e03128409371`);
-its qualification disposition has SHA-256
-`98ef680484a236bd90a937f4d89aad366669eec4b27ae6b49181e3d895cbcbdb` at
-`build/overseer-m1-20261009/reports/final-scale-20261010/tier-A-quiet-final/disposition.json`.
+The retained Tier A matrix is [gate-2026-10-10.json](gate-2026-10-10.json) (SHA-256
+`79a3a57a226031d40473473b4599e0fb1065671129c5794df7c4e03128409371`), and its
+qualification disposition, which states the host conditions, is
+[gate-2026-10-10-disposition.json](gate-2026-10-10-disposition.json) (SHA-256
+`98ef680484a236bd90a937f4d89aad366669eec4b27ae6b49181e3d895cbcbdb`).
 The production release binary SHA-256 is
 `55260107136956d05cbf610e00f4b0ba106a910136913c3002ff94a5afaf4609`.
 Every before/after input snapshot matched, source inputs stayed unchanged and the

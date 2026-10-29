@@ -19,10 +19,12 @@ the owner's desktop in the records before it. A threshold is met only by a retai
 `gate-<date>.json`. A bound the laptop misses only because it is slower than that desktop
 is re-based by a measured host ratio in a superseding record, never by estimate
 ([ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)).
+Tier A's cold-open bound is the one re-based so far: 7.41 s on the laptop
+([ADR-0172](../../docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)).
 
 | Tier | Size | Cold open | No-op edit | One-token edit | Hover | Completion | Rename | Cancellation |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| A | 100K lines | under 5 s | under 10 ms | under 1 s | under 10 ms | under 5 s | under 5 s | answered under 5 ms |
+| A | 100K lines | under 5 s; under 7.41 s on the laptop | under 10 ms | under 1 s | under 10 ms | under 5 s | under 5 s | answered under 5 ms |
 | B | 1M lines | under 60 s | under 10 ms | under 1 s | under 10 ms | under 2 s | under 5 s | answered under 5 ms |
 
 Tier B also requires peak resident memory and a concurrent-client measurement to be

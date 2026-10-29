@@ -182,6 +182,7 @@ decision instead.
 | [0169](0169-an-inout-function-parameter-has-a-fixed-row.md) | A bare function type on an `inout` parameter has the empty row, like a field: the callee's writes are held to it and a call through the slot exercises it; a constant or default argument holds the function values it takes to the rows of their positions |
 | [0170](0170-a-close-takes-its-argument-apart-and-never-closes-it-again.md) | A resource's own `close` consumes its argument only with its constructor pattern, a failing `close` cleans its argument field by field, and a scope retires its children between its body's owners and older ones; a child that still cannot run when its owner finishes unwinding passes to the scope above |
 | [0171](0171-quiet-host-measurements-run-on-the-laptop-runner.md) | Quiet-host measurements, the memory gate and the retention soak run on the laptop runner, which is the reference machine for every published threshold; a bound a slower host misses is re-based by a measured ratio, never by estimate |
+| [0172](0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md) | On the laptop runner, Tier A's cold-open bound is 7.41 s, the published 5 s scaled by the measured ratio of the two hosts' cold open of `0476ae39`; every other bound stays as published |
 
 ## Researched and not taken
 
