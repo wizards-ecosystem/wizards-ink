@@ -248,10 +248,26 @@ struct Unwind {
 }
 
 struct UnwindContext {
-    observed_failure: Option<usize>,
+    observed_failure: Option<ObservedFailure>,
     target_depth: usize,
     resume: UnwindResume,
     cursor: FrameUnwind,
+}
+
+/// What coverage reports for a cleanup that failed while unwinding, held apart
+/// from the chain because suppressing the failure may drop its deadlock entry.
+struct ObservedFailure {
+    cause: FailureCause,
+    message: String,
+}
+
+impl ObservedFailure {
+    fn of(failure: &Panic) -> Self {
+        Self {
+            cause: failure.cause.clone(),
+            message: failure.message.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1749,8 +1765,9 @@ impl<'a> Vm<'a> {
                 let owner = &mut self.frames[depth - 1];
                 let primary = match owner.deferred.take() {
                     Some(mut primary) => {
-                        observed_failure = self.coverage.as_ref().map(|_| primary.suppressed.len());
-                        primary.suppressed.push(*panic);
+                        observed_failure =
+                            self.coverage.as_ref().map(|_| ObservedFailure::of(&panic));
+                        attach_failure(&mut primary, *panic);
                         primary
                     }
                     None => panic,
@@ -1871,12 +1888,12 @@ impl<'a> Vm<'a> {
             module: failure.unwind_module,
             span: failure.unwind_span,
         };
-        let unwind = self.unwind.as_mut().expect("active unwind");
         let observed_failure = self
             .coverage
             .as_ref()
-            .map(|_| unwind.primary.suppressed.len());
-        unwind.primary.suppressed.push(failure);
+            .map(|_| ObservedFailure::of(&failure));
+        let unwind = self.unwind.as_mut().expect("active unwind");
+        attach_failure(&mut unwind.primary, failure);
         let cursor = self.entry_unwind_cursor(site);
         let unwind = self.unwind.as_mut().expect("active unwind");
         unwind.contexts.push(UnwindContext {
@@ -2012,12 +2029,10 @@ impl<'a> Vm<'a> {
                     Ok(_) => return Ok(None),
                     Err(failure) => {
                         self.unwind.as_mut().expect("active unwind").waiting = None;
-                        self.unwind
-                            .as_mut()
-                            .expect("active unwind")
-                            .primary
-                            .suppressed
-                            .push(*failure);
+                        attach_failure(
+                            &mut self.unwind.as_mut().expect("active unwind").primary,
+                            *failure,
+                        );
                         continue;
                     }
                 }
@@ -2085,12 +2100,10 @@ impl<'a> Vm<'a> {
                 };
                 for vacancy in vacancies {
                     if let Err(failure) = self.retire_vacancy(vacancy, site) {
-                        self.unwind
-                            .as_mut()
-                            .expect("active unwind")
-                            .primary
-                            .suppressed
-                            .push(*failure);
+                        attach_failure(
+                            &mut self.unwind.as_mut().expect("active unwind").primary,
+                            *failure,
+                        );
                     }
                 }
                 let value = self.take_cleanup_reg(base, drop.slot);
@@ -2183,12 +2196,10 @@ impl<'a> Vm<'a> {
             };
             for vacancy in vacancies {
                 if let Err(failure) = self.retire_vacancy(vacancy, site) {
-                    self.unwind
-                        .as_mut()
-                        .expect("active unwind")
-                        .primary
-                        .suppressed
-                        .push(*failure);
+                    attach_failure(
+                        &mut self.unwind.as_mut().expect("active unwind").primary,
+                        *failure,
+                    );
                 }
             }
             let base = self.frames.last().expect("frame being unwound").base;
@@ -2253,19 +2264,16 @@ impl<'a> Vm<'a> {
             let frame = self.pop_frame();
             if let Some(collector) = &mut self.coverage {
                 let unwind = self.unwind.as_ref().expect("unwind");
-                let failure = unwind
-                    .contexts
-                    .last()
-                    .expect("unwind context")
-                    .observed_failure
-                    .map_or(unwind.primary.as_ref(), |index| {
-                        &unwind.primary.suppressed[index]
-                    });
+                let context = unwind.contexts.last().expect("unwind context");
+                let (cause, message) = context.observed_failure.as_ref().map_or_else(
+                    || (&unwind.primary.cause, unwind.primary.message.as_str()),
+                    |observed| (&observed.cause, observed.message.as_str()),
+                );
                 if let Some(anchor) = frame.observed_call {
-                    collector.observe_panic(anchor, "boundary", Some(&failure.cause));
+                    collector.observe_panic(anchor, "boundary", Some(cause));
                 }
                 if let Some(id) = frame.cleanup_observation {
-                    collector.cleanup_failed(id, failure.message.clone());
+                    collector.cleanup_failed(id, message.to_string());
                 }
             }
             frame
@@ -6925,7 +6933,7 @@ impl<'a> Vm<'a> {
 
     fn suppress_global(&mut self, failure: Panic) {
         if let Some(primary) = &mut self.global_exit {
-            primary.suppressed.push(failure);
+            attach_failure(primary, failure);
         } else {
             self.global_suppressed.push(failure);
         }
@@ -6942,7 +6950,9 @@ impl<'a> Vm<'a> {
     }
 
     fn start_global_exit(&mut self, mut primary: Box<Panic>) {
-        primary.suppressed.append(&mut self.global_suppressed);
+        for failure in std::mem::take(&mut self.global_suppressed) {
+            attach_failure(&mut primary, failure);
+        }
         self.global_exit = Some(primary);
         let id = self.current;
         if id == 0 {
@@ -6972,7 +6982,9 @@ impl<'a> Vm<'a> {
             TaskExit::Root(primary) => self.root_failure = Some(primary),
             TaskExit::GlobalRoot => {
                 let mut primary = self.global_exit.take().expect("a primary exit request");
-                primary.suppressed.append(&mut self.global_suppressed);
+                for failure in std::mem::take(&mut self.global_suppressed) {
+                    attach_failure(&mut primary, failure);
+                }
                 self.root_failure = Some(primary);
             }
             TaskExit::Child => {

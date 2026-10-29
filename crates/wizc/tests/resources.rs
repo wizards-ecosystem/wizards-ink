@@ -2858,6 +2858,14 @@ fn a_scope_retires_its_children_before_older_owners() {
             "closed local\nclosed child\nclosed outer\n",
             "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:29:17\n  in main at main.wzi:22:1\n",
         ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-22.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting\nblocking\n",
+            "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:38:5\n  in main at main.wzi:34:1\n",
+        ),
     ] {
         for (backend, launched) in vm_and_native(backends::launch_everywhere_with(source, profile))
         {
