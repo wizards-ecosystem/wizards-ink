@@ -1541,6 +1541,11 @@ impl<'a> Compiler<'a> {
             }
             return;
         };
+        // A body with a Copy counterpart keeps the same instructions in both for the coverage fold.
+        let counterpart = self
+            .frame()
+            .lexical_fn
+            .is_some_and(|function| self.checked.copy_bounds(function).is_some());
         let mut entries: Vec<CleanupDrop> = drops
             .iter()
             .map(|drop| CleanupDrop {
@@ -1553,8 +1558,9 @@ impl<'a> Compiler<'a> {
             let (inner, outer): (Vec<_>, Vec<_>) = entries
                 .into_iter()
                 .partition(|drop| !found.contains(&drop.slot));
-            // Emitted even when empty: a Copy body keeps its general body's instructions.
-            self.emit_cleanup(inner, at);
+            if !inner.is_empty() || counterpart {
+                self.emit_cleanup(inner, at);
+            }
             self.emit(Op::ScopeExit, at);
             entries = outer;
         }
