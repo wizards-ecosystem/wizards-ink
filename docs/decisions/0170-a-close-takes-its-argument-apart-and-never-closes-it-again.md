@@ -161,7 +161,9 @@ it never delivered.
   last frame to the frame that opened the scope, and a child that still cannot run when
   its owner finishes passes to the scope above, the one case in which a task outlives the
   scope that started it. A child failure inside a scope that a `close` opens during an
-  unwind fails that `close` and is suppressed on the primary.
+  unwind fails that `close` and is suppressed on the primary. The root's wait after closing
+  a delivered result cannot be reached in M1: a spawn result is `Transfer`, and no
+  `Transfer` value can wake a task, so its fixture arrives with `Shared<T>` and actors in M6.
 - Tooling: none. The diagnostic code is unchanged; its messages say which move handed the
   argument back.
 - Native and component boundaries: the native tier and the VM agree on every program

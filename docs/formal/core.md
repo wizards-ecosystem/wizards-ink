@@ -1031,10 +1031,11 @@ frame has cleaned its own owners, and before it finishes unwinding, it waits for
 children again while any task can run. Children that still cannot run pass, with
 their results, to the scope whose child the owner is; that scope's owner waits for them
 like its own children and receives their failures, and the detached scope is freed. At
-the root the owner first closes the results delivered to the scope while it still holds the
-scope, then waits again if a close made a child runnable, and leaves the scope, with its
-children, only when nothing can run at all and no delivered result is left to close. A lexical task cannot
-outlive either transition, and no result is closed by any task but its scope's owner.
+the root the owner first closes the results delivered to the scope while it still holds
+the scope, then waits again if a close made a child runnable, and leaves the scope, with
+its children, only when nothing can run at all and no delivered result is left to close.
+A lexical task cannot outlive either transition, and no result is closed by any task but
+its scope's owner.
 
 `[R-CHILD-FAIL]` The first child panic or resource-limit is stored as the scope failure,
 siblings and their descendant scopes are marked cancelled, and the owner becomes waiting.

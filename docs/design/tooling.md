@@ -411,9 +411,9 @@ as liveness releases on different paths, a count can be credited to a sibling in
 that span, and the surplus of the longer body is not credited. Span-level execution is
 unaffected. Failure sites pair the same way by kind and origin span; a `Copy` site beyond
 the general body's count at its kind and span counts at the first general site that has
-them, which source coverage reports by origin anyway. A failure observation in a `Copy`
-body whose kind and origin span appear nowhere in the general body is counted as an origin
-error.
+them, so a sibling site at that span keeps only its own counts; the human report, which
+lists sites by source line, is unaffected. A failure observation in a `Copy` body whose
+kind and origin span appear nowhere in the general body is counted as an origin error.
 
 `wzi test --fault-matrix` first runs each selected test through `ProductionDriver`, so the
 ordinary run can perform its authorized host effects. It then runs a separate simulated
