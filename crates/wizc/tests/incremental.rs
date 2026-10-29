@@ -1,9 +1,11 @@
 //! Batch compilation and persistent tooling reach the query spine through
 //! [`Session`]. These tests pin the public invalidation and result boundaries.
 
-use wizc::QueryCounts;
 use wizc::api::Session;
+use wizc::check::InferenceResult;
+use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::project::analyze_source;
+use wizc::{QueryCounts, SemanticQueryCounts};
 
 const SESSION_FIRST: &str =
     include_str!("fixtures/embedded/programs/incremental/session_edit-01.wzi");
@@ -40,6 +42,94 @@ fn open(source: &str) -> Session {
         0,
     )
     .unwrap()
+}
+
+fn results(session: &Session) -> Vec<InferenceResult> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let mut results = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    results.retain(|result| result.module == "main");
+    results.sort_by_key(|result| result.declaration.start);
+    results
+}
+
+fn labels(results: &[InferenceResult]) -> Vec<String> {
+    results
+        .iter()
+        .enumerate()
+        .map(|(index, result)| {
+            let same = |other: &&InferenceResult| other.name == result.name;
+            if results.iter().filter(same).count() == 1 {
+                result.name.clone()
+            } else {
+                let nth = results[..index].iter().filter(same).count() + 1;
+                format!("{}#{nth}", result.name)
+            }
+        })
+        .collect()
+}
+
+fn executions(after: SemanticQueryCounts, before: SemanticQueryCounts) -> [u64; 5] {
+    [
+        after.inference_executions - before.inference_executions,
+        after.linearity_executions - before.linearity_executions,
+        after.effect_executions - before.effect_executions,
+        after.reach_executions - before.reach_executions,
+        after.determinism_executions - before.determinism_executions,
+    ]
+}
+
+fn changed(old: &[InferenceResult], new: &[InferenceResult]) -> [Vec<String>; 5] {
+    let old_labels = labels(old);
+    let mut changed: [Vec<String>; 5] = Default::default();
+    for (label, current) in labels(new).into_iter().zip(new) {
+        let same = match old_labels.iter().position(|old| *old == label) {
+            Some(index) => {
+                let previous = &old[index];
+                [
+                    previous.identity == current.identity,
+                    previous.linearity_identity == current.linearity_identity,
+                    previous.effect_identity == current.effect_identity,
+                    previous.reach_identity == current.reach_identity,
+                    previous.determinism_identity == current.determinism_identity,
+                ]
+            }
+            None => [false; 5],
+        };
+        for (phase, same) in same.into_iter().enumerate() {
+            if !same {
+                changed[phase].push(label.clone());
+            }
+        }
+    }
+    changed
+}
+
+// Per phase: bodies executed by the edit, and the functions whose result identity it replaced.
+type EditEvidence = ([u64; 5], [Vec<String>; 5]);
+
+fn assert_evidence(
+    (executed, replaced): EditEvidence,
+    expected_executed: [u64; 5],
+    expected_replaced: [&[&str]; 5],
+) {
+    assert_eq!(executed, expected_executed);
+    assert_eq!(replaced, expected_replaced.map(<[&str]>::to_vec));
+}
+
+fn edit_and_compare(session: &mut Session, source: &str) -> EditEvidence {
+    let old = results(session);
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", source.to_owned()).unwrap();
+    let after = session.semantic_query_counts();
+    let fresh = open(source);
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert_summaries_match_fresh(session, &fresh);
+    (executions(after, before), changed(&old, &results(session)))
 }
 
 fn assert_summaries_match_fresh(session: &Session, fresh: &Session) {
@@ -852,6 +942,7 @@ fn constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change
         session.checked.module_tables(),
         fresh.checked.module_tables()
     );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
     let previous = std::sync::Arc::clone(&session.checked);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", third.to_owned()).unwrap();
@@ -866,6 +957,7 @@ fn constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change
         session.checked.module_tables(),
         fresh.checked.module_tables()
     );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
 }
 
 #[test]
@@ -897,6 +989,7 @@ fn missing_lookup_and_exported_layout_edits_match_fresh_batch() {
             session.checked.module_tables(),
             fresh.checked.module_tables()
         );
+        assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
         assert!(session.semantic_query_counts().inference_reuses > before.inference_reuses);
     }
 }
@@ -904,51 +997,65 @@ fn missing_lookup_and_exported_layout_edits_match_fresh_batch() {
 #[test]
 fn refused_inference_candidates_preserve_published_results() {
     use std::sync::Arc;
-    use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
-    let first = include_str!(
-        "fixtures/embedded/layout-inputs/incremental/refused_inference_candidates_preserve_published_results-01.wzi"
-    );
-    let second = include_str!(
-        "fixtures/embedded/layout-inputs/incremental/refused_inference_candidates_preserve_published_results-02.wzi"
-    );
-    let mut measured = open(first);
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let prepared = measured
-        .prepare_edit_with_request(&request, "main.wzi", second)
-        .unwrap()
-        .unwrap();
-    let usage = request.usage();
-    request.try_publish().unwrap();
-    drop(prepared);
-    for (work, storage, success) in [
-        (usage.work, usage.storage, true),
-        (usage.work - 1, usage.storage, false),
-        (usage.work, usage.storage - 1, false),
+    use wizc::compiler_control::{CompilerError, CompilerLimits};
+    for (first, second) in [
+        (
+            include_str!(
+                "fixtures/embedded/layout-inputs/incremental/refused_inference_candidates_preserve_published_results-01.wzi"
+            ),
+            include_str!(
+                "fixtures/embedded/layout-inputs/incremental/refused_inference_candidates_preserve_published_results-02.wzi"
+            ),
+        ),
+        (
+            include_str!("fixtures/embedded/programs/incremental/unchanged_module_assembly-01.wzi"),
+            include_str!("fixtures/embedded/programs/incremental/unchanged_module_assembly-02.wzi"),
+        ),
     ] {
-        let mut session = open(first);
-        let published = Arc::clone(&session.checked);
-        let request = CompilerRequest::new(
-            CompilerLimits {
-                work,
-                storage,
-                ..CompilerLimits::V1
+        let mut measured = open(first);
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let prepared = measured
+            .prepare_edit_with_request(&request, "main.wzi", second)
+            .unwrap()
+            .unwrap();
+        let usage = request.usage();
+        request.try_publish().unwrap();
+        drop(prepared);
+        for (work, storage, success) in [
+            (usage.work, usage.storage, true),
+            (usage.work - 1, usage.storage, false),
+            (usage.work, usage.storage - 1, false),
+        ] {
+            let mut session = open(first);
+            let published = Arc::clone(&session.checked);
+            let identities = results(&session);
+            let request = CompilerRequest::new(
+                CompilerLimits {
+                    work,
+                    storage,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            let outcome = session.prepare_edit_with_request(&request, "main.wzi", second);
+            if success {
+                let prepared = outcome.unwrap().unwrap();
+                assert_eq!(request.usage(), usage);
+                assert!(request.cancel_handle().cancel());
+                assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
+                drop(prepared);
+            } else {
+                assert!(matches!(outcome, Err(CompilerError::BudgetExceeded { .. })));
             }
-            .validate()
-            .unwrap(),
-        );
-        let outcome = session.prepare_edit_with_request(&request, "main.wzi", second);
-        if success {
-            let prepared = outcome.unwrap().unwrap();
-            assert_eq!(request.usage(), usage);
-            assert!(request.cancel_handle().cancel());
-            assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
-            drop(prepared);
-        } else {
-            assert!(matches!(outcome, Err(CompilerError::BudgetExceeded { .. })));
+            assert!(Arc::ptr_eq(&session.checked, &published));
+            assert_eq!(session.source("main.wzi").unwrap(), Some(first));
+            assert_eq!(session.revision("main.wzi").unwrap(), Some(0));
+            assert_eq!(
+                changed(&identities, &results(&session)),
+                <[Vec<String>; 5]>::default()
+            );
         }
-        assert!(Arc::ptr_eq(&session.checked, &published));
-        assert_eq!(session.source("main.wzi").unwrap(), Some(first));
-        assert_eq!(session.revision("main.wzi").unwrap(), Some(0));
     }
 }
 
@@ -1114,6 +1221,19 @@ fn an_imported_module_edit_invalidates_only_its_frontend_queries() {
         },
         "the global checker reruns, but unchanged modules must not be re-analyzed"
     );
+    let fresh = Session::from_modules(
+        vec![
+            analyze_source("main", "main.wzi", IMPORTING.to_string()).unwrap(),
+            analyze_source("values", "values.wzi", IMPORTED_SECOND.to_string()).unwrap(),
+        ],
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
 }
 
 #[test]
@@ -1431,7 +1551,6 @@ fn transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics() {
 
 #[test]
 fn same_width_conformance_body_edit_matches_fresh_assembly() {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let first =
         include_str!("fixtures/embedded/programs/incremental/unchanged_module_assembly-01.wzi");
     let second =
@@ -1463,11 +1582,11 @@ fn same_width_conformance_body_edit_matches_fresh_assembly() {
         "{:?}",
         session.diagnostics().unwrap()
     );
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let old = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
+    let old = results(&session);
     let counts = session.query_counts();
+    let semantic = session.semantic_query_counts();
     session.edit("main.wzi", second.to_owned()).unwrap();
+    let executed = executions(session.semantic_query_counts(), semantic);
     let metadata = session.retained().semantic;
     assert!(metadata.linearity_retirement_bills > 0);
     assert_eq!(
@@ -1510,18 +1629,173 @@ fn same_width_conformance_body_edit_matches_fresh_assembly() {
             check: 1
         }
     );
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let current = session.inference_results_with_request(&request).unwrap();
-    request.try_publish().unwrap();
-    for name in ["independent", "main"] {
-        let old = old
+    assert_eq!(executed, [1; 5]);
+    assert_eq!(
+        changed(&old, &results(&session)),
+        std::array::from_fn::<_, 5, _>(|_| vec!["measure"])
+    );
+}
+
+#[test]
+fn a_changed_function_signature_rechecks_only_its_callers() {
+    let first = include_str!(
+        "fixtures/embedded/programs/incremental/a_changed_function_signature_rechecks_only_its_callers-01.wzi"
+    );
+    let second = first.replace(
+        "answer() -> Int {\n    41",
+        "answer() -> String {\n    \"x\"",
+    );
+    let mut session = open(first);
+    assert!(session.diagnostics().unwrap().is_empty());
+    assert_evidence(
+        edit_and_compare(&mut session, &second),
+        [2; 5],
+        [&["answer", "caller"]; 5],
+    );
+}
+
+#[test]
+fn a_changed_cleanup_summary_reruns_the_effect_results_of_its_callers() {
+    let first = include_str!(
+        "fixtures/embedded/programs/incremental/a_changed_cleanup_summary_reruns_its_callers-01.wzi"
+    );
+    let second = first.replace(
+        "pass<T>(value: T) -> T {\n    value",
+        "pass<T>(value: T) -> T {\n    if false {\n        panic(\"never\")\n    }\n    value",
+    );
+    let forwards_cleanup = |session: &Session, name: &str| {
+        let index = session
+            .checked
+            .world()
+            .fns
             .iter()
-            .find(|result| result.module == "main" && result.name == name)
+            .position(|info| info.name == name)
             .unwrap();
-        let current = current
+        !session.checked.effects().fns[index]
+            .cleanup_params
+            .is_empty()
+    };
+    let mut session = open(first);
+    assert!(session.diagnostics().unwrap().is_empty());
+    assert!(!forwards_cleanup(&session, "pass"));
+    assert!(!forwards_cleanup(&session, "forward"));
+    let evidence = edit_and_compare(&mut session, &second);
+    assert!(forwards_cleanup(&session, "pass"));
+    assert!(forwards_cleanup(&session, "forward"));
+    assert_evidence(
+        evidence,
+        [1, 1, 3, 1, 3],
+        [
+            &["pass"],
+            &["pass"],
+            &["pass", "forward", "outer"],
+            &["pass"],
+            &["pass", "forward", "outer"],
+        ],
+    );
+}
+
+#[test]
+fn conformance_edits_invalidate_their_dependents_and_match_fresh_batch() {
+    let first =
+        include_str!("fixtures/embedded/programs/incremental/unchanged_module_assembly-01.wzi");
+    let first = first.replace("let _: Int = Record", "let _ = Record");
+    let removed = first.replace(
+        "}\n\nconform Record to Measure {\n    fn measure(value: Record) -> Int {\n        value.value + 1\n    }\n}\n",
+        "}\n",
+    );
+    let retyped = first
+        .replace(
+            "fn measure(value: Self) -> Int",
+            "fn measure(value: Self) -> String",
+        )
+        .replace(
+            "measure(value: Record) -> Int {\n        value.value + 1",
+            "measure(value: Record) -> String {\n        \"measured\"",
+        );
+    assert_ne!(first, removed);
+    assert_ne!(first, retyped);
+    let mut session = open(&first);
+    assert!(session.diagnostics().unwrap().is_empty());
+    let (executed, replaced) = edit_and_compare(&mut session, &removed);
+    assert_eq!(executed[0], 1);
+    assert_eq!(replaced[0], ["main"]);
+    let mut session = open(&first);
+    assert_evidence(
+        edit_and_compare(&mut session, &retyped),
+        [2; 5],
+        [&["measure", "main"]; 5],
+    );
+}
+
+#[test]
+fn a_conformance_body_edit_within_the_requirement_ceiling_stops_at_the_bounded_caller() {
+    let first = format!(
+        "{}\nfn direct(mailer: inout RecordingMailer) -> Bool {{\n    mailer.send(\"a\", \"b\")\n}}\n",
+        include_str!(
+            "fixtures/embedded/programs/interfaces/a_mock_conforms_beside_the_real_implementation-01.wzi"
+        )
+    );
+    let neutral = first.replace(
+        "mailer.sent.push(\"{to}: {body}\")",
+        "mailer.sent.push(\"{body}: {to}\")",
+    );
+    let loud = first
+        .replace(
+            "to: String, body: String) -> Bool {\n        mailer.sent",
+            "to: String, body: String) -> Bool uses io {\n        print(\"recorded\")\n        mailer.sent",
+        )
+        .replace("RecordingMailer) -> Bool {\n    mailer.send", "RecordingMailer) -> Bool uses io {\n    mailer.send");
+    let mut session = open(&first);
+    assert!(session.diagnostics().unwrap().is_empty());
+    assert_evidence(
+        edit_and_compare(&mut session, &neutral),
+        [1; 5],
+        [&["send#2"]; 5],
+    );
+    let mut session = open(&first);
+    assert_evidence(
+        edit_and_compare(&mut session, &loud),
+        [4, 4, 4, 3, 4],
+        [
+            &["send#2", "main", "welcome mails every user", "direct"],
+            &["send#2", "main", "welcome mails every user", "direct"],
+            &["send#2", "main", "welcome mails every user", "direct"],
+            &["send#2", "main", "direct"],
+            &["send#2", "main", "welcome mails every user", "direct"],
+        ],
+    );
+}
+
+#[test]
+fn a_conformance_method_in_a_recursive_component_shrinks_with_its_summary() {
+    let first = include_str!(
+        "fixtures/embedded/programs/incremental/a_conformance_method_in_a_recursive_component-01.wzi"
+    );
+    let second = first.replace("        print(\"touched\")\n", "");
+    assert_ne!(first, second);
+    let mut session = open(first);
+    assert!(session.diagnostics().unwrap().is_empty());
+    let evidence = edit_and_compare(&mut session, &second);
+    for name in ["touch", "ping", "caller"] {
+        let index = session
+            .checked
+            .world()
+            .fns
             .iter()
-            .find(|result| result.module == "main" && result.name == name)
+            .position(|info| info.name == name)
             .unwrap();
-        assert_eq!(old.identity, current.identity);
+        assert!(session.checked.effects().fns[index].ground.is_empty());
     }
+    assert_evidence(
+        evidence,
+        [1, 1, 3, 1, 3],
+        [
+            &["touch"],
+            &["touch"],
+            &["ping", "touch", "caller"],
+            &["touch"],
+            &["ping", "touch", "caller"],
+        ],
+    );
 }
