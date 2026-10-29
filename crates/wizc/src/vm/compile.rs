@@ -1553,9 +1553,8 @@ impl<'a> Compiler<'a> {
             let (inner, outer): (Vec<_>, Vec<_>) = entries
                 .into_iter()
                 .partition(|drop| !found.contains(&drop.slot));
-            if !inner.is_empty() {
-                self.emit_cleanup(inner, at);
-            }
+            // Emitted even when empty: a Copy body keeps its general body's instructions.
+            self.emit_cleanup(inner, at);
             self.emit(Op::ScopeExit, at);
             entries = outer;
         }

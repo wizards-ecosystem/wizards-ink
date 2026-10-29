@@ -1,0 +1,95 @@
+resource Note {
+    name: String
+}
+
+resource Slow {
+    name: String
+}
+
+resource Waiter {
+    name: String
+    ch: Channel<Int>
+}
+
+resource Releaser {
+    ch: Channel<Int>
+}
+
+fn close(n: Note) uses io {
+    match n {
+        Note(name: n) => print("closed {n}")
+    }
+}
+
+fn close(s: Slow) uses io {
+    match s {
+        Slow(name: n) => {
+            for i in 0..50000 {
+                let _ = i
+            }
+            print("closed {n}")
+        }
+    }
+}
+
+fn close(w: Waiter) uses io {
+    match w {
+        Waiter(name: n, ch: ch) => {
+            print("{n} waiting")
+            let _ = ch.receive()
+            print("{n} received")
+        }
+    }
+}
+
+fn close(r: Releaser) uses io {
+    match r {
+        Releaser(ch: ch) => {
+            print("releasing")
+            ch.send(1)
+        }
+    }
+}
+
+fn leaf(name: String, ch: Channel<Int>) -> Int uses io {
+    let _w = Waiter(name: name, ch: ch)
+    1
+}
+
+fn idle() -> Int {
+    let gate: Channel<Int> = channel(0)
+    match gate.receive() {
+        Some(v) => v
+        None => 0
+    }
+}
+
+fn inner(dead: Channel<Int>, ch: Channel<Int>) -> Int uses io {
+    let _r = Releaser(ch: ch)
+    scope {
+        let _w = spawn leaf("w", dead)
+        idle()
+    }
+}
+
+fn outer(dead: Channel<Int>, ch: Channel<Int>) -> Int uses io {
+    let _n = Note(name: "x-note")
+    scope {
+        let _z = spawn leaf("z", ch)
+        let _y = spawn inner(dead, ch)
+        let local = Slow(name: "local")
+        idle()
+    }
+}
+
+fn main() uses io {
+    let dead: Channel<Int> = channel(0)
+    let ch: Channel<Int> = channel(0)
+    scope {
+        let _x = spawn outer(dead, ch)
+        for i in 0..50000 {
+            let _ = i
+        }
+        panic("root")
+    }
+}

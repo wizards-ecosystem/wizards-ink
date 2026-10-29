@@ -350,7 +350,8 @@ fn parks_have_static_suspension(source: &str, collector: &Collector) -> Vec<Stri
     parked
 }
 
-/// A cancelled child that reaches its last return records the delivery there.
+/// A cancelled child that reaches its last return records the delivery there,
+/// at the return of its spawned thunk.
 #[test]
 fn a_cancelled_child_records_its_cancellation_at_its_last_return() {
     let source = include_str!(
@@ -362,7 +363,10 @@ fn a_cancelled_child_records_its_cancellation_at_its_last_return() {
             == Kind::CancellationCheckpoint {
                 outcome: Checkpoint::Delivered,
             }
-            && event.observation.task.is_some_and(|task| task.slot != 0)
+            && event.observation.site.is_some_and(|site| {
+                source.get(site.span.start as usize..site.span.end as usize)
+                    == Some("spawn hold(ch)")
+            })
     }));
 }
 

@@ -1,0 +1,24 @@
+resource R {
+    n: Int
+}
+
+fn close(r: R) uses io {
+    match r {
+        R(n: n) => print("closed {n}")
+    }
+}
+
+fn f<T>(x: T, stop: Bool) -> Int uses io {
+    let r = R(n: 1)
+    scope {
+        let y = x
+        if stop {
+            return 1
+        }
+        0
+    }
+}
+
+fn main() uses io {
+    print("{f(5, true)}")
+}

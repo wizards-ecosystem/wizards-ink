@@ -1,0 +1,47 @@
+resource Waiter {
+    ch: Channel<Int>
+}
+
+fn close(w: Waiter) uses io {
+    match w {
+        Waiter(ch: ch) => {
+            print("waiting")
+            let _ = ch.receive()
+            print("received")
+        }
+    }
+}
+
+fn stuck(ch: Channel<Int>) -> Int uses io {
+    let _w = Waiter(ch: ch)
+    1
+}
+
+fn fails() -> Int {
+    for i in 0..20000 {
+        let _ = i
+    }
+    panic("child")
+}
+
+fn gated(gate: Channel<Int>) -> Int {
+    match gate.receive() {
+        Some(v) => v
+        None => 0
+    }
+}
+
+fn main() uses io {
+    let ch: Channel<Int> = channel(1)
+    let gate: Channel<Int> = channel(0)
+    scope {
+        let _s = spawn stuck(ch)
+        let _g = spawn gated(gate)
+        let _f = spawn fails()
+        for i in 0..50000 {
+            let _ = i
+        }
+        ch.send(1)
+        print("after")
+    }
+}

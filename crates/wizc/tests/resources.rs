@@ -2670,10 +2670,12 @@ fn the_tree_walker_refuses_a_scope_with_what_was_live_before_it() {
 /// Leaving a scope on any exit, a child's failure included, retires its
 /// children, closing what an unstarted task captured and the results no join
 /// took, after the scope's own locals and before the owners that were live
-/// when it opened (spec 11). A deadlock met while it waits is suppressed on the
-/// primary once, and a cancelled child a later close unblocks closes the result
-/// it never delivered. A child its scope's task cannot wait for passes to the
-/// scope above, whose owner waits for it and reports its failure.
+/// when it opened (spec 11). A failure reports a deadlock met while it waits
+/// once, and a cancelled child a later close unblocks closes the result it
+/// never delivered. A child its scope's task cannot wait for passes to the
+/// scope above, whose owner waits for it and reports its failure, and closes
+/// the result it never delivered once; the root receives the deadlock at the
+/// wait it is parked in, after every stuck unwinding owner was woken.
 #[test]
 fn a_scope_retires_its_children_before_older_owners() {
     let order = "closed local\nclosed captured\nclosed a\n";
@@ -2792,23 +2794,121 @@ fn a_scope_retires_its_children_before_older_owners() {
         }
         ended_as(runs, expected, 1, "panic: parent\n");
     }
-    let runs = vm_and_native(backends::launch_everywhere(include_str!(
-        "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-14.wzi"
-    )));
-    for (backend, launched) in &runs {
-        let failure = launched.failure.as_deref().unwrap_or_default();
-        for suppressed in ["suppressed panic: mid\n", "suppressed panic: late\n"] {
+    for (source, profile, expected, failure) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-14.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting\nclosed local\nsending\n",
+            "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:62:5\n  in main at main.wzi:59:1\nsuppressed panic: mid\n  --> main.wzi:55:9\nsuppressed panic: late\n  --> main.wzi:29:13\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-15.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting\nclosed local\nsending\nclosed boxed\nreceived\n",
+            "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:74:5\n  in main at main.wzi:69:1\nsuppressed panic: mid\n  --> main.wzi:65:9\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-16.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting\n",
+            "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:41:9\n  in main at main.wzi:34:1\nsuppressed panic: child\n  --> main.wzi:24:5\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-17.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting\nclosed child\nclosed outer\n",
+            "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:25:5\n  in main at main.wzi:22:1\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-18.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting free\nwaiting stuck\nsending\nreceived free\n",
+            "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:58:5\n  in main at main.wzi:55:1\nsuppressed panic: boom\n  --> main.wzi:52:5\nsuppressed panic: sent\n  --> main.wzi:25:13\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-19.wzi"
+            ),
+            depth(16),
+            "waiting\nclosed local\nsending\n",
+            "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:66:5\n  in main at main.wzi:63:1\nsuppressed resource limit reached: guest-call-depth (limit 16, attempted 17)\n  --> main.wzi:49:28\nsuppressed panic: late\n  --> main.wzi:29:13\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-20.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "closed local\nclosed child\nclosed outer\n",
+            "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:28:22\n  in main at main.wzi:22:1\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-21.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "closed local\nclosed child\nclosed outer\n",
+            "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:29:17\n  in main at main.wzi:22:1\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-22.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting\nblocking\n",
+            "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:38:5\n  in main at main.wzi:34:1\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-23.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting\nclosed a\n",
+            "panic: root\n  --> main.wzi:61:13\n  in main at main.wzi:51:1\nsuppressed panic: every task is blocked: the program cannot make progress\n  --> main.wzi:61:13\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-24.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "z waiting\nw waiting\nclosed local\nreleasing\nz received\nclosed x-note\n",
+            "panic: root\n  --> main.wzi:93:9\n  in main at main.wzi:85:1\nsuppressed panic: every task is blocked: the program cannot make progress\n  --> main.wzi:93:9\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-25.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting\nclosed local\nsending\nreceived\nclosed result\n",
+            "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:72:5\n  in main at main.wzi:69:1\nsuppressed panic: mid\n  --> main.wzi:65:9\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-26.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting\nclosed local\nsending\nreturned\n",
+            "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:67:5\n  in main at main.wzi:63:1\nsuppressed panic: mid\n  --> main.wzi:59:9\n",
+        ),
+    ] {
+        for (backend, launched) in vm_and_native(backends::launch_everywhere_with(source, profile))
+        {
             assert_eq!(
-                failure.matches(suppressed).count(),
-                1,
-                "{backend}: {failure}"
+                launched.stdout, expected,
+                "{backend}: {:?}",
+                launched.failure
             );
+            assert_eq!(launched.code, 1, "{backend} status");
+            assert_eq!(launched.failure.as_deref(), Some(failure), "{backend}");
         }
     }
-    ended_as(
-        runs,
-        "waiting\nclosed local\nsending\n",
-        1,
-        "panic: every task is blocked",
-    );
 }

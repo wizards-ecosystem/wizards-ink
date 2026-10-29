@@ -329,8 +329,8 @@ pub enum Op {
     /// The element at an index: a list item, or a `(key, value)` pair.
     IterElem(Reg, Operand, Reg),
     Panic(Reg),
-    /// Ends a path its types prove never continues: it follows a call whose
-    /// result is `Never`, so no instruction ever reaches it.
+    /// Ends a path its types prove never continues: it follows a diverging
+    /// operand, so no instruction ever reaches it.
     Unreachable,
 
     // ---- structured concurrency ----

@@ -183,7 +183,7 @@ impl RuntimeDriver for ObservedDriver<'_> {
 
 fn cause(failure: &Panic) -> Cause {
     match &failure.cause {
-        FailureCause::Panic => Cause::Panic(failure.message.clone()),
+        FailureCause::Panic | FailureCause::Deadlock => Cause::Panic(failure.message.clone()),
         FailureCause::Cancellation => Cause::Cancellation,
         FailureCause::Termination(code) => Cause::Termination(*code),
         FailureCause::ResourceLimit(limit) => Cause::Depth {

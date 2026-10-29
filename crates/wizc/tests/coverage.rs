@@ -409,31 +409,83 @@ fn a_failing_close_cleans_its_argument_fields_at_a_declared_boundary() {
 }
 
 /// A cancelled child that reaches its last return takes the cancellation
-/// there, at a cancellation boundary that counts the failure.
+/// there, at a cancellation boundary of its task's root body, the spawned
+/// thunk, that counts the failure.
 #[test]
 fn a_cancelled_child_fails_its_cancellation_boundary_at_its_last_return() {
-    let (program, failure, report, stdout) = covered_main(include_str!(
+    let source = include_str!(
         "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-10.wzi"
-    ));
+    );
+    let (program, failure, report, stdout) = covered_main(source);
     assert!(stdout.ends_with("received\nclosed late\n"), "{stdout}");
     assert_eq!(failure.as_deref(), Some("parent"));
-    let at_return = |site: &vm::coverage::SemanticSite| {
-        site.bindings.iter().flatten().any(|pc| {
-            matches!(
-                program.bodies()[site.body as usize].code[*pc as usize],
-                vm::code::Op::Return(_)
-            )
+    let thunk = program
+        .bodies()
+        .iter()
+        .position(|body| {
+            source.get(body.span.start as usize..body.span.end as usize) == Some("spawn hold(ch)")
         })
-    };
+        .expect("the spawned thunk") as u32;
+    let returns: Vec<_> = program.bodies()[thunk as usize]
+        .code
+        .iter()
+        .enumerate()
+        .filter(|(_, op)| matches!(op, vm::code::Op::Return(_)))
+        .map(|(pc, _)| Some(pc as u32))
+        .collect();
     assert!(
         report
             .failures
             .iter()
             .any(|site| site.kind == "cancellation"
+                && site.body == thunk
                 && site.counts.failed_boundaries > 0
-                && at_return(site)),
+                && site.bindings.iter().any(|pc| returns.contains(pc))),
         "{:?}",
-        report.failures
+        report
+            .failures
+            .iter()
+            .filter(|site| site.body == thunk && site.kind == "cancellation")
+            .collect::<Vec<_>>()
+    );
+}
+
+/// A Copy body leaves a scope with its general body's cleanups, so the close
+/// of an owner older than the scope counts at that owner's own cleanup.
+#[test]
+fn a_copy_body_credits_a_scope_exit_cleanup_to_its_own_instruction() {
+    let (program, failure, report, stdout) = covered_main(include_str!(
+        "fixtures/embedded/programs/coverage/copy_scope_exit.wzi"
+    ));
+    assert_eq!(failure, None);
+    assert_eq!(stdout, "closed 1\n1\n");
+    let general = (0..program.bodies().len())
+        .find(|index| {
+            let body = vm::code::BodyId(*index as u32);
+            program.bodies()[*index].name == "f" && program.general_body(body) == body
+        })
+        .expect("the general body");
+    let cleanup = report
+        .cleanups
+        .iter()
+        .find(|cleanup| cleanup.mode == vm::coverage::CleanupMode::Normal)
+        .expect("the close of `r`");
+    assert!(cleanup.entered && cleanup.completed && cleanup.failed.is_none());
+    assert_eq!(cleanup.anchor.body, general as u32);
+    let pc = cleanup.anchor.pc.expect("an instruction anchor") as usize;
+    let code = &program.bodies()[general].code;
+    assert!(
+        matches!(code[pc], vm::code::Op::Cleanup(..))
+            && matches!(code[pc - 1], vm::code::Op::ScopeExit),
+        "{:?}",
+        &code[..=pc]
+    );
+    assert!(
+        report.sites.iter().any(|site| site.body == general as u32
+            && site.pc == pc as u32
+            && site.counts.executions > 0),
+        "{:?}",
+        report.sites
     );
 }
 
