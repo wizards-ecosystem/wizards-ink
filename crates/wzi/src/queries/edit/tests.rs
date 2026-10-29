@@ -131,6 +131,14 @@ fn assert_fresh(service: &Service) {
             program.session.checked.module_tables(),
             fresh.checked.module_tables()
         );
+        assert_eq!(
+            program.session.diagnostics().unwrap(),
+            fresh.diagnostics().unwrap()
+        );
+        assert_eq!(
+            program.session.checked.effects().fns,
+            fresh.checked.effects().fns
+        );
         for file in fresh.files().unwrap() {
             assert_eq!(
                 program.session.source(&file).unwrap(),
@@ -606,13 +614,21 @@ fn graph_reload_and_incremental_preparations_share_one_publication_boundary() {
             .expect("new dependency");
         let file = shared.to_string_lossy().into_owned();
         let mut service = Service::new();
-        let mut targets = [
+        let solo = workspace.root.join("solo.wzi");
+        std::fs::write(
+            &solo,
+            "fn main() {}
+",
+        )
+        .expect("unrelated program");
+        let mut targets = vec![
             ProgramTarget::File(main),
             ProgramTarget::Project(workspace.root.clone()),
         ];
         if !reload_first {
             targets.reverse();
         }
+        targets.push(ProgramTarget::File(solo));
         for target in targets {
             let request = CompilerRequest::new(CompilerProfile::default());
             let session = target
@@ -653,13 +669,22 @@ fn graph_reload_and_incremental_preparations_share_one_publication_boundary() {
             reload_first
         );
         assert_eq!(service.programs[1].session.query_counts(), counts[1]);
+        assert_eq!(service.programs[2].session.query_counts(), counts[2]);
         service
             .change_buffer(BufferChange::Edit {
                 file: &file,
                 source: changed,
             })
             .expect("mixed update succeeds");
-        for session in service.sessions() {
+        for (index, program) in service.programs.iter().enumerate() {
+            assert_eq!(
+                Arc::ptr_eq(&program.session.checked, &before.checked[index]),
+                index == 2,
+                "only the program outside the import graph keeps its checked result"
+            );
+        }
+        assert_eq!(service.programs[2].session.query_counts(), counts[2]);
+        for session in service.sessions().take(2) {
             assert_eq!(session.source(&file).unwrap(), Some(changed));
             assert_eq!(session.revision(&file).unwrap(), Some(1));
             assert!(
@@ -670,5 +695,60 @@ fn graph_reload_and_incremental_preparations_share_one_publication_boundary() {
             );
         }
         assert_fresh(&service);
+    }
+}
+
+#[test]
+fn repeated_shared_module_edits_reuse_unrelated_bodies_in_every_client() {
+    let mut workspace = Workspace::new();
+    let file = workspace.shared.clone();
+    let source = |value: u32| {
+        format!(
+            "pub fn value() -> Int {{ {value} }}
+pub fn other() -> Int {{ 7 }}
+"
+        )
+    };
+    let results = |session: &Session| {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let mut results = session.inference_results_with_request(&request).unwrap();
+        request.try_publish().unwrap();
+        results.retain(|result| result.module == "shared" && result.name == "other");
+        results.pop().expect("other is published")
+    };
+    workspace
+        .service
+        .change_buffer(BufferChange::Edit {
+            file: &file,
+            source: &source(0),
+        })
+        .expect("shared module gains an unrelated function");
+    let first: Vec<_> = workspace.service.sessions().map(results).collect();
+    assert_eq!(first.len(), 2);
+    for edit in 1..=8 {
+        let before: Vec<_> = workspace
+            .service
+            .sessions()
+            .map(Session::semantic_query_counts)
+            .collect();
+        workspace
+            .service
+            .change_buffer(BufferChange::Edit {
+                file: &file,
+                source: &source(edit),
+            })
+            .expect("shared module edit");
+        for ((session, before), first) in workspace.service.sessions().zip(before).zip(&first) {
+            let after = session.semantic_query_counts();
+            assert_eq!(after.inference_executions - before.inference_executions, 1);
+            assert_eq!(after.linearity_executions - before.linearity_executions, 1);
+            let other = results(session);
+            assert_eq!(other.identity, first.identity);
+            assert_eq!(other.linearity_identity, first.linearity_identity);
+            assert_eq!(other.effect_identity, first.effect_identity);
+            assert_eq!(other.reach_identity, first.reach_identity);
+            assert_eq!(other.determinism_identity, first.determinism_identity);
+        }
+        assert_fresh(&workspace.service);
     }
 }
