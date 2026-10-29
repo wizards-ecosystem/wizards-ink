@@ -2883,6 +2883,22 @@ fn a_scope_retires_its_children_before_older_owners() {
             "z waiting\nw waiting\nclosed local\nreleasing\nz received\nclosed x-note\n",
             "panic: root\n  --> main.wzi:93:9\n  in main at main.wzi:85:1\nsuppressed panic: every task is blocked: the program cannot make progress\n  --> main.wzi:93:9\n",
         ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-25.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting\nclosed local\nsending\nreceived\nclosed result\n",
+            "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:72:5\n  in main at main.wzi:69:1\nsuppressed panic: mid\n  --> main.wzi:65:9\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-26.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting\nclosed local\nsending\nreturned\n",
+            "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:67:5\n  in main at main.wzi:63:1\nsuppressed panic: mid\n  --> main.wzi:59:9\n",
+        ),
     ] {
         for (backend, launched) in vm_and_native(backends::launch_everywhere_with(source, profile))
         {

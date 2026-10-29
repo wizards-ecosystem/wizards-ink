@@ -1,0 +1,75 @@
+resource Slow {
+    name: String
+}
+
+resource Token {
+    name: String
+}
+
+resource Waiter {
+    ch: Channel<Int>
+}
+
+resource Sender {
+    ch: Channel<Int>
+}
+
+fn close(s: Slow) uses io {
+    match s {
+        Slow(name: n) => {
+            for i in 0..50000 {
+                let _ = i
+            }
+            print("closed {n}")
+        }
+    }
+}
+
+fn close(t: Token) uses io {
+    match t {
+        Token(name: n) => print("closed {n}")
+    }
+}
+
+fn close(w: Waiter) uses io {
+    match w {
+        Waiter(ch: ch) => {
+            print("waiting")
+            let _ = ch.receive()
+            print("received")
+        }
+    }
+}
+
+fn close(s: Sender) uses io {
+    match s {
+        Sender(ch: ch) => {
+            print("sending")
+            ch.send(1)
+        }
+    }
+}
+
+fn hold(ch: Channel<Int>) -> Token uses io {
+    let _w = Waiter(ch: ch)
+    Token(name: "result")
+}
+
+fn mid(ch: Channel<Int>) uses io {
+    scope {
+        let _h = spawn hold(ch)
+        let local = Slow(name: "local")
+        for i in 0..50000 {
+            let _ = i
+        }
+        panic("mid")
+    }
+}
+
+fn main() uses io {
+    let ch: Channel<Int> = channel(1)
+    let s = Sender(ch: ch)
+    scope {
+        let _m = spawn mid(ch)
+    }
+}
