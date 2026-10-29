@@ -629,7 +629,8 @@ deterministic scope, or constrained to a channel role.
 
 Elaboration is a total function `E(Psurface) = Pcore`. It runs after parsing, name/type
 resolution, overload selection, effect inference, and linear checking. A failed source
-node becomes `mark(expected-type, retained-children)`; a successful checked node has
+node becomes `mark(expected-type, retained-children)`, and a hole `mark(t, [])` with the
+type `t` its use gave it, `Never` when nothing did; a successful checked node has
 exactly one row below. Recovery children are checked but never make a rejected program
 executable.
 
@@ -694,7 +695,7 @@ parameter follows the same rule. No borrowed value type is introduced.
 
 | Surface/lowered form | Core result |
 | --- | --- |
-| missing, `???`, refused operator | `mark(expected-type, retained-children)`; a hole has no children, while an operator refusal preserves its operands for local checking |
+| missing, `???`, refused operator | `mark(type, retained-children)`: a hole has the type its use gave it, `Never` when nothing did, and no children, while a missing node and an operator refusal carry the expected type and the refusal preserves its operands for local checking |
 | integer literal | `integer` in `Int`, or `fixed(k, n)` in the domain its context selects; the checker has proved `n` fits |
 | float literal | the finite `Float` value, or `raw(w, bits)` rounded once into the width its context selects |
 | Boolean | the corresponding value |

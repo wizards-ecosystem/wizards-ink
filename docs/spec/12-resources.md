@@ -108,7 +108,8 @@ an error at the use; each branch's remaining leaves are cleaned up when that bra
 A branch that leaves the function, through a `return` or a call of type `Never` such as
 `panic` or `exit`, never reaches the join and takes no part in that agreement; that exit
 closes what it leaves live. This follows where control goes, not the branch's type: a
-block that panics before its last statement leaves too. A branch that ends in `break` or
+block that panics before its last statement leaves too, while a hole (`???`) stands for
+the value it will produce and is not an exit. A branch that ends in `break` or
 `continue` carries its state to the loop's exit or to its next pass, and must agree with
 every other path that arrives there.
 
