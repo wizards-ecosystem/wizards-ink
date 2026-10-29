@@ -8097,6 +8097,8 @@ fn fused_struct_projects(
         };
         !forbidden.contains(&dst)
             && !forbidden.contains(&src)
+            && !body.cells.contains(&dst)
+            && !body.cells.contains(&src)
             && scalar_kind_at(body, program, kinds, pc, src).is_some()
     }
 
@@ -11111,9 +11113,11 @@ fn emit_release_register(
         exit,
         ..
     } = context;
-    let guarded_view = unique_reaching_assignment(context.body, context.program, pc, reg)
-        .is_some_and(|(at, _)| context.guarded_borrows[at]);
-    if guarded_view || direct_scalar_kind_at(context, pc, reg).is_some() {
+    if direct_scalar_kind_at(context, pc, reg).is_some()
+        || (context.guarded_borrows.contains(&true)
+            && unique_reaching_assignment(context.body, context.program, pc, reg)
+                .is_some_and(|(at, _)| context.guarded_borrows[at]))
+    {
         clear_reg(builder, regs, reg);
         return;
     }
@@ -14743,7 +14747,23 @@ mod tests {
     }
 
     /// The explicit residue retirement ends immediately before a jump target.
-    fn fused_projection_before_a_jump_target(shuffle: bool) -> (Program, usize) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Shuffle {
+        Absent,
+        Unrelated,
+        Construct,
+    }
+
+    impl Shuffle {
+        fn destination(self) -> Reg {
+            if self == Shuffle::Construct { 1 } else { 5 }
+        }
+    }
+
+    fn fused_projection_before_a_jump_target(
+        shuffle: Shuffle,
+        cell_source: bool,
+    ) -> (Program, usize) {
         let mut code = vec![
             Op::JumpIfIntGe(9, 10, 0),
             Op::Bool(8, false),
@@ -14751,7 +14771,7 @@ mod tests {
             Op::Int(0, 41),
             Op::Int(6, 1),
         ];
-        if !shuffle {
+        if shuffle == Shuffle::Absent {
             code.push(Op::Int(5, 1));
         }
         let construct = code.len();
@@ -14771,9 +14791,9 @@ mod tests {
                 },
             ),
         ]);
-        if shuffle {
+        if shuffle != Shuffle::Absent {
             code.push(Op::Assign(
-                1,
+                shuffle.destination(),
                 Operand {
                     place: Place {
                         root: Root::Local(6),
@@ -14798,7 +14818,7 @@ mod tests {
         ]);
         let after = code.len();
         code.extend([
-            Op::AddInt(7, 4, if shuffle { 1 } else { 5 }),
+            Op::AddInt(7, 4, shuffle.destination()),
             Op::IncrementInt(9, 0),
             Op::Return(7),
             Op::List(11, 0, 0),
@@ -14842,43 +14862,54 @@ mod tests {
             })
             .collect();
         body.result_scalar = Some(ScalarType::Int);
+        if cell_source {
+            body.cells.push(6);
+        }
         (program, construct)
+    }
+
+    fn fused_projections(
+        program: &Program,
+    ) -> (NativeProgram, Vec<Option<FusedStruct>>, Vec<bool>) {
+        let body = &program.bodies[0];
+        let direct = direct_body_candidates(program, &vec![false; program.bodies.len()]);
+        assert!(!direct[0], "the body is one the VM runs");
+        let native = NativeProgram::compile(program).expect("compile the fused projection");
+        let kinds = regional_kinds(body, program);
+        let ownership = crate::vm::memory::OwnershipFlow::new(program, body);
+        let supported: Vec<_> = body
+            .code
+            .iter()
+            .enumerate()
+            .map(|(pc, _)| {
+                op_is_native(
+                    pc,
+                    body,
+                    &kinds,
+                    program,
+                    &direct,
+                    false,
+                    &ownership.state_before(program, body, pc),
+                )
+            })
+            .collect();
+        let entries = &native.bodies[0].as_ref().expect("compiled body").entries;
+        let mut covered = vec![false; body.code.len()];
+        let (fused, skipped) =
+            fused_struct_projects(body, program, &kinds, &supported, entries, &mut covered);
+        (native, fused, skipped)
     }
 
     #[test]
     #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_fused_struct_projection_continues_at_a_jump_target_after_its_shuffle() {
-        for shuffle in [true, false] {
-            let (program, construct) = fused_projection_before_a_jump_target(shuffle);
-            let body = &program.bodies[0];
-            let direct = direct_body_candidates(&program, &vec![false; program.bodies.len()]);
-            assert!(!direct[0], "the body is one the VM runs");
-            let native = NativeProgram::compile(&program).expect("compile the fused projection");
-            let kinds = regional_kinds(body, &program);
-            let ownership = crate::vm::memory::OwnershipFlow::new(&program, body);
-            let supported: Vec<_> = body
-                .code
-                .iter()
-                .enumerate()
-                .map(|(pc, _)| {
-                    op_is_native(
-                        pc,
-                        body,
-                        &kinds,
-                        &program,
-                        &direct,
-                        false,
-                        &ownership.state_before(&program, body, pc),
-                    )
-                })
-                .collect();
-            let entries = &native.bodies[0].as_ref().expect("compiled body").entries;
-            let mut covered = vec![false; body.code.len()];
-            let (fused, skipped) =
-                fused_struct_projects(body, &program, &kinds, &supported, entries, &mut covered);
+        for shuffle in [Shuffle::Construct, Shuffle::Unrelated, Shuffle::Absent] {
+            let (program, construct) = fused_projection_before_a_jump_target(shuffle, false);
+            let (native, fused, skipped) = fused_projections(&program);
             let fused = fused[construct].expect("compilation fuses the construction");
-            let after = construct + if shuffle { 5 } else { 4 };
-            assert_eq!(fused.shuffle, shuffle.then_some(construct + 2));
+            let shuffled = shuffle != Shuffle::Absent;
+            let after = construct + if shuffled { 5 } else { 4 };
+            assert_eq!(fused.shuffle, shuffled.then_some(construct + 2));
             assert_eq!(fused.next, after);
             assert!(skipped[construct + 1..after].iter().all(|skipped| *skipped));
 
@@ -14893,11 +14924,19 @@ mod tests {
                 .expect("run the loop");
             assert!(
                 matches!(chunk, NativeChunk::Returned(NativeValue::Int(42))),
-                "shuffle {shuffle}"
+                "shuffle {shuffled}"
             );
             state.retire_calls(&mut depth);
             depth.retire(root);
         }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn a_struct_projection_does_not_fuse_a_shuffle_from_a_captured_slot() {
+        let (program, construct) = fused_projection_before_a_jump_target(Shuffle::Unrelated, true);
+        let (_, fused, _) = fused_projections(&program);
+        assert!(fused[construct].is_none());
     }
 
     #[test]
@@ -15134,13 +15173,10 @@ mod tests {
         }
     }
 
-    /// The state and one register: the release helper's parameters.
-    const RELEASE_HELPER_PARAMS: usize = 2;
-
-    /// The parameter count of every helper call on a cycle of `function`.
-    fn helper_calls_in_loops(function: &cranelift::codegen::ir::Function) -> Vec<usize> {
+    /// The module function index of every helper call on a cycle of `function`.
+    fn helper_calls_in_loops(function: &cranelift::codegen::ir::Function) -> Vec<u32> {
         use cranelift::codegen::flowgraph::ControlFlowGraph;
-        use cranelift::codegen::ir::InstructionData;
+        use cranelift::codegen::ir::{ExternalName, InstructionData};
 
         let cfg = ControlFlowGraph::with_function(function);
         let dfg = &function.dfg;
@@ -15163,11 +15199,12 @@ mod tests {
             .filter(|block| on_cycle(*block))
             .flat_map(|block| function.layout.block_insts(block))
             .filter_map(|inst| match dfg.insts[inst] {
-                InstructionData::Call { func_ref, .. } => Some(
-                    dfg.signatures[dfg.ext_funcs[func_ref].signature]
-                        .params
-                        .len(),
-                ),
+                InstructionData::Call { func_ref, .. } => match dfg.ext_funcs[func_ref].name {
+                    ExternalName::User(name) => {
+                        Some(function.params.user_named_funcs()[name].index)
+                    }
+                    _ => None,
+                },
                 _ => None,
             })
             .collect()
@@ -15177,6 +15214,11 @@ mod tests {
     #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn memory_workload_loops_call_only_the_helpers_their_operations_need() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/memory");
+        let mut helper_module = JITModule::new(JITBuilder::with_isa(
+            native_isa().expect("native isa"),
+            default_libcall_names(),
+        ));
+        let helpers = declare_helpers(&mut helper_module).expect("declare helpers");
         for case in ["frame_reuse", "cow_unique"] {
             let path = root.join(format!("{case}.wzi"));
             let source = std::fs::read_to_string(&path).expect("workload source");
@@ -15197,9 +15239,17 @@ mod tests {
             })
             .expect("workload lowers natively");
             let calls = calls.expect("main compiles natively");
-            assert!(!calls.contains(&RELEASE_HELPER_PARAMS), "{case}: {calls:?}");
+            assert!(
+                !calls.contains(&helpers.release.as_u32()),
+                "{case}: {calls:?}"
+            );
             if case == "frame_reuse" {
-                assert_eq!(calls.len(), 1, "{case}: {calls:?}");
+                assert_eq!(calls, [helpers.construct_project.as_u32()], "{case}");
+            } else {
+                assert!(
+                    calls.contains(&helpers.list_push.as_u32()),
+                    "{case}: {calls:?}"
+                );
             }
         }
     }
