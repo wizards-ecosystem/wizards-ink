@@ -2325,10 +2325,10 @@ impl<'a> Vm<'a> {
     /// owners. `false` means the thread parked.
     fn retire_unwound_scope(&mut self, scope: usize, site: Site) -> bool {
         if self.scope(scope).live > 0 {
-            let parked = if self.runnable() {
-                self.park(Some(WaitReason::Scope(scope)), site)
-            } else {
+            let parked = if self.nothing_can_run(Some(self.current_key())) {
                 Err(self.deadlock(site))
+            } else {
+                self.park(Some(WaitReason::Scope(scope)), site)
             };
             match parked {
                 Ok(()) => return false,
@@ -2370,7 +2370,7 @@ impl<'a> Vm<'a> {
             .iter()
             .rposition(|scope| self.scope(*scope).frame.is_none())?;
         let scope = self.task(current).open[at];
-        if self.scope(scope).live > 0 && self.runnable() {
+        if self.scope(scope).live > 0 && !self.nothing_can_run(Some(self.current_key())) {
             if let Err(failure) = self.park(Some(WaitReason::Scope(scope)), site) {
                 attach_failure(
                     &mut self.unwind.as_mut().expect("active unwind").primary,
@@ -5769,6 +5769,15 @@ impl<'a> Vm<'a> {
         !self.ready.is_empty()
     }
 
+    /// No task is ready and the unwinding owner `schedule` would wake next is
+    /// `joining`, the task asking, or none.
+    fn nothing_can_run(&self, joining: Option<TaskKey>) -> bool {
+        !self.runnable()
+            && self
+                .stuck_owner(joining)
+                .is_none_or(|owner| Some(owner) == joining)
+    }
+
     fn enqueue_ready(&mut self, id: usize) {
         if std::mem::replace(&mut self.ready_queued[id], true) {
             return;
@@ -5897,8 +5906,11 @@ impl<'a> Vm<'a> {
     }
 
     fn park(&mut self, reason: Option<WaitReason>, site: Site) -> Trap<()> {
-        // Only the root, or a task the root cannot be woken for, deadlocks here.
-        if reason.is_some() && !self.runnable() && (self.current == 0 || !self.root_parked()) {
+        // A non-root task leaves the deadlock to the root's wake in `schedule`.
+        if reason.is_some()
+            && self.nothing_can_run(None)
+            && (self.current == 0 || !self.root_parked())
+        {
             return Err(self.deadlock(site));
         }
         let kind = match &reason {
@@ -5996,7 +6008,7 @@ impl<'a> Vm<'a> {
         }
         // Nothing can run, so a wait that may end by deadlock runs again: an
         // unwinding owner's wait for its scope first, then the root's wait.
-        if let Some(owner) = self.stuck_owner() {
+        if let Some(owner) = self.stuck_owner(None) {
             self.abandon_wait(owner);
             return self.schedule(site);
         }
@@ -6024,40 +6036,40 @@ impl<'a> Vm<'a> {
             })
     }
 
-    /// An unwinding task parked in a wait for its own scope, none of whose
-    /// descendants is also one.
-    fn stuck_owner(&self) -> Option<TaskKey> {
+    /// An unwinding task parked in a wait for its own scope (or `joining`,
+    /// about to park in one), none of whose descendants is also one.
+    fn stuck_owner(&self, joining: Option<TaskKey>) -> Option<TaskKey> {
         let owners: Vec<TaskKey> = self
             .tasks
             .iter()
             .skip(1)
             .flatten()
-            .filter(|task| match &task.state {
-                TaskState::Blocked(saved, WaitReason::Scope(_))
-                | TaskState::Waiting(saved, WaitReason::ScopeFailure(_)) => saved
-                    .unwind
-                    .as_ref()
-                    .is_some_and(|unwind| unwind.waiting.is_none()),
-                _ => false,
+            .filter(|task| {
+                Some(task.key) == joining
+                    || match &task.state {
+                        TaskState::Blocked(saved, WaitReason::Scope(_))
+                        | TaskState::Waiting(saved, WaitReason::ScopeFailure(_)) => saved
+                            .unwind
+                            .as_ref()
+                            .is_some_and(|unwind| unwind.waiting.is_none()),
+                        _ => false,
+                    }
             })
             .map(|task| task.key)
             .collect();
-        owners.iter().copied().find(|owner| {
-            !owners
-                .iter()
-                .any(|other| other != owner && self.descends_from(*other, *owner))
-        })
-    }
-
-    fn descends_from(&self, task: TaskKey, ancestor: TaskKey) -> bool {
-        let mut at = task;
-        while let Some(scope) = self.task_by_key(at).and_then(|task| task.scope) {
-            at = self.scope(scope).owner;
-            if at == ancestor {
-                return true;
+        let mut ancestor = vec![false; self.tasks.len()];
+        for owner in &owners {
+            let mut at = *owner;
+            while let Some(scope) = self.task_by_key(at).and_then(|task| task.scope) {
+                at = self.scope(scope).owner;
+                if std::mem::replace(&mut ancestor[at.slot as usize], true) {
+                    break;
+                }
             }
         }
-        false
+        owners
+            .into_iter()
+            .find(|owner| !ancestor[owner.slot as usize])
     }
 
     /// Records one cancellation checkpoint of the current task; `true` when
@@ -9102,6 +9114,89 @@ mod tests {
                 .all(|task| task.as_ref().is_some_and(|task| task.cancelling))
         );
     }
+
+    #[test]
+    fn a_deep_chain_of_stuck_owners_is_woken_in_linear_passes() {
+        let source = "resource Waiter {
+    ch: Channel<Int>
+}
+
+fn close(w: Waiter) {
+    match w {
+        Waiter(ch: ch) => {
+            let _ = ch.receive()
+        }
+    }
+}
+
+fn chain(n: Int, ch: Channel<Int>, ready: Channel<Int>) -> Int {
+    if n == 0 {
+        ready.send(1)
+        let _w = Waiter(ch: ch)
+        0
+    } else {
+        scope {
+            let t = spawn chain(n - 1, ch, ready)
+            t.join()
+        }
+    }
+}
+
+fn fails(ready: Channel<Int>) -> Int {
+    let _ = ready.receive()
+    panic(\"boom\")
+}
+
+fn main() {
+    let ch: Channel<Int> = channel(0)
+    let ready: Channel<Int> = channel(1)
+    scope {
+        let _c = spawn chain(1000, ch, ready)
+        let _f = spawn fails(ready)
+    }
+}
+";
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        assert!(
+            checked.module_tables[0].diagnostics.is_empty(),
+            "{:?}",
+            checked.module_tables[0].diagnostics
+        );
+        let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
+        let program = crate::vm::compile(&checked, &units).expect("program is executable");
+        let main = checked
+            .world
+            .module(checked.entry)
+            .values
+            .get("main")
+            .and_then(|def| def.sole_fn())
+            .expect("a main");
+        let mut out = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = crate::runtime::ProductionDriver::new(
+            Vec::new(),
+            crate::interp::eval::TEST_SEED,
+            &mut out,
+            &mut stderr,
+        );
+        let mut vm = Vm::new(&program, &checked, &mut driver).expect("program matches its check");
+        let failure = vm.call_named_fn(main).expect_err("the root deadlocks");
+        assert_eq!(
+            failure.message,
+            "every task is blocked: the program cannot make progress"
+        );
+        let suppressed: Vec<&str> = failure
+            .suppressed
+            .iter()
+            .map(|f| f.message.as_str())
+            .collect();
+        assert_eq!(suppressed, ["boom"]);
+    }
+
     #[test]
     fn cancellation_aborts_call_consultations_without_panic_credit() {
         let modules = project::with_prelude(vec![

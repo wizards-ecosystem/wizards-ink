@@ -2673,8 +2673,9 @@ fn the_tree_walker_refuses_a_scope_with_what_was_live_before_it() {
 /// when it opened (spec 11). A failure reports a deadlock met while it waits
 /// once, and a cancelled child a later close unblocks closes the result it
 /// never delivered. A child its scope's task cannot wait for passes to the
-/// scope above, whose owner waits for it and reports its failure; the root
-/// receives the deadlock at the wait it is parked in.
+/// scope above, whose owner waits for it and reports its failure, and closes
+/// the result it never delivered once; the root receives the deadlock at the
+/// wait it is parked in, after every stuck unwinding owner was woken.
 #[test]
 fn a_scope_retires_its_children_before_older_owners() {
     let order = "closed local\nclosed captured\nclosed a\n";
@@ -2865,6 +2866,22 @@ fn a_scope_retires_its_children_before_older_owners() {
             wizc::execution::ExecutionProfile::default(),
             "waiting\nblocking\n",
             "panic: every task is blocked: the program cannot make progress\n  --> main.wzi:38:5\n  in main at main.wzi:34:1\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-23.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "waiting\nclosed a\n",
+            "panic: root\n  --> main.wzi:61:13\n  in main at main.wzi:51:1\nsuppressed panic: every task is blocked: the program cannot make progress\n  --> main.wzi:61:13\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-24.wzi"
+            ),
+            wizc::execution::ExecutionProfile::default(),
+            "z waiting\nw waiting\nclosed local\nreleasing\nz received\nclosed x-note\n",
+            "panic: root\n  --> main.wzi:93:9\n  in main at main.wzi:85:1\nsuppressed panic: every task is blocked: the program cannot make progress\n  --> main.wzi:93:9\n",
         ),
     ] {
         for (backend, launched) in vm_and_native(backends::launch_everywhere_with(source, profile))
