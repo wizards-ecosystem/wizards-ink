@@ -180,7 +180,14 @@ try {
             counters = $caseSamples[-1].wizzy.counters
         }
     }
-    $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name
+    $cpu = if ($IsWindows) {
+        Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name
+    } elseif ($IsLinux) {
+        (Select-String -Path /proc/cpuinfo -Pattern '^model name\s*:\s*(.+)$' |
+            Select-Object -First 1).Matches[0].Groups[1].Value
+    } else {
+        throw "the processor name is read only on Windows and Linux"
+    }
     $workloads = foreach ($case in $cases) {
         [pscustomobject]@{
             case = $case
