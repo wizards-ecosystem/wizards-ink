@@ -447,25 +447,12 @@ fn comparison_loan_diagnostics_rebind_and_match_fresh_checking() {
 
 #[test]
 fn a_reused_body_keeps_its_owed_holes_when_edits_shift_its_expression_ids() {
-    let first = "fn first() -> Int {
-    1
-}
-
-fn pending() uses io {
-    print(\"{???}\")
-}
-
-fn main() uses io {
-    pending()
-}
-";
+    let first = include_str!(
+        "fixtures/embedded/programs/incremental/a_reused_body_keeps_its_owed_holes_when_edits_shift_its_expression_ids-01.wzi"
+    );
     let second = first.replace(
-        "    1
-",
-        "    let a = 1
-    let b = a + 2
-    b
-",
+        "    1\n",
+        "    let a = 1\n    let b = a + 2\n    b\n",
     );
     assert_ne!(first, second);
     let owed = |session: &Session| {
