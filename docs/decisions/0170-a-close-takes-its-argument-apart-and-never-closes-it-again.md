@@ -71,7 +71,7 @@ during the unwind, a cancelled child's late result, cancellation of the task tha
 the scope, and a task whose stuck children pass to the scope that started it, each with
 an owner older than the scope and one its body made.
 [`-15`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-15.wzi)
-through [`-26`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-26.wzi)
+through [`-27`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-27.wzi)
 pin the hand-over and the deadlock: a failing task's stuck child passes to the root's
 scope, where the root closes its last frame's owners before it waits for the child again
 (`-15`); a root held for a child's failure takes the deadlock at its next step (`-16`); a
@@ -82,9 +82,10 @@ child's later panic on the deadlock (`-19`); a `close` that blocks again during 
 deadlock's unwind fails with the deadlock without reporting it twice (`-22`); with the
 root's own panic primary, the owners its unwind cancels pass their stuck children up, two
 levels in `-24` (`-23`, `-24`); a cancelled child that reaches its last return holding a
-linear `Token` closes it once in its own unwind (`-25`); and the unwinding root parks
-inside an older owner's `close` until the child it frees answers (`-26`). Each reports the
-deadlock exactly once.
+linear `Token` closes it once in its own unwind (`-25`); the unwinding root parks inside an
+older owner's `close` until the child it frees answers (`-26`); and a root that leaves a
+scope a failing `close` opened, with one child still stuck, closes the result the other
+child delivered (`-27`). Each reports the deadlock exactly once.
 
 The rule sits under [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md)'s
 evidence-bound stance: ADR-0025's sentence stood without a program that showed what
@@ -182,8 +183,8 @@ names them. `a_cancelled_child_fails_its_cancellation_boundary_at_its_last_retur
 `crates/wizc/tests/coverage.rs` and
 `a_cancelled_child_records_its_cancellation_at_its_last_return` in
 `crates/wizc/tests/runtime_observations.rs` place `-10`'s last-return cancellation at the
-return of its spawned thunk, and `a_deep_chain_of_stuck_owners_is_woken_in_linear_passes`
-in `crates/wizc/src/vm/exec.rs` wakes a chain of a thousand stuck owners and reports one
+return of its spawned thunk, and `a_deep_chain_of_stuck_owners_reports_one_deadlock` in
+`crates/wizc/src/vm/exec.rs` wakes a chain of a thousand stuck owners and reports one
 deadlock.
 
 ## Rationale
