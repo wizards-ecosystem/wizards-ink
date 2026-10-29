@@ -2,7 +2,7 @@
 //! [`Session`]. These tests pin the public invalidation and result boundaries.
 
 use wizc::api::Session;
-use wizc::check::InferenceResult;
+use wizc::check::{InferenceKind, InferenceResult};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::project::analyze_source;
 use wizc::{QueryCounts, SemanticQueryCounts};
@@ -79,13 +79,42 @@ fn executions(after: SemanticQueryCounts, before: SemanticQueryCounts) -> [u64; 
     ]
 }
 
-fn changed(old: &[InferenceResult], new: &[InferenceResult]) -> [Vec<String>; 5] {
+fn present(result: &InferenceResult) -> [bool; 5] {
+    [
+        true,
+        result.linearity_identity.is_some(),
+        result.effect_identity.is_some(),
+        result.reach_identity.is_some(),
+        result.determinism_identity.is_some(),
+    ]
+}
+
+// Reach runs per function, so a test has no reach result.
+fn required(result: &InferenceResult) -> [bool; 5] {
+    [true, true, true, result.kind != InferenceKind::Test, true]
+}
+
+fn changed(old: &[InferenceResult], new: &[InferenceResult], complete: bool) -> [Vec<String>; 5] {
     let old_labels = labels(old);
     let mut changed: [Vec<String>; 5] = Default::default();
     for (label, current) in labels(new).into_iter().zip(new) {
+        if complete {
+            assert_eq!(
+                present(current),
+                required(current),
+                "{label} lacks a phase result"
+            );
+        }
         let same = match old_labels.iter().position(|old| *old == label) {
             Some(index) => {
                 let previous = &old[index];
+                if complete {
+                    assert_eq!(
+                        present(previous),
+                        required(previous),
+                        "{label} lacked a phase result"
+                    );
+                }
                 [
                     previous.identity == current.identity,
                     previous.linearity_identity == current.linearity_identity,
@@ -105,6 +134,14 @@ fn changed(old: &[InferenceResult], new: &[InferenceResult]) -> [Vec<String>; 5]
     changed
 }
 
+fn presence(results: &[InferenceResult]) -> Vec<(String, [bool; 5])> {
+    labels(results)
+        .into_iter()
+        .zip(results)
+        .map(|(label, result)| (label, present(result)))
+        .collect()
+}
+
 // Per phase: bodies executed by the edit, and the functions whose result identity it replaced.
 type EditEvidence = ([u64; 5], [Vec<String>; 5]);
 
@@ -119,6 +156,7 @@ fn assert_evidence(
 
 fn edit_and_compare(session: &mut Session, source: &str) -> EditEvidence {
     let old = results(session);
+    let old_clean = session.diagnostics().unwrap().is_empty();
     let before = session.semantic_query_counts();
     session.edit("main.wzi", source.to_owned()).unwrap();
     let after = session.semantic_query_counts();
@@ -129,7 +167,10 @@ fn edit_and_compare(session: &mut Session, source: &str) -> EditEvidence {
     );
     assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
     assert_summaries_match_fresh(session, &fresh);
-    (executions(after, before), changed(&old, &results(session)))
+    let current = results(session);
+    assert_eq!(presence(&current), presence(&results(&fresh)));
+    let complete = session.diagnostics().unwrap().is_empty() && old_clean;
+    (executions(after, before), changed(&old, &current, complete))
 }
 
 fn assert_summaries_match_fresh(session: &Session, fresh: &Session) {
@@ -402,6 +443,30 @@ fn comparison_loan_diagnostics_rebind_and_match_fresh_checking() {
     assert_eq!(old.identity, new.identity);
     assert!(old.linearity_identity.is_some());
     assert_eq!(old.linearity_identity, new.linearity_identity);
+}
+
+#[test]
+fn a_reused_body_keeps_its_owed_holes_when_edits_shift_its_expression_ids() {
+    let first = include_str!(
+        "fixtures/embedded/programs/incremental/a_reused_body_keeps_its_owed_holes_when_edits_shift_its_expression_ids-01.wzi"
+    );
+    let second = include_str!(
+        "fixtures/embedded/programs/incremental/a_reused_body_keeps_its_owed_holes_when_edits_shift_its_expression_ids-02.wzi"
+    );
+    assert_ne!(first, second);
+    let owed = |session: &Session| {
+        session
+            .checked
+            .module_tables()
+            .iter()
+            .map(|tables| tables.hole_owed.len())
+            .sum::<usize>()
+    };
+    let mut session = open(first);
+    assert_eq!(owed(&session), 1);
+    let evidence = edit_and_compare(&mut session, second);
+    assert_eq!(owed(&session), 1);
+    assert_evidence(evidence, [1; 5], [&["first"]; 5]);
 }
 
 #[test]
@@ -1052,7 +1117,7 @@ fn refused_inference_candidates_preserve_published_results() {
             assert_eq!(session.source("main.wzi").unwrap(), Some(first));
             assert_eq!(session.revision("main.wzi").unwrap(), Some(0));
             assert_eq!(
-                changed(&identities, &results(&session)),
+                changed(&identities, &results(&session), true),
                 <[Vec<String>; 5]>::default()
             );
         }
@@ -1631,7 +1696,7 @@ fn same_width_conformance_body_edit_matches_fresh_assembly() {
     );
     assert_eq!(executed, [1; 5]);
     assert_eq!(
-        changed(&old, &results(&session)),
+        changed(&old, &results(&session), true),
         std::array::from_fn::<_, 5, _>(|_| vec!["measure"])
     );
 }
@@ -1717,9 +1782,20 @@ fn conformance_edits_invalidate_their_dependents_and_match_fresh_batch() {
     assert_ne!(first, retyped);
     let mut session = open(&first);
     assert!(session.diagnostics().unwrap().is_empty());
-    let (executed, replaced) = edit_and_compare(&mut session, &removed);
-    assert_eq!(executed[0], 1);
-    assert_eq!(replaced[0], ["main"]);
+    assert_evidence(
+        edit_and_compare(&mut session, &removed),
+        [1, 0, 20, 0, 0],
+        [
+            &["main"],
+            &["independent", "main"],
+            &["independent", "main"],
+            &["independent", "main"],
+            &["independent", "main"],
+        ],
+    );
+    for (label, present) in presence(&results(&session)) {
+        assert_eq!(present, [true, false, false, false, false], "{label}");
+    }
     let mut session = open(&first);
     assert_evidence(
         edit_and_compare(&mut session, &retyped),
@@ -1776,8 +1852,7 @@ fn a_conformance_method_in_a_recursive_component_shrinks_with_its_summary() {
     assert_ne!(first, second);
     let mut session = open(first);
     assert!(session.diagnostics().unwrap().is_empty());
-    let evidence = edit_and_compare(&mut session, &second);
-    for name in ["touch", "ping", "caller"] {
+    let ground_is_empty = |session: &Session, name: &str| {
         let index = session
             .checked
             .world()
@@ -1785,7 +1860,14 @@ fn a_conformance_method_in_a_recursive_component_shrinks_with_its_summary() {
             .iter()
             .position(|info| info.name == name)
             .unwrap();
-        assert!(session.checked.effects().fns[index].ground.is_empty());
+        session.checked.effects().fns[index].ground.is_empty()
+    };
+    for name in ["touch", "ping", "caller"] {
+        assert!(!ground_is_empty(&session, name));
+    }
+    let evidence = edit_and_compare(&mut session, &second);
+    for name in ["touch", "ping", "caller"] {
+        assert!(ground_is_empty(&session, name));
     }
     assert_evidence(
         evidence,

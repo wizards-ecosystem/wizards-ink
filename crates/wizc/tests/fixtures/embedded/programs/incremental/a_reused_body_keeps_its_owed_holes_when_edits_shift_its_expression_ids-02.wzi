@@ -1,0 +1,13 @@
+fn first() -> Int {
+    let a = 1
+    let b = a + 2
+    b
+}
+
+fn pending() uses io {
+    print("{???}")
+}
+
+fn main() uses io {
+    pending()
+}

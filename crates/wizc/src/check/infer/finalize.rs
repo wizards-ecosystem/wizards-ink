@@ -735,20 +735,22 @@ impl Checker<'_> {
         }
         let mut open = Vec::new();
         let mut capacity = 0;
-        for index in 0..self.expr_tys.len() {
-            self.budget.work(1)?;
-            if matches!(self.shallow(&self.expr_tys[index].1)?, Ty::Var(_)) {
-                push(self.budget, &mut open, &mut capacity, index)?;
+        if !self.holes_found.is_empty() || !self.hole_roots.is_empty() {
+            for index in 0..self.expr_tys.len() {
+                self.budget.work(1)?;
+                if matches!(self.shallow(&self.expr_tys[index].1)?, Ty::Var(_)) {
+                    push(self.budget, &mut open, &mut capacity, index)?;
+                }
             }
-        }
-        for index in 0..self.holes_found.len() + self.hole_roots.len() {
-            self.budget.work(1)?;
-            let ty = match index.checked_sub(self.holes_found.len()) {
-                None => self.copy_ty(&self.holes_found[index].1)?,
-                Some(root) => self.copy_ty(&self.hole_roots[root])?,
-            };
-            self.settle_uninhabited(&ty)?;
-            retire_ty(self.budget, &ty)?;
+            for index in 0..self.holes_found.len() + self.hole_roots.len() {
+                self.budget.work(1)?;
+                let ty = match index.checked_sub(self.holes_found.len()) {
+                    None => self.copy_ty(&self.holes_found[index].1)?,
+                    Some(root) => self.copy_ty(&self.hole_roots[root])?,
+                };
+                self.settle_uninhabited(&ty)?;
+                retire_ty(self.budget, &ty)?;
+            }
         }
         for index in open {
             self.budget.work(1)?;
