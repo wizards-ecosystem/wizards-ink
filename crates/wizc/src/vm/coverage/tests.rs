@@ -404,3 +404,55 @@ fn a_copy_body_failure_observation_without_a_counterpart_is_an_origin_error() {
         ["failure origin is absent for body 1 site 0"]
     );
 }
+
+#[test]
+fn a_copy_body_site_beyond_its_general_body_counts_at_the_site_with_its_origin() {
+    use crate::check::types::ModuleId;
+    use crate::span::Span;
+    let site = |start| FailureSite {
+        kind: FailureSiteKind::Panic,
+        origin: FailureOrigin::Source {
+            module: ModuleId(0),
+            span: Span::new(start, start + 1),
+        },
+    };
+    let general = [site(1), site(2)];
+    let copy = [site(2), site(1), site(1), site(9)];
+    let paired = pair_sites(&copy, &general);
+    assert_eq!(paired, [Some(1), Some(0), Some(0), None]);
+    let observation = |site| SemanticObservation {
+        sequence: 0,
+        anchor: CodeAnchor {
+            body: 1,
+            pc: Some(0),
+        },
+        site,
+        phase: "boundary".to_string(),
+        outcome: "clear".to_string(),
+        failure_kind: None,
+    };
+    let mut collector = Collector {
+        counts: vec![vec![Counts::default()], vec![Counts::default()]],
+        failures: vec![vec![], vec![]],
+        bindings: vec![(vec![], vec![vec![]]), (vec![], vec![vec![]])],
+        observations: vec![observation(2), observation(3)],
+        cleanups: vec![],
+        host_outcomes: vec![],
+        origin_errors: vec![],
+    };
+    collector.fold_copies(&[
+        None,
+        Some(Home {
+            body: 0,
+            pcs: vec![Some(0)],
+            sites: paired,
+        }),
+    ]);
+    assert_eq!(collector.observations.len(), 1);
+    assert_eq!(collector.observations[0].site, 0);
+    assert_eq!(collector.observations[0].anchor.body, 0);
+    assert_eq!(
+        collector.origin_errors,
+        ["failure origin is absent for body 1 site 3"]
+    );
+}

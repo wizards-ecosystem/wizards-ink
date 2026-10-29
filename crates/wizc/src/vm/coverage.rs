@@ -1,6 +1,8 @@
 use serde::Serialize;
 
-use super::code::{BodyId, FailureOrigin, FailureProbePhase, FailureSiteKind, Op, Program};
+use super::code::{
+    BodyId, FailureOrigin, FailureProbePhase, FailureSite, FailureSiteKind, Op, Program,
+};
 use crate::interp::ModuleUnit;
 use crate::span::Span;
 
@@ -739,27 +741,30 @@ fn homes(program: &Program) -> Vec<Option<Home>> {
                 .map_or(&[][..], |metadata| metadata.sites.as_slice())
                 .to_vec()
         };
-        let (from_sites, mut to_sites) = (
-            sites(from),
-            sites(to).into_iter().map(Some).collect::<Vec<_>>(),
-        );
-        let sites = from_sites
-            .iter()
-            .map(|site| {
-                let target = to_sites
-                    .iter()
-                    .position(|candidate| *candidate == Some(*site))?;
-                to_sites[target] = None;
-                Some(target as u32)
-            })
-            .collect();
         homes[copy.0 as usize] = Some(Home {
             body: general.0,
             pcs,
-            sites,
+            sites: pair_sites(&sites(from), &sites(to)),
         });
     }
     homes
+}
+
+/// Each Copy site takes the first unclaimed general site with its kind and origin; one
+/// the general body has no more of shares the first such site, which source coverage
+/// reports by origin anyway. `None` means the general body has no site of that kind and
+/// origin.
+fn pair_sites(from: &[FailureSite], to: &[FailureSite]) -> Vec<Option<u32>> {
+    let mut claimed = vec![false; to.len()];
+    from.iter()
+        .map(|site| {
+            let target = (0..to.len())
+                .find(|target| !claimed[*target] && to[*target] == *site)
+                .or_else(|| to.iter().position(|candidate| candidate == site))?;
+            claimed[target] = true;
+            Some(target as u32)
+        })
+        .collect()
 }
 
 pub(crate) struct Driver<'a> {
