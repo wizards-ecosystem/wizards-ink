@@ -2383,6 +2383,8 @@ impl<'a> Vm<'a> {
         self.leave_unwound_scope(at);
         if self.scope(scope).live > 0 {
             let Some(parent) = self.task(current).scope else {
+                let results = self.scope_mut(scope).finished_results();
+                self.close_unwound_results(results);
                 return Some(true);
             };
             self.hand_over_children(scope, parent);
@@ -9104,7 +9106,7 @@ mod tests {
     }
 
     #[test]
-    fn a_deep_chain_of_stuck_owners_is_woken_in_linear_passes() {
+    fn a_deep_chain_of_stuck_owners_reports_one_deadlock() {
         let source = "resource Waiter {
     ch: Channel<Int>
 }
