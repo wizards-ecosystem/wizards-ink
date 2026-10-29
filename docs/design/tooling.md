@@ -405,7 +405,12 @@ A generic function's body planned for `Copy` type arguments
 ([cost model](memory.md#cost-model)) declares no sites of its own: what runs there counts
 for the general body's site with the same span and kind, so a general-body site with no
 `Copy` counterpart, such as a drop only a resource instantiation runs, stays unexercised
-when only `Copy` callers reach it.
+when only `Copy` callers reach it. The fold pairs instructions by span and kind, in order:
+where the two bodies hold a different number of instructions of one kind at one span, such as
+liveness releases on different paths, a count can be credited to a sibling instruction at that
+span, and the surplus of the longer body is not credited. Span-level execution is unaffected, and a
+failure observation in a `Copy` body whose site has no equal site in the general body is counted
+as an origin error.
 
 `wzi test --fault-matrix` first runs each selected test through `ProductionDriver`, so the
 ordinary run can perform its authorized host effects. It then runs a separate simulated

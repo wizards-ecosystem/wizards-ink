@@ -679,9 +679,14 @@ impl Collector {
                 anchor.pc = anchor.pc.and_then(|pc| home.pcs[pc as usize]);
             }
         };
+        let origin_errors = &mut self.origin_errors;
         self.observations.retain_mut(|observation| {
             if let Some(home) = &homes[observation.anchor.body as usize] {
                 let Some(site) = home.sites[observation.site as usize] else {
+                    origin_errors.push(format!(
+                        "failure origin is absent for body {} site {}",
+                        observation.anchor.body, observation.site
+                    ));
                     return false;
                 };
                 observation.site = site;

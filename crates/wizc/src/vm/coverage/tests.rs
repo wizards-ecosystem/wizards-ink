@@ -364,3 +364,43 @@ fn a_copy_body_counts_for_its_general_body_and_declares_nothing() {
     assert_eq!(panicked(&copied, general), 1);
     assert_eq!(panicked(&control, plain_general), 1);
 }
+
+#[test]
+fn a_copy_body_failure_observation_without_a_counterpart_is_an_origin_error() {
+    let observation = |site| SemanticObservation {
+        sequence: 0,
+        anchor: CodeAnchor {
+            body: 1,
+            pc: Some(0),
+        },
+        site,
+        phase: "boundary".to_string(),
+        outcome: "failed".to_string(),
+        failure_kind: None,
+    };
+    let mut collector = Collector {
+        counts: vec![vec![Counts::default()], vec![Counts::default()]],
+        failures: vec![vec![], vec![]],
+        bindings: vec![(vec![], vec![vec![]]), (vec![], vec![vec![]])],
+        observations: vec![observation(0), observation(1)],
+        cleanups: vec![],
+        host_outcomes: vec![],
+        origin_errors: vec![],
+    };
+    let homes = [
+        None,
+        Some(Home {
+            body: 0,
+            pcs: vec![Some(0)],
+            sites: vec![None, Some(0)],
+        }),
+    ];
+    collector.fold_copies(&homes);
+    assert_eq!(collector.observations.len(), 1);
+    assert_eq!(collector.observations[0].site, 0);
+    assert_eq!(collector.observations[0].anchor.body, 0);
+    assert_eq!(
+        collector.origin_errors,
+        ["failure origin is absent for body 1 site 0"]
+    );
+}
