@@ -464,7 +464,7 @@ fn a_reused_body_keeps_its_owed_holes_when_edits_shift_its_expression_ids() {
     };
     let mut session = open(first);
     assert_eq!(owed(&session), 1);
-    let evidence = edit_and_compare(&mut session, &second);
+    let evidence = edit_and_compare(&mut session, second);
     assert_eq!(owed(&session), 1);
     assert_evidence(evidence, [1; 5], [&["first"]; 5]);
 }
