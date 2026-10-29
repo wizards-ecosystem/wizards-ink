@@ -7,6 +7,8 @@
   (where its memory gate is measured)
 - Reaffirms: the owner's decisions of 2026-10-22 and 2026-10-23 that the laptop is the
   CI-equivalent Linux runner for G-024 and G-025
+- Extended by: [ADR-0172](0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)
+  (Tier A's cold-open bound on the laptop)
 
 ## Problem
 

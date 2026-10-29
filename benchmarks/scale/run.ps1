@@ -315,7 +315,7 @@ function Check-Readiness-Count([string]$Path) {
     if ($count -ne 1) { throw "missing or duplicate readiness descriptor" }
 }
 function Thresholds($record, [string]$tier) {
-    $limits = if ($tier -eq "A") { [ordered]@{cold_open_ns=5000000000;warm_noop_edit_ns=10000000;function_edit_ns=1000000000;type_at_ns=10000000;fits_ns=5000000000;rename_ns=5000000000} } else { [ordered]@{cold_open_ns=60000000000;warm_noop_edit_ns=10000000;function_edit_ns=1000000000;type_at_ns=10000000;fits_ns=2000000000;rename_ns=5000000000} }
+    $limits = if ($tier -eq "A") { [ordered]@{cold_open_ns=7410000000;warm_noop_edit_ns=10000000;function_edit_ns=1000000000;type_at_ns=10000000;fits_ns=5000000000;rename_ns=5000000000} } else { [ordered]@{cold_open_ns=60000000000;warm_noop_edit_ns=10000000;function_edit_ns=1000000000;type_at_ns=10000000;fits_ns=2000000000;rename_ns=5000000000} }
     $failures = @(); $operations = @{cold_open_ns="cold_open";warm_noop_edit_ns="no_op";function_edit_ns="implementation_edit";type_at_ns="hover";fits_ns="completion";rename_ns="rename"}
     if ($record.input_binding.status -cne "verified" -or -not $record.input_binding.acknowledged) { $failures += "input_binding" }
     foreach ($name in $limits.Keys) {
