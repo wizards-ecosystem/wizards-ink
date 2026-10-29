@@ -2128,6 +2128,18 @@ impl NativeState {
         self.registers[at + 1] = value.kind().tag();
     }
 
+    fn scalar_slot(&self, reg: Reg) -> Option<[i64; 2]> {
+        let at = reg as usize * 2;
+        ScalarKind::from_tag(self.registers[at + 1])?;
+        Some([self.registers[at], self.registers[at + 1]])
+    }
+
+    fn write_slot(&mut self, reg: Reg, slot: [i64; 2]) {
+        self.discard_object(reg);
+        let at = reg as usize * 2;
+        self.registers[at..at + 2].copy_from_slice(&slot);
+    }
+
     pub(crate) fn read(&self, reg: Reg) -> Option<NativeValue> {
         let at = reg as usize * 2;
         ScalarKind::from_tag(self.registers[at + 1]).map(|kind| kind.decode(self.registers[at]))
@@ -3273,13 +3285,13 @@ unsafe extern "C" fn construct_project_struct(
         .any(|reg| reg as usize >= state.register_count())
         || end as usize > state.register_count()
         || field >= count
-        || (start..end).any(|reg| state.read(reg).is_none())
+        || (start..end).any(|reg| state.scalar_slot(reg).is_none())
     {
         return HELPER_FALLBACK;
     }
 
     let projected = state
-        .read(start + field)
+        .scalar_slot(start + field)
         .expect("validated native struct fields are scalar");
     let object = state.materialize_elided_allocations.then(|| {
         let fields = Heap::from_values((start..end).map(|reg| {
@@ -3302,7 +3314,7 @@ unsafe extern "C" fn construct_project_struct(
     if let Some(object) = object {
         drop(take_field(object, field as usize));
     }
-    state.write(project, projected);
+    state.write_slot(project, projected);
     HELPER_SUCCESS
 }
 
@@ -8042,7 +8054,7 @@ fn fused_struct_projects(
         program: &Program,
         kinds: &[Option<ScalarKind>],
         pc: usize,
-        forbidden: [Reg; 3],
+        forbidden: [Reg; 2],
     ) -> bool {
         let (dst, src) = match body.code[pc] {
             Op::Assign(
@@ -8147,8 +8159,7 @@ fn fused_struct_projects(
                 || [construct, local].contains(&project)
                 || (pc..=release_pc).any(|at| !native[at] || covered[at])
                 || (store_pc..=release_pc).any(|at| entries[at] || !fallthrough_only(body, at))
-                || (middle == 1
-                    && !scalar_shuffle(body, program, kinds, pc + 2, [local, construct, project]))
+                || (middle == 1 && !scalar_shuffle(body, program, kinds, pc + 2, [local, project]))
             {
                 continue;
             }
@@ -11100,7 +11111,9 @@ fn emit_release_register(
         exit,
         ..
     } = context;
-    if direct_scalar_kind_at(context, pc, reg).is_some() {
+    let guarded_view = unique_reaching_assignment(context.body, context.program, pc, reg)
+        .is_some_and(|(at, _)| context.guarded_borrows[at]);
+    if guarded_view || direct_scalar_kind_at(context, pc, reg).is_some() {
         clear_reg(builder, regs, reg);
         return;
     }
@@ -14760,7 +14773,7 @@ mod tests {
         ]);
         if shuffle {
             code.push(Op::Assign(
-                5,
+                1,
                 Operand {
                     place: Place {
                         root: Root::Local(6),
@@ -14785,7 +14798,7 @@ mod tests {
         ]);
         let after = code.len();
         code.extend([
-            Op::AddInt(7, 4, 5),
+            Op::AddInt(7, 4, if shuffle { 1 } else { 5 }),
             Op::IncrementInt(9, 0),
             Op::Return(7),
             Op::List(11, 0, 0),
@@ -15118,6 +15131,76 @@ mod tests {
                 "{case}: NativeProgram::compile median {:?} over {repetitions} runs",
                 samples[samples.len() / 2]
             );
+        }
+    }
+
+    /// The state and one register: the release helper's parameters.
+    const RELEASE_HELPER_PARAMS: usize = 2;
+
+    /// The parameter count of every helper call on a cycle of `function`.
+    fn helper_calls_in_loops(function: &cranelift::codegen::ir::Function) -> Vec<usize> {
+        use cranelift::codegen::flowgraph::ControlFlowGraph;
+        use cranelift::codegen::ir::InstructionData;
+
+        let cfg = ControlFlowGraph::with_function(function);
+        let dfg = &function.dfg;
+        let on_cycle = |block: Block| {
+            let mut seen = HashSet::new();
+            let mut work: Vec<_> = cfg.succ_iter(block).collect();
+            while let Some(next) = work.pop() {
+                if next == block {
+                    return true;
+                }
+                if seen.insert(next) {
+                    work.extend(cfg.succ_iter(next));
+                }
+            }
+            false
+        };
+        function
+            .layout
+            .blocks()
+            .filter(|block| on_cycle(*block))
+            .flat_map(|block| function.layout.block_insts(block))
+            .filter_map(|inst| match dfg.insts[inst] {
+                InstructionData::Call { func_ref, .. } => Some(
+                    dfg.signatures[dfg.ext_funcs[func_ref].signature]
+                        .params
+                        .len(),
+                ),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+    fn memory_workload_loops_call_only_the_helpers_their_operations_need() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/memory");
+        for case in ["frame_reuse", "cow_unique"] {
+            let path = root.join(format!("{case}.wzi"));
+            let source = std::fs::read_to_string(&path).expect("workload source");
+            let module = crate::project::analyze_source("main", &path.to_string_lossy(), source)
+                .expect("workload analyzes");
+            let session =
+                crate::api::Session::from_modules(vec![module], 0).expect("workload session");
+            let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+            let program = crate::vm::compile(&session.checked, &units).expect("workload compiles");
+            let main = program
+                .fn_body(session.checked.main_fn().expect("workload main"))
+                .expect("workload main body");
+            let mut calls = None;
+            NativeProgram::compile_observed(&program, &mut |body, function| {
+                if body == main {
+                    calls = Some(helper_calls_in_loops(function));
+                }
+            })
+            .expect("workload lowers natively");
+            let calls = calls.expect("main compiles natively");
+            assert!(!calls.contains(&RELEASE_HELPER_PARAMS), "{case}: {calls:?}");
+            if case == "frame_reuse" {
+                assert_eq!(calls.len(), 1, "{case}: {calls:?}");
+            }
         }
     }
 
