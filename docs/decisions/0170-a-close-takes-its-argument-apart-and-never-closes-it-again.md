@@ -118,8 +118,10 @@ operation it waits in, or at its next step when it is held for a child's failure
 unwind runs before the machine reports. Once an unwinding owner's last frame has closed
 its own owners, it waits for its children again while any task can run; children that
 still cannot run pass, with their results, to the scope whose child the
-owner is, which owns them from then on and receives their failures, and at the root they
-are left only when nothing can run at all. A cancelled task that reaches its last return
+owner is, which owns them from then on and receives their failures. At the root the owner
+first closes the results delivered to the scope while it still holds the scope and waits
+again if a close made a child runnable; the children are left only when nothing can run at
+all and no delivered result is left to close. A cancelled task that reaches its last return
 before a checkpoint receives the cancellation there, and its own unwind cleans the result
 it never delivered.
 

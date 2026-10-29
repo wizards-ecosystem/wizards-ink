@@ -2380,11 +2380,16 @@ impl<'a> Vm<'a> {
             }
             return Some(false);
         }
+        if self.scope(scope).live > 0 && self.task(current).scope.is_none() {
+            let results = self.scope_mut(scope).finished_results();
+            if !results.is_empty() {
+                self.close_unwound_results(results);
+                return Some(true);
+            }
+        }
         self.leave_unwound_scope(at);
         if self.scope(scope).live > 0 {
             let Some(parent) = self.task(current).scope else {
-                let results = self.scope_mut(scope).finished_results();
-                self.close_unwound_results(results);
                 return Some(true);
             };
             self.hand_over_children(scope, parent);

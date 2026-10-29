@@ -44,8 +44,10 @@ its children on the way out, the deadlock is suppressed on the failure that star
 unwind and reported once, and the results the children already delivered are still
 closed before the older owners. If a task's children still cannot run when the task
 itself finishes unwinding, they pass to the scope that started that task, which owns
-them from then on: its owner waits for them and reports their failures. In the root's own
-scopes they stay where they are while the program reports the deadlock.
+them from then on: its owner waits for them and reports their failures. The root's own
+scopes close the results their children delivered while they still hold the scope, and wait
+again if a close lets a child run; only when nothing can run and no delivered result is
+left do the stuck children stay where they are while the program reports the deadlock.
 
 ## `spawn`
 
