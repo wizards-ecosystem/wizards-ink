@@ -232,17 +232,17 @@ requires instead of producing one. That is the expected type where there is one,
 otherwise what the use itself says: `match ??? { Some(v) => v + 1, None => 0 }` makes it
 `Option<Int>`, `???(1)` in a function returning `Int` makes it `fn(Int) -> Int`, and
 `-???` returned from that function makes it `Int`. The code around a hole keeps its own
-rules, so an error it would have with any value of that type stays: `let s: String = -???`
-is an error, because nothing negates to a `String`, and a use that needed a type before any
-line gave it one is reported as it would be without the hole. A hole nothing pins down is
-reported as such, with no type. The value of such a hole never arrives, so what is computed
-from it alone fits any use: a loop over `???` runs no pass, `???.len()` never returns, and a
-call that cannot choose among several functions until it knows that value is never
-reached. The linear checker treats a hole as the value it stands for, not as an exit, so a
-resource closed twice after a hole is still reported. `wzi check --deny-warnings` is how CI
-says that a `???` left in the code is not done. A `uses` clause on a function that still
-has a hole is not checked in either direction: a clause is a proof about a body, and this
-body is not written yet.
+rules, so an error it would have with any value in the hole's place stays:
+`let s: String = -???` is an error, because nothing negates to a `String`, and a use that
+needed a type before any line gave it one is reported as it would be without the hole. A
+hole nothing pins down is reported as such, with no type. The value of such a hole never
+arrives, so what is computed from it alone fits any use: a loop over `???` runs no pass,
+`???.len()` never returns, and a call that cannot choose among several functions until it
+knows that value is never reached. The linear checker treats a hole as the value it stands
+for, not as an exit, so a resource closed twice after a hole is still reported.
+`wzi check --deny-warnings` is how CI says that a `???` left in the code is not done. A
+`uses` clause on a function that still has a hole is not checked in either direction: a
+clause is a proof about a body, and this body is not written yet.
 
 Running a program until it *reaches* a hole is a panic that says what belonged there:
 

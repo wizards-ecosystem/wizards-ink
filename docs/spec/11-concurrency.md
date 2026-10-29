@@ -27,7 +27,8 @@ out of it, or by a panic) first waits for every task the scope started to have f
 failed, or been cancelled, and then closes every result of those tasks that no `join`
 took. There is no way to leak a running task: a scope is left while one is still alive
 only when nothing in the program can run at all, and that task then passes to the scope
-above, as the end of this section says.
+above, or, in the root's own scopes, stays there while the program reports the deadlock,
+as the end of this section says.
 
 A scope retires its children between its body's owners and the owners older than the
 scope ([chapter 12](12-resources.md#every-exit-cleans-up)). On every exit (running off the
@@ -43,7 +44,8 @@ its children on the way out, the deadlock is suppressed on the failure that star
 unwind and reported once, and the results the children already delivered are still
 closed before the older owners. If a task's children still cannot run when the task
 itself finishes unwinding, they pass to the scope that started that task, which owns
-them from then on: its owner waits for them and reports their failures.
+them from then on: its owner waits for them and reports their failures. In the root's own
+scopes they stay where they are while the program reports the deadlock.
 
 ## `spawn`
 
@@ -86,7 +88,8 @@ one-shot. When `T` is linear, `Task<T>` is linear too ([chapter 12](12-resources
 
 A task's result belongs to the scope that started the task. When the scope exits, on any
 path, it first waits for its tasks to finish or be cancelled, and then closes every result
-no `join` took, in its own task and in spawn order. A handle therefore cannot outlive its
+no `join` took, in its own task and in spawn order. Under a deadlock, a result that passes
+to the scope above with its task is closed there. A handle therefore cannot outlive its
 scope. A handle that is the value of its scope, that is stored in a binding declared
 outside the scope (by assignment, through `&`, or by a mutating method such as `push`),
 that is returned or propagated by `try` out of the function, or that is captured by a
@@ -229,7 +232,8 @@ authority is admitted: where it is closed cannot be observed.
 
 A task result needs no such rule. The scope that started the task closes what no `join`
 took as it exits, in its own task, so which task runs that cleanup does not depend on the
-schedule. A task whose result's cleanup exercises authority is admitted, joined or not,
+schedule; only a deadlock that passes the task to the scope above moves it to that scope's
+owner. A task whose result's cleanup exercises authority is admitted, joined or not,
 and that cleanup counts for the scope body's task.
 
 For successful executions with equal declared limits, the language requires the scope's

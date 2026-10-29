@@ -630,7 +630,7 @@ deterministic scope, or constrained to a channel role.
 Elaboration is a total function `E(Psurface) = Pcore`. It runs after parsing, name/type
 resolution, overload selection, effect inference, and linear checking. A failed source
 node becomes `mark(expected-type, retained-children)`, and a hole `mark(t, [])` with the
-type `t` its use gave it, `Never` when nothing did; a successful checked node has
+type `t` its use gave it, `Never` in every part nothing gave; a successful checked node has
 exactly one row below. Recovery children are checked but never make a rejected program
 executable.
 
@@ -695,7 +695,7 @@ parameter follows the same rule. No borrowed value type is introduced.
 
 | Surface/lowered form | Core result |
 | --- | --- |
-| missing, `???`, refused operator | `mark(type, retained-children)`: a hole has the type its use gave it, `Never` when nothing did, and no children, while a missing node and an operator refusal carry the expected type and the refusal preserves its operands for local checking |
+| missing, `???`, refused operator | `mark(type, retained-children)`: a hole has the type its use gave it, with `Never` in every part nothing gave, and no children, while a missing node and an operator refusal carry the expected type and the refusal preserves its operands for local checking |
 | integer literal | `integer` in `Int`, or `fixed(k, n)` in the domain its context selects; the checker has proved `n` fits |
 | float literal | the finite `Float` value, or `raw(w, bits)` rounded once into the width its context selects |
 | Boolean | the corresponding value |
@@ -1026,9 +1026,9 @@ it is appended to the primary's suppressed list. If `[R-DEADLOCK]` fires while a
 unwinding owner waits for its children, its panic is appended to the primary's suppressed
 list once per failure: a failure that is or already carries the deadlock gains no second
 copy, and a child's failure attached to it brings none; the results already delivered are
-still abandoned at this point before the older owners are cleaned. Before the owner's
-last frame finishes unwinding it waits for
-those children again while any task can run. Children that still cannot run pass, with
+still abandoned at this point before the older owners are cleaned. Once the owner's last
+frame has cleaned its own owners, and before it finishes unwinding, it waits for those
+children again while any task can run. Children that still cannot run pass, with
 their results, to the scope whose child the owner is; that scope's owner waits for them
 like its own children and receives their failures, and the detached scope is freed. At
 the root they are left only when nothing can run at all. A lexical task cannot
@@ -1080,9 +1080,11 @@ one owner and one cleanup.
 
 `[R-DEADLOCK]` If `result` is absent, no task is runnable/current, at least one nonretired
 task is blocked, and no driver reply is pending, the root receives panic
-`every task is blocked: the program cannot make progress`. When nothing can run, every
-unwinding owner parked for its own children is woken first and its wait ends under
-`[R-SCOPE]`; then a root parked in a wait is woken and receives the panic at the operation
+`every task is blocked: the program cannot make progress`. When nothing can run, each
+unwinding owner parked for its own children at a scope its unwind is leaving is woken in
+turn, innermost first, and its wait ends under `[R-SCOPE]`; an owner blocked inside a
+cleanup `close` stays blocked like any task. Then a root parked in a wait is woken and
+receives the panic at the operation
 it waits in, or at its next step when it is held under `[R-CHILD-FAIL]`, so its unwind runs
 before the machine reports. Its unwind may itself unblock cleanup work; the machine
 reports only after that unwind reaches quiescence.

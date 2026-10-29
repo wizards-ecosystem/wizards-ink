@@ -195,7 +195,8 @@ Trap: Rust readers expect the vector's elements to be dropped front to back (10,
 
 Trap: Go readers expect an unread result to be dropped silently; Rust readers expect a
 dropped handle to detach the task. The order in which a scope closes several unjoined
-results is deliberately not asked: see the open conflict in the study README.
+results is deliberately not asked: see
+[Leftover results close in spawn order](README.md#leftover-results-close-in-spawn-order).
 
 ## S15 spinner (X, L, S)
 

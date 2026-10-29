@@ -70,6 +70,21 @@ call-depth limit, a child's failure, a child failure inside a `close`, a deadloc
 during the unwind, a cancelled child's late result, cancellation of the task that owns
 the scope, and a task whose stuck children pass to the scope that started it, each with
 an owner older than the scope and one its body made.
+[`-15`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-15.wzi)
+through [`-26`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-26.wzi)
+pin the hand-over and the deadlock: a failing task's stuck child passes to the root's
+scope, where the root closes its last frame's owners before it waits for the child again
+(`-15`); a root held for a child's failure takes the deadlock at its next step (`-16`); a
+root parked at a scope's end, in a `join` and in a `receive` takes it at that operation
+(`-17`, `-20`, `-21`); a cancelled owner's older `Sender` frees one of its parked children
+and the other passes up (`-18`); a hand-over under the call-depth limit suppresses the
+child's later panic on the deadlock (`-19`); a `close` that blocks again during the
+deadlock's unwind fails with the deadlock without reporting it twice (`-22`); with the
+root's own panic primary, the owners its unwind cancels pass their stuck children up, two
+levels in `-24` (`-23`, `-24`); a cancelled child that reaches its last return holding a
+linear `Token` closes it once in its own unwind (`-25`); and the unwinding root parks
+inside an older owner's `close` until the child it frees answers (`-26`). Each reports the
+deadlock exactly once.
 
 The rule sits under [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md)'s
 evidence-bound stance: ADR-0025's sentence stood without a program that showed what
@@ -94,12 +109,14 @@ left and the results no `join` took, then the older owners close. A deadlock met
 scope waits for its children is suppressed on the failure that started the unwind and
 reported once: a failure that is or already carries the deadlock gains no second copy from
 a later wait of its own or from a child's failure attached to it, and the results already
-delivered are still closed on the way out. When nothing can run, every unwinding owner
-parked for its own children is woken and its wait ends; then a root parked in a wait is
-woken and receives the deadlock at the operation it waits in, or at its next step when it
-is held for a child's failure, so its unwind runs before the machine reports. Before an
-unwinding owner's last frame finishes it waits for its children again while any task can
-run; children that still cannot run pass, with their results, to the scope whose child the
+delivered are still closed on the way out. When nothing can run, the unwinding owners
+parked at a scope their unwind is leaving are woken one at a time, innermost first, and
+each wait ends; an owner blocked inside a `close` its cleanup runs stays blocked like any
+other task. Then a root parked in a wait is woken and receives the deadlock at the
+operation it waits in, or at its next step when it is held for a child's failure, so its
+unwind runs before the machine reports. Once an unwinding owner's last frame has closed
+its own owners, it waits for its children again while any task can run; children that
+still cannot run pass, with their results, to the scope whose child the
 owner is, which owns them from then on and receives their failures, and at the root they
 are left only when nothing can run at all. A cancelled task that reaches its last return
 before a checkpoint receives the cancellation there, and its own unwind cleans the result
@@ -161,7 +178,13 @@ no working program relied on it; nothing migrates.
 `a_failing_close_never_closes_its_own_argument_again` and
 `a_scope_retires_its_children_before_older_owners` in `crates/wizc/tests/resources.rs`,
 with the programs above, on the tree walker, the VM and the native tier where each test
-names them.
+names them. `a_cancelled_child_fails_its_cancellation_boundary_at_its_last_return` in
+`crates/wizc/tests/coverage.rs` and
+`a_cancelled_child_records_its_cancellation_at_its_last_return` in
+`crates/wizc/tests/runtime_observations.rs` place `-10`'s last-return cancellation at the
+return of its spawned thunk, and `a_deep_chain_of_stuck_owners_is_woken_in_linear_passes`
+in `crates/wizc/src/vm/exec.rs` wakes a chain of a thousand stuck owners and reports one
+deadlock.
 
 ## Rationale
 
