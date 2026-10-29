@@ -4,6 +4,7 @@
 use wizc::api::Session;
 use wizc::check::{InferenceKind, InferenceResult};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+use wizc::diagnostics::Severity;
 use wizc::project::analyze_source;
 use wizc::{QueryCounts, SemanticQueryCounts};
 
@@ -154,9 +155,17 @@ fn assert_evidence(
     assert_eq!(replaced, expected_replaced.map(<[&str]>::to_vec));
 }
 
+fn error_free(session: &Session) -> bool {
+    session
+        .diagnostics()
+        .unwrap()
+        .iter()
+        .all(|diagnostic| diagnostic.diagnostic.severity != Severity::Error)
+}
+
 fn edit_and_compare(session: &mut Session, source: &str) -> EditEvidence {
     let old = results(session);
-    let old_clean = session.diagnostics().unwrap().is_empty();
+    let old_clean = error_free(session);
     let before = session.semantic_query_counts();
     session.edit("main.wzi", source.to_owned()).unwrap();
     let after = session.semantic_query_counts();
@@ -169,7 +178,7 @@ fn edit_and_compare(session: &mut Session, source: &str) -> EditEvidence {
     assert_summaries_match_fresh(session, &fresh);
     let current = results(session);
     assert_eq!(presence(&current), presence(&results(&fresh)));
-    let complete = session.diagnostics().unwrap().is_empty() && old_clean;
+    let complete = error_free(session) && old_clean;
     (executions(after, before), changed(&old, &current, complete))
 }
 
