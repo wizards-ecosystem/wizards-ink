@@ -5907,10 +5907,7 @@ impl<'a> Vm<'a> {
 
     fn park(&mut self, reason: Option<WaitReason>, site: Site) -> Trap<()> {
         // A non-root task leaves the deadlock to the root's wake in `schedule`.
-        if reason.is_some()
-            && self.nothing_can_run(None)
-            && (self.current == 0 || !self.root_parked())
-        {
+        if reason.is_some() && self.current == 0 && self.nothing_can_run(None) {
             return Err(self.deadlock(site));
         }
         let kind = match &reason {
@@ -6025,15 +6022,6 @@ impl<'a> Vm<'a> {
             }
         }
         Err(self.deadlock(site))
-    }
-
-    fn root_parked(&self) -> bool {
-        self.tasks
-            .first()
-            .and_then(Option::as_ref)
-            .is_some_and(|root| {
-                matches!(root.state, TaskState::Blocked(..) | TaskState::Waiting(..))
-            })
     }
 
     /// An unwinding task parked in a wait for its own scope (or `joining`,
