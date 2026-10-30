@@ -6,7 +6,25 @@ import { exampleArtifacts } from "../generated/examples.mjs";
 import { sitePath } from "../lib/urls";
 const { capabilities, denied, typedHole } = exampleArtifacts;
 
-const capabilityTranscript = `$ wzi capabilities examples/site/authority.wzi\n${capabilities.trimEnd()}`;
+const capabilityParts = capabilities.trimEnd().split("\n\n");
+const [running, publicApi, tests] = capabilityParts;
+const publicApiLines = publicApi?.split("\n") ?? [];
+if (
+  capabilityParts.length !== 4 ||
+  !running.startsWith("running it can:") ||
+  publicApiLines[0] !== "calling its public API can:" ||
+  publicApiLines[3] !== "  declarations:" ||
+  !tests.startsWith("running its tests can:")
+) {
+  throw new Error(
+    "the authority capabilities artifact no longer has the shape the home page excerpts",
+  );
+}
+const publicApiSummary = publicApiLines.slice(0, 3).join("\n");
+const capabilityExcerpt = [running, publicApiSummary, tests]
+  .join("\n\n")
+  .replaceAll("<repo>/", "");
+const capabilityTranscript = `$ wzi capabilities examples/site/authority.wzi\n${capabilityExcerpt}`;
 const denialTranscript = `$ wzi run examples/site/authority.wzi --allow io\n${denied.trimEnd()}`;
 const typedHoleCommand =
   "$ wzi check --format json examples/site/diagnostics/typed_hole.wzi";
@@ -180,12 +198,14 @@ const structuredData = {
           <Code
             code={capabilityTranscript}
             lang="text"
-            title="compiler report"
+            title="compiler report, excerpt"
           />
           <Code code={denialTranscript} lang="text" title="refused launch" />
           <p class="terminal-note">
             Both transcripts are captured from the current CLI and checked for
-            drift in CI. This is a whole-program check before launch, not an
+            drift in CI. The report is shown without the declarations under its
+            public API, which here are the prelude's, and without its closing
+            note. This is a whole-program check before launch, not an
             operating-system sandbox.
           </p>
         </div>
@@ -258,9 +278,8 @@ const structuredData = {
             A checked-in compiler-shaped program written in Wizzy runs on both
             non-concurrent backends in the soak gate. It is preparation for
             self-hosting, not a self-hosted compiler. <a
-              href={sitePath(
-                "design/architecture/#stage-0-and-self-hosting",
-              )}>Read the bootstrap contract</a
+              href={sitePath("design/architecture/#stage-0-and-self-hosting")}
+              >Read the bootstrap contract</a
             >.
           </p>
         </article>

@@ -1,10 +1,161 @@
 running it can:
-  fs.read
-  io
+  inferred requirements:
+    fs.read
+    io
+  declarations:
+    authority.main at <repo>/examples/site/authority.wzi:7:4 [125..129]
+      Inferred authority: fs.read, io
+      Declared authority: fs.read, io
+      Reserved headroom: none
+      Behavior: nonportable, state
+      Origin: std.fs.read (ambient)
+      Origin: std.io (ambient)
+      Forwards: none
+      Cleanup forwards: none
 
 calling its public API can:
-  nothing: no compiler-reported authority
+  inferred requirements:
+    nothing: no compiler-reported authority
+  declarations:
+    <prelude>.slice at <prelude>:6:8 [303..308]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: none
+      Cleanup forwards: T
+    <prelude>.to_list at <prelude>:10:8 [378..385]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: none
+      Cleanup forwards: none
+    <prelude>.map at <prelude>:18:8 [508..511]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: f
+      Cleanup forwards: T, U
+    <prelude>.filter at <prelude>:26:8 [650..656]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: keep
+      Cleanup forwards: none
+    <prelude>.count at <prelude>:36:8 [836..841]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: counted
+      Cleanup forwards: none
+    <prelude>.all at <prelude>:46:8 [1016..1019]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: holds
+      Cleanup forwards: none
+    <prelude>.any at <prelude>:55:8 [1175..1178]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: holds
+      Cleanup forwards: none
+    <prelude>.sum at <prelude>:64:8 [1333..1336]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: none
+      Cleanup forwards: none
+    <prelude>.last at <prelude>:72:8 [1442..1446]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: none
+      Cleanup forwards: none
+    <prelude>.reversed at <prelude>:76:8 [1512..1520]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: none
+      Cleanup forwards: none
+    <prelude>.to_set at <prelude>:86:8 [1686..1692]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: none
+      Cleanup forwards: none
+    <prelude>.map at <prelude>:94:8 [1818..1821]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: f
+      Cleanup forwards: T
+    <prelude>.sort_by_key at <prelude>:101:8 [1939..1950]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: key
+      Cleanup forwards: none
+    <prelude>.inner at <prelude>:117:8 [2331..2336]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: none
+      Cleanup forwards: none
+    <prelude>.filled at <prelude>:123:8 [2430..2436]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: none
+      Cleanup forwards: none
+    <prelude>.insert_if_absent at <prelude>:131:8 [2577..2593]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: none
+      Cleanup forwards: none
+    <prelude>.pop_front_while at <prelude>:141:8 [2761..2776]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: removed
+      Cleanup forwards: none
+    <prelude>.pop_back_while at <prelude>:151:8 [2996..3010]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: removed
+      Cleanup forwards: none
 
 running its tests can:
-  fs.read
+  inferred requirements:
+    fs.read
       via test "a missing cache is cold"
+  declarations:
+    authority.a missing cache is cold at <repo>/examples/site/authority.wzi:11:1 [203..312]
+      Inferred authority: fs.read
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: nonportable, state
+      Origin: std.fs.read (ambient)
+      Forwards: none
+      Cleanup forwards: none
+
+Inferred suspension describes parking, where pending cancellation is also delivered. Fuel checks at call entries and loop back-edges can yield or deliver cancellation without it, and this summary does not bound synchronous host-callback duration.

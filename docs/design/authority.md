@@ -165,7 +165,7 @@ report as the human output.
 | Category | Inferred requirements | Declarations |
 | --- | --- | --- |
 | `program` | Ground authority inferred for the resolved `main` | That entry function, when present |
-| `package` | Union of ground authority from all public functions in the checked source set | Every such function, including authority-free functions and the six public compiler-prelude functions |
+| `package` | Union of ground authority from all public functions in the checked source set | Every such function, including authority-free functions and every public compiler-prelude function |
 | `tests` | Union of ground authority from actual test blocks | Every test block, including authority-free tests |
 
 Each category has `inferred` and `declarations` fields. Each declaration records its

@@ -13,26 +13,26 @@ Inside a project created by `wzi new`, commands with an optional file argument u
 `run` runs `src/main.wzi`, `test` runs every test block under `src/` and `tests/`, and the
 rest take the whole project.
 
-| Command          | What it does                                                                                                                                             |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `check`          | Lex, parse, resolve, and type-check a file and its imports. `--format human`, `json`, or `sarif`; `--deny-warnings` fails on warnings.                   |
-| `capabilities`   | Report the authority of running the program, of calling its public API, and of running its tests, computed from its effects.                             |
-| `run`            | Run `fn main()` on the bytecode VM. `--allow <effect>` and `--deny-all` narrow authority before `main`; `--tree-walk` selects the reference interpreter; `--observations <dir>` writes runtime observations. |
-| `build`          | Compile a clean program in the portable scalar subset to a versioned `.wzb` image at `--output`; an existing destination is never replaced.              |
-| `test`           | Run the test blocks of one file or the whole project. `--filter`, `--json`, `--nocapture`, coverage and fault-matrix controls, and the same authority flags as `run`. |
-| `new`            | Scaffold a project: `src/main.wzi`, `tests/`, and the agent instruction files. No manifest, because nothing reads one yet.                               |
-| `fix`            | Apply the compiler's machine-applicable fixes, above all `uses` clauses, as one checked transaction; `--check` reports without writing.                  |
-| `effects`        | Print the effect tree: what every function can do.                                                                                                       |
-| `authority-transition` | Compare a selected function's authority before and after a proposed file replacement, without applying the replacement. |
-| `doc`            | Render the `///` documentation of `pub` items to one self-contained HTML page (`--private` for the rest, `--json` for the same as data).                 |
-| `explain-memory` | Show what the memory engine decided: which values move or are updated in place rather than copied.                                                       |
-| `merge`          | Resolve a merge conflict that differs only in machine-maintained `uses` clauses; intended as a Git merge driver.                                         |
-| `explain`        | Print a longer explanation of a diagnostic code; `--list` names every code that has one.                                                                 |
-| `repl`           | An interactive session on the bytecode VM, with the same authority flags as `run`.                                                                       |
-| `serve`          | Answer compiler queries over stdio, one JSON object per line.                                                                                            |
-| `lsp`            | Speak the Language Server Protocol over stdio.                                                                                                           |
-| `mcp`            | Speak the Model Context Protocol over stdio, answering only about files under `--root`.                                                                  |
-| `fmt`            | Write, or with `--check` report, the one canonical source style. There are no style options.                                                             |
+| Command                | What it does                                                                                                                                                                                                 |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `check`                | Lex, parse, resolve, and type-check a file and its imports. `--format human`, `json`, or `sarif`; `--deny-warnings` fails on warnings.                                                                       |
+| `capabilities`         | Report the authority of running the program, of calling its public API, and of running its tests, computed from its effects.                                                                                 |
+| `run`                  | Run `fn main()` on the bytecode VM. `--allow <effect>` and `--deny-all` narrow authority before `main`; `--tree-walk` selects the reference interpreter; `--observations <dir>` writes runtime observations. |
+| `build`                | Compile a clean program in the portable scalar subset to a versioned `.wzb` image at `--output`; an existing destination is never replaced.                                                                  |
+| `test`                 | Run the test blocks of one file or the whole project. `--filter`, `--json`, `--nocapture`, coverage and fault-matrix controls, and the same authority flags as `run`.                                        |
+| `new`                  | Scaffold a project: `src/main.wzi`, `tests/`, and the agent instruction files. No manifest, because nothing reads one yet.                                                                                   |
+| `fix`                  | Apply the compiler's machine-applicable fixes, above all `uses` clauses, as one checked transaction; `--check` reports without writing.                                                                      |
+| `effects`              | Print the effect tree: what every function can do.                                                                                                                                                           |
+| `authority-transition` | Compare a selected function's authority before and after a proposed file replacement, without applying the replacement.                                                                                      |
+| `doc`                  | Render the `///` documentation of `pub` items to one self-contained HTML page (`--private` for the rest, `--json` for the same as data).                                                                     |
+| `explain-memory`       | Show what the memory engine decided: which values move or are updated in place rather than copied.                                                                                                           |
+| `merge`                | Resolve a merge conflict that differs only in machine-maintained `uses` clauses; intended as a Git merge driver.                                                                                             |
+| `explain`              | Print a longer explanation of a diagnostic code; `--list` names every code that has one.                                                                                                                     |
+| `repl`                 | An interactive session on the bytecode VM, with the same authority flags as `run`.                                                                                                                           |
+| `serve`                | Answer compiler queries over stdio, one JSON object per line.                                                                                                                                                |
+| `lsp`                  | Speak the Language Server Protocol over stdio.                                                                                                                                                               |
+| `mcp`                  | Speak the Model Context Protocol over stdio, answering only about files under `--root`.                                                                                                                      |
+| `fmt`                  | Write, or with `--check` report, the one canonical source style. There are no style options.                                                                                                                 |
 
 There is no `add`, `audit`, package-install, native-output, component-output, or
 Wasm-output command. CI compiles the compiler itself for a Wasm target; that is not a Wasm

@@ -45,12 +45,12 @@ effect its operations carry, which is what appears in a `uses` clause and in the
 `std.json` reads and writes JSON. It is written in Wizzy, needs no effect, and is
 imported like the host modules, `import std.json`:
 
-| Operation | What it does |
-| --- | --- |
-| `json.parse<T>(text) -> Result<T, json.Error>` | Reads a document as `T` |
-| `json.write<T>(value) -> String` | Writes `value` as a document |
-| `json.message(error) -> String` | The error as one line: `users[1].user_name: expected String, found Int` |
-| `json.Value` | A document of any shape, with each number kept as its token's text |
+| Operation                                      | What it does                                                            |
+| ---------------------------------------------- | ----------------------------------------------------------------------- |
+| `json.parse<T>(text) -> Result<T, json.Error>` | Reads a document as `T`                                                 |
+| `json.write<T>(value) -> String`               | Writes `value` as a document                                            |
+| `json.message(error) -> String`                | The error as one line: `users[1].user_name: expected String, found Int` |
+| `json.Value`                                   | A document of any shape, with each number kept as its token's text      |
 
 Every struct and enum declared in a module that imports `std.json`, and whose parts have
 an encoding, gets one from its declaration, with

@@ -26,17 +26,30 @@ Before running a program, ask the compiler what it will reach. From the reposito
 wzi capabilities examples/site/authority.wzi
 ```
 
+The report has three parts, and each lists its inferred requirements, then its
+declarations. Abridged:
+
 ```text
 running it can:
-  fs.read
-  io
+  inferred requirements:
+    fs.read
+    io
+  declarations:
+    authority.main at examples/site/authority.wzi:7:4 [125..129]
+      Inferred authority: fs.read, io
+      Declared authority: fs.read, io
+      ...
 
 calling its public API can:
-  nothing: no compiler-reported authority
+  inferred requirements:
+    nothing: no compiler-reported authority
+  ...
 
 running its tests can:
-  fs.read
+  inferred requirements:
+    fs.read
       via test "a missing cache is cold"
+  ...
 ```
 
 Then run it with exactly that grant:
