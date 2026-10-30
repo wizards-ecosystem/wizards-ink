@@ -1764,3 +1764,5 @@ their sha256 sums are retained in the
 show that the named tests fail on these two wrong transformations; they do not measure what
 share of source-level mistakes the oracles would catch, and the other ladder levels'
 controls still bind their October baselines. G-023 is not declared held by this record.
+
+G-023's evidence at `80cf76c` is in the [declaration](milestone-declarations-2026-10-29.md).

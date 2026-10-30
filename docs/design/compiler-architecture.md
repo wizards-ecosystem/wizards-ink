@@ -291,7 +291,7 @@ are solved together. The unifier shares canonical composite types while expanded
 type size still obeys ADR-0121. These mechanisms are `implemented` and `tested` in
 the [spine record](../research/compiler-owned-spine-2026-10-02.md). The
 [current compiler matrix](../../benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
-meets Tier A; current Tier B qualification remains due.
+meets Tier A on the desktop, and the laptop reference machine meets it at `80cf76c` ([candidate record](../../benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)); current Tier B qualification remains due.
 [STATUS.md](../../STATUS.md) states the invalidation limit and
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) owns
 the finer invalidation, at the tiers
@@ -362,7 +362,8 @@ public table ownership. The five producers, inspection, observation and actual r
 boundaries are `tested` in the
 [inference](../research/compiler-budgets-2026-09-06.md#2026-10-09-immutable-inference-retirement-bill)
 and [phase](../research/compiler-budgets-2026-09-06.md#2026-10-09-immutable-phase-retirement-bills)
-records. Applicable unattended qualification remains outstanding.
+records. The retention soak and the nightly compiler-memory job qualify them at `80cf76c`
+([declaration](../research/milestone-declarations-2026-10-29.md)).
 
 The controlled retention query snapshots active and spare handles, releases state locks,
 then counts semantic owners reachable from those immutable archives. It counts owned
@@ -637,8 +638,7 @@ structural, initialization, ownership and borrow checks. This producer contract 
 [failure-origin record](../research/semantic-oracles-2026-09-05.md#2026-10-09-compiler-failure-origins).
 Constructed and portable programs may execute without a source catalogue. Runtime
 observations and CLI failure-path reporting are `tested` through the
-[test coverage and fault matrix](tooling.md#test-coverage-and-fault-matrix); G-058 still
-awaits its declaration.
+[test coverage and fault matrix](tooling.md#test-coverage-and-fault-matrix); G-058 is held at `80cf76c` ([declaration](../research/milestone-declarations-2026-10-29.md)).
 
 ## Diagnostics are data
 

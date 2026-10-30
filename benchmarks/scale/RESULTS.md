@@ -3,15 +3,81 @@
 Every number here is one sample from one machine, read from the retained records
 identified with its table. An external record is identified by its path and SHA-256.
 The method and the two published tiers are in [README.md](README.md#thresholds).
-The October 10 record meets Tier A on the desktop. On the laptop runner, the reference
+The current record, measured at `80cf76c` on the laptop reference machine, meets Tier A. The
+October 10 record meets Tier A on the desktop. The laptop runner has been the reference
 machine since
 [ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md),
-Tier A's cold-open bound is 7.41 s
+and on it Tier A's cold-open bound is 7.41 s
 ([ADR-0172](../../docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)).
 A complete current Tier B record still awaits an uncontended host; the October 9 record
 retains its edit, completion and rename misses. No measurement declares
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
-held; the owner makes that declaration.
+held; a declaration does, and the release delegate
+[ADR-0167](../../docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)
+names declared it held at `80cf76c` on the candidate record below
+([declaration](../../docs/research/milestone-declarations-2026-10-29.md)).
+
+## Candidate 80cf76c on the laptop reference machine
+
+The M1 candidate `80cf76c5a08f1883b03ecf58830ef476187fe1a0` was measured on the laptop
+reference machine on 2026-10-29 for [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)'s
+Tier A and for [G-031](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)'s
+paired latency, from one run. Tier A's cold-open bound on this machine is 7.41 s
+([ADR-0172](../../docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md));
+every other bound is the published one. This record does not declare a roadmap row held.
+
+Host: The-Wizards-Wand, LMDE 6 (Linux 6.1), Intel Core i7-10510U (4 cores, 8 logical
+processors), 31 GB, `rustc 1.97.1`, release profile, PowerShell 7. Procedure
+([ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)):
+the benchmark binary was built first; the run then waited until no build, test or benchmark
+process ran and the one-minute load average was under 0.3 (it was 0.01), then
+three minutes more. `benchmarks/scale/run.ps1 -Lines 10000,100000` ran from 16:59:30 to
+17:03:03 UTC, so the regular 100K run follows the 10K one. It wrote its record outside the
+tree, from a worktree that was clean before and after, with the repository's Actions runner
+stopped and no other job on the laptop. The runner does not establish a quiet host; this
+procedure does.
+
+| Regular 100,885 lines | Cold (s) | No-op (ms) | Edit (s) | Hover (ms) | Completion (s) | Rename (s) | Cancellation answer (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Tier A bound | under 7.41 | under 10 | under 1 | under 10 | under 5 | under 5 | under 5 |
+| `80cf76c`, laptop | 7.246 | 1.723 | 0.747 | 1.061 | 1.542 | 4.143 | 0.111 |
+| `0476ae39`, laptop, settled | 6.957 | 1.733 | 0.562 | 1.118 | 1.507 | 3.674 | 0.106 |
+| `0476ae39`, desktop | 4.691 | 1.121 | 0.385 | 0.694 | 1.162 | 2.552 | 0.201 |
+
+Against `0476ae39` measured the same way on the same machine, the candidate's one-token edit
+takes 1.33 times as long and its rename 1.13 times as long; both are
+within their bounds. The desktop row shows the host gap ADR-0172 scales for.
+
+| Shape | Actual lines | Cold (s) | Edit (s) | Completion (s) | Rename (s) | Peak working set (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| regular | 10,093 | 0.734 | 0.113 | 0.182 | 0.401 | 92.2 |
+| regular | 100,885 | 7.246 | 0.747 | 1.542 | 4.143 | 754.0 |
+| irregular | 101,916 | 7.952 | 0.800 | 1.634 | 7.702 | 891.9 |
+| holes | 101,045 | 7.899 | 1.757 | 1.680 | 4.224 | 911.3 |
+| selfhost | 2,473 | 0.302 | 0.048 | 0.041 | 0.079 | 31.5 |
+
+Only the regular shape at 100K lines is held to Tier A; the other rows are observations.
+
+The G-031 pairing comes from the same run: `expectedType` and `prefixTypability` sampled
+alternately at one between-token argument position, as
+[README.md](README.md#what-runs) describes `prefix_pairing`. The bound is a `prefixTypability`
+p50 within twice the `expectedType` p50.
+
+| Workload | Actual lines | `expectedType` p50 (ms) | `prefixTypability` p50 (ms) | p50 ratio | Within twice |
+| --- | ---: | ---: | ---: | ---: | --- |
+| regular | 10,093 | 179.947 | 202.466 | 1.125 | yes |
+| regular | 100,885 | 1609.055 | 1788.375 | 1.111 | yes |
+| compiler rehearsal | 2,473 | 39.251 | 43.940 | 1.119 | yes |
+
+This establishes Tier A's seven bounds at regular 100K lines and G-031's pairing at the three
+workloads the [completion order](../../ROADMAP.md#m1-completion-order) names, on one
+machine, from one sample each. It does not establish Tier B at 1M lines, which gates the
+Foundation Baseline, any other machine, or run-to-run variance. The earlier development
+pairings (`6fd674af`, `92df1e52`, `1836dc59`, `b378ffef`) are not evidence at this
+revision.
+
+The retained record is `benchmarks/scale/gate-2026-10-29.json` (SHA-256
+`25737789c5a0e3d94faaad052c8dfa60bc7857618711063b7cb26ace8ed9bc16`; release binary SHA-256 `8b7c9fedaa4c16687879497197f145927709b4f82783f0d7383270bec837755b`).
 
 ## 2026-10-29: the laptop runner's host ratio
 
@@ -29,7 +95,9 @@ Host: The-Wizards-Wand, LMDE 6 (Linux 6.1), Intel Core i7-10510U (4 cores, 8 log
 processors), 31 GB, `rustc 1.97.1`, release profile, PowerShell 7. The desktop record states
 "Idle at start after a sustained settle interval", so the laptop run started the same way:
 with the benchmark already built, it waited until no build, test or benchmark process ran
-and the one-minute load average was under 0.3, then three minutes more. It ran from
+and the one-minute load average was under 0.3, then three minutes more. It ran
+`-Lines 10000,100000`, so the regular 100K run follows the 10K one, as it does in the
+candidate run. It ran from
 14:54:06 to 14:55:57 UTC from a worktree that was clean before and after, with no other job
 on the laptop.
 
@@ -48,6 +116,35 @@ the moment the candidate's run ended and without a settle interval, opened in 7.
 is not used because its conditions were not the desktop record's (external record
 `quiet-52e456e2/ratio/gate-0476ae39-2026-10-29.json` on the laptop, SHA-256
 `986a5b8d13fbece5379aa8f191f8c6f42f4c4250c130c70080e8a0682691ebcd`).
+
+## 2026-10-22: prefix-typability pairing, development runs at b378ffef
+
+These development runs are not quiet-host qualified and qualify nothing. They sampled the
+pairing at the clean compiler `b378ffef` in three runs, each alternating `expectedType` and
+`prefixTypability`. They were retained outside the repository and are recorded here so the
+pairing history is complete.
+
+| Run | Workload | Actual lines | `expectedType` p50 (ms) | `prefixTypability` p50 (ms) | p50 ratio |
+| --- | --- | ---: | ---: | ---: | ---: |
+| a | regular | 10,093 | 209.452 | 213.602 | 1.020 |
+| a | regular | 100,885 | 1756.181 | 1774.980 | 1.011 |
+| a | selfhost | 2,473 | 57.005 | 52.531 | 0.922 |
+| b | regular | 10,093 | 180.885 | 184.335 | 1.019 |
+| b | regular | 100,885 | 2772.420 | 2856.193 | 1.030 |
+| b | selfhost | 2,473 | 44.215 | 42.624 | 0.964 |
+| c | regular | 10,093 | 181.327 | 201.833 | 1.113 |
+| c | regular | 100,885 | 1507.222 | 1527.882 | 1.014 |
+| c | selfhost | 2,473 | 44.773 | 43.367 | 0.969 |
+
+The retained external records are kept on the laptop runner under
+`archive/pc-2026-10-25/build/m1-20261015/reports/query-scale/`:
+`witness-2026-10-22a.json` (SHA-256
+`fc6ce66de8a81076a50859c433fccbbeb34143fe79aeda0592546ebf8606f810`),
+`witness-2026-10-22b.json` (SHA-256
+`d0e5053ef2fb40f89b749b6747db0d552645eb1bac73ddc537bc6b9395bd2c8b`) and
+`witness-2026-10-22c.json` (SHA-256
+`caca4f2153426ae693a4218ff5095ad16e34f97e585d4c1c8400fadbebe2d327`). Their host is the
+owner's desktop (Windows 11, 24 logical processors), not a quiet host.
 
 ## 2026-10-10: current compiler matrix
 

@@ -8,6 +8,53 @@ correctness grade. This report separates the historical run from work being comp
 against the current compiler. The [research method](RESEARCH.md) defines the evidence
 needed for the final assessment.
 
+## Requalified at 80cf76c
+
+The M1 candidate `80cf76c5a08f1883b03ecf58830ef476187fe1a0` was requalified on 2026-10-29:
+130 of the 150 catalogue tasks have a qualified comparison, against the
+majority of 76 that [G-056](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
+asks for, and all 150 dispositions were refreshed on a `wzi` built from that revision. The
+previous binding, of 2026-10-24, qualified 130. The [qualification record](qualification.json)
+binds each entry to its source bytes, its four drivers, the run that executed them and its
+review; the [2026-10-22 refresh](#refreshed-qualification-2026-10-22) below describes what a
+qualified entry carries.
+
+Host: Windows 11 (10.0.26200), Intel Core i7-13700KF, 24 logical processors, `rustc 1.97.1` (`windows-gnu`),
+Python 3.13.7, Go 1.27.0, and a release `wzi` built from the clean tree of the revision
+(SHA-256 `ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5`). This is the pinned toolchain `ci.yml` uses; the previous
+binding ran under Python 3.14.
+
+Procedure: the harness unit tests; the release `wzi` build with its provenance receipt, taken
+on the clean tree; the full catalogue at the 120-second process budget; manifest
+reconciliation; then, for each of the ten comparison families, the driver builds and one run on
+the five routes (the Wizzy VM, the Wizzy tree walker, Python, Go and Rust) with one warmup and
+three timed samples, checked against the family oracle; and `qualify.py` with the 2026-10-24
+record as `--previous`, archived as `results/qualification-130-2026-10-24.json`, and
+`results/review-batch15-2026-10-23.json` as `--reviews`. No problem, driver or oracle byte
+changed since the previous binding (`628f3714`), so the reviews and readability judgments carry
+over, and the run refused to start otherwise. The harness labels its timings contended
+development observations; qualification does not rest on them.
+
+| Measure | Result |
+| --- | --- |
+| Full catalogue, 131 present programs | all 131 pass on both backends with 620 test blocks each |
+| Comparison families complete | 10 of 10 |
+| Qualified tasks | 130 of 150 (130 before) |
+| LC271 | passes; not qualified, because its statement is premium-only and no original contract can be bound |
+
+The catalogue run is `results/catalogue-80cf76c5.json` (SHA-256 `09381ebdd2051687f1f550b76ad5573a42e7286a08da144d17e6c55a0d1c6c91`) and the
+qualification is `qualification.json` (SHA-256 `4e376b831880ea1e199a0951fb3e234674c4eb5b03fc90d1c0e61ce6716aad0e`), both tracked in this
+directory. The receipts (builds, runs, inputs and outputs, in the previous binding about 200 MB)
+stay outside the repository at the laptop runner's archive, `~/wzk/archive/leetcode-receipts-80cf76c5/`, bound by the digests in the
+JSON's `inputs.comparisonRuns`.
+
+This establishes that the qualified solutions still pass on every route against their
+independent oracles at this revision, on one machine. It does not establish a human reading of
+any solution: readability scores are source judgments from reviewers who did not write the code,
+and complexity is argued from source. The obligations a qualified program does not cover, and
+the four library gaps G-056 leaves open (entry APIs, ranges, builders and graph
+algorithms), are unchanged from the refresh below.
+
 ## Refreshed qualification, 2026-10-22
 
 130 of the 150 catalogue tasks have a qualified comparison, up from 76: an idiomatic,

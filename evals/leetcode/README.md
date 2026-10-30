@@ -124,12 +124,13 @@ The report grades seven dimensions A to F. A grade without evidence rows is not 
 
 ## Retained checkpoints
 
-The current evidence is the 2026-10-22 refresh, requalified on 2026-10-24 after LC73,
-LC210 and LC211 adopted `List.any`. The
-[full-catalogue run](results/catalogue-6dfa832f.json) at clean commit `6dfa832f` checks all
-131 present programs at a 120-second process budget: 130 pass on both backends with 615 test blocks each, and LC271
-times out ([WZA-011](findings/WZA-011-unbounded-generic-list-argument-cost.md)). The
-[qualification record](qualification.json) qualifies 130 of the 150 tasks, up from 76 before the refresh:
+The current evidence is the requalification at `80cf76c` ([REPORT](REPORT.md#requalified-at-80cf76c)),
+which reran the 2026-10-22 refresh on a `wzi` built from that revision. The
+full-catalogue run `results/catalogue-80cf76c5.json` at clean commit `80cf76c5` checks all
+131 present programs at a 120-second process budget: all 131 pass on both backends with
+620 test blocks each, and LC271 passes but stays unqualified, because its statement is premium-only
+([WZA-011](findings/WZA-011-unbounded-generic-list-argument-cost.md)). The
+[qualification record](qualification.json) qualifies 130 of the 150 tasks, up from 76 before the 2026-10-22 refresh:
 every comparison family ran its full original-domain population on the VM, the tree
 walker, Python, Go and Rust against an independent oracle, with allocation observers and
 one warmup and three timed samples. The [REPORT](REPORT.md) gives the counts per category

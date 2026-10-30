@@ -9,7 +9,7 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 
 | Fact | State | Evidence |
 | --- | --- | --- |
-| Program milestone | M0 (law reconciliation) held on 2026-09-06 ([declaration](docs/research/milestone-declarations-2026-09-06.md)); M1 (Foundation repair and the final pre-baseline surface) in progress, with every feature row implemented and tested on its current execution paths ([record](docs/research/m1-surface-completion-2026-10-15.md)) and its declarations waiting on foundation qualification; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
+| Program milestone | M0 (law reconciliation) held on 2026-09-06 ([declaration](docs/research/milestone-declarations-2026-09-06.md)); M1 (Foundation repair and the final pre-baseline surface) held on 2026-10-29 at `80cf76c`, declared by the release delegate ([ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)) ([declaration](docs/research/milestone-declarations-2026-10-29.md)), with the later stages of G-029, G-092, G-110 and G-120 still open; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
 | Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root; nothing narrows it below the entry and no standard-library operation takes one, so authority below the entry is still ambient | [ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) |
 | Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that runs on both backends, not a compiler that builds the compiler | [rehearsal and checks](generated/README.md#the-self-hosting-rehearsal) |
 | Packages | Not built: no resolver, lockfile, registry, or build plugins, and no manifest; `wzi new` writes none because nothing would read one | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |
@@ -31,17 +31,17 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 | Numerics and bytes | `Int8` to `Uint128` with exact contextual literals, the bit operators, raw `Float32` and `Float64`, and `Bytes` with copy-on-write slices, endian access, checked UTF-8 and byte file I/O, on the tree walker, VM and native tier | 128-bit arithmetic, raw `%` and byte operations run through attributed VM fallback inside native code; portable bytecode v1 refuses the domains; no network byte I/O exists |
 | Tree walker | The reference interpreter | Shared non-concurrent subset only; it refuses concurrency explicitly |
 | Bytecode VM | The default runner for `run` and `test` | Where structured concurrency lives |
-| Independent semantic checks | Mathematical integer expectations and bounded Core references cover calls, control, snapshot captures, owner delivery, cleanup and suspension. Structural, initialization, ownership and borrow validation surrounds ownership optimization. Pointwise primitive facts check typed operands, annotations, returns and ordered call seating. Debug source, memory-rewrite and native preparation/join inspections and a finite complete-native arithmetic/control domain are implemented and tested | [Selected conformance and sensitivity evidence](docs/research/semantic-oracles-2026-09-05.md) and [pass contracts](docs/design/compiler-architecture.md#pass-contracts); unknown projected and producer-classified representations remain a trust boundary. The references admit named finite subsets; suspension observations certify a bounded protocol, and translation checks do not prove arbitrary native code. Every oracle test passed in the merge tier at `3b2fea43`; G-023's declaration waits for the combined candidate's merge tier and unattended runs |
-| Interfaces | Explicit `interface` and `conform` declarations, coherent conditional conformance, UFCS requirements and authority ceilings; the eight interface crucibles run on the applicable backends; `try` converts a differing error through its one `ConvertsTo` conformance on the `Err` path | [Implementation and tests](docs/research/explicit-interfaces-2026-10-02.md); G-046 remains open pending its hold dependencies and declaration |
+| Independent semantic checks | Mathematical integer expectations and bounded Core references cover calls, control, snapshot captures, owner delivery, cleanup and suspension. Structural, initialization, ownership and borrow validation surrounds ownership optimization. Pointwise primitive facts check typed operands, annotations, returns and ordered call seating. Debug source, memory-rewrite and native preparation/join inspections and a finite complete-native arithmetic/control domain are implemented and tested | [Selected conformance and sensitivity evidence](docs/research/semantic-oracles-2026-09-05.md) and [pass contracts](docs/design/compiler-architecture.md#pass-contracts); unknown projected and producer-classified representations remain a trust boundary. The references admit named finite subsets; suspension observations certify a bounded protocol, and translation checks do not prove arbitrary native code. Every oracle test passed in the merge tier at `80cf76c`, on which G-023 is held ([declaration](docs/research/milestone-declarations-2026-10-29.md)) |
+| Interfaces | Explicit `interface` and `conform` declarations, coherent conditional conformance, UFCS requirements and authority ceilings; the eight interface crucibles run on the applicable backends; `try` converts a differing error through its one `ConvertsTo` conformance on the `Err` path | [Implementation and tests](docs/research/explicit-interfaces-2026-10-02.md); G-046 is held at `80cf76c` ([declaration](docs/research/milestone-declarations-2026-10-29.md)). Every crucible enters native code with VM fallback; none runs wholly native |
 | Effects | Rank-1 inference across the call graph; `uses` checked both ways; stored and returned function types carry effect rows ordered by inclusion, and a value is held to the row it flows into | By-value and `read` parameter callbacks stay capture-polymorphic; an `inout` function slot has a fixed row; `wzi fix` does not write rows |
 | Authority | Compiler-computed report; whole-program `--allow` and `--deny-all` narrowing at launch, for `run`, `test` and `repl`; the root `Caps` it authorizes handed to `fn main(caps: Caps)` | Attenuation, scoped grants, capability-taking primitives, and package approval are M2 work |
 | Resources | Structural linearity, one unwind, derived reverse-order cleanup; every deferred-drop drain keeps the per-turn bound, teardown included, through synthetic teardown turns | No standard-library resource handles; some data positions stay forbidden |
 | Concurrency | Green tasks, scopes, channels, cancellation, deterministic simulation; `Transfer` is derived structurally, a resource moves between tasks with one owner and one close at every handoff, crossings are counted as move, copy or promote, a scope closes its children's leftover results in its own task at exit, children still blocked when their owner finishes unwinding under a deadlock pass with their results to the scope above, and no task handle outlives its scope | One host thread; no shared mutable state; VM only; a copy at a crossing is copy-on-write sharing in this runtime; a channel left holding an effectful payload inside `scope deterministic` is refused |
 | Collections | Insertion-ordered maps and sets over one tombstoned representation; deque drains, `insert_if_absent`, the `Iterator` interface and the aggregate helpers the graded catalogue needed | Maps never reach the native tier by design; `for` does not consume an iterator |
 | Serialization | Derived JSON over an ordinary `std.json` loaded from the embedded standard-source registry: one encoding per type, exact integers, byte arrays, labeled variants, external names and path-aware errors | A type has an encoding only when its module imports `std.json`; map values and reused generic values need `Copy` |
-| Compiler queries | Typed holes, `expectedType`, `allowedEffects`, `contextFor` with authority, ownership, cleanup and suspension facts, and `prefixTypability` with witnesses, through `serve`, MCP and the LSP | A diagnostic-free published program can supply a one-check prefix witness; fallback search may use up to three checks. Quiet-host latency qualification is outstanding |
+| Compiler queries | Typed holes, `expectedType`, `allowedEffects`, `contextFor` with authority, ownership, cleanup and suspension facts, and `prefixTypability` with witnesses, through `serve`, MCP and the LSP | A diagnostic-free published program can supply a one-check prefix witness; fallback search may use up to three checks. Paired 10K and 100K latency qualified at `80cf76c` on one machine, the laptop reference machine [ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md) names ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)) |
 | Tooling | Every command in the [CLI reference](site/src/content/docs/reference/cli.md); `wzi --help` at the same revision is the fact | No released editor integration |
-| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); configurable editor and query operations enter [declared compiler limits](docs/research/compiler-budgets-2026-09-06.md). Completed and partially completed checker results have tested producer-side cleanup admission. Request-scoped query answers, active request-error messages, recoverable load failures, and semantic rename rejections use controlled normal retirement at their publication or conversion boundary. The language server cancels withdrawn requests and bounds queued frames and bytes without blocking cancellation. Shared services admit aggregate program, module, text and buffer state before publication; LSP file authorities are local-only. The [historical soak](benchmarks/editor-retention/RESULTS.md) covers twelve input, trait and arena dimensions at its named revision. The current ordinary gate covers twenty-six semantic and thirty-eight ordinary owner dimensions, including one retirement-bill scalar per owned inference, linearity, effect, reach and determinism result, with flat byte and owner floors across seven workloads; applicable retained soak and memory qualification for these expanded observations remains outstanding |
+| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); configurable editor and query operations enter [declared compiler limits](docs/research/compiler-budgets-2026-09-06.md). Completed and partially completed checker results have tested producer-side cleanup admission. Request-scoped query answers, active request-error messages, recoverable load failures, and semantic rename rejections use controlled normal retirement at their publication or conversion boundary. The language server cancels withdrawn requests and bounds queued frames and bytes without blocking cancellation. Shared services admit aggregate program, module, text and buffer state before publication; LSP file authorities are local-only. The [historical soak](benchmarks/editor-retention/RESULTS.md) covers twelve input, trait and arena dimensions at its named revision. The current ordinary gate covers twenty-six semantic and thirty-eight ordinary owner dimensions, including one retirement-bill scalar per owned inference, linearity, effect, reach and determinism result, with flat byte and owner floors across seven workloads; the [retention soak](benchmarks/editor-retention/RESULTS.md#soak-at-80cf76c) and the nightly compiler-memory job qualify them at `80cf76c`, within one release run on one machine, the laptop runner |
 | Portable bytecode | A verified, budgeted scalar v1 contract and detached runner; the [Wizard's OS scalar procedure](docs/os-userland.md#scalar-compiler-handoff) is prepared for source-bound qualification at one pinned reachable revision | The remote two-clean-build comparison, Wizard's OS adapter, target ABI result, full-language compatibility, OS gate, G-082, and Foundation Gate 1 remain open |
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
@@ -50,33 +50,33 @@ site build select the laptop runner; Windows, macOS, coverage and scheduled nigh
 select GitHub-hosted runners. The laptop has passed an
 [Actions prerequisite check](https://github.com/wizards-ecosystem/wizards-ink/actions/runs/40028287678) for
 Python 3.13.7, TLS, SQLite, temporary virtual environments and retained artifact delivery;
-the ordinary compiler and site jobs still need to run at the combined candidate. The
-[latest local gate](docs/research/milestone-declarations-2026-09-06.md#the-gate)
-passes on Windows GNU and on Linux under WSL; macOS has never been exercised. Inspected
+the ordinary compiler and site jobs have not run at `80cf76c`; they run when it is pushed. The
+[declaration's gate](docs/research/milestone-declarations-2026-10-29.md#the-gate)
+passes at `80cf76c`: the merge tier on Windows 11, and the laptop Linux runner's compiler-memory,
+AddressSanitizer, soak, coverage, fuzz and Miri jobs, which `scripts/nightly.py` runs unattended
+outside Actions. The [earlier local gate](docs/research/milestone-declarations-2026-09-06.md#the-gate)
+passed on Windows GNU and on Linux under WSL; macOS has never been exercised. Inspected
 hosted jobs were refused before any step ran because of account payment/spending
 restrictions; hosted platform qualification remains open.
 
 ## Implemented but experimental or incomplete
 
-M1's feature implementations are ahead of its qualification and declarations.
-The [completion order](ROADMAP.md#m1-completion-order) retains every remaining gate.
-Integrated on `main` and passing the merge tier: the `read` parameter mode and its
+M1 and its non-standing rows are held at `80cf76c`
+([declaration](docs/research/milestone-declarations-2026-10-29.md)); each entry below states where
+its behavior stops. Implemented and passing the merge tier at `80cf76c`: the `read` parameter mode and its
 cleanup/default argument checks, the WZA-010 indexed and keyed place repair, the WZA-014
 tree-walker replacement transfer, recovery for malformed interpolation and rejected nested
 function declarations (WZA-005, WZA-006), G-055's refusal diagnostics, the approved
 `List.any` helper, and the Miri fixture-embedding repair. The
-[audit qualification](evals/leetcode/qualification.json) was rebuilt after LC73, LC210
-and LC211 adopted `List.any`: all ten comparison families and the full catalogue ran
-again at `6dfa832f`, before the WZA-005, WZA-006 and WZA-014 compiler changes, and 130 of
-150 tasks remain qualified. WZA-011 is repaired on `main`: a direct call whose type arguments are all `Copy` runs
+[audit qualification](evals/leetcode/qualification.json) was rebuilt at `80cf76c`: all ten
+comparison families and the full catalogue ran again, and 130 of 150 tasks are qualified.
+WZA-011 is repaired: a direct call whose type arguments are all `Copy` runs
 the callee's Copy plan, so a shared list passes and slices there without a copy; the
-calls that still run the general plan are the [cost model's](docs/design/memory.md#cost-model).
-LC271 passes outside a qualification run; it is a premium task, so the requalification
-at the candidate re-runs it and leaves it unqualified.
-The quiet-host measurements, exact-candidate unattended qualification and declarations
-remain outstanding. Under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) the integrator declares M1 rows as release
-delegate. G-135 is part of the declaration packet; the four standing rows retain their
-later delivery stages. G-030's acceptance is the study's executable answer keys; the six-reader
+calls that still run the general plan are the [cost model's](docs/design/memory.md#cost-model),
+and `wzi explain-memory` names each with its reason. That residual disagrees with spec/03's O(1)
+slice law and is recorded for the owner. LC271 is a premium task; it passes and stays
+unqualified in the requalification at `80cf76c`. G-029, G-092, G-110 and G-120 keep their
+later delivery stages open. G-030's acceptance is the study's executable answer keys; the six-reader
 study is G-136, a Gate 2 item ([ADR-0166](docs/decisions/0166-the-reader-study-gates-the-public-preview.md)), and no predictability result is claimed
 until it holds.
 
@@ -97,9 +97,11 @@ until it holds.
   ([owner observation record](docs/research/compiler-budgets-2026-09-06.md#2026-10-09-semantic-archive-owner-observations));
   those ordinary observations do not refresh historical soak qualification. The
   [2026-10-10 compiler matrix](benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
-  meets Tier A on the regular 100K workload at `0476ae39`; later query changes touch a
-  measured path, so current Tier A qualification remains pending, and Tier B remains due
-  for the Foundation Baseline ([program map](ROADMAP.md#program-map)).
+  meets Tier A on the regular 100K workload at `0476ae39` on the owner's desktop, and the
+  laptop, the reference machine since
+  [ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md),
+  meets it at `80cf76c` under [ADR-0172](docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)'s 7.41 s cold-open bound ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine));
+  Tier B remains due for the Foundation Baseline ([program map](ROADMAP.md#program-map)).
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
   editor operations it supports. One answer differs in precision: catalogued `members`
   returns a list, so a position that is no member access and one whose receiver admits
@@ -116,7 +118,7 @@ until it holds.
   mismatches and bounded matrix refusal as failures; the matrix labels publication
   `unassessed` because the CLI receives no program-specific publication contract. The
   tree-walker combination is explicitly refused. The implementation and CLI boundary are
-  `tested`; G-058 still awaits its declaration.
+  `tested`, and G-058 is held at `80cf76c` ([declaration](docs/research/milestone-declarations-2026-10-29.md)).
 
 - **Inference transactions and checker ownership.** One transaction owns every
   speculative checker mutation, and probing, patterns, exclusivity, marks, hole fits
@@ -139,18 +141,19 @@ until it holds.
   request-scoped answers, CLI failure output and every LSP reply carrier, and inputs,
   phase results, session versions and database destruction retire owner by owner through
   the spine's records ([implementation record](docs/research/compiler-budgets-2026-09-06.md),
-  [spine record](docs/research/compiler-owned-spine-2026-10-02.md)). The source-bound local
-  Linux memory qualification is `pass` under a 1,073,741,824-byte `RLIMIT_AS` ceiling, and
+  [spine record](docs/research/compiler-owned-spine-2026-10-02.md)). The source-bound
+  Linux memory qualification is `pass` under a 1,073,741,824-byte `RLIMIT_AS` ceiling, most
+  recently on the laptop runner at `80cf76c`, and
   the compiler-budget fuzz target belongs to the seven-target matrix on which G-025 is
   held ([fuzzing record](docs/research/fuzzing-matrix-2026-09-10.md),
   [declaration](docs/research/milestone-declarations-2026-09-22.md)); no hosted runner has
   executed it. The retained-state plateau G-024 requires is `tested`, within one release
   run on one machine, by the
-  [editor-retention soak of 2026-10-03](benchmarks/editor-retention/RESULTS.md); the
-  [2026-10-10 scale matrix](benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
-  qualified inference reuse within every Tier A bound at `0476ae39`. Later query changes
-  require refreshed Tier A measurements; Tier B qualification remains due for its separate
-  Foundation bounds.
+  [editor-retention soak at `80cf76c`](benchmarks/editor-retention/RESULTS.md#soak-at-80cf76c)
+  on the laptop runner, and the laptop's scale matrix qualifies inference reuse within every
+  Tier A bound at the same revision ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)). G-024 is
+  held on that evidence ([declaration](docs/research/milestone-declarations-2026-10-29.md));
+  Tier B qualification remains due for its separate Foundation bounds.
 
 - **Guest-call budget.** G-027 implements validated
   default/explicit profiles, per-task admission, typed host failures, CLI controls,
@@ -230,6 +233,12 @@ ergonomic forms, are implemented and listed above.
   The [contributor gate](CONTRIBUTING.md#getting-set-up) also checks the measurement
   runner behind `stack-profile`, which plain Clippy does not build.
 - Deadlock is a runtime error. The language offers no static liveness guarantee.
+- A running program has no memory budget. The guest call-depth budget stops explicit
+  recursion near its 65,536 default, but implicit cleanup is exempt and depth bounds neither
+  total live frames, task creation, memory nor steps
+  ([spec 07](docs/spec/07-errors.md#guest-call-depth-budget)), so a `close` that creates a
+  resource in its own cleanup grows memory until the host aborts the process. A memory budget
+  is future work, not an M1 repair.
 - Scheduling is single-threaded and schedule-deterministic. That is a property of this
   scheduler, not a language guarantee, and it is weaker than the schedule independence a
   `deterministic` scope buys.
@@ -252,7 +261,12 @@ The retained record is
 0.226× to 1.284×, with matching checksums, balanced counters, and `tested` native hot
 paths. It is bound to a clean commit and tree, on one Windows machine with one CPU and one
 toolchain pairing. It is not a general claim that Wizzy is faster than Go, and it says
-nothing about variance across machines. Full method and every retained run are in
+nothing about variance across machines. At `80cf76c` the gate was measured twice on the
+laptop reference machine
+[ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md) names,
+and it is not held there: `cow_unique` and `green_fanout` exceed 1.5 times Go in both
+samples ([results](benchmarks/memory/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
+No M1 row or stage takes the gate as acceptance. Full method and every retained run are in
 [benchmarks/memory/RESULTS.md](benchmarks/memory/RESULTS.md).
 
 ## Release readiness

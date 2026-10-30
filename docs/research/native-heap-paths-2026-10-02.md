@@ -275,8 +275,9 @@ it, so the workflow now reads as the nightly tier runs. The retained runs above 
 
 The other two clauses, the structural `unsafe` test and the allocator fault injection, are
 unchanged; [the sanitizers record's table](runtime-tcb-sanitizers-2026-09-22.md#g-026s-acceptance-item-by-item)
-gives all four with their classes. The row stays open until the release delegate declares
-it under [ADR-0167](../decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md).
+gives all four with their classes. The release delegate declared the row held at `80cf76c` under
+[ADR-0167](../decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md), on the
+Miri and AddressSanitizer runs at that revision ([declaration](milestone-declarations-2026-10-29.md)).
 
 ## Limits
 

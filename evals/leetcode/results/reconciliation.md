@@ -8,8 +8,8 @@ Implementation review: current-source-reviewed: 131, not-reviewed: 19.
 Scope review: review-inputs-changed: 150. Catalog identity joins matching: 150/150.
 Review freshness compares recorded hashes with current files. Scope freshness also includes the catalog and cited law/context; its implementation snapshot never credits a solution or a run.
 Changed recorded scope context: `ROADMAP.md`, `STATUS.md`, `docs/decisions/0003-value-semantics-inout.md`, `docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md`, `docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md`, `docs/spec/02-bindings-and-mutation.md`, `docs/spec/03-types.md`, `docs/spec/05-functions.md`, `docs/spec/10-traits.md`.
-Current verification: not-run: 19, pass: 130, timeout: 1.
-Recorded process budgets: pass at 120s: 130, timeout at 120s: 1.
+Current verification: not-run: 19, pass: 131.
+Recorded process budgets: pass at 120s: 131.
 Each budget applies to one subprocess, not the whole file. A pass at a longer budget does not establish a pass at a shorter one; earlier observations remain retained.
 
 | Problem | File present | Historical author status | Implementation review | Recorded scope assessment | Scope freshness | Current verification | Process budget (s) |
@@ -113,7 +113,7 @@ Each budget applies to one subprocess, not the whole file. A pass at a longer bu
 | lc0261_graph_valid_tree.wzi | False | unreported | not-reviewed | primary-contract-verification-pending | review-inputs-changed | not-run | — |
 | lc0268_missing_number.wzi | True | unreported | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
 | lc0269_alien_dictionary.wzi | False | unreported | not-reviewed | primary-contract-verification-pending | review-inputs-changed | not-run | — |
-| lc0271_encode_and_decode_strings.wzi | True | pass | current-source-reviewed | primary-contract-verification-pending | review-inputs-changed | timeout | 120 |
+| lc0271_encode_and_decode_strings.wzi | True | pass | current-source-reviewed | primary-contract-verification-pending | review-inputs-changed | pass | 120 |
 | lc0286_walls_and_gates.wzi | False | unreported | not-reviewed | primary-contract-verification-pending | review-inputs-changed | not-run | — |
 | lc0287_find_the_duplicate_number.wzi | True | unreported | current-source-reviewed | value-array-candidate | review-inputs-changed | pass | 120 |
 | lc0295_find_median_from_data_stream.wzi | True | pass | current-source-reviewed | value-state-machine-candidate | review-inputs-changed | pass | 120 |
