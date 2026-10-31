@@ -154,10 +154,7 @@ impl<'budget> Checker<'budget, '_> {
             let Some(param) = self.world.fn_info(close).params.first() else {
                 return Err(self.budget.stop_error(CompilerError::Invalidated));
             };
-            let channel_name = ChannelName {
-                world: self.world,
-                channel,
-            };
+            let channel_name = self.channel_name(channel);
             let diagnostic = with_display_in(&param.ty, self.world, self.budget, |payload| {
                 retire::diagnostic(
                     self.budget,

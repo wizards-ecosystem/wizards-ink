@@ -5,17 +5,23 @@ mod cleanup;
 mod driver;
 mod expressions;
 mod maps;
+mod outputs;
+mod reach;
+mod report;
 mod retirement;
 mod shapes;
 mod statements;
 mod storage;
 mod structure;
 
-use std::{cmp::Ordering, fmt};
+use std::cmp::Ordering;
 
 use crate::ast::{self, ExprId, ExprKind, PatId, StmtKind};
-use crate::check::effects::EffectAnalysis;
-use crate::check::infer::{PreparedDiagnosticCapacity, TableStorage};
+use crate::check::definitions::globals::ReachPass;
+use crate::check::definitions::rebind::{Bindings, Rebinding};
+use crate::check::effects::{EffectAnalysis, OrderedSet};
+use crate::check::infer::TableStorage;
+use crate::check::linear::Definition;
 use crate::check::transaction::retire::Retirement;
 use crate::check::transaction::{TransferredVec, retire};
 use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
@@ -24,211 +30,18 @@ use crate::check::{
     ArgSource, CallTarget, CaptureSource, IndexKind, ModuleTables, NameRes, PatRes,
 };
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::diagnostics as controlled_diagnostics;
-use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
-use crate::diagnostics::{Applicability, Diagnostic, Severity};
+use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 
+use outputs::Outputs;
+use reach::{deterministic_reach, function_definition};
 use shapes::ChannelShapes;
 use storage::*;
 use structure::{BoundType, bind_type_arg, ty_mentions_any_param};
 
-const PREPARED_OUTPUT_RETIREMENT: u64 = 5;
-const OUTPUTS_SHELL_RETIREMENT: u64 = 2;
-
 /// Walks of one loop body before its channel facts are widened to unknown.
 const LOOP_TURNS: u32 = 8;
-
-struct Outputs {
-    modules: Vec<ModuleOutput>,
-    capacity: u64,
-}
-
-impl Outputs {
-    fn new(budget: &dyn Budget, count: usize) -> Result<Self, CompilerError> {
-        budget.work(1)?;
-        budget.nodes(1)?;
-        let permit = RetirementPermit::new(budget, OUTPUTS_SHELL_RETIREMENT)?;
-        let mut output = permit
-            .create(|| Self {
-                modules: Vec::new(),
-                capacity: 0,
-            })
-            .into_inner();
-        if count != 0
-            && let Err(error) =
-                materialize::reserve_vec(budget, &mut output.modules, &mut output.capacity, count)
-        {
-            return Err(output.reject(budget, error));
-        }
-        for _ in 0..count {
-            if let Err(error) = budget.nodes(1) {
-                return Err(output.reject(budget, error));
-            }
-            let prepared = match RetirementPermit::new(budget, PREPARED_OUTPUT_RETIREMENT) {
-                Ok(permit) => permit,
-                Err(error) => return Err(output.reject(budget, error)),
-            };
-            let diagnostics = match TransferredVec::new(budget) {
-                Ok(diagnostics) => diagnostics,
-                Err(error) => return Err(output.reject(budget, error)),
-            };
-            output.modules.push(
-                prepared
-                    .create(|| ModuleOutput {
-                        diagnostics,
-                        prepared: PreparedOutput {
-                            target_len: 0,
-                            capacity: PreparedDiagnosticCapacity::EMPTY,
-                        },
-                    })
-                    .into_inner(),
-            );
-        }
-        Ok(output)
-    }
-
-    fn reject(self, budget: &dyn Budget, mut error: CompilerError) -> CompilerError {
-        error = retire::reject_owner(budget, OutputsShell, error);
-        for output in self.modules {
-            error = output.diagnostics.finish().reject_in(budget, error);
-            error = retire::reject_owner(budget, output.prepared, error);
-        }
-        error
-    }
-
-    fn push(
-        &mut self,
-        budget: &dyn Budget,
-        module: ModuleId,
-        diagnostic: retire::Transferred<Diagnostic>,
-    ) -> Result<(), CompilerError> {
-        let Some(index) = (module.0 as usize).checked_sub(world::STD_MODULES) else {
-            return diagnostic
-                .finish_in(budget, Err(budget.stop_error(CompilerError::Invalidated)));
-        };
-        let Some(output) = self.modules.get_mut(index) else {
-            return diagnostic
-                .finish_in(budget, Err(budget.stop_error(CompilerError::Invalidated)));
-        };
-        output.diagnostics.push(budget, diagnostic)
-    }
-
-    fn pop(&mut self, budget: &dyn Budget, module: ModuleId) -> Result<(), CompilerError> {
-        let output = (module.0 as usize)
-            .checked_sub(world::STD_MODULES)
-            .and_then(|index| self.modules.get_mut(index))
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        output.diagnostics.pop_retired_scratch(budget)?.into_inner();
-        Ok(())
-    }
-
-    fn extend(
-        &mut self,
-        budget: &dyn Budget,
-        result: BodyDiagnostics,
-    ) -> Result<(), CompilerError> {
-        budget.work(1)?;
-        budget.poll()?;
-        let BodyDiagnostics { diagnostics, reads } = result;
-        retire::finish(budget, reads, Ok(()))?;
-        budget.work(1)?;
-        for (module, diagnostic) in diagnostics.finish().into_inner() {
-            budget.work(3)?;
-            self.push(budget, module, retire::Transferred::from_owned(diagnostic))?;
-        }
-        Ok(())
-    }
-
-    fn publish(
-        mut self,
-        budget: &dyn Budget,
-        tables: &mut [ModuleTables],
-        storage: &[TableStorage],
-    ) -> Result<(), CompilerError> {
-        let prepared = (|| {
-            if self.modules.len() != tables.len() || tables.len() != storage.len() {
-                return Err(budget.stop_error(CompilerError::Invalidated));
-            }
-            let mut diagnostic_count = 0_u64;
-            for index in 0..self.modules.len() {
-                budget.work(1)?;
-                let output = &mut self.modules[index];
-                let table = &mut tables[index];
-                let additional = output.diagnostics.as_slice().len();
-                diagnostic_count = diagnostic_count
-                    .checked_add(u64::try_from(additional).map_err(|_| budget.overflow_error())?)
-                    .ok_or_else(|| budget.overflow_error())?;
-                let target_len = table.diagnostics.len();
-                let capacity = storage[index].prepare_diagnostic_capacity(
-                    budget,
-                    &mut table.diagnostics,
-                    additional,
-                )?;
-                output.prepared = PreparedOutput {
-                    target_len,
-                    capacity,
-                };
-            }
-            let modules = u64::try_from(self.modules.len()).map_err(|_| budget.overflow_error())?;
-            let retirement = modules
-                .checked_mul(PREPARED_OUTPUT_RETIREMENT + 1)
-                .and_then(|work| work.checked_add(OUTPUTS_SHELL_RETIREMENT))
-                .ok_or_else(|| budget.overflow_error())?;
-            budget.work(
-                retirement
-                    .checked_add(diagnostic_count)
-                    .ok_or_else(|| budget.overflow_error())?,
-            )?;
-            budget.poll()
-        })();
-        if let Err(error) = prepared {
-            return Err(self.reject(budget, error));
-        }
-
-        for (index, output) in self.modules.into_iter().enumerate() {
-            let table = &mut tables[index];
-            assert_eq!(
-                table.diagnostics.len(),
-                output.prepared.target_len,
-                "changed prepared determinism diagnostic target",
-            );
-            storage[index].commit_diagnostic_capacity(output.prepared.capacity);
-            let diagnostics = output.diagnostics.finish().into_inner();
-            debug_assert!(
-                table.diagnostics.capacity() - table.diagnostics.len() >= diagnostics.len()
-            );
-            table.diagnostics.extend(diagnostics);
-        }
-        Ok(())
-    }
-}
-
-struct ModuleOutput {
-    diagnostics: TransferredVec<Diagnostic>,
-    prepared: PreparedOutput,
-}
-
-#[derive(Clone, Copy)]
-struct PreparedOutput {
-    target_len: usize,
-    capacity: PreparedDiagnosticCapacity,
-}
-
-impl Retirement for PreparedOutput {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.target_len, &self.capacity])
-    }
-}
-
-struct OutputsShell;
-
-impl Retirement for OutputsShell {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(2)?;
-        Ok(2)
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 struct Site {
@@ -325,7 +138,7 @@ struct Checker<'budget, 'work> {
     outputs: &'work mut Outputs,
     reads: Option<DeterminismReads>,
     recorded: Option<TransferredVec<(ModuleId, Diagnostic)>>,
-    bindings: Option<&'budget crate::check::definitions::rebind::Bindings>,
+    bindings: Option<&'budget Bindings>,
 }
 
 impl<'budget> Checker<'budget, '_> {
@@ -342,28 +155,24 @@ impl<'budget> Checker<'budget, '_> {
         self.scan_reusing(None)
     }
 
-    fn scan_reusing(
-        &mut self,
-        mut pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
-    ) -> Result<(), CompilerError> {
+    fn scan_reusing(&mut self, mut pass: Option<&mut ReachPass<'_>>) -> Result<(), CompilerError> {
         for index in 0..self.world.fns.len() {
             self.budget.work(1)?;
             self.budget.poll()?;
-            let id = FnId(u32::try_from(index).map_err(|_| self.budget.overflow_error())?);
-            self.scan_definition(crate::check::linear::Definition::Function(id), &mut pass)?;
+            self.scan_definition(function_definition(self.budget, index)?, &mut pass)?;
         }
         for index in 0..self.world.tests.len() {
             self.budget.work(1)?;
             self.budget.poll()?;
-            self.scan_definition(crate::check::linear::Definition::Test(index), &mut pass)?;
+            self.scan_definition(Definition::Test(index), &mut pass)?;
         }
         self.budget.poll()
     }
 
     fn scan_definition(
         &mut self,
-        definition: crate::check::linear::Definition,
-        pass: &mut Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
+        definition: Definition,
+        pass: &mut Option<&mut ReachPass<'_>>,
     ) -> Result<(), CompilerError> {
         if let Some(pass) = pass.as_deref_mut() {
             if let Some(result) =
@@ -379,8 +188,8 @@ impl<'budget> Checker<'budget, '_> {
         }
 
         match definition {
-            crate::check::linear::Definition::Function(id) => self.scan_function(id)?,
-            crate::check::linear::Definition::Test(index) => self.scan_test(index)?,
+            Definition::Function(id) => self.scan_function(id)?,
+            Definition::Test(index) => self.scan_test(index)?,
         }
         if let Some(pass) = pass.as_deref_mut() {
             let reads = self
@@ -469,7 +278,7 @@ impl<'budget> Checker<'budget, '_> {
             let bindings = self
                 .bindings
                 .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
-            let rebind = crate::check::definitions::rebind::Rebinding {
+            let rebind = Rebinding {
                 budget: self.budget,
                 bindings,
                 module: module.0 as usize,
@@ -498,336 +307,6 @@ impl<'budget> Checker<'budget, '_> {
             }
         }
         Ok(())
-    }
-
-    fn add_label(
-        &self,
-        diagnostic: retire::Transferred<Diagnostic>,
-        module: ModuleId,
-        site: Site,
-        message: fmt::Arguments<'_>,
-    ) -> Result<retire::Transferred<Diagnostic>, CompilerError> {
-        if site.module != module.0 {
-            self.budget.work(1)?;
-            self.budget.poll()?;
-            return Ok(diagnostic);
-        }
-        let mut capacity = 0;
-        diagnostic.try_continue(self.budget, |diagnostic| {
-            controlled_diagnostics::push_label(
-                self.budget,
-                diagnostic,
-                &mut capacity,
-                site.span(),
-                message,
-            )
-        })
-    }
-
-    fn report(&mut self, mut facts: ScopeFacts) -> Result<(), CompilerError> {
-        self.workspace.canonicalize_facts(self.budget, &mut facts)?;
-        let mut plural = None;
-        for index in 0..facts.drivers.len {
-            self.budget.work(1)?;
-            let fact = self.workspace.driver_fact(facts, index);
-            if matches!(fact.owner, Owner::SpawnMany { .. }) {
-                plural = Some(fact);
-                break;
-            }
-        }
-        if let Some(fact) = plural {
-            let owner = OwnerName {
-                world: self.world,
-                owner: fact.owner,
-            };
-            let diagnostic = retire::diagnostic(
-                self.budget,
-                Severity::Error,
-                "nondeterministic-driver",
-                facts.scope.span(),
-                format_args!("runtime-driver operations belong to {owner}, one task per turn"),
-            )?;
-            let diagnostic = self.add_label(
-                diagnostic,
-                facts.module,
-                fact.operation,
-                format_args!("each turn's task crosses the runtime driver here"),
-            )?;
-            self.push_diagnostic(facts.module, diagnostic)?;
-        } else if facts.drivers.len > 1 {
-            let first = self.workspace.driver_fact(facts, 0);
-            let second = self.workspace.driver_fact(facts, 1);
-            let first_owner = OwnerName {
-                world: self.world,
-                owner: first.owner,
-            };
-            let second_owner = OwnerName {
-                world: self.world,
-                owner: second.owner,
-            };
-            let diagnostic = retire::diagnostic(
-                self.budget,
-                Severity::Error,
-                "nondeterministic-driver",
-                facts.scope.span(),
-                format_args!(
-                    "runtime-driver operations belong to both {first_owner} and {second_owner}"
-                ),
-            )?;
-            let diagnostic = self.add_label(
-                diagnostic,
-                facts.module,
-                first.operation,
-                format_args!("the first task owner crosses the runtime driver here"),
-            )?;
-            let diagnostic = self.add_label(
-                diagnostic,
-                facts.module,
-                second.operation,
-                format_args!("the second task owner crosses the runtime driver here"),
-            )?;
-            self.push_diagnostic(facts.module, diagnostic)?;
-        }
-
-        let mut index = 0;
-        while index < facts.channels.len {
-            self.budget.work(1)?;
-            let first = self.workspace.channel_fact(facts, index);
-            let mut end = index
-                .checked_add(1)
-                .ok_or_else(|| self.budget.overflow_error())?;
-            while end < facts.channels.len {
-                self.budget.work(1)?;
-                let next = self.workspace.channel_fact(facts, end);
-                if self
-                    .workspace
-                    .channel_cmp(self.budget, first.channel, next.channel)?
-                    != std::cmp::Ordering::Equal
-                    || first.send != next.send
-                {
-                    break;
-                }
-                end += 1;
-            }
-            self.report_channel_role(facts, first.channel, first.send, index, end)?;
-            index = end;
-        }
-        self.report_retirements(facts)?;
-
-        for (kind, code, message, label) in [
-            (
-                UnknownKind::Channel,
-                "deterministic-channel-unknown",
-                "the checker cannot prove which channel identity this operation uses",
-                "the channel identity becomes unknown here",
-            ),
-            (
-                UnknownKind::Call,
-                "deterministic-owner-unknown",
-                "a call through a structural function value hides its task ownership",
-                "the unknown call is here",
-            ),
-            (
-                UnknownKind::Cleanup,
-                "deterministic-cleanup-unknown",
-                "the checker cannot resolve this generic value's implicit cleanup",
-                "the unresolved cleanup leaves this scope here",
-            ),
-        ] {
-            self.budget.work(1)?;
-            let mut found = None;
-            for index in 0..facts.unknown.len {
-                self.budget.work(1)?;
-                let fact = self.workspace.unknown_fact(facts, index);
-                if fact.kind == kind {
-                    found = Some(fact.site);
-                    break;
-                }
-            }
-            if let Some(site) = found {
-                let diagnostic = retire::diagnostic(
-                    self.budget,
-                    Severity::Error,
-                    code,
-                    facts.scope.span(),
-                    format_args!("{message}"),
-                )?;
-                let diagnostic =
-                    self.add_label(diagnostic, facts.module, site, format_args!("{label}"))?;
-                self.push_diagnostic(facts.module, diagnostic)?;
-            }
-        }
-        self.budget.poll()
-    }
-
-    fn report_channel_role(
-        &mut self,
-        facts: ScopeFacts,
-        channel: ChannelId,
-        send: bool,
-        start: usize,
-        end: usize,
-    ) -> Result<(), CompilerError> {
-        let role = if send { "send or close" } else { "receive" };
-        let mut plural = None;
-        for index in start..end {
-            self.budget.work(1)?;
-            let fact = self.workspace.channel_fact(facts, index);
-            if let Owner::SpawnMany { of, .. } = fact.owner
-                && !self.workspace.loop_fresh(self.budget, channel, of)?
-            {
-                plural = Some(fact);
-                break;
-            }
-        }
-        if let Some(fact) = plural {
-            let channel_name = ChannelName {
-                world: self.world,
-                channel,
-            };
-            let owner = OwnerName {
-                world: self.world,
-                owner: fact.owner,
-            };
-            let diagnostic = retire::diagnostic(
-                self.budget,
-                Severity::Error,
-                "nondeterministic-channel",
-                facts.scope.span(),
-                format_args!(
-                    "{channel_name} has {role} operations from {owner}, one task per turn"
-                ),
-            )?;
-            let diagnostic = self.add_label(
-                diagnostic,
-                facts.module,
-                fact.operation,
-                format_args!("each turn's task performs the {role} here"),
-            )?;
-            self.push_diagnostic(facts.module, diagnostic)?;
-            return Ok(());
-        }
-        if end
-            .checked_sub(start)
-            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?
-            < 2
-        {
-            return Ok(());
-        }
-        let first = self.workspace.channel_fact(facts, start);
-        let second = self.workspace.channel_fact(facts, start + 1);
-        let channel_name = ChannelName {
-            world: self.world,
-            channel,
-        };
-        let first_owner = OwnerName {
-            world: self.world,
-            owner: first.owner,
-        };
-        let second_owner = OwnerName {
-            world: self.world,
-            owner: second.owner,
-        };
-        let diagnostic = retire::diagnostic(
-            self.budget,
-            Severity::Error,
-            "nondeterministic-channel",
-            facts.scope.span(),
-            format_args!(
-                "{channel_name} has two {role} task owners: {first_owner} and {second_owner}"
-            ),
-        )?;
-        let diagnostic = self.add_label(
-            diagnostic,
-            facts.module,
-            first.operation,
-            format_args!("the first {role} owner operates here"),
-        )?;
-        let diagnostic = self.add_label(
-            diagnostic,
-            facts.module,
-            second.operation,
-            format_args!("the second {role} owner operates here"),
-        )?;
-        self.push_diagnostic(facts.module, diagnostic)
-    }
-
-    fn check_channel_aliasing(
-        &mut self,
-        module: ModuleId,
-        call: ExprId,
-        callee: FnId,
-        actuals: ValueListId,
-    ) -> Result<(), CompilerError> {
-        let count = self.workspace.value_list_len(actuals);
-        let mut aliased = false;
-        'outer: for left_index in 0..count {
-            self.budget.work(1)?;
-            let left = self
-                .workspace
-                .value_list_get(self.budget, actuals, left_index)?
-                .flatten();
-            for (left_path, left_id) in self.workspace.value_known_entries(left) {
-                for right_index in left_index..count {
-                    self.budget.work(1)?;
-                    let right = self
-                        .workspace
-                        .value_list_get(self.budget, actuals, right_index)?
-                        .flatten();
-                    for (right_path, right_id) in self.workspace.value_known_entries(right) {
-                        self.budget.work(1)?;
-                        if self.workspace.channel_cmp(self.budget, left_id, right_id)?
-                            != std::cmp::Ordering::Equal
-                        {
-                            continue;
-                        }
-                        if left_index != right_index
-                            || (!self.workspace.path_starts_with(
-                                self.budget,
-                                left_path,
-                                right_path,
-                            )? && !self.workspace.path_starts_with(
-                                self.budget,
-                                right_path,
-                                left_path,
-                            )?)
-                        {
-                            aliased = true;
-                            break 'outer;
-                        }
-                    }
-                }
-            }
-        }
-        if !aliased {
-            return Ok(());
-        }
-        let span = self.ast(module).expr(call).span;
-        let name = &self.world.fn_info(callee).name;
-        let diagnostic = retire::diagnostic(
-            self.budget,
-            Severity::Error,
-            "deterministic-channel-aliased",
-            span,
-            format_args!(
-                "this call gives `{name}` one channel identity through two of its parameter paths, and its deterministic scope needs them distinct"
-            ),
-        )?;
-        let edits = controlled_diagnostics::new_edits(self.budget)?;
-        let mut capacity = 0;
-        let diagnostic = diagnostic.try_continue(self.budget, |diagnostic| {
-            controlled_diagnostics::push_fixit(
-                self.budget,
-                diagnostic,
-                &mut capacity,
-                format_args!(
-                    "pass distinct channels, or restructure so one parameter carries the channel"
-                ),
-                edits,
-                Applicability::MaybeIncorrect,
-            )
-        })?;
-        self.push_diagnostic(module, diagnostic)
     }
 
     fn apply_builtin_mutation(
@@ -1207,94 +686,21 @@ impl<'budget> Checker<'budget, '_> {
     }
 }
 
-struct SiteName<'world> {
-    world: &'world World,
-    site: Site,
-}
-
-impl fmt::Display for SiteName<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "{}@{}",
-            self.world.module(ModuleId(self.site.module)).name,
-            self.site.start,
-        )
-    }
-}
-
-struct OwnerName<'world> {
-    world: &'world World,
-    owner: Owner,
-}
-
-impl fmt::Display for OwnerName<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.owner {
-            Owner::Scope(_) => formatter.write_str("the scope body"),
-            Owner::Spawn(site) => write!(
-                formatter,
-                "spawn `{}`",
-                SiteName {
-                    world: self.world,
-                    site,
-                },
-            ),
-            Owner::SpawnMany { site, .. } => write!(
-                formatter,
-                "every loop turn's spawn `{}`",
-                SiteName {
-                    world: self.world,
-                    site,
-                },
-            ),
-        }
-    }
-}
-
-struct ChannelName<'world> {
-    world: &'world World,
-    channel: ChannelId,
-}
-
-impl fmt::Display for ChannelName<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.channel {
-            ChannelId::Created { site, .. } => write!(
-                formatter,
-                "channel `{}`",
-                SiteName {
-                    world: self.world,
-                    site,
-                },
-            ),
-            ChannelId::External { site, .. } => write!(
-                formatter,
-                "channel parameter `{}`",
-                SiteName {
-                    world: self.world,
-                    site,
-                },
-            ),
-        }
-    }
-}
-
 pub(in crate::check) struct DeterminismReads {
-    pub(in crate::check) bodies: crate::check::effects::OrderedSet<FnId>,
-    pub(in crate::check) effects: crate::check::effects::OrderedSet<FnId>,
-    pub(in crate::check) reach_true: crate::check::effects::OrderedSet<FnId>,
-    pub(in crate::check) reach_false: crate::check::effects::OrderedSet<FnId>,
+    pub(in crate::check) bodies: OrderedSet<FnId>,
+    pub(in crate::check) effects: OrderedSet<FnId>,
+    pub(in crate::check) reach_true: OrderedSet<FnId>,
+    pub(in crate::check) reach_false: OrderedSet<FnId>,
 }
 
 impl DeterminismReads {
     fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(1)?;
         let owner = RetirementPermit::new(budget, 1)?;
-        let bodies = crate::check::effects::OrderedSet::new_in(budget)?;
-        let effects = crate::check::effects::OrderedSet::new_in(budget)?;
-        let reach_true = crate::check::effects::OrderedSet::new_in(budget)?;
-        let reach_false = crate::check::effects::OrderedSet::new_in(budget)?;
+        let bodies = OrderedSet::new_in(budget)?;
+        let effects = OrderedSet::new_in(budget)?;
+        let reach_true = OrderedSet::new_in(budget)?;
+        let reach_false = OrderedSet::new_in(budget)?;
         Ok(owner
             .create(|| Self {
                 bodies,
@@ -1305,10 +711,7 @@ impl DeterminismReads {
             .into_inner())
     }
 
-    fn rebound(
-        &self,
-        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
-    ) -> Result<Self, CompilerError> {
+    fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
         let mut copied = Self::new(rebind.budget)?;
         for (source, target) in [
             (&self.bodies, &mut copied.bodies),
@@ -1346,17 +749,14 @@ pub(in crate::check) struct BodyDiagnostics {
 }
 
 impl BodyDiagnostics {
-    pub(in crate::check) fn rebound(
-        &self,
-        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
-    ) -> Result<Self, CompilerError> {
+    pub(in crate::check) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
         let reads = self.reads.rebound(rebind)?;
         let mut diagnostics = TransferredVec::new(rebind.budget)?;
         for (module, diagnostic) in self.diagnostics.as_slice() {
             rebind.budget.work(1)?;
             rebind.budget.nodes(2)?;
             let record = retire::prepare_transfer_with(rebind.budget, 2)?;
-            let local = crate::check::definitions::rebind::Rebinding {
+            let local = Rebinding {
                 budget: rebind.budget,
                 bindings: rebind.bindings,
                 module: module.0 as usize,
@@ -1392,14 +792,14 @@ impl Retirement for BodyDiagnostics {
 
 pub(in crate::check) struct ReachResult {
     pub(in crate::check) local: bool,
-    pub(in crate::check) calls: crate::check::effects::OrderedSet<FnId>,
+    pub(in crate::check) calls: OrderedSet<FnId>,
 }
 
 impl ReachResult {
     pub(in crate::check) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(2)?;
         let owner = RetirementPermit::new(budget, 2)?;
-        let calls = crate::check::effects::OrderedSet::new_in(budget)?;
+        let calls = OrderedSet::new_in(budget)?;
         Ok(owner
             .create(|| Self {
                 local: false,
@@ -1408,10 +808,7 @@ impl ReachResult {
             .into_inner())
     }
 
-    pub(in crate::check) fn rebound(
-        &self,
-        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
-    ) -> Result<Self, CompilerError> {
+    pub(in crate::check) fn rebound(&self, rebind: &Rebinding<'_>) -> Result<Self, CompilerError> {
         let mut result = Self::new(rebind.budget)?;
         result.local = self.local;
         for callee in &self.calls {
@@ -1449,7 +846,7 @@ pub(in crate::check) fn check_reusing(
     tables: &mut [ModuleTables],
     table_storage: &[TableStorage],
     effects: &EffectAnalysis,
-    mut pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
+    mut pass: Option<&mut ReachPass<'_>>,
 ) -> Result<(), CompilerError> {
     let outputs = Outputs::new(budget, tables.len())?;
     let mut workspace = match Workspace::new(budget) {
@@ -1485,236 +882,6 @@ pub(in crate::check) fn check_reusing(
         Ok(()) => outputs.publish(budget, tables, table_storage),
         Err(error) => Err(outputs.reject(budget, error)),
     }
-}
-
-fn deterministic_reach(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &[ModuleTables],
-    workspace: &mut Workspace<'_>,
-    mut pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
-) -> Result<(), CompilerError> {
-    workspace.reach_init(budget, world.fns.len())?;
-    for (caller, info) in world.fns.iter().enumerate() {
-        budget.work(1)?;
-        let mut collect =
-            || collect_reach(budget, modules, tables, workspace, info.module, info.body);
-        let result = match &mut pass {
-            Some(pass) => pass.body(budget, linear_definition(caller, budget)?, collect)?,
-            None => collect()?,
-        };
-        if result.local {
-            workspace.reach_mark(budget, caller)?;
-        }
-        for callee in &result.calls {
-            budget.work(1)?;
-            workspace.reach_edge(budget, caller, *callee)?;
-        }
-        retire::finish(budget, result, Ok(()))?;
-    }
-    workspace.propagate_reach(budget)
-}
-
-fn collect_reach(
-    budget: &dyn Budget,
-    modules: &[(String, &ast::Module)],
-    tables: &[ModuleTables],
-    workspace: &mut Workspace<'_>,
-    module: ModuleId,
-    body: ExprId,
-) -> Result<ReachResult, CompilerError> {
-    let mut result = ReachResult::new(budget)?;
-    workspace.reach_push(budget, module, body)?;
-    while let Some((module, expr)) = workspace.reach_pop(budget)? {
-        budget.work(1)?;
-        let module_index = (module.0 as usize)
-            .checked_sub(world::STD_MODULES)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        let ast = modules
-            .get(module_index)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
-            .1;
-        let found = tables
-            .get(module_index)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        match &ast.expr(expr).kind {
-            ExprKind::Closure { body, .. } => {
-                workspace.reach_push(budget, module, *body)?;
-            }
-            ExprKind::Block(block) => {
-                if let Some(tail) = block.tail {
-                    workspace.reach_push(budget, module, tail)?;
-                }
-                for stmt in block.stmts.iter().rev() {
-                    budget.work(1)?;
-                    match &stmt.kind {
-                        StmtKind::RejectedFunction(_) => {}
-                        StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } => {
-                            workspace.reach_push(budget, module, *value)?;
-                        }
-                        StmtKind::Expr(expr) => {
-                            workspace.reach_push(budget, module, *expr)?;
-                        }
-                        StmtKind::Loop(loop_) => match loop_ {
-                            ast::LoopKind::Iter { iterable, body, .. } => {
-                                workspace.reach_push(budget, module, *body)?;
-                                workspace.reach_push(budget, module, *iterable)?;
-                            }
-                            ast::LoopKind::While { condition, body } => {
-                                workspace.reach_push(budget, module, *body)?;
-                                workspace.reach_push(budget, module, *condition)?;
-                            }
-                            ast::LoopKind::Infinite { body } => {
-                                workspace.reach_push(budget, module, *body)?;
-                            }
-                        },
-                        StmtKind::Assert { cond, message } => {
-                            if let Some(message) = message {
-                                workspace.reach_push(budget, module, *message)?;
-                            }
-                            workspace.reach_push(budget, module, *cond)?;
-                        }
-                    }
-                }
-            }
-            ExprKind::Str(parts) => {
-                for part in parts.iter().rev() {
-                    budget.work(1)?;
-                    if let ast::StrPart::Hole { expr, .. } = part {
-                        workspace.reach_push(budget, module, *expr)?;
-                    }
-                }
-            }
-            ExprKind::Try(base) => {
-                budget.lookup(4)?;
-                if let Some(call) = found.call_res.get(&expr)
-                    && let CallTarget::Fn(id) = call.target
-                {
-                    result.calls.insert_in(budget, id)?;
-                }
-                workspace.reach_push(budget, module, *base)?;
-            }
-            ExprKind::Field { base, .. }
-            | ExprKind::Unary { operand: base, .. }
-            | ExprKind::Spawn(base) => {
-                workspace.reach_push(budget, module, *base)?;
-            }
-            ExprKind::Scope {
-                body,
-                deterministic,
-            } => {
-                if *deterministic {
-                    budget.work(1)?;
-                    result.local = true;
-                }
-                workspace.reach_push(budget, module, *body)?;
-            }
-            ExprKind::Return(value) => {
-                if let Some(value) = value {
-                    workspace.reach_push(budget, module, *value)?;
-                }
-            }
-            ExprKind::MethodCall { base, args, .. } => {
-                budget.lookup(4)?;
-                if let Some(call) = found.call_res.get(&expr)
-                    && let CallTarget::Fn(id) = call.target
-                {
-                    result.calls.insert_in(budget, id)?;
-                }
-                for arg in args.iter().rev() {
-                    budget.work(1)?;
-                    workspace.reach_push(budget, module, arg.value)?;
-                }
-                workspace.reach_push(budget, module, *base)?;
-            }
-            ExprKind::Call { callee, args, .. } => {
-                budget.lookup(4)?;
-                if let Some(call) = found.call_res.get(&expr)
-                    && let CallTarget::Fn(id) = call.target
-                {
-                    result.calls.insert_in(budget, id)?;
-                }
-                for arg in args.iter().rev() {
-                    budget.work(1)?;
-                    workspace.reach_push(budget, module, arg.value)?;
-                }
-                workspace.reach_push(budget, module, *callee)?;
-            }
-            ExprKind::Index { base, index } => {
-                workspace.reach_push(budget, module, *index)?;
-                workspace.reach_push(budget, module, *base)?;
-            }
-            ExprKind::Range { start, end, .. }
-            | ExprKind::Binary {
-                lhs: start,
-                rhs: end,
-                ..
-            } => {
-                workspace.reach_push(budget, module, *end)?;
-                workspace.reach_push(budget, module, *start)?;
-            }
-            ExprKind::If {
-                cond,
-                then_branch,
-                else_branch,
-            } => {
-                if let Some(other) = else_branch {
-                    workspace.reach_push(budget, module, *other)?;
-                }
-                workspace.reach_push(budget, module, *then_branch)?;
-                workspace.reach_push(budget, module, *cond)?;
-            }
-            ExprKind::Match {
-                scrutinee, arms, ..
-            } => {
-                for arm in arms.iter().rev() {
-                    budget.work(1)?;
-                    workspace.reach_push(budget, module, arm.body)?;
-                    if let Some(guard) = arm.guard {
-                        workspace.reach_push(budget, module, guard)?;
-                    }
-                }
-                workspace.reach_push(budget, module, *scrutinee)?;
-            }
-            ExprKind::Missing(items)
-            | ExprKind::List(items)
-            | ExprKind::Tuple(items)
-            | ExprKind::Chain {
-                operands: items, ..
-            } => {
-                for item in items.iter().rev() {
-                    budget.work(1)?;
-                    workspace.reach_push(budget, module, *item)?;
-                }
-            }
-            ExprKind::MapLit(entries) => {
-                for (key, value) in entries.iter().rev() {
-                    budget.work(1)?;
-                    workspace.reach_push(budget, module, *value)?;
-                    workspace.reach_push(budget, module, *key)?;
-                }
-            }
-            ExprKind::Hole
-            | ExprKind::Break
-            | ExprKind::Continue
-            | ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::Bool(_)
-            | ExprKind::Name(_) => {}
-        }
-    }
-    budget.poll()?;
-    Ok(result)
-}
-
-fn linear_definition(
-    index: usize,
-    budget: &dyn Budget,
-) -> Result<crate::check::linear::Definition, CompilerError> {
-    Ok(crate::check::linear::Definition::Function(FnId(
-        u32::try_from(index).map_err(|_| budget.overflow_error())?,
-    )))
 }
 
 #[cfg(test)]
