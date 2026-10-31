@@ -1,6 +1,6 @@
 # ADR-0150: Work reaches main daily by reviewed pull request
 
-- Status: accepted
+- Status: accepted (amended by [ADR-0173](0173-the-merge-tier-runs-the-checks-the-changed-paths-need.md) in what the daily merge runs)
 - Date: 2026-09-28
 - Amends: [GOVERNANCE.md](../../GOVERNANCE.md) in who updates `main` and when the owner
   answers pending questions, and [CONTRIBUTING.md](../../CONTRIBUTING.md) in how work is

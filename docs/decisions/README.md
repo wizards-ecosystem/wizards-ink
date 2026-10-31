@@ -183,6 +183,7 @@ decision instead.
 | [0170](0170-a-close-takes-its-argument-apart-and-never-closes-it-again.md) | A resource's own `close` consumes its argument only with its constructor pattern, a failing `close` cleans its argument field by field, and a scope retires its children between its body's owners and older ones; a child that still cannot run when its owner finishes unwinding passes to the scope above |
 | [0171](0171-quiet-host-measurements-run-on-the-laptop-runner.md) | Quiet-host measurements, the memory gate and the retention soak run on the laptop runner, which is the reference machine for every published threshold; a bound a slower host misses is re-based by a measured ratio, never by estimate |
 | [0172](0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md) | On the laptop runner, Tier A's cold-open bound is 7.41 s, the published 5 s scaled by the measured ratio of the two hosts' cold open of `0476ae39`; every other bound stays as published |
+| [0173](0173-the-merge-tier-runs-the-checks-the-changed-paths-need.md) | The merge tier runs what a candidate's changed paths need: the full suite for source, the documentation tests and the site workflow's checks for documentation and the site, the script tests for scripts; an unclassified path runs the full suite |
 
 ## Researched and not taken
 

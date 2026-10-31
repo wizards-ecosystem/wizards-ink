@@ -613,6 +613,7 @@ fn the_check_tiers_agree_with_their_record() {
     let section = section.split("\n## ").next().expect("the section body");
     for required in [
         record,
+        "0173-the-merge-tier-runs-the-checks-the-changed-paths-need.md",
         "| Writing |",
         "| Commit |",
         "| Merge |",

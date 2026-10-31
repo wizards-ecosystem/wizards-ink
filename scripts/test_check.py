@@ -132,6 +132,19 @@ class MergePlanTests(unittest.TestCase):
         ci = (self.ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn(f"- run: {' '.join(self.WASM_CLIPPY)}\n", ci)
 
+    def test_the_merge_plan_follows_what_the_candidate_changes(self):
+        full = list(check.MERGE)
+        self.assertEqual(check.merge_plan([]), full)
+        self.assertEqual(check.merge_plan(["docs/writing.md", "crates/wizc/src/lib.rs"]), full)
+        self.assertEqual(check.merge_plan(["examples/site/authority.wzi"]), full)
+        site = check.merge_plan(["site/src/pages/index.astro", "examples/site/expected/authority.txt"])
+        self.assertIn(("pnpm", "--dir", "site", "build"), site)
+        self.assertNotIn(("cargo", "test", "--locked"), site)
+        self.assertNotIn(check.SCRIPT_TESTS, site)
+        scripts = check.merge_plan(["scripts/lanes.py"])
+        self.assertIn(check.SCRIPT_TESTS, scripts)
+        self.assertNotIn(("pnpm", "--dir", "site", "check"), scripts)
+
     def test_the_toolchain_installs_the_target_the_merge_plan_needs(self):
         toolchain = tomllib.loads((self.ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))
         self.assertIn("wasm32-unknown-unknown", toolchain["toolchain"]["targets"])
@@ -195,8 +208,11 @@ class ExecuteTests(unittest.TestCase):
             ["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True, text=True
         ).stdout.strip()
         out = Path(self.temp.name) / "target" / "report"
-        self.execute(self.runner(0, 0), report=out)
-        self.assertEqual(json.loads((out / "manifest.json").read_text())["revision"], head)
+        scope = {"base": head, "changed_paths": ["docs/writing.md"]}
+        self.execute(self.runner(0, 0), report=out, scope=scope)
+        manifest = json.loads((out / "manifest.json").read_text())
+        self.assertEqual(manifest["revision"], head)
+        self.assertEqual(manifest["changed_paths"], ["docs/writing.md"])
         tree(self.root, "dirty.txt")
         self.execute(self.runner(1), report=out)
         manifest = json.loads((out / "manifest.json").read_text())

@@ -1,6 +1,6 @@
 # ADR-0148: Checks run in tiers and rows are declared in batches
 
-- Status: accepted
+- Status: accepted (amended by [ADR-0173](0173-the-merge-tier-runs-the-checks-the-changed-paths-need.md) in what the merge tier runs)
 - Date: 2026-09-27
 - Amends: [GOVERNANCE.md](../../GOVERNANCE.md) in how a declaration is made, and the
   commit rule in `AGENTS.md`

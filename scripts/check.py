@@ -2,9 +2,12 @@
 
 `commit` (the default) derives the checks from the paths changed since the base:
 formatting, Clippy on each touched crate, and only the tests that cover the change.
-`merge` runs the full suite once, on the day's combined tree before `main` moves to it
-(ADR-0150). Its WebAssembly Clippy pass needs the `wasm32-unknown-unknown` target
-installed, which rustup does from `rust-toolchain.toml`.
+`merge` runs once, on the day's combined tree before `main` moves to it (ADR-0150), and
+what it runs follows the same paths (ADR-0173): the full suite for a source change, the
+documentation tests and the site workflow's checks for a documentation or site change,
+the script tests for a script or workflow change. The full suite's WebAssembly Clippy
+pass needs the `wasm32-unknown-unknown` target installed, which rustup does from
+`rust-toolchain.toml`.
 
 A pass is stamped against the exact tree state, so running the same tier again on an
 unchanged tree does nothing. `--report DIR` writes a manifest a declaration can cite;
@@ -16,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -26,10 +30,33 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PY = sys.executable
-DOC_TESTS = ("law", "thesis", "program", "records", "claims", "links", "core_law")
+DOC_TESTS = (
+    "law", "thesis", "program", "records", "claims", "links", "core_law", "vocabulary",
+    "spec_fences",
+)
+DOC_READERS = {
+    "docs/spec/prelude-inventory.md": ("wizc", "prelude"),
+    "site/src/content/docs/reference/cli.md": ("wzi", "cli"),
+}
+DOC_PREFIXES = (
+    "docs/", "site/", "skills/", "examples/site/expected/",
+    "scripts/generate_agent_reference.mjs",
+)
+SITE_ENV = {"BASE_PATH": "/", "SITE_PUBLIC": "0", "SITE_URL": "https://wizzylang.org"}
 LANE_FILES = ("ROADMAP.md", "docs/lanes.md")
 AUDIT_HARNESS = "evals/leetcode/harness"
 
+SCRIPT_TESTS = (PY, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py")
+LANE_CHECK = (PY, "scripts/lanes.py", "--check")
+AGENT_REFERENCE_CHECK = ("node", "scripts/generate_agent_reference.mjs", "--check")
+SITE = (
+    ("cargo", "build", "--release", "--locked", "-p", "wzi"),
+    ("pnpm", "--dir", "site", "examples:verify"),
+    ("pnpm", "--dir", "site", "format:check"),
+    ("pnpm", "--dir", "site", "check"),
+    ("pnpm", "--dir", "site", "build"),
+    ("pnpm", "--dir", "site", "links:internal"),
+)
 MERGE = (
     ("cargo", "fmt", "--all", "--", "--check"),
     ("cargo", "clippy", "--all-targets", "--locked", "--", "-D", "warnings"),
@@ -42,9 +69,9 @@ MERGE = (
         "--", "-D", "warnings",
     ),
     ("cargo", "test", "--locked"),
-    (PY, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"),
-    (PY, "scripts/lanes.py", "--check"),
-    ("node", "scripts/generate_agent_reference.mjs", "--check"),
+    SCRIPT_TESTS,
+    LANE_CHECK,
+    AGENT_REFERENCE_CHECK,
     ("pnpm", "--dir", "site", "check"),
 )
 
@@ -169,6 +196,33 @@ def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
     return plan
 
 
+def merge_plan(paths: list[str]) -> list[tuple[str, ...]]:
+    """The merge tier a candidate needs; a path no class names, or no path at all, is source."""
+    documents = scripts = False
+    for path in paths:
+        if path.endswith(".md") or path.startswith(DOC_PREFIXES):
+            documents = True
+        elif path.startswith(".github/workflows/") or (
+            path.startswith("scripts/") and path.endswith(".py")
+        ):
+            scripts = True
+        else:
+            return list(MERGE)
+    if not paths:
+        return list(MERGE)
+    plan: list[tuple[str, ...]] = []
+    if documents:
+        targets = [arg for test in DOC_TESTS for arg in ("--test", test)]
+        plan.append(("cargo", "test", "-p", "wizc", "--locked", *targets))
+        for crate, test in sorted({DOC_READERS[path] for path in paths if path in DOC_READERS}):
+            plan.append(("cargo", "test", "-p", crate, "--locked", "--test", test))
+        plan.extend(SITE)
+    if scripts:
+        plan.append(SCRIPT_TESTS)
+    plan.extend((LANE_CHECK, AGENT_REFERENCE_CHECK))
+    return plan
+
+
 def tree_state(root: Path) -> str:
     """A digest of the exact working tree: HEAD's tree, the diff from it, and new files."""
     digest = hashlib.sha256(git(root, "rev-parse", "HEAD^{tree}"))
@@ -187,7 +241,7 @@ def clean_revision(root: Path) -> str | None:
 
 def run_command(argv: tuple[str, ...], root: Path) -> int:
     resolved = shutil.which(argv[0]) or argv[0]
-    return subprocess.run([resolved, *argv[1:]], cwd=root).returncode
+    return subprocess.run([resolved, *argv[1:]], cwd=root, env={**os.environ, **SITE_ENV}).returncode
 
 
 def execute(
@@ -198,6 +252,7 @@ def execute(
     force: bool = False,
     keep_going: bool = False,
     report: Path | None = None,
+    scope: dict | None = None,
     run=run_command,
 ) -> int:
     state = tree_state(root)
@@ -236,6 +291,7 @@ def execute(
             "tree_state": state,
             "status": status,
             "host": platform.platform(),
+            **(scope or {}),
             "commands": results,
             "files": {},
         }
@@ -259,16 +315,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", type=Path, help="write a manifest.json into this directory")
     args = parser.parse_args(argv)
     try:
-        if args.tier == "merge":
-            plan = [tuple(argv) for argv in MERGE]
-        else:
-            plan = commit_plan(changed_paths(ROOT, args.base or default_base(ROOT)), ROOT)
+        base = args.base or default_base(ROOT)
+        paths = changed_paths(ROOT, base)
+        plan = merge_plan(paths) if args.tier == "merge" else commit_plan(paths, ROOT)
         if args.dry_run:
             for argv in plan:
                 print(" ".join(argv))
             return 0
         return execute(
-            args.tier, plan, ROOT, force=args.force, keep_going=args.keep_going, report=args.report
+            args.tier,
+            plan,
+            ROOT,
+            force=args.force,
+            keep_going=args.keep_going,
+            report=args.report,
+            scope={"base": base, "changed_paths": paths},
         )
     except CheckError as error:
         print(error, file=sys.stderr)

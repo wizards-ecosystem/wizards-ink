@@ -41,7 +41,9 @@ Cheap checks run constantly so that a lot of code can land between the expensive
 nobody waits on the expensive ones.
 
 `python scripts/check.py` runs the commit tier for the paths changed since `main`;
-`--tier merge` runs the full suite; `--dry-run` prints either without running it. A tier
+`--tier merge` runs the merge tier for those paths
+([ADR-0173](docs/decisions/0173-the-merge-tier-runs-the-checks-the-changed-paths-need.md));
+`--dry-run` prints either without running it. A tier
 that passed is stamped against the exact tree state and is not run again until the tree
 changes. On Linux, `python scripts/nightly.py` runs the nightly tier at a clean `HEAD` and
 writes a manifest with the digest of every retained report, which a declaration cites.
@@ -53,7 +55,7 @@ run is its evidence.
 | --- | --- | --- | --- |
 | Writing | After each batch of edits | `cargo check` on the crate, and the unit tests of the module being changed, for example `cargo test -p wizc --lib check::infer` | Seconds |
 | Commit | Every commit | `cargo fmt --all`; `cargo clippy -p <crate> --all-targets --locked -- -D warnings` for each touched crate; the touched modules' unit tests and the integration test files that cover the change or that its acceptance names, for example `cargo test -p wizc --test vm` | Minutes |
-| Merge | Once, before a lane's work merges to `main` | The full suite below | About an hour |
+| Merge | Once, before a lane's work merges to `main` | What the changed paths need: the full suite below for a source change; the documentation tests and the site workflow's checks for a documentation or site change; the script tests for a script or workflow change; the full suite for any other path | Minutes for a scoped run, about an hour for the full suite |
 | Nightly | Unattended on the Linux runner | The scheduled jobs in [CI](.github/workflows/ci.yml): compiler-memory, fuzz, Miri, AddressSanitizer, and soak, plus coverage | Overnight |
 
 The full suite, from the repository root:
@@ -68,9 +70,9 @@ cargo test --locked
 
 Each must succeed. The feature-enabled Clippy command checks the G-020 measurement
 runner, which `--all-targets` alone does not build; the WebAssembly Clippy command checks
-the code paths that compile only without the native backend. `python scripts/check.py
---tier merge` runs these five, the script tests, the lane check, and the
-[documentation checks](docs/README.md#changing-a-fact).
+the code paths that compile only without the native backend. For a source change,
+`python scripts/check.py --tier merge` runs these five, the script tests, the lane check,
+and the [documentation checks](docs/README.md#changing-a-fact).
 [CI](.github/workflows/ci.yml) also defines Linux, macOS, and Windows tests, crate
 packaging, WebAssembly compilation, dependency advisory and license checks, and CLI
 acceptance examples. Its ordinary Linux jobs and the [site build](.github/workflows/site.yml)
