@@ -128,7 +128,7 @@ refuse the unsupported program explicitly. The shared non-concurrent corpus and 
 probes run on both live backends and require byte-identical output, panic text and stack
 trace included. VM-only concurrency cases instead require the tree-walker's named refusal
 and successful VM execution.
-The tree-walker is **frozen at the v0.1 language** and serves as a reference backend: green
+The tree-walker is a reference backend **frozen at the v0.1 language**: green
 threads need frames that are data, which is the VM's design and not the walker's, so a
 program using `spawn`/`scope`/`Channel` is refused there in as many words. The gate reads
 that refusal and checks the VM ran the program, so the two backends are held identical over
@@ -188,61 +188,65 @@ Larger host stacks or silently routing every call through VM do not implement th
 
 Backend specifics decided by the research pass ([research/runtime.md](../research/runtime.md)):
 
-- **The VM is register-based** (wasmi/Lua-5 lineage; ~46% fewer executed instructions
-  than stack designs), with function-local register frames on a contiguous per-task
-  value stack. Opcodes are **specialized by static type at compile time** (`add.i64`),
-  no inline caches, no NaN-boxing (both solve dynamic-language problems Wizzy doesn't
-  have). Dispatch: structured `loop+match` first, tail-call dispatch behind the same
-  handler interface when Rust's `become` stabilizes. VM generics execute **type-erased**
-  (dictionary passing once trait bounds exist); monomorphization is an AOT-backend
-  concern.
-- **Green threads are plain data** (shipped in v0.2): guest frames live on heap-allocated
-  VM stacks, and a context switch is three vector swaps back into the scheduler loop, with no
-  assembly, portable everywhere including Wasm. Every blocking instruction is written to
-  be **restartable**: parking rewinds the program counter by one, so a wake-up needs no
-  resume point and a spurious one costs nothing. There is no host-stack edge left: the
-  higher-order library functions are Wizzy source in the prelude, so nothing calls back
-  from Rust into a guest body. Native stackful coroutines appear only at host-reentrancy edges. Scheduler
-  slots are **recycled**: a `Task<T>` handle owns the answer, so the moment a thread
-  retires its slot goes back on a free list, and a program that spawns forever does not
-  grow forever. Channels are reference-counted like any other value.
-- **Cranelift's division of labor**: it contributes register allocation and local
-  optimization only; every ownership-aware transform, meaning RC insertion and elision, borrow
-  inference, drop specialization, and drop-guided reuse, happens in **WIR-M before
-  lowering** (as Perceus does in Koka). This is also what keeps RC behavior identical
-  across backends.
-- **Native facts are pointwise.** WIR-M carries an optional scalar representation for
-  each instruction result, kept aligned through memory rewrites; a reused register's
-  later type never proves an earlier producer. The scalar representations are `Int`,
-  `Float`, `Bool`, unit, each fixed-width integer of at most 64 bits as one sign- or
-  zero-extended word, and the raw floats as their bits; a 128-bit integer is an object,
-  so its arithmetic runs on the VM. A fixed-width result outside its domain, a zero
-  divisor, or a shift count outside the width returns that instruction to the VM, which
-  reports the panic with its domain, and a raw float `%` stays on the VM because
-  Cranelift has no remainder instruction ([ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)). Direct tree-field caching requires a
-  transitive read-only proof. Tree aggregates use state-local append-only arenas, while a
-  compiled program may retain one cleared high-water buffer only after the last handle to
-  its former storage dies. Native return exports parameter state before `inout` delivery,
-  and a taken place keeps its `Unit` writeback hole across tier exits. Specialized direct
-  frames never address root-register helpers: an unproved representation falls back before
-  mutation, explicit-window helpers validate the whole window, and the caller accepts only
-  a result tag consistent with the checked signature. Native borrows retain their exact
-  representation family. An exit publishes only the registers its instruction reads or
-  that may own a value, and a trap only those that may own a value. A loop carries across
-  its back edge only values it changes: its forward entries meet in a preheader, a resume
-  entry fixes the tag of every register it proves initialized with a known scalar kind,
-  and generated code drops each block parameter that one value reaches on every edge that
-  runs. Yielded direct frames preserve and later consume the exact call argument window,
-  reuse bounded snapshot storage, and abandon partial suspension transactionally. Compact
-  task slots retire at the final native handle, successful joins consume that handle, and
-  map capacity proofs remain geometrically bounded allocation hints. These proof and
-  ownership boundaries are executable invariants, not profile
-  assumptions
-  ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
-- **Wasm**: the VM-compiled-to-Wasm backend runs green threads with no Wasm support at
-  all; the direct-AOT backend gates on the stack-switching proposal (Asyncify as
-  fallback); linear-memory RC always, never WasmGC; emitted WASI components carry WIT
-  worlds mirroring the capability manifest.
+**The VM is register-based.** It follows the wasmi/Lua-5 lineage (~46% fewer executed
+instructions than stack designs), with function-local register frames on a contiguous per-task
+value stack. Opcodes are **specialized by static type at compile time** (`add.i64`),
+no inline caches, no NaN-boxing (both solve dynamic-language problems Wizzy doesn't
+have). Dispatch: structured `loop+match` first, tail-call dispatch behind the same
+handler interface when Rust's `become` stabilizes. VM generics execute **type-erased**
+(dictionary passing once trait bounds exist); monomorphization is an AOT-backend
+concern.
+
+**Green threads are plain data (shipped in v0.2).** Guest frames live on heap-allocated
+VM stacks, and a context switch is three vector swaps back into the scheduler loop, with no
+assembly, portable everywhere including Wasm. Every blocking instruction is written to
+be **restartable**: parking rewinds the program counter by one, so a wake-up needs no
+resume point and a spurious one costs nothing. There is no host-stack edge left: the
+higher-order library functions are Wizzy source in the prelude, so nothing calls back
+from Rust into a guest body. Native stackful coroutines appear only at host-reentrancy edges. Scheduler
+slots are **recycled**: a `Task<T>` handle owns the answer, so the moment a thread
+retires its slot goes back on a free list, and a program that spawns forever does not
+grow forever. Channels are reference-counted like any other value.
+
+**Cranelift's division of labor.** It contributes register allocation and local
+optimization only; every ownership-aware transform, meaning RC insertion and elision, borrow
+inference, drop specialization, and drop-guided reuse, happens in **WIR-M before
+lowering** (as Perceus does in Koka). This is also what keeps RC behavior identical
+across backends.
+
+**Native facts are pointwise.** WIR-M carries an optional scalar representation for
+each instruction result, kept aligned through memory rewrites; a reused register's
+later type never proves an earlier producer. The scalar representations are `Int`,
+`Float`, `Bool`, unit, each fixed-width integer of at most 64 bits as one sign- or
+zero-extended word, and the raw floats as their bits; a 128-bit integer is an object,
+so its arithmetic runs on the VM. A fixed-width result outside its domain, a zero
+divisor, or a shift count outside the width returns that instruction to the VM, which
+reports the panic with its domain, and a raw float `%` stays on the VM because
+Cranelift has no remainder instruction ([ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)). Direct tree-field caching requires a
+transitive read-only proof. Tree aggregates use state-local append-only arenas, while a
+compiled program may retain one cleared high-water buffer only after the last handle to
+its former storage dies. Native return exports parameter state before `inout` delivery,
+and a taken place keeps its `Unit` writeback hole across tier exits. Specialized direct
+frames never address root-register helpers: an unproved representation falls back before
+mutation, explicit-window helpers validate the whole window, and the caller accepts only
+a result tag consistent with the checked signature. Native borrows retain their exact
+representation family. An exit publishes only the registers its instruction reads or
+that may own a value, and a trap only those that may own a value. A loop carries across
+its back edge only values it changes: its forward entries meet in a preheader, a resume
+entry fixes the tag of every register it proves initialized with a known scalar kind,
+and generated code drops each block parameter that one value reaches on every edge that
+runs. Yielded direct frames preserve and later consume the exact call argument window,
+reuse bounded snapshot storage, and abandon partial suspension transactionally. Compact
+task slots retire at the final native handle, successful joins consume that handle, and
+map capacity proofs remain geometrically bounded allocation hints. These proof and
+ownership boundaries are executable invariants, not profile
+assumptions
+([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
+
+**Wasm.** The VM-compiled-to-Wasm backend runs green threads with no Wasm support at
+all; the direct-AOT backend gates on the stack-switching proposal (Asyncify as
+fallback); linear-memory RC always, never WasmGC; emitted WASI components carry WIT
+worlds mirroring the capability manifest.
 
 ## Compiler queries
 
@@ -447,7 +451,7 @@ An agent asks *"what can legally appear here?"* instead of guessing:
 }
 ```
 
-Priority order, set by evidence about what agents actually use (the
+Priority order, set by evidence about what agents use (the
 generate → compile → read structured diagnostics → fix loop dominates):
 (1) `diagnostics(partial_program)` with fix-its, (2) `expected_type` + ranked hole fits,
 (3) the MCP server exposing both, (4) `allowed_effects`, (5) `possible_tokens` **last**.

@@ -48,18 +48,18 @@ f.read_line()              // COMPILE ERROR: f was moved
 
 Guarantees:
 
-- **Non-copyable**: assignment and argument passing *move*; use-after-move is a compile
+- **Non-copyable.** Assignment and argument passing *move*; use-after-move is a compile
   error with a note pointing at the move.
-- **Structural linearity**: tuples, ordinary structs, enums, and collections are linear
+- **Structural linearity.** Tuples, ordinary structs, enums, and collections are linear
   exactly when one of their reachable components is linear. Extraction from those
   aggregates moves ownership by place; no wrapper or prelude type is privileged. A
   declared resource is the leaf itself, so only a consuming pattern may decompose it.
-- **Deterministic cleanup**: normal scope end, `return`, failing `try`, `break`,
+- **Deterministic cleanup.** Normal scope end, `return`, failing `try`, `break`,
   `continue`, panic, cancellation, and process termination use the same explicit unwind
   state machine. It closes expression intermediates and bindings in one reverse
   ownership-acquisition order, then recursively closes aggregate components in their
   specified reverse order.
-- **Shielded, complete unwind**: cleanup may suspend or fail. Cancellation remains
+- **Shielded, complete unwind.** Cleanup may suspend or fail. Cancellation remains
   shielded until cleanup finishes; later failures and termination requests are suppressed
   under the first cause without skipping remaining cleanup.
 - `inout` borrowing of a resource is allowed (`fn read_line(f: inout FileHandle)`); use
@@ -70,7 +70,7 @@ Guarantees:
   closes anything ([spec/05](../spec/05-functions.md#read-parameters)). It lowers to the
   WIR-M `borrow` operand, which the validator checks against the callee's `read`
   declaration.
-- **Crossing tasks by move**: a resource whose fields are `Data` or themselves
+- **Crossing tasks by move.** A resource whose fields are `Data` or themselves
   transferable has `Transfer` and may be sent on a channel, captured by `spawn`, or
   returned from a task; the move leaves exactly one owner at every instant, and a value
   left in a dropped channel or an unjoined result is closed when its owner retires
@@ -107,5 +107,5 @@ storage and skip copies. Rules of engagement:
   transparency: `wzi explain-memory` shows its decisions
   ("`buffer` reused in place; `user` stack-allocated; no counting on this path").
 
-A programmer can write Wizzy for years without knowing this layer exists. That asymmetry
-(contract visible, optimization invisible) is the design.
+A programmer can write Wizzy for years without knowing this layer exists: the contract is
+visible and the optimization is invisible.

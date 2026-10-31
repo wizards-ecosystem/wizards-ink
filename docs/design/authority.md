@@ -79,10 +79,10 @@ fn main(caps: Caps) uses io, fs.read, net {
   rule from ADR-0081, not a runtime-only exception.
 - **Convenience mode is an effect, not a hidden global.** The friendly free functions
   (`fs.read_text(path)`) are sugar over an implicit capability parameter carried by the
-  distinguished **`ambient` effect**. Cap-strict mode is simply "`ambient` is denied at
+  distinguished **`ambient` effect**. Cap-strict mode is "`ambient` is denied at
   this package/program boundary", checked by the ordinary effect system. One stdlib,
   no second API; a dependency that leans on ambient authority shows `ambient` in its
-  derived manifest, which the install diff renders as the honest red flag. (This closes
+  derived manifest, which the install diff renders as a red flag. (This closes
   the "two-stdlibs" ambient-authority hole the research pass found; CHERI's
   hybrid-mode lesson: convenient and strict code may coexist iff the boundary is visible
   in the type system.)
@@ -130,7 +130,7 @@ a launch like any other rather than an absent one.
 The design for the scoped grant, once attenuation exists: `wzi run --allow net:H` ≡
 wrapping `main` with `caps.with(net: caps.net.host(H))`. One attenuation semantics, one
 scope syntax, one error shape ("the capability you hold does not include X"), two entry
-points. Nothing in the language. `caps.with` and `caps.net.host` do not exist, which is
+points. It adds nothing to the language. `caps.with` and `caps.net.host` do not exist, which is
 why the scoped grant is refused rather than honored.
 
 **The path a narrowed grant takes, and what enforces each step.** The guarantee M2 is
@@ -206,22 +206,24 @@ package manifests are designed to consume this analysis and the package initiali
 effects. Their derivation rule is recorded in
 [research/authority.md](../research/authority.md):
 
-- **Categories are conservative by construction**: the union of the package's *ground effects* (effects of its
-  public API and init code, with effect variables excluded, so a `retry(f)` middleware
-  does not absorb its callers' effects).
-- **Scopes are best-effort, with a committed path to soundness**: no attenuation exists
-  yet, so no scope is recovered or recorded today ([STATUS.md](../../STATUS.md)). The
-  proposed first analysis, once attenuation lands under G-070, recovers scopes by
-  constant-propagating literal arguments to attenuation calls
-  (`caps.net.host("api.example.com")`) and labels them observed attenuations,
-  best-effort and never sound. Since effects are capability capture sets at the core
-  ([ADR-0023](../decisions/0023-theory-first.md), [effects.md](effects.md)), capture
-  tracking can graduate scopes to soundness-backed claims: the future manifest-soundness
-  theorem in [formal.md](formal.md).
-- **Escape hatches are top-of-lattice**: anything reaching `unsafe.ffi`, `proc.spawn`,
-  or dynamic code loading reports as **⊤ full-authority-equivalent**, never as a peer of
-  `fs.read`, which is the hole the NDSS Deno study found, and silencing it in the diff
-  requires an explicit audit entry.
+**Categories are conservative by construction.** A package's categories are the union
+of its *ground effects* (effects of its public API and init code, with effect variables
+excluded, so a `retry(f)` middleware does not absorb its callers' effects).
+
+**Scopes are best-effort, with a committed path to soundness.** No attenuation exists
+yet, so no scope is recovered or recorded today ([STATUS.md](../../STATUS.md)). The
+proposed first analysis, once attenuation lands under G-070, recovers scopes by
+constant-propagating literal arguments to attenuation calls
+(`caps.net.host("api.example.com")`) and labels them observed attenuations,
+best-effort and never sound. Since effects are capability capture sets at the core
+([ADR-0023](../decisions/0023-theory-first.md), [effects.md](effects.md)), capture
+tracking can graduate scopes to soundness-backed claims: the future manifest-soundness
+theorem in [formal.md](formal.md).
+
+**Escape hatches are top-of-lattice.** Anything reaching `unsafe.ffi`, `proc.spawn`,
+or dynamic code loading reports as **⊤ full-authority-equivalent**, never as a peer of
+`fs.read`, which is the hole the NDSS Deno study found, and silencing it in the diff
+requires an explicit audit entry.
 
 Scopes and the install-time diff below are not built: they need a package system, which
 Wizzy does not have yet.

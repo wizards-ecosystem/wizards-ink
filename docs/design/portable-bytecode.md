@@ -101,13 +101,13 @@ Payload columns are written in encoding order after the one-byte opcode.
 | 5 | copy register | destination, source |
 | 6 | move register | destination, source |
 | 7 | release register | register |
-| 8–12 | add, subtract, multiply, divide, remainder | destination, left, right |
-| 13–17 | immediate add, subtract, multiply, divide, remainder | destination, source, `i64` value |
+| 8 to 12 | add, subtract, multiply, divide, remainder | destination, left, right |
+| 13 to 17 | immediate add, subtract, multiply, divide, remainder | destination, source, `i64` value |
 | 18 | negate integer | destination, source |
 | 19 | boolean not | destination, source |
-| 20–25 | equal, not equal, less, less/equal, greater, greater/equal | destination, left, right |
+| 20 to 25 | equal, not equal, less, less/equal, greater, greater/equal | destination, left, right |
 | 26 | jump | target instruction |
-| 27–28 | jump if false/true | condition, target instruction |
+| 27 to 28 | jump if false/true | condition, target instruction |
 | 29 | direct body call | destination, body, first argument, argument count |
 | 30 | platform/builtin call | destination, builtin byte, first argument, argument count |
 | 31 | return | source |

@@ -21,7 +21,7 @@ names its evidence class in the sentence that claims it. The vocabulary below is
 [formal/core.md](../formal/core.md) closes the machine relation, static judgments, total
 surface elaboration, and primitive boundary for the shipped language. Its
 [executable index](../formal/core-index.md) is checked against every rule, lowered AST
-variant, fixture path, and proposition. T1–T7 are `specified`; none is `argued` or
+variant, fixture path, and proposition. T1 to T7 are `specified`; none is `argued` or
 `mechanized`.
 
 The older rule, “each theorem lands before or with the feature it guarantees,” is gone.
@@ -29,7 +29,7 @@ A theorem is a statement about an artifact, and that rule had asked for proofs b
 Core artifact existed. The executable relation now provides the stable subject that the
 proof track needs.
 
-**Extension:**
+**Extension.**
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) specifies
 declared guest-call depth and resource-limit transitions in Core. The
 [runtime record](../research/guest-depth-runtime-2026-09-05.md) is its implementation
@@ -61,7 +61,7 @@ that model with a small Core calculus and, over time, proofs for the guarantees 
 promise. The current relation gives one definitive answer for each shipped construct and
 keeps proof claims distinct from conformance tests.
 
-The 2025–26 reference bar includes OCaml's DRF-à-la-Mode (POPL 2025) and the Verona
+The 2025 and 2026 reference bar includes OCaml's DRF-à-la-Mode (POPL 2025) and the Verona
 line's region work (Reggio, OOPSLA 2023; dynamic region ownership for Python, PLDI 2025).
 Those projects publish proved race-freedom results, `cited` here and not reproduced.
 Wizzy's T5 is only `specified`: it states race freedom for the shipped Core without
@@ -128,7 +128,7 @@ confinement will be an explicit premise of the later proof.
 
 Lean 4 is the preferred proof environment, with repository CI once proof artifacts land.
 Iris/Coq remains the fallback if concurrent separation logic is needed for T5. This
-choice does not upgrade any current result: T1–T7 remain `specified`, not `argued` or
+choice does not upgrade any current result: T1 to T7 remain `specified`, not `argued` or
 `mechanized`.
 
 ## No part of this requires an AI

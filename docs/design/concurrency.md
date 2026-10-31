@@ -126,11 +126,11 @@ The rules follow Trio's structured-concurrency model, stated exactly:
   cancellation delivered only at suspension points would miss. Once a scope is cancelled,
   every subsequent checkpoint re-delivers until it exits. User code may observe cancellation (for cleanup) but cannot discard
   it: it propagates on scope exit unless the cancelling scope is the one exiting.
-- **Cleanup is shielded**: on cancellation, structural resource cleanup runs in
+- **Cleanup is shielded.** On cancellation, structural resource cleanup runs in
   deterministic reverse order inside a cancellation-shielded region with ordinary fuel.
   A cancelled task can still flush and close; an all-blocked cleanup remains an
   all-blocked runtime error rather than acquiring a hidden timeout.
-- **Channel handoff is atomic**: a send/receive interrupted by cancellation either fully
+- **Channel handoff is atomic.** A send/receive interrupted by cancellation either fully
   transfers the message or leaves it with the sender, so cancellation can never corrupt a
   channel. [ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md)
   extends the rule to moved resources, and G-092's model names the four states a value
@@ -244,7 +244,7 @@ Value semantics does the heavy lifting: values crossing task boundaries are sema
 copies. There is no shared mutable memory to race on. Channels (`Channel<T>`, v0.2)
 implement the send ladder from [memory.md](memory.md): a uniquely-held message **moves**
 (zero copy, zero atomics, so the common freshly-built-message case is free); an aliased
-one deep-copies. Never a semantic difference, only speed. Closures passed to `spawn`
+one deep-copies. The two differ only in speed, never in semantics. Closures passed to `spawn`
 follow the escaping-capture rules ([spec/05](../spec/05-functions.md)): captures are
 values, so a spawned task can never share mutable state by accident.
 

@@ -22,7 +22,6 @@ root or child directory before writing through it. Failed scaffolds remove only 
 identities they created; concurrent files or directories are retained and named in the failure.
 
 `wzi fmt` has **no options**: one canonical style (the style of this repo's examples).
-Bikeshedding is spent once, here, never again.
 It computes every requested rewrite before staging any of them. An unreadable or
 unformattable member aborts the whole write, and installation uses the same stale-source
 check and rollback transaction as `wzi fix`; `--check` runs the virtual half only.
@@ -558,7 +557,7 @@ fuzzing.
 ## Design rules for all tooling
 
 1. Every command whose output is an *answer* has a `--json` twin (the human text is a
-   rendering of it), and diagnostics additionally emit `--format sarif` for
+   rendering of it), and diagnostics also emit `--format sarif` for
    CI/code-scanning interop. The twin is the *query's* answer rather than a second
    rendering of it, because a parallel implementation drifts, and this one did before it was
    deleted. Three commands are outside the rule because their output is not the
@@ -600,7 +599,7 @@ fuzzing.
    into the same engine; it does not expose every catalogue-only question. Mapped
    operations share compiler answers rather than parallel semantic implementations.
    Their stdio transports share one byte-bounded reader: JSON messages are capped at
-   64 MiB, and LSP additionally caps a header line at 8 KiB and a header block at 64 KiB.
+   64 MiB, and LSP also caps a header line at 8 KiB and a header block at 64 KiB.
    A refused frame is drained before the next one is read, so malformed input cannot either
    allocate without bound or desynchronize the session
    ([ADR-0099](../decisions/0099-compiler-protocol-input-is-bounded.md)).
