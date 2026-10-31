@@ -309,112 +309,10 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
             | ast::PatKind::LitBool(_)
             | ast::PatKind::LitStr(_)
             | ast::PatKind::Range { .. } => {
-                let budget = self.checker.budget;
-                let result = (|| {
-                    self.refutable_binder(span)?;
-                    let (found, what) = match &self.checker.ast.pat(pat).kind {
-                        ast::PatKind::LitInt(value) => (
-                            self.checker.int_literal(*value, Some(&expected), span)?,
-                            "this pattern",
-                        ),
-                        ast::PatKind::LitBool(_) => {
-                            (materialize::bool_type(budget)?, "this pattern")
-                        }
-                        ast::PatKind::LitStr(_) => (materialize::str_type(budget)?, "this pattern"),
-                        ast::PatKind::Range { lo, hi, inclusive } => {
-                            let (lo, hi, inclusive) = (*lo, *hi, *inclusive);
-                            let found = self.checker.int_literal(lo, Some(&expected), span)?;
-                            let _ = self.checker.int_literal(hi, Some(&expected), span)?;
-                            // An out-of-range bound is the mistake, not the
-                            // emptiness it may also cause.
-                            let kind = found.int_kind().expect("an integer pattern type");
-                            let empty = if inclusive { lo > hi } else { lo >= hi };
-                            if empty && lo.fits(kind) && hi.fits(kind) {
-                                self.checker.error(
-                                    "empty-range-pattern",
-                                    span,
-                                    "this range matches nothing",
-                                )?;
-                            }
-                            (found, "a range pattern")
-                        }
-                        _ => unreachable!("literal pattern"),
-                    };
-                    let result = self.checker.unify_at(&found, &expected, span, what);
-                    retire::finish(budget, found, result)
-                })();
-                return retire::finish(budget, expected, result);
+                return self.check_literal(pat, expected, span);
             }
             ast::PatKind::Tuple(elems) => {
-                let budget = self.checker.budget;
-                let result = (|| {
-                    let shown = display_prepaid_in(
-                        &self.checker.resolve(&expected)?,
-                        self.checker.world,
-                        budget,
-                    )?;
-                    shown.retire_in(budget, |shown| {
-                        let types = match &mut self.checker.shallow(&expected)? {
-                            Ty::Tuple(parts) if parts.len() != elems.len() => {
-                                budget.work(1)?;
-                                self.checker.error(
-                                    "pattern-arity",
-                                    span,
-                                    format_text(
-                                        budget,
-                                        format_args!(
-                                            "this pattern takes {} apart, but `{shown}` has {}",
-                                            plural_in(budget, elems.len(), "piece")?,
-                                            parts.len()
-                                        ),
-                                    )?,
-                                )?;
-                                for (pat, ty) in
-                                    elems.into_iter().zip(std::mem::take(parts)).rev()
-                                {
-                                    self.pattern(pat, ty, shared.clone())?;
-                                }
-                                return Ok(());
-                            }
-                            Ty::Never => materialize::sequence(budget, &elems, |_| {
-                                materialize::never_type(budget)
-                            })?,
-                            Ty::Var(_) | Ty::Error | Ty::Tuple(_) => {
-                                let types = self.checker.fresh_many(elems.len())?;
-                                let copied = materialize::copy_tys(budget, &types)?;
-                                let found = materialize::tuple_type(budget, copied)?;
-                                let result = self.checker.unify_at(
-                                    &found,
-                                    &expected,
-                                    span,
-                                    "this tuple pattern",
-                                );
-                                retire::finish(budget, found, result)?;
-                                types
-                            }
-                            _ => {
-                                self.checker.error(
-                                    "pattern-type",
-                                    span,
-                                    format_text(
-                                        budget,
-                                        format_args!(
-                                            "`{shown}` is not a tuple, so it cannot be taken apart here"
-                                        ),
-                                    )?,
-                                )?;
-                                materialize::sequence(budget, &elems, |_| {
-                                    materialize::error_type(budget)
-                                })?
-                            }
-                        };
-                        for (pat, ty) in elems.into_iter().zip(types).rev() {
-                            self.pattern(pat, ty, shared.clone())?;
-                        }
-                        Ok(())
-                    })
-                })();
-                return retire::finish(budget, expected, result);
+                return self.check_tuple(elems, expected, shared, span);
             }
             ast::PatKind::Or(alts) => {
                 self.refutable_binder(span)?;
@@ -431,6 +329,113 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
             }
         }
         Ok(())
+    }
+
+    fn check_literal(&mut self, pat: PatId, expected: Ty, span: Span) -> CheckResult<()> {
+        let budget = self.checker.budget;
+        let result = (|| {
+            self.refutable_binder(span)?;
+            let (found, what) = match &self.checker.ast.pat(pat).kind {
+                ast::PatKind::LitInt(value) => (
+                    self.checker.int_literal(*value, Some(&expected), span)?,
+                    "this pattern",
+                ),
+                ast::PatKind::LitBool(_) => (materialize::bool_type(budget)?, "this pattern"),
+                ast::PatKind::LitStr(_) => (materialize::str_type(budget)?, "this pattern"),
+                ast::PatKind::Range { lo, hi, inclusive } => {
+                    let (lo, hi, inclusive) = (*lo, *hi, *inclusive);
+                    let found = self.checker.int_literal(lo, Some(&expected), span)?;
+                    let _ = self.checker.int_literal(hi, Some(&expected), span)?;
+                    // An out-of-range bound is the mistake, not the
+                    // emptiness it may also cause.
+                    let kind = found.int_kind().expect("an integer pattern type");
+                    let empty = if inclusive { lo > hi } else { lo >= hi };
+                    if empty && lo.fits(kind) && hi.fits(kind) {
+                        self.checker.error(
+                            "empty-range-pattern",
+                            span,
+                            "this range matches nothing",
+                        )?;
+                    }
+                    (found, "a range pattern")
+                }
+                _ => unreachable!("literal pattern"),
+            };
+            let result = self.checker.unify_at(&found, &expected, span, what);
+            retire::finish(budget, found, result)
+        })();
+        retire::finish(budget, expected, result)
+    }
+
+    fn check_tuple(
+        &mut self,
+        elems: Vec<PatId>,
+        expected: Ty,
+        shared: Shared,
+        span: Span,
+    ) -> CheckResult<()> {
+        let budget = self.checker.budget;
+        let result = (|| {
+            let shown = display_prepaid_in(
+                &self.checker.resolve(&expected)?,
+                self.checker.world,
+                budget,
+            )?;
+            shown.retire_in(budget, |shown| {
+                let types = match &mut self.checker.shallow(&expected)? {
+                    Ty::Tuple(parts) if parts.len() != elems.len() => {
+                        budget.work(1)?;
+                        self.checker.error(
+                            "pattern-arity",
+                            span,
+                            format_text(
+                                budget,
+                                format_args!(
+                                    "this pattern takes {} apart, but `{shown}` has {}",
+                                    plural_in(budget, elems.len(), "piece")?,
+                                    parts.len()
+                                ),
+                            )?,
+                        )?;
+                        for (pat, ty) in elems.into_iter().zip(std::mem::take(parts)).rev() {
+                            self.pattern(pat, ty, shared.clone())?;
+                        }
+                        return Ok(());
+                    }
+                    Ty::Never => {
+                        materialize::sequence(budget, &elems, |_| materialize::never_type(budget))?
+                    }
+                    Ty::Var(_) | Ty::Error | Ty::Tuple(_) => {
+                        let types = self.checker.fresh_many(elems.len())?;
+                        let copied = materialize::copy_tys(budget, &types)?;
+                        let found = materialize::tuple_type(budget, copied)?;
+                        let result =
+                            self.checker
+                                .unify_at(&found, &expected, span, "this tuple pattern");
+                        retire::finish(budget, found, result)?;
+                        types
+                    }
+                    _ => {
+                        self.checker.error(
+                            "pattern-type",
+                            span,
+                            format_text(
+                                budget,
+                                format_args!(
+                                    "`{shown}` is not a tuple, so it cannot be taken apart here"
+                                ),
+                            )?,
+                        )?;
+                        materialize::sequence(budget, &elems, |_| materialize::error_type(budget))?
+                    }
+                };
+                for (pat, ty) in elems.into_iter().zip(types).rev() {
+                    self.pattern(pat, ty, shared.clone())?;
+                }
+                Ok(())
+            })
+        })();
+        retire::finish(budget, expected, result)
     }
     fn struct_pattern(&mut self, input: StructPattern) -> CheckResult<()> {
         self.push_step(Step::Fields {
@@ -534,33 +539,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
             }
         }
         if !input.args.rest {
-            let mut missing = String::new();
-            let mut capacity = 0;
-            let mut any = false;
-            for (index, (name, _)) in input.fields.iter().enumerate() {
-                self.checker.budget.work(1)?;
-                self.checker.budget.lookup(0)?;
-                if !covered.contains(&index) {
-                    if any {
-                        append_text(self.checker.budget, &mut missing, &mut capacity, ", ")?;
-                    }
-                    append_text(self.checker.budget, &mut missing, &mut capacity, name)?;
-                    any = true;
-                }
-            }
-            if any {
-                self.checker.error(
-                    "missing-fields",
-                    input.span,
-                    format_text(
-                        self.checker.budget,
-                        format_args!(
-                            "pattern for `{}` is missing: {}, or add `..`",
-                            input.name, missing
-                        ),
-                    )?,
-                )?;
-            }
+            self.refuse_missing_fields(&input, &covered)?;
         }
         let resolution = match input.owner {
             FieldOwner::Struct(id) => PatRes::Struct {
@@ -574,6 +553,42 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
             },
         };
         self.checker.insert_pat_res(input.pat, resolution)?;
+        Ok(())
+    }
+
+    fn refuse_missing_fields(
+        &mut self,
+        input: &StructPattern,
+        covered: &HashSet<usize>,
+    ) -> CheckResult<()> {
+        let mut missing = String::new();
+        let mut capacity = 0;
+        let mut any = false;
+        for (index, (name, _)) in input.fields.iter().enumerate() {
+            self.checker.budget.work(1)?;
+            self.checker.budget.lookup(0)?;
+            if !covered.contains(&index) {
+                if any {
+                    append_text(self.checker.budget, &mut missing, &mut capacity, ", ")?;
+                }
+                append_text(self.checker.budget, &mut missing, &mut capacity, name)?;
+                any = true;
+            }
+        }
+        if any {
+            self.checker.error(
+                "missing-fields",
+                input.span,
+                format_text(
+                    self.checker.budget,
+                    format_args!(
+                        "pattern for `{}` is missing: {}, or add `..`",
+                        input.name, missing
+                    ),
+                )?,
+            )?;
+        }
+
         Ok(())
     }
 }

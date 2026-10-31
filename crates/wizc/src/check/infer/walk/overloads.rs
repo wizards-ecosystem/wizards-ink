@@ -237,43 +237,7 @@ Ok(())
                 return Ok(());
             }
             let known = checker.known(&first_ty)?;
-            let mut label_fits = Vec::new();
-            let mut capacity = 0;
-            for id in set {
-                checker.budget.work(1)?;
-                let fits = if let Some(label) = &args[first].label {
-                    if let Some(name) = checker
-                        .world
-                        .fn_info(id)
-                        .params
-                        .first()
-                        .and_then(|param| param.label.as_deref())
-                    {
-                        crate::compiler_control::materialize::text_eq(
-                            checker.budget,
-                            name,
-                            &label.text,
-                        )?
-                    } else {
-                        false
-                    }
-                } else {
-                    true
-                };
-                if fits {
-                    let required = label_fits
-                        .len()
-                        .checked_add(1)
-                        .ok_or_else(|| checker.budget.overflow_error())?;
-                    crate::compiler_control::materialize::reserve_vec(
-                        checker.budget,
-                        &mut label_fits,
-                        &mut capacity,
-                        required,
-                    )?;
-                    label_fits.push(id);
-                }
-            }
+            let label_fits = checker.candidates_taking_label(set, args[first].label.as_ref())?;
             let found = checker
                 .world
                 .function_candidates_in(
@@ -413,24 +377,7 @@ Ok(())
                 return Ok(());
             }
             if selected == UfcsSelection::MultipleFunctions {
-                let shown = checker.show(&first_ty)?;
-                shown.retire_in(checker.budget, |shown| {
-                    if unresolved {
-                        let message =
-                            checker.unresolved_call(UnresolvedCall::Function(&state.name))?;
-                        checker.error("cannot-infer", span, message)
-                    } else {
-                        checker.error(
-                            "ambiguous-call",
-                            span,
-                            format_args!(
-                                "`{}` is several functions here, and more than one takes {} first",
-                                state.name, shown
-                            ),
-                        )
-                    }
-                })?;
-                self.overload_error_arguments(state, None)?;
+                self.ambiguous_functions(checker, state, &first_ty, unresolved)?;
                 return Ok(());
             }
             match selected {
@@ -446,30 +393,7 @@ Ok(())
                     self.overload_error_arguments(state, None)?;
                 }
                 UfcsSelection::Builtin(id) => {
-                    let scope = state.scope;
-                    self.next(move |checker, walk| {
-                        walk.commit(checker, scope)?;
-                        Ok(())
-                    })?;
-                    if let Some((expr, ty)) = state.receiver {
-                        self.function_call(
-                            state.call.expr,
-                            CallTarget::Builtin(id),
-                            materialize::copy_args(checker.budget, &state.call.args)?,
-                            Some(CallReceiver::Known(expr, ty)),
-                            span,
-                            state.expected,
-                        )?;
-                    } else {
-                        self.builtin_after_first(
-                            checker,
-                            state.call,
-                            state.name,
-                            id,
-                            first_ty,
-                            state.expected,
-                        )?;
-                    }
+                    self.overload_builtin(checker, state, id, first_ty)?;
                 }
                 UfcsSelection::MultipleBuiltins => {
                     if unresolved {
@@ -494,6 +418,71 @@ Ok(())
             }
             Ok(())
         })()
+    }
+
+    fn ambiguous_functions(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        state: Overload,
+        first_ty: &Ty,
+        unresolved: bool,
+    ) -> CheckResult<()> {
+        let span = state.call.span;
+        let shown = checker.show(first_ty)?;
+        shown.retire_in(checker.budget, |shown| {
+            if unresolved {
+                let message = checker.unresolved_call(UnresolvedCall::Function(&state.name))?;
+                checker.error("cannot-infer", span, message)
+            } else {
+                checker.error(
+                    "ambiguous-call",
+                    span,
+                    format_args!(
+                        "`{}` is several functions here, and more than one takes {} first",
+                        state.name, shown
+                    ),
+                )
+            }
+        })?;
+        self.overload_error_arguments(state, None)?;
+
+        Ok(())
+    }
+
+    fn overload_builtin(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        state: Overload,
+        id: BuiltinId,
+        first_ty: Ty,
+    ) -> CheckResult<()> {
+        let span = state.call.span;
+        let scope = state.scope;
+        self.next(move |checker, walk| {
+            walk.commit(checker, scope)?;
+            Ok(())
+        })?;
+        if let Some((expr, ty)) = state.receiver {
+            self.function_call(
+                state.call.expr,
+                CallTarget::Builtin(id),
+                materialize::copy_args(checker.budget, &state.call.args)?,
+                Some(CallReceiver::Known(expr, ty)),
+                span,
+                state.expected,
+            )?;
+        } else {
+            self.builtin_after_first(
+                checker,
+                state.call,
+                state.name,
+                id,
+                first_ty,
+                state.expected,
+            )?;
+        }
+
+        Ok(())
     }
 
     fn builtin_after_first(
@@ -591,5 +580,49 @@ Ok(())
         }
 
         Ok(())
+    }
+}
+
+impl Checker<'_> {
+    fn candidates_taking_label(
+        &mut self,
+        set: Vec<FnId>,
+        first_label: Option<&ast::Name>,
+    ) -> CheckResult<Vec<FnId>> {
+        let mut label_fits = Vec::new();
+        let mut capacity = 0;
+        for id in set {
+            self.budget.work(1)?;
+            let fits = if let Some(label) = first_label {
+                if let Some(name) = self
+                    .world
+                    .fn_info(id)
+                    .params
+                    .first()
+                    .and_then(|param| param.label.as_deref())
+                {
+                    crate::compiler_control::materialize::text_eq(self.budget, name, &label.text)?
+                } else {
+                    false
+                }
+            } else {
+                true
+            };
+            if fits {
+                let required = label_fits
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| self.budget.overflow_error())?;
+                crate::compiler_control::materialize::reserve_vec(
+                    self.budget,
+                    &mut label_fits,
+                    &mut capacity,
+                    required,
+                )?;
+                label_fits.push(id);
+            }
+        }
+
+        Ok(label_fits)
     }
 }

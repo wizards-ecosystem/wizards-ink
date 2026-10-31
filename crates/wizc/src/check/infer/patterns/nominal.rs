@@ -2,6 +2,17 @@ use crate::compiler_control::materialize::append_format;
 
 use super::*;
 
+struct NamedPattern<'pattern> {
+    name: &'pattern ast::Name,
+    args: Option<&'pattern ast::PatArgs>,
+    expected: &'pattern Ty,
+    span: Span,
+    scrut: Ty,
+    uppercase: bool,
+    named: Option<TypeDef>,
+    unknown: bool,
+}
+
 impl Patterns<'_, '_> {
     pub(super) fn bind_path_pattern(
         &mut self,
@@ -29,128 +40,23 @@ impl Patterns<'_, '_> {
         }
         let scrut = self.checker.shallow(expected)?;
 
-        // Qualified local variant: `Shape.Circle(...)`.
         if segments.len() == 2 {
-            let candidate = self
-                .checker
-                .world
-                .field_type_qualifier(self.checker.module_id, &segments[0].text);
-            if let Some(TypeDef::Enum(enm)) = candidate {
-                self.bind_selected_variant_pattern(
-                    PatternInput { pat, shared },
-                    enm,
-                    &segments[1],
-                    args,
-                    expected,
-                )?;
-                return Ok(());
-            }
-            self.checker.budget.lookup(segments[0].text.len() as u64)?;
-            let imported = self
-                .checker
-                .world
-                .module(self.checker.module_id)
-                .imports
-                .get(&segments[0].text);
-            let imported = if let Some(module) = imported {
-                self.checker.budget.lookup(segments[1].text.len() as u64)?;
-                self.checker.world.declared_type(*module, &segments[1].text)
-            } else {
-                None
-            };
-            if let Some(TypeDef::Struct(structure)) = imported {
-                self.checker.check_type_visibility(
-                    TypeDef::Struct(structure),
-                    &segments[0].text,
-                    segments[1].span,
-                )?;
-                if self.checker.sealed_struct(structure, span)? {
-                    self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
-                } else if let Some(args) = args {
-                    self.bind_selected_struct_pattern(
-                        PatternInput { pat, shared },
-                        structure,
-                        args,
-                        expected,
-                        span,
-                    )?;
-                } else {
-                    self.checker.error(
-                        "pattern-type",
-                        span,
-                        format_text(
-                            self.checker.budget,
-                            format_args!(
-                                "`{}.{}` is a struct pattern and needs `(...)`",
-                                segments[0].text, segments[1].text
-                            ),
-                        )?,
-                    )?;
-                }
-                return Ok(());
-            }
-            self.checker.error(
-                "pattern-type",
-                segments[0].span,
-                format_text(
-                    self.checker.budget,
-                    format_args!(
-                        "`{}` is neither a local enum nor an imported module with struct `{}`",
-                        segments[0].text, segments[1].text
-                    ),
-                )?,
-            )?;
-            self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
-            return Ok(());
-        }
-
-        // Imported variant: `binding.Enum.Variant(...)`.
-        if segments.len() == 3 {
-            let binding = &segments[0];
-            let enum_name = &segments[1];
-            let variant = &segments[2];
-            self.checker.budget.lookup(binding.text.len() as u64)?;
-            let module = self
-                .checker
-                .world
-                .module(self.checker.module_id)
-                .imports
-                .get(&binding.text)
-                .copied();
-            let candidate = if let Some(module) = module {
-                self.checker.budget.lookup(enum_name.text.len() as u64)?;
-                self.checker.world.declared_type(module, &enum_name.text)
-            } else {
-                None
-            };
-            let Some(TypeDef::Enum(enm)) = candidate else {
-                self.checker.error(
-                    "pattern-type",
-                    enum_name.span,
-                    format_text(
-                        self.checker.budget,
-                        format_args!(
-                            "`{}.{}` is not an imported enum",
-                            binding.text, enum_name.text
-                        ),
-                    )?,
-                )?;
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
-                return Ok(());
-            };
-            self.checker.check_type_visibility(
-                TypeDef::Enum(enm),
-                &binding.text,
-                enum_name.span,
-            )?;
-            self.bind_selected_variant_pattern(
+            return self.bind_qualified_pattern(
                 PatternInput { pat, shared },
-                enm,
-                variant,
+                segments,
                 args,
                 expected,
-            )?;
-            return Ok(());
+                span,
+            );
+        }
+
+        if segments.len() == 3 {
+            return self.bind_imported_variant_pattern(
+                PatternInput { pat, shared },
+                segments,
+                args,
+                expected,
+            );
         }
         if segments.len() > 3 {
             self.checker.error(
@@ -162,7 +68,150 @@ impl Patterns<'_, '_> {
             return Ok(());
         }
 
-        let name = &segments[0];
+        self.bind_name_path(
+            PatternInput { pat, shared },
+            &segments[0],
+            args,
+            expected,
+            span,
+            scrut,
+        )?;
+        Ok(())
+    }
+
+    fn bind_qualified_pattern(
+        &mut self,
+        input: PatternInput,
+        segments: &[ast::Name],
+        args: Option<&ast::PatArgs>,
+        expected: &Ty,
+        span: Span,
+    ) -> CheckResult<()> {
+        let PatternInput { pat, shared } = input;
+        let candidate = self
+            .checker
+            .world
+            .field_type_qualifier(self.checker.module_id, &segments[0].text);
+        if let Some(TypeDef::Enum(enm)) = candidate {
+            self.bind_selected_variant_pattern(
+                PatternInput { pat, shared },
+                enm,
+                &segments[1],
+                args,
+                expected,
+            )?;
+            return Ok(());
+        }
+        self.checker.budget.lookup(segments[0].text.len() as u64)?;
+        let imported = self
+            .checker
+            .world
+            .module(self.checker.module_id)
+            .imports
+            .get(&segments[0].text);
+        let imported = if let Some(module) = imported {
+            self.checker.budget.lookup(segments[1].text.len() as u64)?;
+            self.checker.world.declared_type(*module, &segments[1].text)
+        } else {
+            None
+        };
+        if let Some(TypeDef::Struct(structure)) = imported {
+            self.checker.check_type_visibility(
+                TypeDef::Struct(structure),
+                &segments[0].text,
+                segments[1].span,
+            )?;
+            if self.checker.sealed_struct(structure, span)? {
+                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            } else if let Some(args) = args {
+                self.bind_selected_struct_pattern(
+                    PatternInput { pat, shared },
+                    structure,
+                    args,
+                    expected,
+                    span,
+                )?;
+            } else {
+                self.pattern_type_error(
+                    span,
+                    format_args!(
+                        "`{}.{}` is a struct pattern and needs `(...)`",
+                        segments[0].text, segments[1].text
+                    ),
+                )?;
+            }
+            return Ok(());
+        }
+        self.pattern_type_error(
+            segments[0].span,
+            format_args!(
+                "`{}` is neither a local enum nor an imported module with struct `{}`",
+                segments[0].text, segments[1].text
+            ),
+        )?;
+        self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+        Ok(())
+    }
+
+    fn bind_imported_variant_pattern(
+        &mut self,
+        input: PatternInput,
+        segments: &[ast::Name],
+        args: Option<&ast::PatArgs>,
+        expected: &Ty,
+    ) -> CheckResult<()> {
+        let PatternInput { pat, shared } = input;
+        let binding = &segments[0];
+        let enum_name = &segments[1];
+        let variant = &segments[2];
+        self.checker.budget.lookup(binding.text.len() as u64)?;
+        let module = self
+            .checker
+            .world
+            .module(self.checker.module_id)
+            .imports
+            .get(&binding.text)
+            .copied();
+        let candidate = if let Some(module) = module {
+            self.checker.budget.lookup(enum_name.text.len() as u64)?;
+            self.checker.world.declared_type(module, &enum_name.text)
+        } else {
+            None
+        };
+        let Some(TypeDef::Enum(enm)) = candidate else {
+            self.pattern_type_error(
+                enum_name.span,
+                format_args!(
+                    "`{}.{}` is not an imported enum",
+                    binding.text, enum_name.text
+                ),
+            )?;
+            self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            return Ok(());
+        };
+        self.checker
+            .check_type_visibility(TypeDef::Enum(enm), &binding.text, enum_name.span)?;
+        self.bind_selected_variant_pattern(
+            PatternInput { pat, shared },
+            enm,
+            variant,
+            args,
+            expected,
+        )?;
+        Ok(())
+    }
+
+    fn bind_name_path(
+        &mut self,
+        input: PatternInput,
+        name: &ast::Name,
+        args: Option<&ast::PatArgs>,
+        expected: &Ty,
+        span: Span,
+        scrut: Ty,
+    ) -> CheckResult<()> {
+        let PatternInput { pat, shared } = input;
+
         let uppercase =
             character(self.checker.budget, &name.text, 0)?.is_some_and(|c| c.is_ascii_uppercase());
         let variants = if uppercase {
@@ -172,32 +221,7 @@ impl Patterns<'_, '_> {
         } else {
             Vec::new()
         };
-        self.checker.budget.lookup(name.text.len() as u64)?;
-        let local = self
-            .checker
-            .world
-            .module(self.checker.module_id)
-            .types
-            .get(&name.text)
-            .copied();
-        let named = match (local, self.checker.world.prelude_module) {
-            (None, Some(prelude)) => {
-                self.checker.budget.lookup(name.text.len() as u64)?;
-                self.checker.world.declared_type(prelude, &name.text)
-            }
-            (local, _) => local,
-        };
-        let named = match named {
-            None => {
-                self.checker.budget.lookup(name.text.len() as u64)?;
-                let world = self.checker.world;
-                world
-                    .prelude_struct(&name.text)
-                    .map(TypeDef::Struct)
-                    .or_else(|| world.prelude_enum(&name.text).map(TypeDef::Enum))
-            }
-            named => named,
-        };
+        let named = self.named_type(&name.text)?;
         let structure = match named {
             Some(TypeDef::Struct(id)) => Some(id),
             _ => None,
@@ -245,133 +269,19 @@ impl Patterns<'_, '_> {
             && named.is_none()
             && !names_scrutinee
             && (uppercase || args.is_some());
-        match (&scrut, args, uppercase) {
-            // Bare name, no args: a variant of the scrutinee's enum, else a binding.
-            (Ty::Enum(id, _), None, false) if matches!(self.mode, Mode::Match) => {
-                let info = self.checker.world.enum_info(*id);
-                let mut selected = None;
-                for (variant, _) in &info.variants {
-                    self.checker.budget.work(1)?;
-                    if ascii_equal(self.checker.budget, variant, &name.text)? {
-                        selected = Some(variant);
-                        break;
-                    }
-                }
-                if let Some(variant) = selected {
-                    let qualified = self.variant_qualification(*id, variant)?;
-                    self.checker.error(
-                        "variant-case",
-                        name.span,
-                        format_text(self.checker.budget, format_args!(
-                            "`{}` is lowercase, so it binds a new name; match `{qualified}` to name the variant",
-                            name.text
-                        ))?,
-                    )?;
-                }
-                self.bind_name(
-                    pat,
-                    &name.text,
-                    expected,
-                    shared.as_deref().map(Vec::as_slice),
-                    span,
-                )?;
-            }
-            (Ty::Error, _, _) => {
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
-            }
-            _ if uppercase && let Some(TypeDef::Enum(enm)) = named => {
-                if !self.checker.sealed_enum(enm, name.span)? {
-                    let message = self.type_name_pattern(enm, &name.text)?;
-                    self.checker.error("pattern-type", name.span, message)?;
-                }
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
-            }
-            _ if unknown => {
-                self.checker.error(
-                    "pattern-type",
-                    name.span,
-                    format_text(
-                        self.checker.budget,
-                        format_args!(
-                            "`{}` names no variant or struct in scope: write a binding in lowercase, or a variant as `Type.Variant`",
-                            name.text
-                        ),
-                    )?,
-                )?;
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
-            }
-            (Ty::Never | Ty::Var(_), None, true) => {
-                self.checker.error(
-                    "pattern-type",
-                    name.span,
-                    format_text(
-                        self.checker.budget,
-                        format_args!("`{}` is a struct pattern and needs `(...)`", name.text),
-                    )?,
-                )?;
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
-            }
-            (_, None, false) => self.bind_name(
-                pat,
-                &name.text,
+        self.bind_unselected_name(
+            PatternInput { pat, shared },
+            NamedPattern {
+                name,
+                args,
                 expected,
-                shared.as_deref().map(Vec::as_slice),
                 span,
-            )?,
-            (_, None, true) => {
-                let shown = self.checker.show(&scrut)?;
-                shown.retire_in(self.checker.budget, |shown| {
-                    self.checker.error(
-                        "pattern-type",
-                        span,
-                        format_text(
-                            self.checker.budget,
-                            format_args!(
-                                "`{}` is a variant pattern, but the value is {shown}",
-                                name.text
-                            ),
-                        )?,
-                    )
-                })?;
-            }
-            // With args: the scrutinee struct destructured.
-            (Ty::Struct(id, targs), Some(pat_args), _) => {
-                let (id, targs) = (*id, targs.as_slice());
-                let info = self.checker.world.struct_info(id);
-                if !text_eq(self.checker.budget, &info.name, &name.text)? {
-                    self.checker.error(
-                        "pattern-type",
-                        name.span,
-                        format_text(
-                            self.checker.budget,
-                            format_args!("the value here is `{}`, not `{}`", info.name, name.text),
-                        )?,
-                    )?;
-                    return Ok(());
-                }
-                self.bind_struct_pattern(PatternInput { pat, shared }, id, targs, pat_args, span)?;
-            }
-            // Nothing is known about the value, and that was already
-            // reported where it became unknown. The pattern still binds its
-            // names (marked) so the arm's body is checked rather than
-            // complaining about names the reader can plainly see
-            // ([ADR-0029](../../../../../../docs/decisions/0029-marked-core.md)).
-            (other, Some(_), _) => {
-                let shown = self.checker.show(other)?;
-                shown.retire_in(self.checker.budget, |shown| {
-                    self.checker.error(
-                        "pattern-type",
-                        span,
-                        format_text(
-                            self.checker.budget,
-                            format_args!("this pattern destructures, but the value is {shown}"),
-                        )?,
-                    )
-                })?;
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
-            }
-        }
-        Ok(())
+                scrut,
+                uppercase,
+                named,
+                unknown,
+            },
+        )
     }
 
     fn bind_selected_variant_pattern(
@@ -444,16 +354,12 @@ impl Patterns<'_, '_> {
                     self.checker.budget,
                 )?;
                 shown.retire_in(self.checker.budget, |shown| {
-                    self.checker.error(
-                        "pattern-type",
+                    self.pattern_type_error(
                         variant.span,
-                        format_text(
-                            self.checker.budget,
-                            format_args!(
-                                "`{wanted}.{}` matches `{wanted}`, but the value is {shown}",
-                                variant.text
-                            ),
-                        )?,
+                        format_args!(
+                            "`{wanted}.{}` matches `{wanted}`, but the value is {shown}",
+                            variant.text
+                        ),
                     )
                 })?;
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
@@ -541,21 +447,57 @@ impl Patterns<'_, '_> {
                     self.checker.budget,
                 )?;
                 shown.retire_in(self.checker.budget, |shown| {
-                    self.checker.error(
-                        "pattern-type",
+                    self.pattern_type_error(
                         span,
-                        format_text(
-                            self.checker.budget,
-                            format_args!(
-                                "`{wanted}(...)` matches `{wanted}`, but the value is {shown}"
-                            ),
-                        )?,
+                        format_args!(
+                            "`{wanted}(...)` matches `{wanted}`, but the value is {shown}"
+                        ),
                     )
                 })?;
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             }
         }
         Ok(())
+    }
+
+    fn pattern_type_error(
+        &mut self,
+        span: Span,
+        message: std::fmt::Arguments<'_>,
+    ) -> CheckResult<()> {
+        let message = format_text(self.checker.budget, message)?;
+        self.checker.error("pattern-type", span, message)
+    }
+
+    fn named_type(&mut self, name: &str) -> CheckResult<Option<TypeDef>> {
+        self.checker.budget.lookup(name.len() as u64)?;
+        let local = self
+            .checker
+            .world
+            .module(self.checker.module_id)
+            .types
+            .get(name)
+            .copied();
+        let named = match (local, self.checker.world.prelude_module) {
+            (None, Some(prelude)) => {
+                self.checker.budget.lookup(name.len() as u64)?;
+                self.checker.world.declared_type(prelude, name)
+            }
+            (local, _) => local,
+        };
+        let named = match named {
+            None => {
+                self.checker.budget.lookup(name.len() as u64)?;
+                let world = self.checker.world;
+                world
+                    .prelude_struct(name)
+                    .map(TypeDef::Struct)
+                    .or_else(|| world.prelude_enum(name).map(TypeDef::Enum))
+            }
+            named => named,
+        };
+
+        Ok(named)
     }
 
     fn struct_pattern_shape(&self, structure: StructId, args: &ast::PatArgs) -> CheckResult<bool> {
@@ -582,49 +524,241 @@ impl Patterns<'_, '_> {
         Ok(false)
     }
 
-    fn variant_qualification(&self, enm: EnumId, variant: &str) -> CheckResult<String> {
-        let budget = self.checker.budget;
+    fn bind_unselected_name(
+        &mut self,
+        input: PatternInput,
+        named_pattern: NamedPattern<'_>,
+    ) -> CheckResult<()> {
+        let PatternInput { pat, shared } = input;
+        let NamedPattern {
+            name,
+            args,
+            expected,
+            span,
+            scrut,
+            uppercase,
+            named,
+            unknown,
+        } = named_pattern;
+        match (&scrut, args, uppercase) {
+            // Bare name, no args: a variant of the scrutinee's enum, else a binding.
+            (Ty::Enum(id, _), None, false) if matches!(self.mode, Mode::Match) => {
+                self.refuse_lowercase_variant(*id, name)?;
+                self.bind_name(
+                    pat,
+                    &name.text,
+                    expected,
+                    shared.as_deref().map(Vec::as_slice),
+                    span,
+                )?;
+            }
+            (Ty::Error, _, _) => {
+                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            }
+            _ if uppercase && let Some(TypeDef::Enum(enm)) = named => {
+                if !self.checker.sealed_enum(enm, name.span)? {
+                    let message = self.type_name_pattern(enm, &name.text)?;
+                    self.checker.error("pattern-type", name.span, message)?;
+                }
+                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            }
+            _ if unknown => {
+                self.pattern_type_error(name.span, format_args!(
+                            "`{}` names no variant or struct in scope: write a binding in lowercase, or a variant as `Type.Variant`",
+                            name.text
+                        ))?;
+                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            }
+            (Ty::Never | Ty::Var(_), None, true) => {
+                self.pattern_type_error(
+                    name.span,
+                    format_args!("`{}` is a struct pattern and needs `(...)`", name.text),
+                )?;
+                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            }
+            (_, None, false) => self.bind_name(
+                pat,
+                &name.text,
+                expected,
+                shared.as_deref().map(Vec::as_slice),
+                span,
+            )?,
+            (_, None, true) => {
+                let shown = self.checker.show(&scrut)?;
+                shown.retire_in(self.checker.budget, |shown| {
+                    self.pattern_type_error(
+                        span,
+                        format_args!(
+                            "`{}` is a variant pattern, but the value is {shown}",
+                            name.text
+                        ),
+                    )
+                })?;
+            }
+            // With args: the scrutinee struct destructured.
+            (Ty::Struct(id, targs), Some(pat_args), _) => {
+                let (id, targs) = (*id, targs.as_slice());
+                let info = self.checker.world.struct_info(id);
+                if !text_eq(self.checker.budget, &info.name, &name.text)? {
+                    self.pattern_type_error(
+                        name.span,
+                        format_args!("the value here is `{}`, not `{}`", info.name, name.text),
+                    )?;
+                    return Ok(());
+                }
+                self.bind_struct_pattern(PatternInput { pat, shared }, id, targs, pat_args, span)?;
+            }
+            // Nothing is known about the value, and that was already
+            // reported where it became unknown. The pattern still binds its
+            // names (marked) so the arm's body is checked rather than
+            // complaining about names the reader can plainly see
+            // ([ADR-0029](../../../../../../docs/decisions/0029-marked-core.md)).
+            (other, Some(_), _) => {
+                let shown = self.checker.show(other)?;
+                shown.retire_in(self.checker.budget, |shown| {
+                    self.pattern_type_error(
+                        span,
+                        format_args!("this pattern destructures, but the value is {shown}"),
+                    )
+                })?;
+                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            }
+        }
+
+        Ok(())
+    }
+
+    fn bind_variant_pattern(
+        &mut self,
+        input: PatternInput,
+        enm: EnumId,
+        enum_args: &[Ty],
+        variant_name: &ast::Name,
+        args: Option<&ast::PatArgs>,
+    ) -> CheckResult<()> {
+        let PatternInput { pat, shared } = input;
         let info = self.checker.world.enum_info(enm);
-        let mut type_bindings = Vec::new();
-        let mut capacity = 0;
-        let mut key_bytes = 0u64;
-        for (binding, definition) in &self.checker.world.module(self.checker.module_id).types {
-            budget.work(1)?;
-            if matches!(definition, TypeDef::Enum(id) if *id == enm) {
-                key_bytes = key_bytes
-                    .checked_add(binding.len() as u64)
-                    .ok_or_else(|| budget.overflow_error())?;
-                push(budget, &mut type_bindings, &mut capacity, binding.as_str())?;
-            }
-        }
-        budget.sort(type_bindings.len() as u64, key_bytes)?;
-        type_bindings.sort_unstable();
-        if let Some(binding) = type_bindings.first() {
-            return format_text(budget, format_args!("{binding}.{variant}"));
-        }
-        if info.module == self.checker.module_id
-            || Some(info.module) == self.checker.world.prelude_module
+        let Some(idx) = named(self.checker.budget, &info.variants, &variant_name.text)? else {
+            let enum_name = copy_text(self.checker.budget, &info.name)?;
+            self.checker.error(
+                "unknown-variant",
+                variant_name.span,
+                format_text(
+                    self.checker.budget,
+                    format_args!("`{enum_name}` has no variant `{}`", variant_name.text),
+                )?,
+            )?;
+            return Ok(());
+        };
+        let payload =
+            materialize::instantiate_tys(self.checker.budget, &info.variants[idx].1, enum_args)?;
+        let idx = u32::try_from(idx).map_err(|_| self.checker.budget.overflow_error())?;
+        let labels = info.variant_labels(idx);
+        if let Some(pat_args) = args
+            && !labels.is_empty()
         {
-            return format_text(budget, format_args!("{}.{variant}", info.name));
+            return self.bind_labeled_variant_pattern(
+                PatternInput { pat, shared },
+                enm,
+                idx,
+                variant_name,
+                pat_args,
+                payload,
+            );
         }
-        let mut bindings = Vec::new();
+        let mut fields = Vec::new();
         let mut capacity = 0;
-        let mut key_bytes = 0u64;
-        for (binding, module) in &self.checker.world.module(self.checker.module_id).imports {
-            budget.work(1)?;
-            if *module == info.module {
-                key_bytes = key_bytes
-                    .checked_add(binding.len() as u64)
-                    .ok_or_else(|| budget.overflow_error())?;
-                push(budget, &mut bindings, &mut capacity, binding.as_str())?;
+        if let Some(pat_args) = args {
+            for (index, arg) in pat_args.args.iter().take(payload.len()).enumerate() {
+                let index =
+                    u32::try_from(index).map_err(|_| self.checker.budget.overflow_error())?;
+                push(
+                    self.checker.budget,
+                    &mut fields,
+                    &mut capacity,
+                    (index, arg.pat),
+                )?;
             }
         }
-        budget.sort(bindings.len() as u64, key_bytes)?;
-        bindings.sort_unstable();
-        match bindings.first() {
-            Some(binding) => format_text(budget, format_args!("{binding}.{}.{variant}", info.name)),
-            None => format_text(budget, format_args!("{}.{variant}", info.name)),
+        self.checker.insert_pat_res(
+            pat,
+            PatRes::Variant {
+                enm,
+                variant: idx,
+                fields,
+            },
+        )?;
+
+        self.bind_positional_payload(args, &payload, variant_name, shared)?;
+        Ok(())
+    }
+
+    fn nevers(&self, count: usize) -> CheckResult<Vec<Ty>> {
+        let budget = self.checker.budget;
+        materialize::sequence(budget, &vec![(); count], |()| {
+            materialize::never_type(budget)
+        })
+    }
+
+    fn bind_struct_pattern(
+        &mut self,
+        input: PatternInput,
+        id: StructId,
+        targs: &[Ty],
+        pat_args: &ast::PatArgs,
+        span: Span,
+    ) -> CheckResult<()> {
+        let PatternInput { pat, shared } = input;
+        if self.checker.sealed_struct(id, span)? {
+            self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+            return Ok(());
         }
+        let info = self.checker.world.struct_info(id);
+        let struct_name = copy_text(self.checker.budget, &info.name)?;
+        let fields = materialize::sequence(self.checker.budget, &info.fields, |(name, ty)| {
+            self.checker.budget.nodes(1)?;
+            Ok((
+                copy_text(self.checker.budget, name)?,
+                ty.instantiate_in(targs, self.checker.budget)?,
+            ))
+        })?;
+
+        self.checker.budget.nodes(1)?;
+        self.struct_pattern(StructPattern {
+            pat,
+            owner: FieldOwner::Struct(id),
+            name: struct_name,
+            fields,
+            args: materialize::copy_pat_args(self.checker.budget, pat_args)?,
+            shared,
+            span,
+        })?;
+        Ok(())
+    }
+
+    fn refuse_lowercase_variant(&mut self, id: EnumId, name: &ast::Name) -> CheckResult<()> {
+        let info = self.checker.world.enum_info(id);
+        let mut selected = None;
+        for (variant, _) in &info.variants {
+            self.checker.budget.work(1)?;
+            if ascii_equal(self.checker.budget, variant, &name.text)? {
+                selected = Some(variant);
+                break;
+            }
+        }
+        if let Some(variant) = selected {
+            let qualified = self.variant_qualification(id, variant)?;
+            self.checker.error(
+                        "variant-case",
+                        name.span,
+                        format_text(self.checker.budget, format_args!(
+                            "`{}` is lowercase, so it binds a new name; match `{qualified}` to name the variant",
+                            name.text
+                        ))?,
+                    )?;
+        }
+
+        Ok(())
     }
 
     fn type_name_pattern(&self, enm: EnumId, name: &str) -> CheckResult<String> {
@@ -676,34 +810,30 @@ impl Patterns<'_, '_> {
         Ok(message)
     }
 
-    fn bind_struct_pattern(
+    fn bind_labeled_variant_pattern(
         &mut self,
         input: PatternInput,
-        id: StructId,
-        targs: &[Ty],
+        enm: EnumId,
+        idx: u32,
+        variant_name: &ast::Name,
         pat_args: &ast::PatArgs,
-        span: Span,
+        payload: Vec<Ty>,
     ) -> CheckResult<()> {
         let PatternInput { pat, shared } = input;
-        if self.checker.sealed_struct(id, span)? {
-            self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
-            return Ok(());
+        let span = variant_name.span;
+        let labels = self.checker.world.enum_info(enm).variant_labels(idx);
+        let name = copy_text(self.checker.budget, &variant_name.text)?;
+        let mut fields = Vec::new();
+        let mut capacity = 0;
+        for (label, ty) in labels.iter().zip(payload) {
+            let label = copy_text(self.checker.budget, label)?;
+            push(self.checker.budget, &mut fields, &mut capacity, (label, ty))?;
         }
-        let info = self.checker.world.struct_info(id);
-        let struct_name = copy_text(self.checker.budget, &info.name)?;
-        let fields = materialize::sequence(self.checker.budget, &info.fields, |(name, ty)| {
-            self.checker.budget.nodes(1)?;
-            Ok((
-                copy_text(self.checker.budget, name)?,
-                ty.instantiate_in(targs, self.checker.budget)?,
-            ))
-        })?;
-
         self.checker.budget.nodes(1)?;
         self.struct_pattern(StructPattern {
             pat,
-            owner: FieldOwner::Struct(id),
-            name: struct_name,
+            owner: FieldOwner::Variant(enm, idx),
+            name,
             fields,
             args: materialize::copy_pat_args(self.checker.budget, pat_args)?,
             shared,
@@ -712,78 +842,14 @@ impl Patterns<'_, '_> {
         Ok(())
     }
 
-    fn bind_variant_pattern(
+    fn bind_positional_payload(
         &mut self,
-        input: PatternInput,
-        enm: EnumId,
-        enum_args: &[Ty],
-        variant_name: &ast::Name,
         args: Option<&ast::PatArgs>,
+        payload: &[Ty],
+        variant_name: &ast::Name,
+        shared: Shared,
     ) -> CheckResult<()> {
-        let PatternInput { pat, shared } = input;
         let span = variant_name.span;
-        let info = self.checker.world.enum_info(enm);
-        let Some(idx) = named(self.checker.budget, &info.variants, &variant_name.text)? else {
-            let enum_name = copy_text(self.checker.budget, &info.name)?;
-            self.checker.error(
-                "unknown-variant",
-                variant_name.span,
-                format_text(
-                    self.checker.budget,
-                    format_args!("`{enum_name}` has no variant `{}`", variant_name.text),
-                )?,
-            )?;
-            return Ok(());
-        };
-        let payload =
-            materialize::instantiate_tys(self.checker.budget, &info.variants[idx].1, enum_args)?;
-        let idx = u32::try_from(idx).map_err(|_| self.checker.budget.overflow_error())?;
-        let labels = info.variant_labels(idx);
-        if let Some(pat_args) = args
-            && !labels.is_empty()
-        {
-            let name = copy_text(self.checker.budget, &variant_name.text)?;
-            let mut fields = Vec::new();
-            let mut capacity = 0;
-            for (label, ty) in labels.iter().zip(payload) {
-                let label = copy_text(self.checker.budget, label)?;
-                push(self.checker.budget, &mut fields, &mut capacity, (label, ty))?;
-            }
-            self.checker.budget.nodes(1)?;
-            self.struct_pattern(StructPattern {
-                pat,
-                owner: FieldOwner::Variant(enm, idx),
-                name,
-                fields,
-                args: materialize::copy_pat_args(self.checker.budget, pat_args)?,
-                shared,
-                span,
-            })?;
-            return Ok(());
-        }
-        let mut fields = Vec::new();
-        let mut capacity = 0;
-        if let Some(pat_args) = args {
-            for (index, arg) in pat_args.args.iter().take(payload.len()).enumerate() {
-                let index =
-                    u32::try_from(index).map_err(|_| self.checker.budget.overflow_error())?;
-                push(
-                    self.checker.budget,
-                    &mut fields,
-                    &mut capacity,
-                    (index, arg.pat),
-                )?;
-            }
-        }
-        self.checker.insert_pat_res(
-            pat,
-            PatRes::Variant {
-                enm,
-                variant: idx,
-                fields,
-            },
-        )?;
-
         let Some(pat_args) = args else {
             if !payload.is_empty() {
                 self.checker.budget.work(1)?;
@@ -859,17 +925,56 @@ impl Patterns<'_, '_> {
             let error = materialize::error_type(self.checker.budget)?;
             self.pattern(arg.pat, error, shared.clone())?;
         }
-        for (arg, ty) in pat_args.args.iter().zip(&payload).rev() {
+        for (arg, ty) in pat_args.args.iter().zip(payload).rev() {
             self.pattern(arg.pat, self.checker.copy_ty(ty)?, shared.clone())?;
         }
+
         Ok(())
     }
 
-    fn nevers(&self, count: usize) -> CheckResult<Vec<Ty>> {
+    fn variant_qualification(&self, enm: EnumId, variant: &str) -> CheckResult<String> {
         let budget = self.checker.budget;
-        materialize::sequence(budget, &vec![(); count], |()| {
-            materialize::never_type(budget)
-        })
+        let info = self.checker.world.enum_info(enm);
+        let mut type_bindings = Vec::new();
+        let mut capacity = 0;
+        let mut key_bytes = 0u64;
+        for (binding, definition) in &self.checker.world.module(self.checker.module_id).types {
+            budget.work(1)?;
+            if matches!(definition, TypeDef::Enum(id) if *id == enm) {
+                key_bytes = key_bytes
+                    .checked_add(binding.len() as u64)
+                    .ok_or_else(|| budget.overflow_error())?;
+                push(budget, &mut type_bindings, &mut capacity, binding.as_str())?;
+            }
+        }
+        budget.sort(type_bindings.len() as u64, key_bytes)?;
+        type_bindings.sort_unstable();
+        if let Some(binding) = type_bindings.first() {
+            return format_text(budget, format_args!("{binding}.{variant}"));
+        }
+        if info.module == self.checker.module_id
+            || Some(info.module) == self.checker.world.prelude_module
+        {
+            return format_text(budget, format_args!("{}.{variant}", info.name));
+        }
+        let mut bindings = Vec::new();
+        let mut capacity = 0;
+        let mut key_bytes = 0u64;
+        for (binding, module) in &self.checker.world.module(self.checker.module_id).imports {
+            budget.work(1)?;
+            if *module == info.module {
+                key_bytes = key_bytes
+                    .checked_add(binding.len() as u64)
+                    .ok_or_else(|| budget.overflow_error())?;
+                push(budget, &mut bindings, &mut capacity, binding.as_str())?;
+            }
+        }
+        budget.sort(bindings.len() as u64, key_bytes)?;
+        bindings.sort_unstable();
+        match bindings.first() {
+            Some(binding) => format_text(budget, format_args!("{binding}.{}.{variant}", info.name)),
+            None => format_text(budget, format_args!("{}.{variant}", info.name)),
+        }
     }
 }
 

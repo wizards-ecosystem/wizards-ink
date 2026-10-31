@@ -219,6 +219,22 @@ impl Checker<'_> {
         materialize::error_type(self.budget)
     }
 
+    pub(super) fn consume_as(
+        &mut self,
+        found: Ty,
+        expected: fn(&dyn Budget) -> CheckResult<Ty>,
+        span: Span,
+        what: &str,
+    ) -> CheckResult<()> {
+        let budget = self.budget;
+        let result = (|| {
+            let expected = expected(budget)?;
+            let result = self.unify_at(&found, &expected, span, what);
+            finish(budget, expected, result)
+        })();
+        finish(budget, found, result)
+    }
+
     pub(super) fn unify_at(
         &mut self,
         found: &Ty,

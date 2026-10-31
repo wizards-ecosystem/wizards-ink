@@ -52,201 +52,28 @@ impl Method {
 impl<'budget> Walk<'budget> {
     pub(super) fn method(&mut self, input: MethodInput) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let expr = input.call.expr;
             let base = input.base;
             let name = &input.name;
             let args = &input.call.args;
             let optional = input.syntax.optional;
             let span = input.call.span;
             let update = args.first().is_some_and(|arg| arg.base);
-            // `module.f(...)`, `module.Type(...)`, and `Enum.Variant(...)` first.
             if let ExprKind::Name(base_name) =
                 materialize::copy_expr_kind(checker.budget, &checker.ast.expr(base).kind)?
                 && !optional
             {
                 match checker.resolve_field_base_name(&base_name, &name.text)? {
                     Resolved::Module(module) => {
-                        let module_name = crate::compiler_control::materialize::copy_text(
-                            checker.budget,
-                            &checker.world.module(module).name,
-                        )?;
-                        checker.budget.work(1)?;
-                        match checker.world.declared_type(module, &name.text) {
-                            Some(TypeDef::Struct(id)) => {
-                                checker.check_type_visibility(
-                                    TypeDef::Struct(id),
-                                    &module_name,
-                                    span,
-                                )?;
-                                walk.struct_call(
-                                    expr,
-                                    id,
-                                    materialize::copy_args(checker.budget, args)?,
-                                    span,
-                                    materialize::copy_optional_ty(
-                                        checker.budget,
-                                        input.expected.as_ref(),
-                                    )?,
-                                )?;
-                                return Ok(());
-                            }
-                            Some(TypeDef::Enum(_)) => {
-                                checker.error(
-                                    "type-as-value",
-                                    span,
-                                    format_args!(
-                                        "`{module_name}.{0}` is an enum: construct it with \
-                                         `{module_name}.{0}.Variant(...)`",
-                                        name.text
-                                    ),
-                                )?;
-                                walk.result(materialize::error_type(walk.budget)?)?;
-                                return Ok(());
-                            }
-                            None => {}
-                        }
-                        if update {
-                            let args = materialize::copy_args(checker.budget, args)?;
-                            return walk.refuse_update(checker, args, span);
-                        }
-                        if checker.const_mode {
-                            walk.result(checker.const_call_error(span)?)?;
-                            return Ok(());
-                        }
-                        match checker.world.module(module).values.get(&name.text) {
-                            Some(ValueDef::Fns(set)) if set.len() == 1 => {
-                                walk.function_call(
-                                    expr,
-                                    CallTarget::Fn(set[0]),
-                                    materialize::copy_args(checker.budget, args)?,
-                                    None,
-                                    span,
-                                    materialize::copy_optional_ty(
-                                        checker.budget,
-                                        input.expected.as_ref(),
-                                    )?,
-                                )?;
-                                return Ok(());
-                            }
-                            Some(ValueDef::Fns(set)) => {
-                                walk.named_overload(
-                                    expr,
-                                    crate::compiler_control::materialize::copy_text(
-                                        checker.budget,
-                                        &name.text,
-                                    )?,
-                                    materialize::sequence(checker.budget, set, |id| Ok(*id))?,
-                                    materialize::copy_args(checker.budget, args)?,
-                                    span,
-                                    materialize::copy_optional_ty(
-                                        checker.budget,
-                                        input.expected.as_ref(),
-                                    )?,
-                                )?;
-                                return Ok(());
-                            }
-                            Some(ValueDef::Builtins(set)) if set.len() == 1 => {
-                                walk.function_call(
-                                    expr,
-                                    CallTarget::Builtin(set[0]),
-                                    materialize::copy_args(checker.budget, args)?,
-                                    None,
-                                    span,
-                                    materialize::copy_optional_ty(
-                                        checker.budget,
-                                        input.expected.as_ref(),
-                                    )?,
-                                )?;
-                                return Ok(());
-                            }
-                            Some(_) => {
-                                checker.error(
-                                    "not-callable",
-                                    span,
-                                    format_args!("`{module_name}.{}` is not a function", name.text),
-                                )?;
-                                walk.result(materialize::error_type(walk.budget)?)?;
-                                return Ok(());
-                            }
-                            None => {
-                                checker.error(
-                                    "unknown-name",
-                                    span,
-                                    format_args!("module `{module_name}` has no `{}`", name.text),
-                                )?;
-                                walk.result(materialize::error_type(walk.budget)?)?;
-                                return Ok(());
-                            }
-                        }
+                        return walk.module_call(checker, &input, module);
                     }
                     Resolved::EnumType(id) => {
-                        let info = checker.world.enum_info(id);
-                        match info.variant(&name.text) {
-                            Some(idx) => {
-                                walk.variant_call(
-                                    expr,
-                                    id,
-                                    idx,
-                                    materialize::copy_args(checker.budget, args)?,
-                                    span,
-                                    materialize::copy_optional_ty(
-                                        checker.budget,
-                                        input.expected.as_ref(),
-                                    )?,
-                                )?;
-                                return Ok(());
-                            }
-                            None => {
-                                let enum_name = crate::compiler_control::materialize::copy_text(
-                                    checker.budget,
-                                    &info.name,
-                                )?;
-                                checker.error(
-                                    "unknown-variant",
-                                    name.span,
-                                    format_args!("`{enum_name}` has no variant `{}`", name.text),
-                                )?;
-                                checker.budget.work(1)?;
-                                drop(enum_name);
-                                walk.result(materialize::error_type(walk.budget)?)?;
-                                return Ok(());
-                            }
-                        }
+                        return walk.enum_call(checker, &input, id);
                     }
                     _ => {}
                 }
             }
-            // `module.Enum.Variant(...)`.
             if let Some((enm, _)) = checker.module_enum_base(base)? {
-                let info = checker.world.enum_info(enm);
-                match info.variant(&name.text) {
-                    Some(idx) => {
-                        walk.variant_call(
-                            expr,
-                            enm,
-                            idx,
-                            materialize::copy_args(checker.budget, args)?,
-                            span,
-                            materialize::copy_optional_ty(checker.budget, input.expected.as_ref())?,
-                        )?;
-                        return Ok(());
-                    }
-                    None => {
-                        let enum_name = crate::compiler_control::materialize::copy_text(
-                            checker.budget,
-                            &info.name,
-                        )?;
-                        checker.error(
-                            "unknown-variant",
-                            name.span,
-                            format_args!("`{enum_name}` has no variant `{}`", name.text),
-                        )?;
-                        checker.budget.work(1)?;
-                        drop(enum_name);
-                        walk.result(materialize::error_type(walk.budget)?)?;
-                        return Ok(());
-                    }
-                }
+                return walk.enum_call(checker, &input, enm);
             }
             if update {
                 let args = materialize::copy_args(checker.budget, args)?;
@@ -287,6 +114,134 @@ impl<'budget> Walk<'budget> {
         })?;
 
         Ok(())
+    }
+
+    fn module_call(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        input: &MethodInput,
+        module: ModuleId,
+    ) -> CheckResult<()> {
+        let expr = input.call.expr;
+        let name = &input.name;
+        let args = &input.call.args;
+        let span = input.call.span;
+        let update = args.first().is_some_and(|arg| arg.base);
+        let module_name = crate::compiler_control::materialize::copy_text(
+            checker.budget,
+            &checker.world.module(module).name,
+        )?;
+        checker.budget.work(1)?;
+        match checker.world.declared_type(module, &name.text) {
+            Some(TypeDef::Struct(id)) => {
+                checker.check_type_visibility(TypeDef::Struct(id), &module_name, span)?;
+                return self.struct_call(
+                    expr,
+                    id,
+                    materialize::copy_args(checker.budget, args)?,
+                    span,
+                    materialize::copy_optional_ty(checker.budget, input.expected.as_ref())?,
+                );
+            }
+            Some(TypeDef::Enum(_)) => {
+                checker.error(
+                    "type-as-value",
+                    span,
+                    format_args!(
+                        "`{module_name}.{0}` is an enum: construct it with \
+                                         `{module_name}.{0}.Variant(...)`",
+                        name.text
+                    ),
+                )?;
+                return self.result(materialize::error_type(self.budget)?);
+            }
+            None => {}
+        }
+        if update {
+            let args = materialize::copy_args(checker.budget, args)?;
+            return self.refuse_update(checker, args, span);
+        }
+        if checker.const_mode {
+            return self.result(checker.const_call_error(span)?);
+        }
+        match checker.world.module(module).values.get(&name.text) {
+            Some(ValueDef::Fns(set)) if set.len() == 1 => self.function_call(
+                expr,
+                CallTarget::Fn(set[0]),
+                materialize::copy_args(checker.budget, args)?,
+                None,
+                span,
+                materialize::copy_optional_ty(checker.budget, input.expected.as_ref())?,
+            ),
+            Some(ValueDef::Fns(set)) => self.named_overload(
+                expr,
+                crate::compiler_control::materialize::copy_text(checker.budget, &name.text)?,
+                materialize::sequence(checker.budget, set, |id| Ok(*id))?,
+                materialize::copy_args(checker.budget, args)?,
+                span,
+                materialize::copy_optional_ty(checker.budget, input.expected.as_ref())?,
+            ),
+            Some(ValueDef::Builtins(set)) if set.len() == 1 => self.function_call(
+                expr,
+                CallTarget::Builtin(set[0]),
+                materialize::copy_args(checker.budget, args)?,
+                None,
+                span,
+                materialize::copy_optional_ty(checker.budget, input.expected.as_ref())?,
+            ),
+            Some(_) => {
+                checker.error(
+                    "not-callable",
+                    span,
+                    format_args!("`{module_name}.{}` is not a function", name.text),
+                )?;
+                self.result(materialize::error_type(self.budget)?)
+            }
+            None => {
+                checker.error(
+                    "unknown-name",
+                    span,
+                    format_args!("module `{module_name}` has no `{}`", name.text),
+                )?;
+                self.result(materialize::error_type(self.budget)?)
+            }
+        }
+    }
+
+    fn enum_call(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        input: &MethodInput,
+        id: EnumId,
+    ) -> CheckResult<()> {
+        let expr = input.call.expr;
+        let name = &input.name;
+        let args = &input.call.args;
+        let span = input.call.span;
+
+        let info = checker.world.enum_info(id);
+        match info.variant(&name.text) {
+            Some(idx) => self.variant_call(
+                expr,
+                id,
+                idx,
+                materialize::copy_args(checker.budget, args)?,
+                span,
+                materialize::copy_optional_ty(checker.budget, input.expected.as_ref())?,
+            ),
+            None => {
+                let enum_name =
+                    crate::compiler_control::materialize::copy_text(checker.budget, &info.name)?;
+                checker.error(
+                    "unknown-variant",
+                    name.span,
+                    format_args!("`{enum_name}` has no variant `{}`", name.text),
+                )?;
+                checker.budget.work(1)?;
+                drop(enum_name);
+                self.result(materialize::error_type(self.budget)?)
+            }
+        }
     }
 
     fn method_base(

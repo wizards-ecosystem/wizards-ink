@@ -26,6 +26,19 @@ struct FunctionCall {
     next: usize,
 }
 
+struct CallSignature {
+    params: Vec<ParamView>,
+    ret: Ty,
+    generic_args: Vec<Ty>,
+}
+
+struct ContextualReceiver {
+    expr: ExprId,
+    expected: Ty,
+    inout: bool,
+    nonescaping: bool,
+}
+
 impl Walk<'_> {
     pub(in super::super) fn method_ufcs(
         &mut self,
@@ -79,149 +92,20 @@ impl Walk<'_> {
         expected: Option<Ty>,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let params: Vec<ParamView>;
-            let ret: Ty;
-            let generic_args: Vec<Ty>;
-            match target {
-                CallTarget::Fn(id) => {
-                    let info = checker.world.fn_info(id);
-                    if info.module != checker.module_id && !info.public {
-                        checker.error(
-                            "private-item",
-                            span,
-                            format_args!("`{}` is private to its module: mark it `pub`", info.name),
-                        )?;
-                    }
-                    generic_args =
-                        checker.instantiate_for_call(expr, &info.bounds, &info.name, span)?;
-                    for witness in &info.witnesses {
-                        checker.budget.work(1)?;
-                        let subject = checker.copy_ty(&generic_args[witness.param as usize])?;
-                        let args = materialize::instantiate_tys(
-                            checker.budget,
-                            &witness.args,
-                            &generic_args,
-                        )?;
-                        let why =
-                            format_text(checker.budget, format_args!("`{}` needs it", info.name))?;
-                        let result = checker.push_interface_obligation(
-                            subject,
-                            args,
-                            witness.interface,
-                            span,
-                            &why,
-                        );
-                        crate::check::transaction::retire::finish(checker.budget, why, result)?;
-                    }
-                    params = materialize::sequence(checker.budget, &info.params, |p| {
-                        checker.budget.nodes(1)?;
-                        Ok(ParamView {
-                            name: p
-                                .label
-                                .as_ref()
-                                .map(|name| {
-                                    crate::compiler_control::materialize::copy_text(
-                                        checker.budget,
-                                        name,
-                                    )
-                                })
-                                .transpose()?,
-                            inout: p.inout,
-                            ty: checker.instantiate_ty(&p.ty, &generic_args)?,
-                            default: p.default,
-                            nonescaping: p.nonescaping,
-                        })
-                    })?;
-                    ret = checker.instantiate_ty(&info.ret, &generic_args)?;
-                }
-                CallTarget::Builtin(id) => {
-                    let sig = checker.world.builtin(id);
-                    let bounds = checker.builtin_bounds(id)?;
-                    generic_args = checker.instantiate_for_call(expr, &bounds, sig.name, span)?;
-                    match sig.kind {
-                        Builtin::MapNew => checker
-                            .push_map_key_obligation(checker.copy_ty(&generic_args[0])?, span)?,
-                        Builtin::SetNew => checker.push_set_element_obligation(
-                            checker.copy_ty(&generic_args[0])?,
-                            span,
-                        )?,
-                        _ => {}
-                    }
-                    let mut built = Vec::new();
-                    crate::compiler_control::materialize::reserve_vec(
-                        checker.budget,
-                        &mut built,
-                        &mut 0,
-                        sig.params.len(),
-                    )?;
-                    for (i, ty) in sig.params.iter().enumerate() {
-                        checker.budget.work(1)?;
-                        checker.budget.nodes(1)?;
-                        built.push(ParamView {
-                            name: None,
-                            inout: i == 0 && sig.first_inout,
-                            ty: checker.instantiate_ty(ty, &generic_args)?,
-                            default: None,
-                            // No builtin takes a closure; every one that looks like
-                            // it does is the Wizzy prelude.
-                            nonescaping: false,
-                        });
-                    }
-                    params = built;
-                    ret = checker.instantiate_ty(&sig.ret, &generic_args)?;
-                }
+            let CallSignature {
+                params,
+                ret,
+                generic_args,
+            } = match target {
+                CallTarget::Fn(id) => checker.fn_signature(id, expr, span)?,
+                CallTarget::Builtin(id) => checker.builtin_signature(id, expr, span)?,
                 CallTarget::Requirement {
                     interface,
                     requirement,
                     bound,
-                } => {
-                    let info =
-                        &checker.world.interface_info(interface).requirements[requirement as usize];
-                    generic_args = checker.instantiate_for_call(expr, &[], &info.name, span)?;
-                    let substitution = checker.requirement_substitution(bound)?;
-                    let built = (|| {
-                        let views = materialize::sequence(checker.budget, &info.params, |p| {
-                            checker.budget.nodes(1)?;
-                            Ok(ParamView {
-                                name: p
-                                    .label
-                                    .as_ref()
-                                    .map(|name| {
-                                        crate::compiler_control::materialize::copy_text(
-                                            checker.budget,
-                                            name,
-                                        )
-                                    })
-                                    .transpose()?,
-                                inout: p.inout,
-                                ty: checker.instantiate_ty(&p.ty, &substitution)?,
-                                default: None,
-                                nonescaping: p.nonescaping,
-                            })
-                        })?;
-                        let ret = checker.instantiate_ty(&info.ret, &substitution)?;
-                        Ok((views, ret))
-                    })();
-                    let (views, result) = match built {
-                        Ok(built) => built,
-                        Err(error) => {
-                            return Err(crate::check::transaction::retire::reject_owner(
-                                checker.budget,
-                                substitution,
-                                error,
-                            ));
-                        }
-                    };
-                    crate::check::transaction::retire::finish(
-                        checker.budget,
-                        substitution,
-                        Ok(()),
-                    )?;
-                    params = views;
-                    ret = result;
-                }
+                } => checker.requirement_signature(interface, requirement, bound, expr, span)?,
                 _ => unreachable!("check_fn_call handles fns, builtins and requirements"),
-            }
+            };
 
             let hints = checker.literal_var_hints(&ret, expected.as_ref())?;
             let filled = materialize::sequence(checker.budget, &params, |_| Ok(None))?;
@@ -241,50 +125,10 @@ impl Walk<'_> {
                 seen_label: false,
                 next: 0,
             };
-            let mut context = None;
-            if let Some(receiver) = &state.receiver {
-                if state.params.is_empty() {
-                    checker.error("arity", span, "this function takes no arguments")?;
-                } else {
-                    let param = &state.params[0];
-                    match receiver {
-                        CallReceiver::Known(expr, ty) => checker.unify_at(
-                            ty,
-                            &param.ty,
-                            checker.ast.expr(*expr).span,
-                            "the receiver",
-                        )?,
-                        CallReceiver::Contextual(expr) => {
-                            context = Some((
-                                *expr,
-                                checker.copy_ty(&param.ty)?,
-                                param.inout,
-                                param.nonescaping,
-                            ))
-                        }
-                    }
-                    state.filled[0] = Some(ArgSource::Receiver);
-                }
-            }
+            let context = checker.bind_receiver(&mut state)?;
             walk.function_arguments(state)?;
-            if let Some((expr, expected, inout, nonescaping)) = context {
-                if inout {
-                    walk.next(move |checker, walk| {
-                        let ty = walk.take()?;
-                        checker.unify_at(
-                            &ty,
-                            &expected,
-                            checker.ast.expr(expr).span,
-                            "the receiver",
-                        )?;
-
-                        Ok(())
-                    })?;
-                    walk.place(expr, true)?;
-                } else {
-                    walk.discard()?;
-                    walk.argument(expr, Some(expected), nonescaping)?;
-                }
+            if let Some(context) = context {
+                walk.contextual_receiver(context)?;
             }
 
             Ok(())
@@ -307,89 +151,13 @@ impl Walk<'_> {
             let mut mark_extra = false;
             let parameter = match &arg.label {
                 None => {
-                    if state.seen_label {
-                        checker.error(
-                            "positional-after-label",
-                            span,
-                            "positional arguments go before labeled ones",
-                        )?;
-                    }
-                    let selected = index + offset;
-                    if selected >= state.params.len() {
-                        let takes = state.params.len();
-                        checker.error_with("arity", span, |budget| {
-                            budget.work(2)?;
-                            format_text(
-                                budget,
-                                format_args!(
-                                    "this takes {takes} argument{}, and there {} {}",
-                                    if takes == 1 { "" } else { "s" },
-                                    if state.args.len() + offset == 1 {
-                                        "is"
-                                    } else {
-                                        "are"
-                                    },
-                                    state.args.len() + offset
-                                ),
-                            )
-                        })?;
-                        mark_extra = true;
-                        None
-                    } else {
-                        Some(selected)
-                    }
+                    let selected = positional_parameter(checker, &state, index, offset, span)?;
+                    mark_extra = selected.is_none();
+                    selected
                 }
                 Some(label) => {
                     state.seen_label = true;
-                    let mut selected = None;
-                    for (index, param) in state.params.iter().enumerate() {
-                        checker.budget.work(1)?;
-                        if let Some(name) = &param.name
-                            && crate::compiler_control::materialize::text_eq(
-                                checker.budget,
-                                name,
-                                &label.text,
-                            )?
-                        {
-                            selected = Some(index);
-                            break;
-                        }
-                    }
-                    if selected.is_none() {
-                        let mut message = String::new();
-                        let mut capacity = 0;
-                        for param in &state.params {
-                            checker.budget.work(1)?;
-                            if let Some(name) = &param.name {
-                                if message.is_empty() {
-                                    append_format(
-                                        checker.budget,
-                                        &mut message,
-                                        &mut capacity,
-                                        format_args!(
-                                            "no parameter named `{}`. Parameters are: ",
-                                            label.text
-                                        ),
-                                    )?;
-                                } else {
-                                    append_text(checker.budget, &mut message, &mut capacity, ", ")?;
-                                }
-                                append_text(checker.budget, &mut message, &mut capacity, name)?;
-                            }
-                        }
-                        if message.is_empty() {
-                            append_text(
-                                checker.budget,
-                                &mut message,
-                                &mut capacity,
-                                "built-in functions take positional arguments",
-                            )?;
-                        }
-                        checker.error("unknown-label", label.span, &message)?;
-                        checker.budget.work(1)?;
-                        drop(message);
-                    }
-                    selected
+                    labeled_parameter(checker, &state.params, label)?
                 }
             };
             let parameter = match parameter {
@@ -450,6 +218,29 @@ impl Walk<'_> {
         Ok(())
     }
 
+    fn contextual_receiver(&mut self, context: ContextualReceiver) -> CheckResult<()> {
+        let ContextualReceiver {
+            expr,
+            expected,
+            inout,
+            nonescaping,
+        } = context;
+        if inout {
+            self.next(move |checker, walk| {
+                let ty = walk.take()?;
+                checker.unify_at(&ty, &expected, checker.ast.expr(expr).span, "the receiver")?;
+
+                Ok(())
+            })?;
+            self.place(expr, true)?;
+        } else {
+            self.discard()?;
+            self.argument(expr, Some(expected), nonescaping)?;
+        }
+
+        Ok(())
+    }
+
     fn finish_function(&mut self, state: FunctionCall) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let FunctionCall {
@@ -464,51 +255,7 @@ impl Walk<'_> {
                 filled,
                 ..
             } = state;
-            let mut sources = Vec::new();
-            crate::compiler_control::materialize::reserve_vec(
-                checker.budget,
-                &mut sources,
-                &mut 0,
-                params.len(),
-            )?;
-            for (i, (param, slot)) in params.iter().zip(&filled).enumerate() {
-                checker.budget.work(1)?;
-                match slot {
-                    Some(source) => sources.push(*source),
-                    None => match param.default {
-                        Some(default) => sources.push(ArgSource::Default(default)),
-                        None => {
-                            // A builtin's parameters are types rather than
-                            // names, so there is nothing to put in backticks:
-                            // `#3` reads like a name the caller could have
-                            // written, and there is no such name.
-                            match &param.name {
-                                Some(name) => checker.error(
-                                    "missing-arg",
-                                    span,
-                                    format_args!("missing argument `{name}`"),
-                                )?,
-                                None => {
-                                    let ordinal = ordinal_in(checker.budget, i + 1)?;
-                                    let shown = checker.show(&param.ty)?;
-                                    shown.retire_in(checker.budget, |shown| {
-                                        checker.error(
-                                            "missing-arg",
-                                            span,
-                                            format_args!(
-                                                "missing the {ordinal} argument, which is {shown}"
-                                            ),
-                                        )
-                                    })?;
-                                    checker.budget.work(1)?;
-                                    drop(ordinal);
-                                }
-                            }
-                            sources.push(ArgSource::Given(u32::MAX));
-                        }
-                    },
-                }
-            }
+            let sources = checker.argument_sources(&params, &filled, span)?;
 
             // Only an `inout` receiver is storage the call takes; a receiver by
             // value is an ordinary read like any other argument.
@@ -519,24 +266,7 @@ impl Walk<'_> {
                     CallReceiver::Known(expr, _) | CallReceiver::Contextual(expr) => *expr,
                 });
             checker.check_exclusivity(&args, held_receiver, span)?;
-            for (index, (param, source)) in params.iter().zip(&sources).enumerate() {
-                checker.budget.work(1)?;
-                if !param.inout {
-                    continue;
-                }
-                let place = match source {
-                    ArgSource::Given(index) => args
-                        .get(*index as usize)
-                        .filter(|arg| arg.by_ref)
-                        .map(|arg| arg.value),
-                    ArgSource::Receiver => held_receiver,
-                    ArgSource::Default(_) => None,
-                };
-                if let Some(place) = place {
-                    let ty = checker.place_type_only(place)?;
-                    checker.push_inout_type(expr, index as u32, ty)?;
-                }
-            }
+            checker.push_inout_types(expr, &params, &sources, &args, held_receiver)?;
             checker.insert_call_res(
                 expr,
                 CallRes {
@@ -562,4 +292,350 @@ impl Walk<'_> {
 
         Ok(())
     }
+}
+
+impl Checker<'_> {
+    fn argument_sources(
+        &mut self,
+        params: &[ParamView],
+        filled: &[Option<ArgSource>],
+        span: Span,
+    ) -> CheckResult<Vec<ArgSource>> {
+        let mut sources = Vec::new();
+        crate::compiler_control::materialize::reserve_vec(
+            self.budget,
+            &mut sources,
+            &mut 0,
+            params.len(),
+        )?;
+        for (i, (param, slot)) in params.iter().zip(filled).enumerate() {
+            self.budget.work(1)?;
+            match slot {
+                Some(source) => sources.push(*source),
+                None => match param.default {
+                    Some(default) => sources.push(ArgSource::Default(default)),
+                    None => {
+                        self.missing_argument(param, i, span)?;
+                        sources.push(ArgSource::Given(u32::MAX));
+                    }
+                },
+            }
+        }
+
+        Ok(sources)
+    }
+
+    fn missing_argument(&mut self, param: &ParamView, i: usize, span: Span) -> CheckResult<()> {
+        match &param.name {
+            Some(name) => self.error(
+                "missing-arg",
+                span,
+                format_args!("missing argument `{name}`"),
+            )?,
+            None => {
+                let ordinal = ordinal_in(self.budget, i + 1)?;
+                let shown = self.show(&param.ty)?;
+                shown.retire_in(self.budget, |shown| {
+                    self.error(
+                        "missing-arg",
+                        span,
+                        format_args!("missing the {ordinal} argument, which is {shown}"),
+                    )
+                })?;
+                self.budget.work(1)?;
+                drop(ordinal);
+            }
+        }
+
+        Ok(())
+    }
+
+    fn push_inout_types(
+        &mut self,
+        expr: ExprId,
+        params: &[ParamView],
+        sources: &[ArgSource],
+        args: &[ast::Arg],
+        held_receiver: Option<ExprId>,
+    ) -> CheckResult<()> {
+        for (index, (param, source)) in params.iter().zip(sources).enumerate() {
+            self.budget.work(1)?;
+            if !param.inout {
+                continue;
+            }
+            let place = match source {
+                ArgSource::Given(index) => args
+                    .get(*index as usize)
+                    .filter(|arg| arg.by_ref)
+                    .map(|arg| arg.value),
+                ArgSource::Receiver => held_receiver,
+                ArgSource::Default(_) => None,
+            };
+            if let Some(place) = place {
+                let ty = self.place_type_only(place)?;
+                self.push_inout_type(expr, index as u32, ty)?;
+            }
+        }
+
+        Ok(())
+    }
+    fn fn_signature(&mut self, id: FnId, expr: ExprId, span: Span) -> CheckResult<CallSignature> {
+        let info = self.world.fn_info(id);
+        if info.module != self.module_id && !info.public {
+            self.error(
+                "private-item",
+                span,
+                format_args!("`{}` is private to its module: mark it `pub`", info.name),
+            )?;
+        }
+        let generic_args = self.instantiate_for_call(expr, &info.bounds, &info.name, span)?;
+        for witness in &info.witnesses {
+            self.budget.work(1)?;
+            let subject = self.copy_ty(&generic_args[witness.param as usize])?;
+            let args = materialize::instantiate_tys(self.budget, &witness.args, &generic_args)?;
+            let why = format_text(self.budget, format_args!("`{}` needs it", info.name))?;
+            let result =
+                self.push_interface_obligation(subject, args, witness.interface, span, &why);
+            crate::check::transaction::retire::finish(self.budget, why, result)?;
+        }
+        let params = materialize::sequence(self.budget, &info.params, |p| {
+            self.budget.nodes(1)?;
+            Ok(ParamView {
+                name: p
+                    .label
+                    .as_ref()
+                    .map(|name| crate::compiler_control::materialize::copy_text(self.budget, name))
+                    .transpose()?,
+                inout: p.inout,
+                ty: self.instantiate_ty(&p.ty, &generic_args)?,
+                default: p.default,
+                nonescaping: p.nonescaping,
+            })
+        })?;
+        let ret = self.instantiate_ty(&info.ret, &generic_args)?;
+
+        Ok(CallSignature {
+            params,
+            ret,
+            generic_args,
+        })
+    }
+
+    fn builtin_signature(
+        &mut self,
+        id: BuiltinId,
+        expr: ExprId,
+        span: Span,
+    ) -> CheckResult<CallSignature> {
+        let sig = self.world.builtin(id);
+        let bounds = self.builtin_bounds(id)?;
+        let generic_args = self.instantiate_for_call(expr, &bounds, sig.name, span)?;
+        match sig.kind {
+            Builtin::MapNew => {
+                self.push_map_key_obligation(self.copy_ty(&generic_args[0])?, span)?
+            }
+            Builtin::SetNew => {
+                self.push_set_element_obligation(self.copy_ty(&generic_args[0])?, span)?
+            }
+            _ => {}
+        }
+        let mut built = Vec::new();
+        crate::compiler_control::materialize::reserve_vec(
+            self.budget,
+            &mut built,
+            &mut 0,
+            sig.params.len(),
+        )?;
+        for (i, ty) in sig.params.iter().enumerate() {
+            self.budget.work(1)?;
+            self.budget.nodes(1)?;
+            built.push(ParamView {
+                name: None,
+                inout: i == 0 && sig.first_inout,
+                ty: self.instantiate_ty(ty, &generic_args)?,
+                default: None,
+                // No builtin takes a closure; every one that looks like
+                // it does is the Wizzy prelude.
+                nonescaping: false,
+            });
+        }
+        let params = built;
+        let ret = self.instantiate_ty(&sig.ret, &generic_args)?;
+
+        Ok(CallSignature {
+            params,
+            ret,
+            generic_args,
+        })
+    }
+
+    fn requirement_signature(
+        &mut self,
+        interface: InterfaceId,
+        requirement: u32,
+        bound: u32,
+        expr: ExprId,
+        span: Span,
+    ) -> CheckResult<CallSignature> {
+        let info = &self.world.interface_info(interface).requirements[requirement as usize];
+        let generic_args = self.instantiate_for_call(expr, &[], &info.name, span)?;
+        let substitution = self.requirement_substitution(bound)?;
+        let built = (|| {
+            let views = materialize::sequence(self.budget, &info.params, |p| {
+                self.budget.nodes(1)?;
+                Ok(ParamView {
+                    name: p
+                        .label
+                        .as_ref()
+                        .map(|name| {
+                            crate::compiler_control::materialize::copy_text(self.budget, name)
+                        })
+                        .transpose()?,
+                    inout: p.inout,
+                    ty: self.instantiate_ty(&p.ty, &substitution)?,
+                    default: None,
+                    nonescaping: p.nonescaping,
+                })
+            })?;
+            let ret = self.instantiate_ty(&info.ret, &substitution)?;
+            Ok((views, ret))
+        })();
+        let (views, result) = match built {
+            Ok(built) => built,
+            Err(error) => {
+                return Err(crate::check::transaction::retire::reject_owner(
+                    self.budget,
+                    substitution,
+                    error,
+                ));
+            }
+        };
+        crate::check::transaction::retire::finish(self.budget, substitution, Ok(()))?;
+        let params = views;
+        let ret = result;
+
+        Ok(CallSignature {
+            params,
+            ret,
+            generic_args,
+        })
+    }
+
+    fn bind_receiver(
+        &mut self,
+        state: &mut FunctionCall,
+    ) -> CheckResult<Option<ContextualReceiver>> {
+        let span = state.span;
+        let mut context = None;
+        if let Some(receiver) = &state.receiver {
+            if state.params.is_empty() {
+                self.error("arity", span, "this function takes no arguments")?;
+            } else {
+                let param = &state.params[0];
+                match receiver {
+                    CallReceiver::Known(expr, ty) => {
+                        self.unify_at(ty, &param.ty, self.ast.expr(*expr).span, "the receiver")?
+                    }
+                    CallReceiver::Contextual(expr) => {
+                        context = Some(ContextualReceiver {
+                            expr: *expr,
+                            expected: self.copy_ty(&param.ty)?,
+                            inout: param.inout,
+                            nonescaping: param.nonescaping,
+                        })
+                    }
+                }
+                state.filled[0] = Some(ArgSource::Receiver);
+            }
+        }
+
+        Ok(context)
+    }
+}
+
+fn positional_parameter(
+    checker: &mut Checker<'_>,
+    state: &FunctionCall,
+    index: usize,
+    offset: usize,
+    span: Span,
+) -> CheckResult<Option<usize>> {
+    if state.seen_label {
+        checker.error(
+            "positional-after-label",
+            span,
+            "positional arguments go before labeled ones",
+        )?;
+    }
+    let selected = index + offset;
+    if selected >= state.params.len() {
+        let takes = state.params.len();
+        checker.error_with("arity", span, |budget| {
+            budget.work(2)?;
+            format_text(
+                budget,
+                format_args!(
+                    "this takes {takes} argument{}, and there {} {}",
+                    if takes == 1 { "" } else { "s" },
+                    if state.args.len() + offset == 1 {
+                        "is"
+                    } else {
+                        "are"
+                    },
+                    state.args.len() + offset
+                ),
+            )
+        })?;
+        return Ok(None);
+    }
+    Ok(Some(selected))
+}
+
+fn labeled_parameter(
+    checker: &mut Checker<'_>,
+    params: &[ParamView],
+    label: &ast::Name,
+) -> CheckResult<Option<usize>> {
+    let mut selected = None;
+    for (index, param) in params.iter().enumerate() {
+        checker.budget.work(1)?;
+        if let Some(name) = &param.name
+            && crate::compiler_control::materialize::text_eq(checker.budget, name, &label.text)?
+        {
+            selected = Some(index);
+            break;
+        }
+    }
+    if selected.is_none() {
+        let mut message = String::new();
+        let mut capacity = 0;
+        for param in params {
+            checker.budget.work(1)?;
+            if let Some(name) = &param.name {
+                if message.is_empty() {
+                    append_format(
+                        checker.budget,
+                        &mut message,
+                        &mut capacity,
+                        format_args!("no parameter named `{}`. Parameters are: ", label.text),
+                    )?;
+                } else {
+                    append_text(checker.budget, &mut message, &mut capacity, ", ")?;
+                }
+                append_text(checker.budget, &mut message, &mut capacity, name)?;
+            }
+        }
+        if message.is_empty() {
+            append_text(
+                checker.budget,
+                &mut message,
+                &mut capacity,
+                "built-in functions take positional arguments",
+            )?;
+        }
+        checker.error("unknown-label", label.span, &message)?;
+        checker.budget.work(1)?;
+        drop(message);
+    }
+    Ok(selected)
 }

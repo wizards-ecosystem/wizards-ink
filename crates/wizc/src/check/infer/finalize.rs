@@ -434,252 +434,23 @@ impl Checker<'_> {
         for flow in std::mem::take(&mut self.flows) {
             self.publish_flow(flow)?;
         }
-        for index in 0..self.holes_found.len() {
-            self.budget.work(1)?;
-            let expr = self.holes_found[index].0;
-            let ty = self.copy_ty(&self.holes_found[index].1)?;
-            let span = self.ast.expr(expr).span;
-            let shown = self.known(&ty)?;
-            let resolved = self.resolve(&ty)?;
-            let expected = if matches!(shown, Ty::Var(_) | Ty::Error) {
-                None
-            } else {
-                Some(with_display_in(&shown, self.world, self.budget, |text| {
-                    copy_text(self.budget, text)
-                })?)
-            };
-            let diagnostic = match &expected {
-                None => retire::diagnostic(
-                    self.budget,
-                    crate::diagnostics::Severity::Warning,
-                    "hole",
-                    span,
-                    format_args!(
-                        "nothing here says what `???` should be: annotate it, or fill in enough \
-                         around it that the compiler can tell"
-                    ),
-                )?,
-                Some(text) => retire::diagnostic(
-                    self.budget,
-                    crate::diagnostics::Severity::Warning,
-                    "hole",
-                    span,
-                    format_args!("`???` here is {text}"),
-                )?,
-            };
-            let diagnostic = diagnostic.try_continue(self.budget, |diagnostic| {
-                let edits = controlled_diagnostics::new_edits(self.budget)?;
-                let mut fixit_capacity = 0;
-                controlled_diagnostics::push_fixit(
-                    self.budget,
-                    diagnostic,
-                    &mut fixit_capacity,
-                    format_args!("`wzi serve` and `wzi mcp` answer `fits` with what would go here"),
-                    edits,
-                    crate::diagnostics::Applicability::MaybeIncorrect,
-                )
-            })?;
-            self.push_diagnostic(diagnostic)?;
-            let budget = self.budget;
-            resources::capacity(&self.table_storage.holes, |capacity| {
-                let prepared = match self.tables.prepare_push_in(
-                    |tables| &mut tables.holes,
-                    budget,
-                    &mut self.resources.tables,
-                    capacity,
-                ) {
-                    Ok(prepared) => prepared,
-                    Err(error) => return retire::finish(budget, (resolved, expected), Err(error)),
-                };
-                let producer = match prepared.producer() {
-                    Ok(producer) => producer,
-                    Err(error) => return retire::finish(budget, (resolved, expected), Err(error)),
-                };
-                producer.publish(|| crate::check::Hole {
-                    expr,
-                    span,
-                    ty: resolved,
-                    expected,
-                })
-            })?;
-            retire_ty(self.budget, &shown)?;
-            retire_ty(self.budget, &ty)?;
-        }
+        self.publish_holes()?;
         let obligations = std::mem::take(&mut self.obligations);
         for phase in Phase::FINALIZATION {
             self.budget.work(1)?;
             let diagnostics = obligations.diagnostics(self.obligation_context(), 0, phase)?;
             self.extend_diagnostics(diagnostics)?;
         }
-        let mut open = Vec::new();
-        let mut capacity = 0;
-        if !self.holes_found.is_empty() || !self.hole_roots.is_empty() {
-            for index in 0..self.expr_tys.len() {
-                self.budget.work(1)?;
-                if matches!(self.shallow(&self.expr_tys[index].1)?, Ty::Var(_)) {
-                    push(self.budget, &mut open, &mut capacity, index)?;
-                }
-            }
-            for index in 0..self.holes_found.len() + self.hole_roots.len() {
-                self.budget.work(1)?;
-                let ty = match index.checked_sub(self.holes_found.len()) {
-                    None => self.copy_ty(&self.holes_found[index].1)?,
-                    Some(root) => self.copy_ty(&self.hole_roots[root])?,
-                };
-                self.settle_uninhabited(&ty)?;
-                retire_ty(self.budget, &ty)?;
-            }
-        }
-        for index in open {
-            self.budget.work(1)?;
-            if matches!(self.shallow(&self.expr_tys[index].1)?, Ty::Never) {
-                let expr = self.expr_tys[index].0;
-                self.budget.lookup(0)?;
-                let new = !self.tables.hole_owed.contains(&expr);
-                if new {
-                    self.budget.nodes(1)?;
-                }
-                resources::capacity(&self.table_storage.hole_owed, |capacity| {
-                    let values = &mut self.tables.finalized().hole_owed;
-                    let required = values
-                        .len()
-                        .checked_add(usize::from(new))
-                        .ok_or_else(|| self.budget.overflow_error())?;
-                    reserve_set(self.budget, values, capacity, required)
-                })?;
-                self.budget.lookup(0)?;
-                self.tables.finalized().hole_owed.insert(expr);
-            }
-        }
+        self.settle_hole_owed()?;
 
-        let mut reported: Vec<Span> = Vec::new();
-        let mut capacity = 0;
-        for (span, ty) in std::mem::take(&mut self.audit) {
-            self.budget.work(1)?;
-            if !self.is_resolved(&ty)? {
-                let mut contained = false;
-                for previous in &reported {
-                    self.budget.work(1)?;
-                    if span.start <= previous.start && previous.end <= span.end {
-                        contained = true;
-                        break;
-                    }
-                }
-                if !contained {
-                    push(self.budget, &mut reported, &mut capacity, span)?;
-                    self.error(
-                        "cannot-infer",
-                        span,
-                        "the type here can't be inferred: annotate it",
-                    )?;
-                }
-                // Reported once: every later use of the same value is settled.
-                self.mark(&ty)?;
-            }
-            retire_ty(self.budget, &ty)?;
-        }
-        for (expr, args) in std::mem::take(&mut self.call_type_args) {
-            self.budget.work(1)?;
-            let resolved = materialize::sequence(self.budget, &args, |ty| self.resolve(ty))?;
-            if !self.tables.dictionaries.is_empty() {
-                self.settle_dictionaries(expr, &args, &resolved)?;
-            }
-            insert_final(
-                self.budget,
-                &self.table_storage.call_type_args,
-                &mut self.tables.finalized().call_type_args,
-                expr,
-                resolved,
-                |old| retire_tys(self.budget, old),
-            )?;
-            retire_tys(self.budget, &args)?;
-        }
+        self.report_uninferred()?;
+        self.publish_call_type_args()?;
         for pending in std::mem::take(&mut self.inout_types) {
             self.publish_inout_source(pending)?;
         }
-        for (expr, unresolved) in std::mem::take(&mut self.expr_tys) {
-            self.budget.work(1)?;
-            let ty = self.resolve(&unresolved)?;
-            let copied = self.copy_ty(&ty)?;
-            insert_final(
-                self.budget,
-                &self.table_storage.expr_tys,
-                &mut self.tables.finalized().expr_tys,
-                expr,
-                copied,
-                |old| retire_ty(self.budget, old),
-            )?;
-            if matches!(ty, Ty::Float) {
-                self.budget.lookup(0)?;
-                let new = !self.tables.float_exprs.contains(&expr);
-                if new {
-                    self.budget.nodes(1)?;
-                }
-                resources::capacity(&self.table_storage.float_exprs, |capacity| {
-                    let values = &mut self.tables.finalized().float_exprs;
-                    let required = values
-                        .len()
-                        .checked_add(usize::from(new))
-                        .ok_or_else(|| self.budget.overflow_error())?;
-                    reserve_set(self.budget, values, capacity, required)
-                })?;
-                self.budget.lookup(0)?;
-                self.tables.finalized().float_exprs.insert(expr);
-            }
-            self.budget.poll()?;
-            if self
-                .world
-                .is_linear_in(self.budget, self.module_id, &ty, &self.param_bounds)?
-            {
-                insert_final(
-                    self.budget,
-                    &self.table_storage.linear_exprs,
-                    &mut self.tables.finalized().linear_exprs,
-                    expr,
-                    ty,
-                    |old| retire_ty(self.budget, old),
-                )?;
-            } else {
-                retire_ty(self.budget, &ty)?;
-            }
-            retire_ty(self.budget, &unresolved)?;
-        }
-        for index in self.bindings_start..self.tables.bindings.len() {
-            self.budget.work(1)?;
-            let ty = self.resolve(&self.tables.bindings[index].ty)?;
-            retire_ty(self.budget, &self.tables.bindings[index].ty)?;
-            self.tables.finalized().bindings[index].ty = ty;
-        }
-        for (pat, unresolved) in std::mem::take(&mut self.pat_tys) {
-            self.budget.work(1)?;
-            let ty = self.resolve(&unresolved)?;
-            let copied = self.copy_ty(&ty)?;
-            insert_final(
-                self.budget,
-                &self.table_storage.pat_tys,
-                &mut self.tables.finalized().pat_tys,
-                pat,
-                copied,
-                |old| retire_ty(self.budget, old),
-            )?;
-            self.budget.poll()?;
-            if self
-                .world
-                .is_linear_in(self.budget, self.module_id, &ty, &self.param_bounds)?
-            {
-                insert_final(
-                    self.budget,
-                    &self.table_storage.linear_pats,
-                    &mut self.tables.finalized().linear_pats,
-                    pat,
-                    ty,
-                    |old| retire_ty(self.budget, old),
-                )?;
-            } else {
-                retire_ty(self.budget, &ty)?;
-            }
-            retire_ty(self.budget, &unresolved)?;
-        }
+        self.publish_expr_types()?;
+        self.publish_binding_types()?;
+        self.publish_pat_types()?;
         let retirement = self.u.retirement_work_in(self.budget)?;
         self.budget.work(retirement)?;
         self.budget.poll()?;
@@ -810,6 +581,277 @@ impl Checker<'_> {
             index = next;
         }
         Ok(best.map(|(_, name)| name))
+    }
+
+    fn publish_holes(&mut self) -> CheckResult<()> {
+        for index in 0..self.holes_found.len() {
+            self.budget.work(1)?;
+            let expr = self.holes_found[index].0;
+            let ty = self.copy_ty(&self.holes_found[index].1)?;
+            let span = self.ast.expr(expr).span;
+            let shown = self.known(&ty)?;
+            let resolved = self.resolve(&ty)?;
+            let expected = if matches!(shown, Ty::Var(_) | Ty::Error) {
+                None
+            } else {
+                Some(with_display_in(&shown, self.world, self.budget, |text| {
+                    copy_text(self.budget, text)
+                })?)
+            };
+            let diagnostic = match &expected {
+                None => retire::diagnostic(
+                    self.budget,
+                    crate::diagnostics::Severity::Warning,
+                    "hole",
+                    span,
+                    format_args!(
+                        "nothing here says what `???` should be: annotate it, or fill in enough \
+                         around it that the compiler can tell"
+                    ),
+                )?,
+                Some(text) => retire::diagnostic(
+                    self.budget,
+                    crate::diagnostics::Severity::Warning,
+                    "hole",
+                    span,
+                    format_args!("`???` here is {text}"),
+                )?,
+            };
+            let diagnostic = diagnostic.try_continue(self.budget, |diagnostic| {
+                let edits = controlled_diagnostics::new_edits(self.budget)?;
+                let mut fixit_capacity = 0;
+                controlled_diagnostics::push_fixit(
+                    self.budget,
+                    diagnostic,
+                    &mut fixit_capacity,
+                    format_args!("`wzi serve` and `wzi mcp` answer `fits` with what would go here"),
+                    edits,
+                    crate::diagnostics::Applicability::MaybeIncorrect,
+                )
+            })?;
+            self.push_diagnostic(diagnostic)?;
+            let budget = self.budget;
+            resources::capacity(&self.table_storage.holes, |capacity| {
+                let prepared = match self.tables.prepare_push_in(
+                    |tables| &mut tables.holes,
+                    budget,
+                    &mut self.resources.tables,
+                    capacity,
+                ) {
+                    Ok(prepared) => prepared,
+                    Err(error) => return retire::finish(budget, (resolved, expected), Err(error)),
+                };
+                let producer = match prepared.producer() {
+                    Ok(producer) => producer,
+                    Err(error) => return retire::finish(budget, (resolved, expected), Err(error)),
+                };
+                producer.publish(|| crate::check::Hole {
+                    expr,
+                    span,
+                    ty: resolved,
+                    expected,
+                })
+            })?;
+            retire_ty(self.budget, &shown)?;
+            retire_ty(self.budget, &ty)?;
+        }
+
+        Ok(())
+    }
+
+    fn settle_hole_owed(&mut self) -> CheckResult<()> {
+        let mut open = Vec::new();
+        let mut capacity = 0;
+        if !self.holes_found.is_empty() || !self.hole_roots.is_empty() {
+            for index in 0..self.expr_tys.len() {
+                self.budget.work(1)?;
+                if matches!(self.shallow(&self.expr_tys[index].1)?, Ty::Var(_)) {
+                    push(self.budget, &mut open, &mut capacity, index)?;
+                }
+            }
+            for index in 0..self.holes_found.len() + self.hole_roots.len() {
+                self.budget.work(1)?;
+                let ty = match index.checked_sub(self.holes_found.len()) {
+                    None => self.copy_ty(&self.holes_found[index].1)?,
+                    Some(root) => self.copy_ty(&self.hole_roots[root])?,
+                };
+                self.settle_uninhabited(&ty)?;
+                retire_ty(self.budget, &ty)?;
+            }
+        }
+        for index in open {
+            self.budget.work(1)?;
+            if matches!(self.shallow(&self.expr_tys[index].1)?, Ty::Never) {
+                let expr = self.expr_tys[index].0;
+                self.budget.lookup(0)?;
+                let new = !self.tables.hole_owed.contains(&expr);
+                if new {
+                    self.budget.nodes(1)?;
+                }
+                resources::capacity(&self.table_storage.hole_owed, |capacity| {
+                    let values = &mut self.tables.finalized().hole_owed;
+                    let required = values
+                        .len()
+                        .checked_add(usize::from(new))
+                        .ok_or_else(|| self.budget.overflow_error())?;
+                    reserve_set(self.budget, values, capacity, required)
+                })?;
+                self.budget.lookup(0)?;
+                self.tables.finalized().hole_owed.insert(expr);
+            }
+        }
+
+        Ok(())
+    }
+
+    fn report_uninferred(&mut self) -> CheckResult<()> {
+        let mut reported: Vec<Span> = Vec::new();
+        let mut capacity = 0;
+        for (span, ty) in std::mem::take(&mut self.audit) {
+            self.budget.work(1)?;
+            if !self.is_resolved(&ty)? {
+                let mut contained = false;
+                for previous in &reported {
+                    self.budget.work(1)?;
+                    if span.start <= previous.start && previous.end <= span.end {
+                        contained = true;
+                        break;
+                    }
+                }
+                if !contained {
+                    push(self.budget, &mut reported, &mut capacity, span)?;
+                    self.error(
+                        "cannot-infer",
+                        span,
+                        "the type here can't be inferred: annotate it",
+                    )?;
+                }
+                // Reported once: every later use of the same value is settled.
+                self.mark(&ty)?;
+            }
+            retire_ty(self.budget, &ty)?;
+        }
+
+        Ok(())
+    }
+
+    fn publish_call_type_args(&mut self) -> CheckResult<()> {
+        for (expr, args) in std::mem::take(&mut self.call_type_args) {
+            self.budget.work(1)?;
+            let resolved = materialize::sequence(self.budget, &args, |ty| self.resolve(ty))?;
+            if !self.tables.dictionaries.is_empty() {
+                self.settle_dictionaries(expr, &args, &resolved)?;
+            }
+            insert_final(
+                self.budget,
+                &self.table_storage.call_type_args,
+                &mut self.tables.finalized().call_type_args,
+                expr,
+                resolved,
+                |old| retire_tys(self.budget, old),
+            )?;
+            retire_tys(self.budget, &args)?;
+        }
+
+        Ok(())
+    }
+
+    fn publish_expr_types(&mut self) -> CheckResult<()> {
+        for (expr, unresolved) in std::mem::take(&mut self.expr_tys) {
+            self.budget.work(1)?;
+            let ty = self.resolve(&unresolved)?;
+            let copied = self.copy_ty(&ty)?;
+            insert_final(
+                self.budget,
+                &self.table_storage.expr_tys,
+                &mut self.tables.finalized().expr_tys,
+                expr,
+                copied,
+                |old| retire_ty(self.budget, old),
+            )?;
+            if matches!(ty, Ty::Float) {
+                self.budget.lookup(0)?;
+                let new = !self.tables.float_exprs.contains(&expr);
+                if new {
+                    self.budget.nodes(1)?;
+                }
+                resources::capacity(&self.table_storage.float_exprs, |capacity| {
+                    let values = &mut self.tables.finalized().float_exprs;
+                    let required = values
+                        .len()
+                        .checked_add(usize::from(new))
+                        .ok_or_else(|| self.budget.overflow_error())?;
+                    reserve_set(self.budget, values, capacity, required)
+                })?;
+                self.budget.lookup(0)?;
+                self.tables.finalized().float_exprs.insert(expr);
+            }
+            self.budget.poll()?;
+            if self
+                .world
+                .is_linear_in(self.budget, self.module_id, &ty, &self.param_bounds)?
+            {
+                insert_final(
+                    self.budget,
+                    &self.table_storage.linear_exprs,
+                    &mut self.tables.finalized().linear_exprs,
+                    expr,
+                    ty,
+                    |old| retire_ty(self.budget, old),
+                )?;
+            } else {
+                retire_ty(self.budget, &ty)?;
+            }
+            retire_ty(self.budget, &unresolved)?;
+        }
+
+        Ok(())
+    }
+
+    fn publish_binding_types(&mut self) -> CheckResult<()> {
+        for index in self.bindings_start..self.tables.bindings.len() {
+            self.budget.work(1)?;
+            let ty = self.resolve(&self.tables.bindings[index].ty)?;
+            retire_ty(self.budget, &self.tables.bindings[index].ty)?;
+            self.tables.finalized().bindings[index].ty = ty;
+        }
+
+        Ok(())
+    }
+
+    fn publish_pat_types(&mut self) -> CheckResult<()> {
+        for (pat, unresolved) in std::mem::take(&mut self.pat_tys) {
+            self.budget.work(1)?;
+            let ty = self.resolve(&unresolved)?;
+            let copied = self.copy_ty(&ty)?;
+            insert_final(
+                self.budget,
+                &self.table_storage.pat_tys,
+                &mut self.tables.finalized().pat_tys,
+                pat,
+                copied,
+                |old| retire_ty(self.budget, old),
+            )?;
+            self.budget.poll()?;
+            if self
+                .world
+                .is_linear_in(self.budget, self.module_id, &ty, &self.param_bounds)?
+            {
+                insert_final(
+                    self.budget,
+                    &self.table_storage.linear_pats,
+                    &mut self.tables.finalized().linear_pats,
+                    pat,
+                    ty,
+                    |old| retire_ty(self.budget, old),
+                )?;
+            } else {
+                retire_ty(self.budget, &ty)?;
+            }
+            retire_ty(self.budget, &unresolved)?;
+        }
+
+        Ok(())
     }
 
     /// Works out how a call to a function with interface bounds meets each of

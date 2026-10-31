@@ -18,51 +18,10 @@ impl<'budget> Walk<'budget> {
             return Ok(());
         }
         match kind {
-            ExprKind::Missing(children) => {
-                checker.probes.missing(checker.budget)?;
-                self.result(materialize::error_type(self.budget)?)?;
-                for child in children.into_iter().rev() {
-                    self.budget.work(1)?;
-                    self.discard()?;
-                    self.infer(child, None)?;
-                }
-            }
-            ExprKind::Break | ExprKind::Continue => {
-                if checker.body().loop_depth == 0 {
-                    let what = if matches!(kind, ExprKind::Break) {
-                        "break"
-                    } else {
-                        "continue"
-                    };
-                    checker.error(
-                        "outside-loop",
-                        span,
-                        format_args!("`{what}` only makes sense inside a loop"),
-                    )?;
-                }
-                self.result(materialize::never_type(self.budget)?)?;
-            }
-            ExprKind::Return(value) => {
-                let ret = checker.copy_ty(&checker.body().ret)?;
-                if let Some(value) = value {
-                    self.next(|_, walk| {
-                        walk.take()?;
-                        walk.result(materialize::never_type(walk.budget)?)?;
-
-                        Ok(())
-                    })?;
-                    self.infer(value, Some(ret))?;
-                } else {
-                    let budget = checker.budget;
-                    let result = (|| {
-                        let unit = materialize::unit_type(budget)?;
-                        let result = checker.unify_at(&unit, &ret, span, "a bare `return`");
-                        retire::finish(budget, unit, result)
-                    })();
-                    retire::finish(budget, ret, result)?;
-                    self.result(materialize::never_type(self.budget)?)?;
-                }
-            }
+            ExprKind::Missing(children) => self.missing(checker, children)?,
+            ExprKind::Break => self.loop_exit(checker, "break", span)?,
+            ExprKind::Continue => self.loop_exit(checker, "continue", span)?,
+            ExprKind::Return(value) => self.return_expr(checker, value, span)?,
             ExprKind::Hole => {
                 let ty = match expected {
                     Some(ty) => ty,
@@ -72,12 +31,10 @@ impl<'budget> Walk<'budget> {
                 self.result(ty)?;
             }
             ExprKind::Int(value) => {
-                let ty = checker.int_literal(value, expected.as_ref(), span)?;
-                self.result(ty)?
+                self.result(checker.int_literal(value, expected.as_ref(), span)?)?;
             }
             ExprKind::Float(value) => {
-                let ty = checker.float_literal(value, expected.as_ref(), span)?;
-                self.result(ty)?
+                self.result(checker.float_literal(value, expected.as_ref(), span)?)?;
             }
             ExprKind::Bool(_) => self.result(materialize::bool_type(self.budget)?)?,
             ExprKind::Name(name) => {
@@ -87,21 +44,7 @@ impl<'budget> Walk<'budget> {
                 base,
                 name,
                 optional,
-            } => {
-                if let Some(ty) = checker.field_prefix(expr, base, &name, optional, span)? {
-                    self.result(ty)?;
-                } else {
-                    self.next(move |checker, walk| {
-                        let base_ty = walk.take()?;
-                        walk.result(
-                            checker.field_result(expr, base, base_ty, &name, optional, span)?,
-                        )?;
-
-                        Ok(())
-                    })?;
-                    self.infer(base, None)?;
-                }
-            }
+            } => self.field(checker, expr, base, name, optional, span)?,
             ExprKind::MethodCall {
                 base,
                 name,
@@ -130,137 +73,10 @@ impl<'budget> Walk<'budget> {
                 type_args: _,
                 args,
             } => self.call(expr, callee, args, span, expected)?,
-            ExprKind::Index { base, index } => {
-                self.next(move |checker, walk| {
-                    let base_ty = walk.take()?;
-                    walk.index(checker, expr, base_ty, index, false, span)?;
-
-                    Ok(())
-                })?;
-                self.infer(base, None)?;
-            }
-            ExprKind::Str(parts) => {
-                self.next(|_, walk| {
-                    walk.result(materialize::str_type(walk.budget)?)?;
-                    Ok(())
-                })?;
-                for part in parts.into_iter().rev() {
-                    if let StrPart::Hole { expr, format, .. } = part {
-                        self.next(move |checker, walk| {
-                            let ty = walk.take()?;
-                            checker.push_interpolation_obligation(
-                                ty,
-                                checker.ast.expr(expr).span,
-                                format,
-                            )?;
-
-                            Ok(())
-                        })?;
-                        self.infer(expr, None)?;
-                    }
-                }
-            }
-            ExprKind::Range { start, end, .. } => {
-                self.next(|checker, walk| {
-                    walk.result(materialize::empty_struct_type(
-                        checker.budget,
-                        checker.world.range,
-                    )?)?;
-                    Ok(())
-                })?;
-                for bound in [end, start] {
-                    self.next(move |checker, walk| {
-                        let ty = walk.take()?;
-                        let budget = checker.budget;
-                        let result = (|| {
-                            let expected = materialize::int_type(budget)?;
-                            let result = checker.unify_at(
-                                &ty,
-                                &expected,
-                                checker.ast.expr(bound).span,
-                                "a range bound",
-                            );
-                            retire::finish(budget, expected, result)
-                        })();
-                        retire::finish(budget, ty, result)?;
-
-                        Ok(())
-                    })?;
-                    self.infer(bound, None)?;
-                }
-            }
-            ExprKind::Unary { op, operand } => {
-                let operator = match op {
-                    UnOp::Neg => Some(Operator::Negate),
-                    UnOp::BitNot => Some(Operator::Flip),
-                    UnOp::Not => None,
-                };
-                let hole = matches!(checker.ast.expr(operand).kind, ExprKind::Hole);
-                let mut hint = None;
-                let mut refused = None;
-                if numeric_literal(&checker.ast.expr(operand).kind) {
-                    hint = checker.literal_hint(expected.as_ref())?;
-                } else if let (true, Some(operator), Some(expected)) = (hole, operator, expected) {
-                    let shape = checker.shallow(&expected)?;
-                    if operator.accepts(&shape) {
-                        hint = Some(expected);
-                    } else if !matches!(shape, Ty::Var(_) | Ty::Error | Ty::Never) {
-                        refused = Some(expected);
-                    }
-                }
-                self.next(move |checker, walk| {
-                    let ty = walk.take()?;
-                    let result = match op {
-                        UnOp::Not => {
-                            let budget = checker.budget;
-                            let result = (|| {
-                                let expected = materialize::bool_type(budget)?;
-                                let result =
-                                    checker.unify_at(&ty, &expected, span, "the operand of `!`");
-                                retire::finish(budget, expected, result)
-                            })();
-                            retire::finish(budget, ty, result)?;
-                            materialize::bool_type(checker.budget)?
-                        }
-                        UnOp::Neg => match checker.shallow(&ty)? {
-                            Ty::Int => materialize::int_type(checker.budget)?,
-                            Ty::Float => materialize::float_type(checker.budget)?,
-                            Ty::Fixed(kind) if kind.signed() => {
-                                materialize::integer_type(checker.budget, kind)?
-                            }
-                            Ty::Raw(kind) => materialize::raw_type(checker.budget, kind)?,
-                            Ty::Never => materialize::never_type(checker.budget)?,
-                            Ty::Error => materialize::error_type(checker.budget)?,
-                            Ty::Var(_) if refused.is_none() => {
-                                checker.open_operand(&ty, span, Operator::Negate)?
-                            }
-                            other => checker.refuse_unary(
-                                Operator::Negate,
-                                refused.as_ref().unwrap_or(&other),
-                                span,
-                            )?,
-                        },
-                        UnOp::BitNot => match checker.shallow(&ty)? {
-                            Ty::Int => materialize::int_type(checker.budget)?,
-                            Ty::Fixed(kind) => materialize::integer_type(checker.budget, kind)?,
-                            Ty::Never => materialize::never_type(checker.budget)?,
-                            Ty::Error => materialize::error_type(checker.budget)?,
-                            Ty::Var(_) if refused.is_none() => {
-                                checker.open_operand(&ty, span, Operator::Flip)?
-                            }
-                            other => checker.refuse_unary(
-                                Operator::Flip,
-                                refused.as_ref().unwrap_or(&other),
-                                span,
-                            )?,
-                        },
-                    };
-                    walk.result(result)?;
-
-                    Ok(())
-                })?;
-                self.infer(operand, hint)?;
-            }
+            ExprKind::Index { base, index } => self.index_expr(expr, base, index, span)?,
+            ExprKind::Str(parts) => self.interpolation(parts)?,
+            ExprKind::Range { start, end, .. } => self.range(start, end)?,
+            ExprKind::Unary { op, operand } => self.unary(checker, op, operand, span, expected)?,
             ExprKind::Binary { op, lhs, rhs } => {
                 self.binary(checker, op, (lhs, rhs), span, expected)?
             }
@@ -269,62 +85,7 @@ impl<'budget> Walk<'budget> {
                 cond,
                 then_branch,
                 else_branch,
-            } => {
-                self.next(move |checker, walk| {
-                    let cond_ty = walk.take()?;
-                    let budget = checker.budget;
-                    let result = (|| {
-                        let expected_bool = materialize::bool_type(budget)?;
-                        let result = checker.unify_at(
-                            &cond_ty,
-                            &expected_bool,
-                            checker.ast.expr(cond).span,
-                            "an `if` condition",
-                        );
-                        retire::finish(budget, expected_bool, result)
-                    })();
-                    retire::finish(budget, cond_ty, result)?;
-                    let then_expected = checker.copy_optional_ty(expected.as_ref())?;
-                    walk.next(move |checker, walk| {
-                        let then_ty = walk.take()?;
-                        if let Some(other) = else_branch {
-                            walk.next(move |checker, walk| {
-                                let else_ty = walk.take()?;
-                                let joined = checker.meet_branch(
-                                    &else_ty,
-                                    &then_ty,
-                                    checker.ast.expr(other).span,
-                                    "the `else` branch",
-                                )?;
-                                walk.result(joined)?;
-
-                                Ok(())
-                            })?;
-                            walk.infer(other, expected)?;
-                        } else {
-                            let budget = checker.budget;
-                            let result = (|| {
-                                let unit = materialize::unit_type(budget)?;
-                                let result = checker.unify_at(
-                                    &then_ty,
-                                    &unit,
-                                    checker.ast.expr(then_branch).span,
-                                    "an `if` without `else` produces no value, so its body",
-                                );
-                                retire::finish(budget, unit, result)
-                            })();
-                            retire::finish(budget, then_ty, result)?;
-                            walk.result(materialize::unit_type(walk.budget)?)?;
-                        }
-
-                        Ok(())
-                    })?;
-                    walk.infer(then_branch, then_expected)?;
-
-                    Ok(())
-                })?;
-                self.infer(cond, None)?;
-            }
+            } => self.if_expr(cond, then_branch, else_branch, expected)?,
             ExprKind::Match {
                 scrutinee,
                 arms,
@@ -332,140 +93,242 @@ impl<'budget> Walk<'budget> {
             } => self.match_expr(scrutinee, arms, source, expected, span)?,
             ExprKind::Block(block) => self.block(checker, block, expected, span)?,
             ExprKind::Closure { .. } => self.closure(expr, expected, true)?,
-            ExprKind::Spawn(thunk) => {
-                if checker.scope_depth == 0 {
-                    checker.error(
-                        "spawn-outside-scope",
-                        span,
-                        "`spawn` needs an enclosing `scope`",
-                    )?;
-                }
-                self.next(move |checker, walk| {
-                    let ty = walk.take()?;
-                    let result = match &mut checker.shallow(&ty)? {
-                        Ty::Fn(_, ret, _) => {
-                            checker.require(
-                                ret,
-                                Trait::Transfer,
-                                span,
-                                "a spawned task hands its result to whoever joins it",
-                            )?;
-                            checker.task_of(ret.take())?
-                        }
-                        _ => materialize::error_type(checker.budget)?,
-                    };
-                    walk.result(result)?;
-
-                    Ok(())
-                })?;
-                self.closure(thunk, None, true)?;
-            }
-            ExprKind::Scope { body, .. } => {
-                checker.scope_depth += 1;
-                self.next(|checker, _| {
-                    checker.scope_depth -= 1;
-                    Ok(())
-                })?;
-                self.infer(body, expected)?;
-            }
+            ExprKind::Spawn(thunk) => self.spawn(checker, thunk, span)?,
+            ExprKind::Scope { body, .. } => self.scope(checker, body, expected)?,
             ExprKind::Try(operand) => {
-                self.next(move |checker, walk| {
-                    let operand_ty = walk.take()?;
-                    let ok = checker.fresh()?;
-                    let err = checker.fresh()?;
-                    let result_ty = checker.result_of(checker.copy_ty(&ok)?, checker.copy_ty(&err)?)?;
-                    if !checker.unify_compatible(&operand_ty, &result_ty)? {
-                        let shown = checker.show(&operand_ty)?;
-                        shown.retire_in(checker.budget, |shown| {
-                            checker.error("try-operand", checker.ast.expr(operand).span, format_args!("`try` unwraps a Result, but this has type {shown}"))
-                        })?;
-                        walk.result(materialize::error_type(walk.budget)?)?;
-                        return Ok(());
-                    }
-                    let ret = checker.copy_ty(&checker.body().ret)?;
-                    let ret_ok = checker.fresh()?;
-                    let target = checker.fresh()?;
-                    let fn_result = checker.result_of(ret_ok, checker.copy_ty(&target)?)?;
-                    if checker.unify_compatible(&ret, &fn_result)? {
-                        checker.propagate_error(expr, err, target, span)?;
-                    } else {
-                        checker.error("try-needs-result", span, "`try` propagates the error, so the enclosing function must return Result")?;
-                    }
-                    walk.result(ok)?;
-
-Ok(())
-})?;
+                self.next(move |checker, walk| walk.try_result(checker, expr, operand, span))?;
                 self.infer(operand, None)?;
             }
-            ExprKind::List(elems) => {
-                let elem = checker.fresh()?;
-                let ty = checker.list_of(checker.copy_ty(&elem)?)?;
-                if let Some(exp) = expected {
-                    checker.unify_compatible(&ty, &exp)?;
-                }
-                self.next(move |_, walk| {
-                    walk.result(ty)?;
-                    Ok(())
-                })?;
-                for expr in elems.into_iter().rev() {
-                    self.discard()?;
-                    self.infer(expr, Some(checker.copy_ty(&elem)?))?;
-                }
-            }
-            ExprKind::MapLit(entries) => {
-                let key = checker.fresh()?;
-                let value = checker.fresh()?;
-                let ty = checker.map_of(checker.copy_ty(&key)?, checker.copy_ty(&value)?)?;
-                if let Some(exp) = expected {
-                    checker.unify_compatible(&ty, &exp)?;
-                }
-                let written = !entries.is_empty();
-                let result_key = checker.copy_ty(&key)?;
+            ExprKind::List(elems) => self.list(checker, elems, expected)?,
+            ExprKind::MapLit(entries) => self.map_literal(checker, entries, span, expected)?,
+            ExprKind::Tuple(elems) => self.tuple(checker, elems, expected)?,
+        }
+
+        Ok(())
+    }
+
+    fn missing(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        children: Vec<ExprId>,
+    ) -> CheckResult<()> {
+        checker.probes.missing(checker.budget)?;
+        self.result(materialize::error_type(self.budget)?)?;
+        for child in children.into_iter().rev() {
+            self.budget.work(1)?;
+            self.discard()?;
+            self.infer(child, None)?;
+        }
+
+        Ok(())
+    }
+
+    fn loop_exit(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        what: &str,
+        span: Span,
+    ) -> CheckResult<()> {
+        if checker.body().loop_depth == 0 {
+            checker.error(
+                "outside-loop",
+                span,
+                format_args!("`{what}` only makes sense inside a loop"),
+            )?;
+        }
+        self.result(materialize::never_type(self.budget)?)
+    }
+
+    fn return_expr(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        value: Option<ExprId>,
+        span: Span,
+    ) -> CheckResult<()> {
+        let ret = checker.copy_ty(&checker.body().ret)?;
+        if let Some(value) = value {
+            self.next(|_, walk| {
+                walk.take()?;
+                walk.result(materialize::never_type(walk.budget)?)?;
+
+                Ok(())
+            })?;
+            self.infer(value, Some(ret))?;
+        } else {
+            let budget = checker.budget;
+            let result = (|| {
+                let unit = materialize::unit_type(budget)?;
+                let result = checker.unify_at(&unit, &ret, span, "a bare `return`");
+                retire::finish(budget, unit, result)
+            })();
+            retire::finish(budget, ret, result)?;
+            self.result(materialize::never_type(self.budget)?)?;
+        }
+
+        Ok(())
+    }
+
+    fn field(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        expr: ExprId,
+        base: ExprId,
+        name: ast::Name,
+        optional: bool,
+        span: Span,
+    ) -> CheckResult<()> {
+        if let Some(ty) = checker.field_prefix(expr, base, &name, optional, span)? {
+            self.result(ty)?;
+        } else {
+            self.next(move |checker, walk| {
+                let base_ty = walk.take()?;
+                walk.result(checker.field_result(expr, base, base_ty, &name, optional, span)?)?;
+
+                Ok(())
+            })?;
+            self.infer(base, None)?;
+        }
+
+        Ok(())
+    }
+
+    fn index_expr(
+        &mut self,
+        expr: ExprId,
+        base: ExprId,
+        index: ExprId,
+        span: Span,
+    ) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let base_ty = walk.take()?;
+            walk.index(checker, expr, base_ty, index, false, span)?;
+
+            Ok(())
+        })?;
+        self.infer(base, None)
+    }
+
+    fn interpolation(&mut self, parts: Vec<StrPart>) -> CheckResult<()> {
+        self.next(|_, walk| {
+            walk.result(materialize::str_type(walk.budget)?)?;
+            Ok(())
+        })?;
+        for part in parts.into_iter().rev() {
+            if let StrPart::Hole { expr, format, .. } = part {
                 self.next(move |checker, walk| {
-                    if written {
-                        checker.push_map_key_obligation(result_key, span)?;
-                    }
-                    walk.result(ty)?;
+                    let ty = walk.take()?;
+                    checker.push_interpolation_obligation(
+                        ty,
+                        checker.ast.expr(expr).span,
+                        format,
+                    )?;
 
                     Ok(())
                 })?;
-                for (k, v) in entries.into_iter().rev() {
-                    self.discard()?;
-                    self.infer(v, Some(checker.copy_ty(&value)?))?;
-                    self.discard()?;
-                    self.infer(k, Some(checker.copy_ty(&key)?))?;
-                }
-            }
-            ExprKind::Tuple(elems) => {
-                let expects = match &mut expected.map(|e| checker.shallow(&e)).transpose()? {
-                    Some(Ty::Tuple(exps)) if exps.len() == elems.len() => {
-                        let mut output = Vec::new();
-                        crate::compiler_control::materialize::reserve_vec(
-                            checker.budget,
-                            &mut output,
-                            &mut 0,
-                            exps.len(),
-                        )?;
-                        for value in std::mem::take(exps) {
-                            checker.budget.work(1)?;
-                            output.push(Some(value));
-                        }
-                        output
-                    }
-                    _ => materialize::sequence(checker.budget, &elems, |_| Ok(None))?,
-                };
-                let start = self.values.len();
-                self.next(move |checker, walk| {
-                    let elems = walk.take_many(start)?;
-                    walk.result(checker.tuple_type(elems)?)?;
-
-                    Ok(())
-                })?;
-                for (expr, expected) in elems.into_iter().zip(expects).rev() {
-                    self.infer(expr, expected)?;
-                }
+                self.infer(expr, None)?;
             }
         }
+
+        Ok(())
+    }
+
+    fn range(&mut self, start: ExprId, end: ExprId) -> CheckResult<()> {
+        self.next(|checker, walk| {
+            walk.result(materialize::empty_struct_type(
+                checker.budget,
+                checker.world.range,
+            )?)?;
+            Ok(())
+        })?;
+        for bound in [end, start] {
+            self.next(move |checker, walk| {
+                let ty = walk.take()?;
+                checker.consume_as(
+                    ty,
+                    materialize::int_type,
+                    checker.ast.expr(bound).span,
+                    "a range bound",
+                )?;
+
+                Ok(())
+            })?;
+            self.infer(bound, None)?;
+        }
+
+        Ok(())
+    }
+
+    fn unary(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        op: UnOp,
+        operand: ExprId,
+        span: Span,
+        expected: Option<Ty>,
+    ) -> CheckResult<()> {
+        let operator = match op {
+            UnOp::Neg => Some(Operator::Negate),
+            UnOp::BitNot => Some(Operator::Flip),
+            UnOp::Not => None,
+        };
+        let hole = matches!(checker.ast.expr(operand).kind, ExprKind::Hole);
+        let mut hint = None;
+        let mut refused = None;
+        if numeric_literal(&checker.ast.expr(operand).kind) {
+            hint = checker.literal_hint(expected.as_ref())?;
+        } else if let (true, Some(operator), Some(expected)) = (hole, operator, expected) {
+            let shape = checker.shallow(&expected)?;
+            if operator.accepts(&shape) {
+                hint = Some(expected);
+            } else if !matches!(shape, Ty::Var(_) | Ty::Error | Ty::Never) {
+                refused = Some(expected);
+            }
+        }
+        self.next(move |checker, walk| {
+            let ty = walk.take()?;
+            let result = match op {
+                UnOp::Not => {
+                    checker.consume_as(ty, materialize::bool_type, span, "the operand of `!`")?;
+                    materialize::bool_type(checker.budget)?
+                }
+                UnOp::Neg => match checker.shallow(&ty)? {
+                    Ty::Int => materialize::int_type(checker.budget)?,
+                    Ty::Float => materialize::float_type(checker.budget)?,
+                    Ty::Fixed(kind) if kind.signed() => {
+                        materialize::integer_type(checker.budget, kind)?
+                    }
+                    Ty::Raw(kind) => materialize::raw_type(checker.budget, kind)?,
+                    Ty::Never => materialize::never_type(checker.budget)?,
+                    Ty::Error => materialize::error_type(checker.budget)?,
+                    Ty::Var(_) if refused.is_none() => {
+                        checker.open_operand(&ty, span, Operator::Negate)?
+                    }
+                    other => checker.refuse_unary(
+                        Operator::Negate,
+                        refused.as_ref().unwrap_or(&other),
+                        span,
+                    )?,
+                },
+                UnOp::BitNot => match checker.shallow(&ty)? {
+                    Ty::Int => materialize::int_type(checker.budget)?,
+                    Ty::Fixed(kind) => materialize::integer_type(checker.budget, kind)?,
+                    Ty::Never => materialize::never_type(checker.budget)?,
+                    Ty::Error => materialize::error_type(checker.budget)?,
+                    Ty::Var(_) if refused.is_none() => {
+                        checker.open_operand(&ty, span, Operator::Flip)?
+                    }
+                    other => checker.refuse_unary(
+                        Operator::Flip,
+                        refused.as_ref().unwrap_or(&other),
+                        span,
+                    )?,
+                },
+            };
+            walk.result(result)?;
+
+            Ok(())
+        })?;
+        self.infer(operand, hint)?;
 
         Ok(())
     }
@@ -506,18 +369,12 @@ Ok(())
             let expected = match op {
                 BinOp::And | BinOp::Or => {
                     let left = left.take().expect("a boolean left operand");
-                    let budget = checker.budget;
-                    let result = (|| {
-                        let expected_bool = materialize::bool_type(budget)?;
-                        let result = checker.unify_at(
-                            &left,
-                            &expected_bool,
-                            checker.ast.expr(lhs).span,
-                            "the left side",
-                        );
-                        retire::finish(budget, expected_bool, result)
-                    })();
-                    retire::finish(budget, left, result)?;
+                    checker.consume_as(
+                        left,
+                        materialize::bool_type,
+                        checker.ast.expr(lhs).span,
+                        "the left side",
+                    )?;
                     None
                 }
                 BinOp::OrElse => {
@@ -537,18 +394,12 @@ Ok(())
                 let right = walk.take()?;
                 let ty = match op {
                     BinOp::And | BinOp::Or => {
-                        let budget = checker.budget;
-                        let result = (|| {
-                            let expected_bool = materialize::bool_type(budget)?;
-                            let result = checker.unify_at(
-                                &right,
-                                &expected_bool,
-                                checker.ast.expr(rhs).span,
-                                "the right side",
-                            );
-                            retire::finish(budget, expected_bool, result)
-                        })();
-                        retire::finish(budget, right, result)?;
+                        checker.consume_as(
+                            right,
+                            materialize::bool_type,
+                            checker.ast.expr(rhs).span,
+                            "the right side",
+                        )?;
                         materialize::bool_type(checker.budget)?
                     }
                     BinOp::OrElse => otherwise.expect("coalescing types").0,
@@ -609,6 +460,243 @@ Ok(())
             walk.chain_operand(checker, operands, ops[0], 1, left, span)
         })?;
         self.infer(first, None)
+    }
+
+    fn if_expr(
+        &mut self,
+        cond: ExprId,
+        then_branch: ExprId,
+        else_branch: Option<ExprId>,
+        expected: Option<Ty>,
+    ) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let cond_ty = walk.take()?;
+            checker.consume_as(
+                cond_ty,
+                materialize::bool_type,
+                checker.ast.expr(cond).span,
+                "an `if` condition",
+            )?;
+            let then_expected = checker.copy_optional_ty(expected.as_ref())?;
+            walk.next(move |checker, walk| {
+                let then_ty = walk.take()?;
+                if let Some(other) = else_branch {
+                    walk.next(move |checker, walk| {
+                        let else_ty = walk.take()?;
+                        let joined = checker.meet_branch(
+                            &else_ty,
+                            &then_ty,
+                            checker.ast.expr(other).span,
+                            "the `else` branch",
+                        )?;
+                        walk.result(joined)?;
+
+                        Ok(())
+                    })?;
+                    walk.infer(other, expected)?;
+                } else {
+                    checker.consume_as(
+                        then_ty,
+                        materialize::unit_type,
+                        checker.ast.expr(then_branch).span,
+                        "an `if` without `else` produces no value, so its body",
+                    )?;
+                    walk.result(materialize::unit_type(walk.budget)?)?;
+                }
+
+                Ok(())
+            })?;
+            walk.infer(then_branch, then_expected)?;
+
+            Ok(())
+        })?;
+        self.infer(cond, None)?;
+
+        Ok(())
+    }
+
+    fn spawn(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        thunk: ExprId,
+        span: Span,
+    ) -> CheckResult<()> {
+        if checker.scope_depth == 0 {
+            checker.error(
+                "spawn-outside-scope",
+                span,
+                "`spawn` needs an enclosing `scope`",
+            )?;
+        }
+        self.next(move |checker, walk| {
+            let ty = walk.take()?;
+            let result = match &mut checker.shallow(&ty)? {
+                Ty::Fn(_, ret, _) => {
+                    checker.require(
+                        ret,
+                        Trait::Transfer,
+                        span,
+                        "a spawned task hands its result to whoever joins it",
+                    )?;
+                    checker.task_of(ret.take())?
+                }
+                _ => materialize::error_type(checker.budget)?,
+            };
+            walk.result(result)?;
+
+            Ok(())
+        })?;
+        self.closure(thunk, None, true)?;
+
+        Ok(())
+    }
+
+    fn scope(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        body: ExprId,
+        expected: Option<Ty>,
+    ) -> CheckResult<()> {
+        checker.scope_depth += 1;
+        self.next(|checker, _| {
+            checker.scope_depth -= 1;
+            Ok(())
+        })?;
+        self.infer(body, expected)
+    }
+
+    fn try_result(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        expr: ExprId,
+        operand: ExprId,
+        span: Span,
+    ) -> CheckResult<()> {
+        let operand_ty = self.take()?;
+        let ok = checker.fresh()?;
+        let err = checker.fresh()?;
+        let result_ty = checker.result_of(checker.copy_ty(&ok)?, checker.copy_ty(&err)?)?;
+        if !checker.unify_compatible(&operand_ty, &result_ty)? {
+            let shown = checker.show(&operand_ty)?;
+            shown.retire_in(checker.budget, |shown| {
+                checker.error(
+                    "try-operand",
+                    checker.ast.expr(operand).span,
+                    format_args!("`try` unwraps a Result, but this has type {shown}"),
+                )
+            })?;
+            self.result(materialize::error_type(self.budget)?)?;
+            return Ok(());
+        }
+        let ret = checker.copy_ty(&checker.body().ret)?;
+        let ret_ok = checker.fresh()?;
+        let target = checker.fresh()?;
+        let fn_result = checker.result_of(ret_ok, checker.copy_ty(&target)?)?;
+        if checker.unify_compatible(&ret, &fn_result)? {
+            checker.propagate_error(expr, err, target, span)?;
+        } else {
+            checker.error(
+                "try-needs-result",
+                span,
+                "`try` propagates the error, so the enclosing function must return Result",
+            )?;
+        }
+        self.result(ok)?;
+
+        Ok(())
+    }
+
+    fn list(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        elems: Vec<ExprId>,
+        expected: Option<Ty>,
+    ) -> CheckResult<()> {
+        let elem = checker.fresh()?;
+        let ty = checker.list_of(checker.copy_ty(&elem)?)?;
+        if let Some(exp) = expected {
+            checker.unify_compatible(&ty, &exp)?;
+        }
+        self.next(move |_, walk| {
+            walk.result(ty)?;
+            Ok(())
+        })?;
+        for expr in elems.into_iter().rev() {
+            self.discard()?;
+            self.infer(expr, Some(checker.copy_ty(&elem)?))?;
+        }
+
+        Ok(())
+    }
+
+    fn map_literal(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        entries: Vec<(ExprId, ExprId)>,
+        span: Span,
+        expected: Option<Ty>,
+    ) -> CheckResult<()> {
+        let key = checker.fresh()?;
+        let value = checker.fresh()?;
+        let ty = checker.map_of(checker.copy_ty(&key)?, checker.copy_ty(&value)?)?;
+        if let Some(exp) = expected {
+            checker.unify_compatible(&ty, &exp)?;
+        }
+        let written = !entries.is_empty();
+        let result_key = checker.copy_ty(&key)?;
+        self.next(move |checker, walk| {
+            if written {
+                checker.push_map_key_obligation(result_key, span)?;
+            }
+            walk.result(ty)?;
+
+            Ok(())
+        })?;
+        for (k, v) in entries.into_iter().rev() {
+            self.discard()?;
+            self.infer(v, Some(checker.copy_ty(&value)?))?;
+            self.discard()?;
+            self.infer(k, Some(checker.copy_ty(&key)?))?;
+        }
+
+        Ok(())
+    }
+
+    fn tuple(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        elems: Vec<ExprId>,
+        expected: Option<Ty>,
+    ) -> CheckResult<()> {
+        let expects = match &mut expected.map(|e| checker.shallow(&e)).transpose()? {
+            Some(Ty::Tuple(exps)) if exps.len() == elems.len() => {
+                let mut output = Vec::new();
+                crate::compiler_control::materialize::reserve_vec(
+                    checker.budget,
+                    &mut output,
+                    &mut 0,
+                    exps.len(),
+                )?;
+                for value in std::mem::take(exps) {
+                    checker.budget.work(1)?;
+                    output.push(Some(value));
+                }
+                output
+            }
+            _ => materialize::sequence(checker.budget, &elems, |_| Ok(None))?,
+        };
+        let start = self.values.len();
+        self.next(move |checker, walk| {
+            let elems = walk.take_many(start)?;
+            walk.result(checker.tuple_type(elems)?)?;
+
+            Ok(())
+        })?;
+        for (expr, expected) in elems.into_iter().zip(expects).rev() {
+            self.infer(expr, expected)?;
+        }
+
+        Ok(())
     }
 
     /// `0xFF & b`: a literal on the left takes the right operand's domain, so

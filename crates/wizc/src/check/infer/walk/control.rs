@@ -30,124 +30,18 @@ impl<'budget> Walk<'budget> {
                     ty,
                     value,
                 } => {
-                    let annotation = ty.map(|ty| checker.lower_type(ty)).transpose()?;
-                    let expected = checker.copy_optional_ty(annotation.as_ref())?;
-                    walk.next(move |checker, walk| {
-                        let value_ty = walk.take()?;
-                        let bind_ty = match annotation {
-                            Some(ty) => ty,
-                            None => checker.binding_type(value, &value_ty, stmt.span)?,
-                        };
-                        let bind_ty = checker.bounded_binding_type(bind_ty, stmt.span)?;
-                        checker.visible_from = Some(stmt.span.end);
-                        checker.bind_binder_pattern(target, &bind_ty, mutable, false, None)?;
-                        checker.visible_from = None;
-                        walk.rejected_pattern_children(target)?;
-                        walk.result(if matches!(checker.shallow(&value_ty)?, Ty::Never) {
-                            materialize::never_type(checker.budget)?
-                        } else {
-                            materialize::unit_type(checker.budget)?
-                        })?;
-
-                        Ok(())
-                    })?;
-                    walk.infer(value, expected)?;
+                    walk.let_statement(checker, mutable, target, ty, value, stmt.span)?;
                 }
                 ast::StmtKind::Assign { target, op, value } => {
-                    walk.next(move |checker, walk| {
-                        let target_ty = walk.take()?;
-                        if op.is_some() {
-                            match checker.shallow(&target_ty)? {
-                                Ty::Int
-                                | Ty::Float
-                                | Ty::Fixed(_)
-                                | Ty::Raw(_)
-                                | Ty::Error
-                                | Ty::Never => {}
-                                Ty::Var(_) => {
-                                    let operand = checker.open_operand(
-                                        &target_ty,
-                                        stmt.span,
-                                        Operator::CompoundAssign,
-                                    )?;
-                                    retire::finish(checker.budget, operand, Ok(()))?;
-                                }
-                                other => {
-                                    let shown = checker.show(&other)?;
-                                    shown.retire_in(checker.budget, |shown| {
-                                        let (code, message) = Operator::CompoundAssign.refusal(
-                                            checker.budget,
-                                            &other,
-                                            shown,
-                                        )?;
-                                        checker.error(code, stmt.span, message)
-                                    })?;
-                                }
-                            }
-                        }
-                        walk.next(|_, walk| {
-                            walk.take()?;
-                            walk.result(materialize::unit_type(walk.budget)?)?;
-
-                            Ok(())
-                        })?;
-                        walk.infer(value, Some(target_ty))?;
-
-                        Ok(())
-                    })?;
-                    walk.assignment_target(target, op.is_some())?;
+                    walk.assign_statement(target, op, value, stmt.span)?;
                 }
                 ast::StmtKind::Expr(expr) => {
-                    walk.next(move |checker, walk| {
-                        let ty = walk.take()?;
-                        if !checker.ast.cut_short(expr) {
-                            checker.push_discarded_obligation(
-                                checker.copy_ty(&ty)?,
-                                checker.ast.expr(expr).span,
-                            )?;
-                        }
-                        walk.result(if matches!(checker.shallow(&ty)?, Ty::Never) {
-                            materialize::never_type(checker.budget)?
-                        } else {
-                            materialize::unit_type(checker.budget)?
-                        })?;
-
-                        Ok(())
-                    })?;
-                    walk.infer(expr, None)?;
+                    walk.expr_statement(expr)?;
                 }
                 ast::StmtKind::Loop(loop_kind) => walk.loop_statement(loop_kind)?,
                 ast::StmtKind::RejectedFunction(function) => walk.rejected_function(function)?,
                 ast::StmtKind::Assert { cond, message } => {
-                    walk.next(move |checker, walk| {
-                        let ty = walk.take()?;
-                        let budget = checker.budget;
-                        let result = (|| {
-                            let expected = materialize::bool_type(budget)?;
-                            let result = checker.unify_at(
-                                &ty,
-                                &expected,
-                                checker.ast.expr(cond).span,
-                                "an `assert` condition",
-                            );
-                            retire::finish(budget, expected, result)
-                        })();
-                        retire::finish(budget, ty, result)?;
-                        if let Some(message) = message {
-                            walk.next(|_, walk| {
-                                walk.take()?;
-                                walk.result(materialize::unit_type(walk.budget)?)?;
-
-                                Ok(())
-                            })?;
-                            walk.infer(message, Some(materialize::str_type(checker.budget)?))?;
-                        } else {
-                            walk.result(materialize::unit_type(walk.budget)?)?;
-                        }
-
-                        Ok(())
-                    })?;
-                    walk.infer(cond, None)?;
+                    walk.assert_statement(cond, message)?;
                 }
             };
             Ok(())
@@ -332,6 +226,105 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
+    fn let_statement(
+        &mut self,
+        checker: &mut Checker<'_>,
+        mutable: bool,
+        target: PatId,
+        ty: Option<ast::TypeId>,
+        value: ExprId,
+        span: Span,
+    ) -> CheckResult<()> {
+        let annotation = ty.map(|ty| checker.lower_type(ty)).transpose()?;
+        let expected = checker.copy_optional_ty(annotation.as_ref())?;
+        self.next(move |checker, walk| {
+            let value_ty = walk.take()?;
+            let bind_ty = match annotation {
+                Some(ty) => ty,
+                None => checker.binding_type(value, &value_ty, span)?,
+            };
+            let bind_ty = checker.bounded_binding_type(bind_ty, span)?;
+            checker.visible_from = Some(span.end);
+            checker.bind_binder_pattern(target, &bind_ty, mutable, false, None)?;
+            checker.visible_from = None;
+            walk.rejected_pattern_children(target)?;
+            walk.result(if matches!(checker.shallow(&value_ty)?, Ty::Never) {
+                materialize::never_type(checker.budget)?
+            } else {
+                materialize::unit_type(checker.budget)?
+            })?;
+
+            Ok(())
+        })?;
+        self.infer(value, expected)?;
+
+        Ok(())
+    }
+
+    fn assign_statement(
+        &mut self,
+        target: ExprId,
+        op: Option<BinOp>,
+        value: ExprId,
+        span: Span,
+    ) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let target_ty = walk.take()?;
+            if op.is_some() {
+                match checker.shallow(&target_ty)? {
+                    Ty::Int | Ty::Float | Ty::Fixed(_) | Ty::Raw(_) | Ty::Error | Ty::Never => {}
+                    Ty::Var(_) => {
+                        let operand =
+                            checker.open_operand(&target_ty, span, Operator::CompoundAssign)?;
+                        retire::finish(checker.budget, operand, Ok(()))?;
+                    }
+                    other => {
+                        let shown = checker.show(&other)?;
+                        shown.retire_in(checker.budget, |shown| {
+                            let (code, message) =
+                                Operator::CompoundAssign.refusal(checker.budget, &other, shown)?;
+                            checker.error(code, span, message)
+                        })?;
+                    }
+                }
+            }
+            walk.next(|_, walk| {
+                walk.take()?;
+                walk.result(materialize::unit_type(walk.budget)?)?;
+
+                Ok(())
+            })?;
+            walk.infer(value, Some(target_ty))?;
+
+            Ok(())
+        })?;
+        self.assignment_target(target, op.is_some())?;
+
+        Ok(())
+    }
+
+    fn expr_statement(&mut self, expr: ExprId) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let ty = walk.take()?;
+            if !checker.ast.cut_short(expr) {
+                checker.push_discarded_obligation(
+                    checker.copy_ty(&ty)?,
+                    checker.ast.expr(expr).span,
+                )?;
+            }
+            walk.result(if matches!(checker.shallow(&ty)?, Ty::Never) {
+                materialize::never_type(checker.budget)?
+            } else {
+                materialize::unit_type(checker.budget)?
+            })?;
+
+            Ok(())
+        })?;
+        self.infer(expr, None)?;
+
+        Ok(())
+    }
+
     fn loop_statement(&mut self, kind: ast::LoopKind) -> CheckResult<()> {
         match kind {
             ast::LoopKind::Iter {
@@ -365,18 +358,12 @@ impl<'budget> Walk<'budget> {
             ast::LoopKind::While { condition, body } => {
                 self.next(move |checker, walk| {
                     let ty = walk.take()?;
-                    let budget = checker.budget;
-                    let result = (|| {
-                        let expected = materialize::bool_type(budget)?;
-                        let result = checker.unify_at(
-                            &ty,
-                            &expected,
-                            checker.ast.expr(condition).span,
-                            "a `while` condition",
-                        );
-                        retire::finish(budget, expected, result)
-                    })();
-                    retire::finish(budget, ty, result)?;
+                    checker.consume_as(
+                        ty,
+                        materialize::bool_type,
+                        checker.ast.expr(condition).span,
+                        "a `while` condition",
+                    )?;
                     walk.loop_body(body)?;
 
                     Ok(())
@@ -385,6 +372,34 @@ impl<'budget> Walk<'budget> {
             }
             ast::LoopKind::Infinite { body } => self.loop_body(body)?,
         }
+
+        Ok(())
+    }
+
+    fn assert_statement(&mut self, cond: ExprId, message: Option<ExprId>) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let ty = walk.take()?;
+            checker.consume_as(
+                ty,
+                materialize::bool_type,
+                checker.ast.expr(cond).span,
+                "an `assert` condition",
+            )?;
+            if let Some(message) = message {
+                walk.next(|_, walk| {
+                    walk.take()?;
+                    walk.result(materialize::unit_type(walk.budget)?)?;
+
+                    Ok(())
+                })?;
+                walk.infer(message, Some(materialize::str_type(checker.budget)?))?;
+            } else {
+                walk.result(materialize::unit_type(walk.budget)?)?;
+            }
+
+            Ok(())
+        })?;
+        self.infer(cond, None)?;
 
         Ok(())
     }
@@ -448,18 +463,12 @@ impl<'budget> Walk<'budget> {
             if let Some(guard) = arm.guard {
                 walk.next(move |checker, walk| {
                     let ty = walk.take()?;
-                    let budget = checker.budget;
-                    let result = (|| {
-                        let expected = materialize::bool_type(budget)?;
-                        let result = checker.unify_at(
-                            &ty,
-                            &expected,
-                            checker.ast.expr(guard).span,
-                            "a match guard",
-                        );
-                        retire::finish(budget, expected, result)
-                    })();
-                    retire::finish(budget, ty, result)?;
+                    checker.consume_as(
+                        ty,
+                        materialize::bool_type,
+                        checker.ast.expr(guard).span,
+                        "a match guard",
+                    )?;
 
                     Ok(())
                 })?;

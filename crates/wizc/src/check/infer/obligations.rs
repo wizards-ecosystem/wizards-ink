@@ -5,7 +5,9 @@ use crate::check::transaction::retire::{
 };
 use crate::check::transaction::{Append, Appended, ControlledSnapshot, Snapshot, TransferredVec};
 use crate::check::types::materialize::Controlled;
-use crate::check::types::{InterfaceId, ModuleId, Ty, Unifier, WithParams, display_prepaid_in};
+use crate::check::types::{
+    EnumId, InterfaceId, ModuleId, StructId, Ty, Unifier, WithParams, display_prepaid_in,
+};
 use crate::check::world::{BoundScope, BoundWitness, Entailment, World};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::diagnostics as controlled_diagnostics;
@@ -427,99 +429,10 @@ impl Context<'_> {
         let mut diagnostics = TransferredVec::new(self.budget)?;
         match &obligation.requirement {
             Requirement::Discarded => {
-                if !may_discard(&ty) {
-                    let shown = display_prepaid_in(&ty, self.world, self.budget)?;
-                    let diagnostic = shown.retire_in(self.budget, |shown| {
-                        self.error(
-                            "unused-result",
-                            span,
-                            format_text(self.budget, format_args!(
-                                "this {shown} value is unused: a discarded value is written `let _ = ...`{}",
-                                if self.world.holds_resource_in(self.budget, &ty)? {
-                                    ", which runs its cleanup at that point"
-                                } else {
-                                    ""
-                                }
-                            ))?,
-                        )
-                    })?;
-                    let diagnostic = diagnostic.try_continue(self.budget, |diagnostic| {
-                        let mut edits = controlled_diagnostics::new_edits(self.budget)?;
-                        let mut edit_capacity = 0;
-                        controlled_diagnostics::push_edit(
-                            self.budget,
-                            &mut edits,
-                            &mut edit_capacity,
-                            Span::new(span.start, span.start),
-                            format_args!("let _ = "),
-                        )?;
-                        let mut fixit_capacity = 0;
-                        controlled_diagnostics::push_fixit(
-                            self.budget,
-                            diagnostic,
-                            &mut fixit_capacity,
-                            format_args!("prefix it with `let _ =` to discard it on purpose"),
-                            edits,
-                            Applicability::MaybeIncorrect,
-                        )
-                    })?;
-                    self.append(&mut diagnostics, diagnostic)?;
-                }
+                self.discarded(&ty, span, &mut diagnostics)?;
             }
             Requirement::Interpolation(format) => {
-                if !traits::holds_from_in(
-                    self.budget,
-                    self.world,
-                    self.module,
-                    &ty,
-                    Trait::Show,
-                    self.bounds,
-                )? {
-                    let shown = display_prepaid_in(&ty, self.world, self.budget)?;
-                    let culprit = match traits::blame_from_in(
-                        self.budget,
-                        self.world,
-                        self.module,
-                        &ty,
-                        Trait::Show,
-                        self.bounds,
-                    )? {
-                        Some(ty) => ty,
-                        None => ty.copy_in(self.budget)?,
-                    };
-                    let blamed = display_prepaid_in(&culprit, self.world, self.budget)?;
-                    let diagnostic = shown.retire_in(self.budget, |shown| {
-                        blamed.retire_in(self.budget, |blamed| {
-                            let message = if matches!(culprit, Ty::Param(_)) {
-                                format_text(
-                                    self.budget,
-                                    format_args!(
-                                        "`{shown}` has no text form: `{blamed}` is a type parameter without a `Show` bound"
-                                    ),
-                                )?
-                            } else if text_eq(self.budget, blamed, shown)? {
-                                format_text(
-                                    self.budget,
-                                    format_args!("`{shown}` has no text form"),
-                                )?
-                            } else {
-                                format_text(
-                                    self.budget,
-                                    format_args!(
-                                        "`{shown}` has no text form: `{blamed}` inside it has none"
-                                    ),
-                                )?
-                            };
-                            self.error("not-displayable", span, message)
-                        })
-                    })?;
-                    self.append(&mut diagnostics, diagnostic)?;
-                }
-                if let Some(spec) = format
-                    && let Some(diagnostic) = self.check_format(&ty, spec, span)?
-                {
-                    self.append(&mut diagnostics, diagnostic)?;
-                }
+                self.interpolation(&ty, format.as_ref(), span, &mut diagnostics)?;
             }
             Requirement::Operator(operator) => {
                 if !matches!(ty, Ty::Never | Ty::Error) && !operator.accepts(&ty) {
@@ -567,106 +480,231 @@ impl Context<'_> {
                 }
             }
             Requirement::Bound { wanted, why } => {
-                if traits::holds_from_in(
-                    self.budget,
-                    self.world,
-                    self.module,
-                    &ty,
-                    *wanted,
-                    self.bounds,
-                )? {
-                    return Ok(diagnostics.finish());
-                }
-                let culprit = match traits::blame_from_in(
-                    self.budget,
-                    self.world,
-                    self.module,
-                    &ty,
-                    *wanted,
-                    self.bounds,
-                )? {
-                    Some(ty) => ty,
-                    None => ty.copy_in(self.budget)?,
-                };
-                let named = WithParams {
-                    names: self.world,
-                    params: self.names,
-                };
-                let shown = display_prepaid_in(&ty, &named, self.budget)?;
-                let blamed = display_prepaid_in(&culprit, &named, self.budget)?;
-                let diagnostic = shown.retire_in(self.budget, |shown| {
-                    blamed.retire_in(self.budget, |blamed| {
-                        let detail = match culprit {
-                            Ty::Param(_) => {
-                                let wanted = wanted.name();
-                                let article =
-                                    if wanted.starts_with(['A', 'E', 'I', 'O', 'U']) {
-                                        "an"
-                                    } else {
-                                        "a"
-                                    };
-                                format_text(
-                                    self.budget,
-                                    format_args!(
-                                        "`{blamed}` is a type parameter without {article} `{wanted}` bound"
-                                    ),
-                                )?
-                            }
-                            Ty::Float if *wanted == Trait::Hash => {
-                                copy_text(self.budget, "`Float` is deliberately not hashable")?
-                            }
-                            Ty::Fn(..) => format_text(
-                                self.budget,
-                                format_args!("`{blamed}` is a function"),
-                            )?,
-                            _ => {
-                                format_text(self.budget, format_args!("`{blamed}` does not"))?
-                            }
-                        };
-                        let requirement = wanted.requirement();
-                        self.error(
-                            "missing-bound",
-                            span,
-                            format_text(
-                                self.budget,
-                                format_args!(
-                                    "`{shown}` must {requirement} here: {why}, but {detail}"
-                                ),
-                            )?,
-                        )
-                    })
-                })?;
-                self.append(&mut diagnostics, diagnostic)?;
+                self.missing_bound(&ty, *wanted, why, span, &mut diagnostics)?;
             }
             Requirement::Interface { interface, why } => {
-                let Ty::Tuple(parts) = &ty else {
-                    unreachable!("an interface obligation is a tuple of its type and arguments")
-                };
-                let (subject, args) = parts.split_first().expect("an interface obligation's type");
-                if let Some(lookups) = self.lookups {
-                    lookups.interface(self.budget, *interface)?;
-                }
-                let answer = self.world.entails_in(
-                    self.budget,
-                    subject,
-                    *interface,
-                    args,
-                    BoundScope {
-                        traits: self.bounds,
-                        interfaces: self.witnesses,
-                    },
-                )?;
-                let missing = matches!(answer, Entailment::Missing);
-                self.budget.work(1)?;
-                drop(answer);
-                if missing {
-                    let diagnostic =
-                        self.missing_conformance(subject, *interface, args, why, span)?;
-                    self.append(&mut diagnostics, diagnostic)?;
-                }
+                self.interface_requirement(&ty, *interface, why, span, &mut diagnostics)?;
             }
         }
         Ok(diagnostics.finish())
+    }
+
+    fn discarded(
+        &self,
+        ty: &Ty,
+        span: Span,
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<(), CompilerError> {
+        if !may_discard(ty) {
+            let shown = display_prepaid_in(ty, self.world, self.budget)?;
+            let diagnostic = shown.retire_in(self.budget, |shown| {
+                        self.error(
+                            "unused-result",
+                            span,
+                            format_text(self.budget, format_args!(
+                                "this {shown} value is unused: a discarded value is written `let _ = ...`{}",
+                                if self.world.holds_resource_in(self.budget, ty)? {
+                                    ", which runs its cleanup at that point"
+                                } else {
+                                    ""
+                                }
+                            ))?,
+                        )
+                    })?;
+            let diagnostic = diagnostic.try_continue(self.budget, |diagnostic| {
+                let mut edits = controlled_diagnostics::new_edits(self.budget)?;
+                let mut edit_capacity = 0;
+                controlled_diagnostics::push_edit(
+                    self.budget,
+                    &mut edits,
+                    &mut edit_capacity,
+                    Span::new(span.start, span.start),
+                    format_args!("let _ = "),
+                )?;
+                let mut fixit_capacity = 0;
+                controlled_diagnostics::push_fixit(
+                    self.budget,
+                    diagnostic,
+                    &mut fixit_capacity,
+                    format_args!("prefix it with `let _ =` to discard it on purpose"),
+                    edits,
+                    Applicability::MaybeIncorrect,
+                )
+            })?;
+            self.append(diagnostics, diagnostic)?;
+        }
+
+        Ok(())
+    }
+
+    fn interpolation(
+        &self,
+        ty: &Ty,
+        format: Option<&ast::FormatSpec>,
+        span: Span,
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<(), CompilerError> {
+        if !traits::holds_from_in(
+            self.budget,
+            self.world,
+            self.module,
+            ty,
+            Trait::Show,
+            self.bounds,
+        )? {
+            let shown = display_prepaid_in(ty, self.world, self.budget)?;
+            let culprit = self.culprit(ty, Trait::Show)?;
+            let blamed = display_prepaid_in(&culprit, self.world, self.budget)?;
+            let diagnostic = shown.retire_in(self.budget, |shown| {
+                        blamed.retire_in(self.budget, |blamed| {
+                            let message = if matches!(culprit, Ty::Param(_)) {
+                                format_text(
+                                    self.budget,
+                                    format_args!(
+                                        "`{shown}` has no text form: `{blamed}` is a type parameter without a `Show` bound"
+                                    ),
+                                )?
+                            } else if text_eq(self.budget, blamed, shown)? {
+                                format_text(
+                                    self.budget,
+                                    format_args!("`{shown}` has no text form"),
+                                )?
+                            } else {
+                                format_text(
+                                    self.budget,
+                                    format_args!(
+                                        "`{shown}` has no text form: `{blamed}` inside it has none"
+                                    ),
+                                )?
+                            };
+                            self.error("not-displayable", span, message)
+                        })
+                    })?;
+            self.append(diagnostics, diagnostic)?;
+        }
+        if let Some(spec) = format
+            && let Some(diagnostic) = self.check_format(ty, spec, span)?
+        {
+            self.append(diagnostics, diagnostic)?;
+        }
+
+        Ok(())
+    }
+
+    fn missing_bound(
+        &self,
+        ty: &Ty,
+        wanted: Trait,
+        why: &str,
+        span: Span,
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<(), CompilerError> {
+        if traits::holds_from_in(
+            self.budget,
+            self.world,
+            self.module,
+            ty,
+            wanted,
+            self.bounds,
+        )? {
+            return Ok(());
+        }
+        let culprit = self.culprit(ty, wanted)?;
+        let named = WithParams {
+            names: self.world,
+            params: self.names,
+        };
+        let shown = display_prepaid_in(ty, &named, self.budget)?;
+        let blamed = display_prepaid_in(&culprit, &named, self.budget)?;
+        let diagnostic = shown.retire_in(self.budget, |shown| {
+            blamed.retire_in(self.budget, |blamed| {
+                let detail = match culprit {
+                    Ty::Param(_) => {
+                        let wanted = wanted.name();
+                        let article = if wanted.starts_with(['A', 'E', 'I', 'O', 'U']) {
+                            "an"
+                        } else {
+                            "a"
+                        };
+                        format_text(
+                            self.budget,
+                            format_args!(
+                                "`{blamed}` is a type parameter without {article} `{wanted}` bound"
+                            ),
+                        )?
+                    }
+                    Ty::Float if wanted == Trait::Hash => {
+                        copy_text(self.budget, "`Float` is deliberately not hashable")?
+                    }
+                    Ty::Fn(..) => {
+                        format_text(self.budget, format_args!("`{blamed}` is a function"))?
+                    }
+                    _ => format_text(self.budget, format_args!("`{blamed}` does not"))?,
+                };
+                let requirement = wanted.requirement();
+                self.error(
+                    "missing-bound",
+                    span,
+                    format_text(
+                        self.budget,
+                        format_args!("`{shown}` must {requirement} here: {why}, but {detail}"),
+                    )?,
+                )
+            })
+        })?;
+        self.append(diagnostics, diagnostic)?;
+
+        Ok(())
+    }
+
+    fn interface_requirement(
+        &self,
+        ty: &Ty,
+        interface: InterfaceId,
+        why: &str,
+        span: Span,
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<(), CompilerError> {
+        let Ty::Tuple(parts) = ty else {
+            unreachable!("an interface obligation is a tuple of its type and arguments")
+        };
+        let (subject, args) = parts.split_first().expect("an interface obligation's type");
+        if let Some(lookups) = self.lookups {
+            lookups.interface(self.budget, interface)?;
+        }
+        let answer = self.world.entails_in(
+            self.budget,
+            subject,
+            interface,
+            args,
+            BoundScope {
+                traits: self.bounds,
+                interfaces: self.witnesses,
+            },
+        )?;
+        let missing = matches!(answer, Entailment::Missing);
+        self.budget.work(1)?;
+        drop(answer);
+        if missing {
+            let diagnostic = self.missing_conformance(subject, interface, args, why, span)?;
+            self.append(diagnostics, diagnostic)?;
+        }
+
+        Ok(())
+    }
+
+    fn culprit(&self, ty: &Ty, wanted: Trait) -> Result<Ty, CompilerError> {
+        match traits::blame_from_in(
+            self.budget,
+            self.world,
+            self.module,
+            ty,
+            wanted,
+            self.bounds,
+        )? {
+            Some(ty) => Ok(ty),
+            None => ty.copy_in(self.budget),
+        }
     }
 
     fn missing_conformance(
@@ -762,22 +800,7 @@ impl Context<'_> {
                 })?
             }
         };
-        let has_codec = |ty: &Ty| -> Result<bool, CompilerError> {
-            let Some(json) = self.world.json_interface() else {
-                return Ok(false);
-            };
-            let answer = self.world.entails_in(
-                self.budget,
-                ty,
-                json,
-                &[],
-                BoundScope {
-                    traits: self.bounds,
-                    interfaces: self.witnesses,
-                },
-            )?;
-            Ok(!matches!(answer, Entailment::Missing))
-        };
+
         let kind = match ty {
             Ty::Fn(..) => "a function",
             Ty::Task(_) => "a task handle",
@@ -813,7 +836,7 @@ impl Context<'_> {
                         ),
                     );
                 }
-                if !has_codec(value)? {
+                if !self.has_json_codec(value)? {
                     return self.json_refusal(value, None, seen);
                 }
                 return format_text(
@@ -824,88 +847,20 @@ impl Context<'_> {
                 );
             }
             Ty::List(element) => {
-                if !has_codec(element)? {
+                if !self.has_json_codec(element)? {
                     return self.json_refusal(element, None, seen);
                 }
                 "a list"
             }
             Ty::Struct(id, args) => {
-                let info = self.world.struct_info(*id);
-                if info.resource {
-                    return format_text(
-                        self.budget,
-                        format_args!(
-                            "{part} is a resource, which is not data and has no JSON encoding"
-                        ),
-                    );
-                }
-                if info.opaque {
-                    return format_text(
-                        self.budget,
-                        format_args!(
-                            "{part} is opaque, and its representation has no JSON encoding"
-                        ),
-                    );
-                }
-                if self.world.declared_by_program(info.module)
-                    && !self.world.imports_json(info.module)
-                {
-                    return self.unimported(&part, info.module);
-                }
-                let head = crate::check::world::Head::Struct(*id);
-                if !seen.contains(&head) {
-                    seen.push(head);
-                    for arg in args {
-                        if !has_codec(arg)? {
-                            return self.json_refusal(arg, None, seen);
-                        }
-                    }
-                    for (field, field_ty) in &info.fields {
-                        let actual = field_ty.instantiate_for(&Controlled(self.budget), args)?;
-                        if !has_codec(&actual)? {
-                            let at =
-                                format_text(self.budget, format_args!("`{}.{field}`", info.name))?;
-                            return self.json_refusal(&actual, Some(at), seen);
-                        }
-                    }
+                if let Some(refusal) = self.json_struct_refusal(&part, *id, args, seen)? {
+                    return Ok(refusal);
                 }
                 "a struct"
             }
             Ty::Enum(id, args) => {
-                let info = self.world.enum_info(*id);
-                if info.opaque {
-                    return format_text(
-                        self.budget,
-                        format_args!(
-                            "{part} is opaque, and its representation has no JSON encoding"
-                        ),
-                    );
-                }
-                if self.world.declared_by_program(info.module)
-                    && !self.world.imports_json(info.module)
-                {
-                    return self.unimported(&part, info.module);
-                }
-                let head = crate::check::world::Head::Enum(*id);
-                if !seen.contains(&head) {
-                    seen.push(head);
-                    for arg in args {
-                        if !has_codec(arg)? {
-                            return self.json_refusal(arg, None, seen);
-                        }
-                    }
-                    for (variant, payload) in &info.variants {
-                        for part_ty in payload {
-                            let actual = part_ty.instantiate_for(&Controlled(self.budget), args)?;
-                            if !has_codec(&actual)? {
-                                let at = format_text(
-                                    self.budget,
-                                    format_args!("the payload of `{}.{variant}`", info.name),
-                                )?;
-                                return self.json_refusal(&actual, Some(at), seen);
-                            }
-                        }
-                    }
+                if let Some(refusal) = self.json_enum_refusal(&part, *id, args, seen)? {
+                    return Ok(refusal);
                 }
                 "an enum"
             }
@@ -917,6 +872,111 @@ impl Context<'_> {
             self.budget,
             format_args!("{part} is {kind}, which has no JSON encoding"),
         )
+    }
+
+    fn json_struct_refusal(
+        &self,
+        part: &str,
+        id: StructId,
+        args: &[Ty],
+        seen: &mut Vec<crate::check::world::Head>,
+    ) -> Result<Option<String>, CompilerError> {
+        let info = self.world.struct_info(id);
+        if info.resource {
+            return format_text(
+                self.budget,
+                format_args!("{part} is a resource, which is not data and has no JSON encoding"),
+            )
+            .map(Some);
+        }
+        if info.opaque {
+            return format_text(
+                self.budget,
+                format_args!("{part} is opaque, and its representation has no JSON encoding"),
+            )
+            .map(Some);
+        }
+        if self.world.declared_by_program(info.module) && !self.world.imports_json(info.module) {
+            return self.unimported(part, info.module).map(Some);
+        }
+        let head = crate::check::world::Head::Struct(id);
+        if !seen.contains(&head) {
+            seen.push(head);
+            for arg in args {
+                if !self.has_json_codec(arg)? {
+                    return self.json_refusal(arg, None, seen).map(Some);
+                }
+            }
+            for (field, field_ty) in &info.fields {
+                let actual = field_ty.instantiate_for(&Controlled(self.budget), args)?;
+                if !self.has_json_codec(&actual)? {
+                    let at = format_text(self.budget, format_args!("`{}.{field}`", info.name))?;
+                    return self.json_refusal(&actual, Some(at), seen).map(Some);
+                }
+            }
+        }
+
+        Ok(None)
+    }
+
+    fn json_enum_refusal(
+        &self,
+        part: &str,
+        id: EnumId,
+        args: &[Ty],
+        seen: &mut Vec<crate::check::world::Head>,
+    ) -> Result<Option<String>, CompilerError> {
+        let info = self.world.enum_info(id);
+        if info.opaque {
+            return format_text(
+                self.budget,
+                format_args!("{part} is opaque, and its representation has no JSON encoding"),
+            )
+            .map(Some);
+        }
+        if self.world.declared_by_program(info.module) && !self.world.imports_json(info.module) {
+            return self.unimported(part, info.module).map(Some);
+        }
+        let head = crate::check::world::Head::Enum(id);
+        if !seen.contains(&head) {
+            seen.push(head);
+            for arg in args {
+                if !self.has_json_codec(arg)? {
+                    return self.json_refusal(arg, None, seen).map(Some);
+                }
+            }
+            for (variant, payload) in &info.variants {
+                for part_ty in payload {
+                    let actual = part_ty.instantiate_for(&Controlled(self.budget), args)?;
+                    if !self.has_json_codec(&actual)? {
+                        let at = format_text(
+                            self.budget,
+                            format_args!("the payload of `{}.{variant}`", info.name),
+                        )?;
+                        return self.json_refusal(&actual, Some(at), seen).map(Some);
+                    }
+                }
+            }
+        }
+
+        Ok(None)
+    }
+
+    fn has_json_codec(&self, ty: &Ty) -> Result<bool, CompilerError> {
+        let Some(json) = self.world.json_interface() else {
+            return Ok(false);
+        };
+        let answer = self.world.entails_in(
+            self.budget,
+            ty,
+            json,
+            &[],
+            BoundScope {
+                traits: self.bounds,
+                interfaces: self.witnesses,
+            },
+        )?;
+        Ok(!matches!(answer, Entailment::Missing))
     }
 
     fn unimported(&self, part: &str, module: ModuleId) -> Result<String, CompilerError> {

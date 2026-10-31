@@ -234,65 +234,7 @@ Ok(())
     fn struct_arguments(&mut self, mut state: StructCall) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let Some(arg) = state.args.get(state.next) else {
-                let mut message = String::new();
-                let mut capacity = 0;
-                for ((name, _), source) in state.fields.iter().zip(&state.sources) {
-                    checker.budget.work(1)?;
-                    if source.is_none() {
-                        if message.is_empty() {
-                            append_format(
-                                checker.budget,
-                                &mut message,
-                                &mut capacity,
-                                format_args!("`{}` is missing: ", state.name),
-                            )?;
-                        } else {
-                            append_text(checker.budget, &mut message, &mut capacity, ", ")?;
-                        }
-                        append_text(checker.budget, &mut message, &mut capacity, name)?;
-                    }
-                }
-                let update = matches!(state.target, CallTarget::StructUpdate(_));
-                if !message.is_empty() && !update {
-                    checker.error("missing-fields", state.span, &message)?;
-                }
-                checker.budget.work(1)?;
-                drop(message);
-                let mut sources = Vec::new();
-                let mut capacity = 0;
-                for source in state.sources {
-                    checker.budget.work(1)?;
-                    if let Some(source) = source.or(update.then_some(ArgSource::Given(0))) {
-                        let required = sources
-                            .len()
-                            .checked_add(1)
-                            .ok_or_else(|| checker.budget.overflow_error())?;
-                        crate::compiler_control::materialize::reserve_vec(
-                            checker.budget,
-                            &mut sources,
-                            &mut capacity,
-                            required,
-                        )?;
-                        sources.push(source);
-                    }
-                }
-                checker.insert_call_res(
-                    state.expr,
-                    CallRes {
-                        inout_sources: checker.empty_inout_sources()?,
-                        target: state.target,
-                        args: sources,
-                    },
-                )?;
-                walk.result(match state.target {
-                    CallTarget::Variant(enm, _) => {
-                        materialize::enum_type(checker.budget, enm, state.generic_args)?
-                    }
-                    CallTarget::StructCtor(id) | CallTarget::StructUpdate(id) => {
-                        materialize::struct_type(checker.budget, id, state.generic_args)?
-                    }
-                    _ => unreachable!("a labeled construction builds a struct or a variant"),
-                })?;
+                walk.finish_struct_call(checker, state)?;
                 return Ok(());
             };
             let index = state.next;
@@ -374,6 +316,74 @@ Ok(())
             walk.argument(value, expected, false)?;
 
             Ok(())
+        })?;
+
+        Ok(())
+    }
+
+    fn finish_struct_call(
+        &mut self,
+        checker: &mut Checker<'_>,
+        state: StructCall,
+    ) -> CheckResult<()> {
+        let mut message = String::new();
+        let mut capacity = 0;
+        for ((name, _), source) in state.fields.iter().zip(&state.sources) {
+            checker.budget.work(1)?;
+            if source.is_none() {
+                if message.is_empty() {
+                    append_format(
+                        checker.budget,
+                        &mut message,
+                        &mut capacity,
+                        format_args!("`{}` is missing: ", state.name),
+                    )?;
+                } else {
+                    append_text(checker.budget, &mut message, &mut capacity, ", ")?;
+                }
+                append_text(checker.budget, &mut message, &mut capacity, name)?;
+            }
+        }
+        let update = matches!(state.target, CallTarget::StructUpdate(_));
+        if !message.is_empty() && !update {
+            checker.error("missing-fields", state.span, &message)?;
+        }
+        checker.budget.work(1)?;
+        drop(message);
+        let mut sources = Vec::new();
+        let mut capacity = 0;
+        for source in state.sources {
+            checker.budget.work(1)?;
+            if let Some(source) = source.or(update.then_some(ArgSource::Given(0))) {
+                let required = sources
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| checker.budget.overflow_error())?;
+                crate::compiler_control::materialize::reserve_vec(
+                    checker.budget,
+                    &mut sources,
+                    &mut capacity,
+                    required,
+                )?;
+                sources.push(source);
+            }
+        }
+        checker.insert_call_res(
+            state.expr,
+            CallRes {
+                inout_sources: checker.empty_inout_sources()?,
+                target: state.target,
+                args: sources,
+            },
+        )?;
+        self.result(match state.target {
+            CallTarget::Variant(enm, _) => {
+                materialize::enum_type(checker.budget, enm, state.generic_args)?
+            }
+            CallTarget::StructCtor(id) | CallTarget::StructUpdate(id) => {
+                materialize::struct_type(checker.budget, id, state.generic_args)?
+            }
+            _ => unreachable!("a labeled construction builds a struct or a variant"),
         })?;
 
         Ok(())

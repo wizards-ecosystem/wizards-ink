@@ -25,13 +25,7 @@ impl Checker<'_> {
                     ty
                 }
             }
-            // A default is evaluated where the *caller* stands, before the
-            // frame it would belong to exists, so no parameter or local is in
-            // scope in one. The names resolve: the parameters are declared
-            // before their defaults are checked, so that a default may be
-            // written in terms of its own type, and every other const rule
-            // let a bare name through, so the checker promised a value the
-            // backends then indexed a frame for and did not find.
+            // A default is evaluated before the frame it would belong to exists.
             Resolved::Value(NameRes::Local(_) | NameRes::Capture(_), _) if self.const_mode => {
                 self.error(
                     "const-expr",
@@ -98,41 +92,7 @@ impl Checker<'_> {
                 )?;
                 materialize::error_type(self.budget)?
             }
-            Resolved::Unknown => {
-                // A reserved word is not a name the author got wrong; it is a
-                // name they are not allowed yet, and the parser said so where
-                // they wrote it. Saying `cannot find where` on top of that
-                // invents a second mistake, and an unknown name stops effect
-                // checking, so the invented one hid a real diagnostic.
-                if reserved_in(self.budget, name)? {
-                    return materialize::error_type(self.budget);
-                }
-                let mut message = String::new();
-                let mut capacity = 0;
-                append_text(self.budget, &mut message, &mut capacity, "cannot find `")?;
-                append_text(self.budget, &mut message, &mut capacity, name)?;
-                append_text(self.budget, &mut message, &mut capacity, "`")?;
-                // A bare variant name is the mistake this language invites:
-                // patterns take one, and `Some`, `None`, `Ok` and `Err` are
-                // written bare because the prelude exports them. Edit distance
-                // answered with whatever was spelled nearest: `Red` suggested
-                // the prelude's `get`, which points away from the fix.
-                if let Some(help) = absent_value_in(self.budget, name)? {
-                    append_text(self.budget, &mut message, &mut capacity, help)?;
-                } else if let Some(enumeration) = self.variant_named(name)? {
-                    append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
-                    append_text(self.budget, &mut message, &mut capacity, enumeration)?;
-                    append_text(self.budget, &mut message, &mut capacity, ".")?;
-                    append_text(self.budget, &mut message, &mut capacity, name)?;
-                    append_text(self.budget, &mut message, &mut capacity, "`?")?;
-                } else if let Some(suggestion) = self.suggest(name)? {
-                    append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
-                    append_text(self.budget, &mut message, &mut capacity, suggestion)?;
-                    append_text(self.budget, &mut message, &mut capacity, "`?")?;
-                }
-                self.error("unknown-name", span, message)?;
-                materialize::error_type(self.budget)?
-            }
+            Resolved::Unknown => self.unknown_name(name, span)?,
         })
     }
 
@@ -854,6 +814,32 @@ impl Checker<'_> {
             )?;
         }
         Ok(())
+    }
+
+    fn unknown_name(&mut self, name: &str, span: Span) -> CheckResult<Ty> {
+        if reserved_in(self.budget, name)? {
+            return materialize::error_type(self.budget);
+        }
+        let mut message = String::new();
+        let mut capacity = 0;
+        append_text(self.budget, &mut message, &mut capacity, "cannot find `")?;
+        append_text(self.budget, &mut message, &mut capacity, name)?;
+        append_text(self.budget, &mut message, &mut capacity, "`")?;
+        if let Some(help) = absent_value_in(self.budget, name)? {
+            append_text(self.budget, &mut message, &mut capacity, help)?;
+        } else if let Some(enumeration) = self.variant_named(name)? {
+            append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
+            append_text(self.budget, &mut message, &mut capacity, enumeration)?;
+            append_text(self.budget, &mut message, &mut capacity, ".")?;
+            append_text(self.budget, &mut message, &mut capacity, name)?;
+            append_text(self.budget, &mut message, &mut capacity, "`?")?;
+        } else if let Some(suggestion) = self.suggest(name)? {
+            append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
+            append_text(self.budget, &mut message, &mut capacity, suggestion)?;
+            append_text(self.budget, &mut message, &mut capacity, "`?")?;
+        }
+        self.error("unknown-name", span, message)?;
+        materialize::error_type(self.budget)
     }
 }
 

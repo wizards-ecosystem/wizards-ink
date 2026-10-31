@@ -143,46 +143,7 @@ impl Checker<'_> {
                 ids.push(*id);
             }
         }
-        let mut firsts = Vec::new();
-        let mut capacity = 0;
-        for id in ids {
-            self.budget.work(1)?;
-            if let Some(label) = self
-                .world
-                .fn_info(id)
-                .params
-                .first()
-                .and_then(|param| param.label.as_deref())
-            {
-                let required = firsts
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| self.budget.overflow_error())?;
-                reserve_vec(self.budget, &mut firsts, &mut capacity, required)?;
-                firsts.push(label);
-            }
-        }
-        for witness in self.active_witnesses() {
-            self.budget.work(1)?;
-            for requirement in &self.world.interface_info(witness.interface).requirements {
-                self.budget.work(1)?;
-                if !text_eq(self.budget, &requirement.name, name)? {
-                    continue;
-                }
-                if let Some(label) = requirement
-                    .params
-                    .first()
-                    .and_then(|param| param.label.as_deref())
-                {
-                    let required = firsts
-                        .len()
-                        .checked_add(1)
-                        .ok_or_else(|| self.budget.overflow_error())?;
-                    reserve_vec(self.budget, &mut firsts, &mut capacity, required)?;
-                    firsts.push(label);
-                }
-            }
-        }
+        let firsts = self.first_labels(ids, name)?;
         let mut named = Vec::new();
         let mut named_capacity = 0;
         let mut seen: Vec<&str> = Vec::new();
@@ -288,5 +249,50 @@ impl Checker<'_> {
         Ok(world
             .prelude_enum(name)
             .map_or(Resolved::Unknown, Resolved::EnumType))
+    }
+
+    fn first_labels(&self, ids: Vec<FnId>, name: &str) -> CheckResult<Vec<&str>> {
+        let mut firsts = Vec::new();
+        let mut capacity = 0;
+        for id in ids {
+            self.budget.work(1)?;
+            if let Some(label) = self
+                .world
+                .fn_info(id)
+                .params
+                .first()
+                .and_then(|param| param.label.as_deref())
+            {
+                let required = firsts
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| self.budget.overflow_error())?;
+                reserve_vec(self.budget, &mut firsts, &mut capacity, required)?;
+                firsts.push(label);
+            }
+        }
+        for witness in self.active_witnesses() {
+            self.budget.work(1)?;
+            for requirement in &self.world.interface_info(witness.interface).requirements {
+                self.budget.work(1)?;
+                if !text_eq(self.budget, &requirement.name, name)? {
+                    continue;
+                }
+                if let Some(label) = requirement
+                    .params
+                    .first()
+                    .and_then(|param| param.label.as_deref())
+                {
+                    let required = firsts
+                        .len()
+                        .checked_add(1)
+                        .ok_or_else(|| self.budget.overflow_error())?;
+                    reserve_vec(self.budget, &mut firsts, &mut capacity, required)?;
+                    firsts.push(label);
+                }
+            }
+        }
+
+        Ok(firsts)
     }
 }

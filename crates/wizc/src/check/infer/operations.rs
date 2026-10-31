@@ -329,70 +329,7 @@ impl Checker<'_> {
         self.budget.work(1)?;
         let span = self.ast.expr(iterable).span;
         let open = self.hole_open(&ty)?;
-        let elem_ty = match (inout, &mut self.shallow(&ty)?) {
-            // A loop over what only a hole produces never runs a pass; the
-            // element settles with the hole, so uses of it are hole-owed.
-            (_, Ty::Var(_)) if open => {
-                self.push_unreached_obligation(self.copy_ty(&ty)?, span, UNKNOWN_ITERABLE)?;
-                self.hole_root()?
-            }
-            (_, Ty::Var(_)) => {
-                self.error("cannot-infer", span, UNKNOWN_ITERABLE)?;
-                materialize::error_type(self.budget)?
-            }
-            (true, Ty::List(elem)) => elem.take(),
-            (_, Ty::Never) => materialize::never_type(self.budget)?,
-            (true, Ty::Error) => materialize::error_type(self.budget)?,
-            (true, other) => {
-                let shown = display_prepaid_in(&self.resolve(other)?, self.world, self.budget)?;
-                shown.retire_in(self.budget, |shown| {
-                    self.error(
-                        "inout-for-list",
-                        span,
-                        format_text(
-                            self.budget,
-                            format_args!(
-                                "mutating iteration needs a mutable List place, not {shown}"
-                            ),
-                        )?,
-                    )
-                })?;
-                materialize::error_type(self.budget)?
-            }
-            (false, Ty::List(elem)) => elem.take(),
-            (false, Ty::Map(k, v)) => {
-                let mut elements = Vec::new();
-                reserve_vec(self.budget, &mut elements, &mut 0, 2)?;
-                self.budget.work(2)?;
-                elements.push(k.take());
-                elements.push(v.take());
-                self.tuple_type(elements)?
-            }
-            (false, Ty::Set(elem) | Ty::Deque(elem)) => elem.take(),
-            (false, Ty::Bytes) => {
-                materialize::integer_type(self.budget, crate::numeric::IntKind::U8)?
-            }
-            (false, Ty::Struct(id, _)) if *id == self.world.range => {
-                materialize::int_type(self.budget)?
-            }
-            (false, Ty::Error) => materialize::error_type(self.budget)?,
-            (false, other) => {
-                let shown = display_prepaid_in(&self.resolve(other)?, self.world, self.budget)?;
-                shown.retire_in(self.budget, |shown| {
-                    self.error(
-                        "not-iterable",
-                        span,
-                        format_text(
-                            self.budget,
-                            format_args!(
-                                "`for` iterates a List, Map, Set, Deque, Bytes, or Range, not {shown}"
-                            ),
-                        )?,
-                    )
-                })?;
-                materialize::error_type(self.budget)?
-            }
-        };
+        let elem_ty = self.iteration_element(inout, &ty, open, span)?;
         let plain_name = if inout {
             self.budget.work(1)?;
             match &self.ast.pat(pat).kind {
@@ -630,6 +567,79 @@ impl Checker<'_> {
         let diagnostics =
             Exclusivity::new(self.budget, self.ast, &self.tables).iteration(body, held)?;
         self.extend_diagnostics(diagnostics)
+    }
+
+    fn iteration_element(
+        &mut self,
+        inout: bool,
+        ty: &Ty,
+        open: bool,
+        span: Span,
+    ) -> CheckResult<Ty> {
+        Ok(match (inout, &mut self.shallow(ty)?) {
+            // A loop over what only a hole produces never runs a pass; the
+            // element settles with the hole, so uses of it are hole-owed.
+            (_, Ty::Var(_)) if open => {
+                self.push_unreached_obligation(self.copy_ty(ty)?, span, UNKNOWN_ITERABLE)?;
+                self.hole_root()?
+            }
+            (_, Ty::Var(_)) => {
+                self.error("cannot-infer", span, UNKNOWN_ITERABLE)?;
+                materialize::error_type(self.budget)?
+            }
+            (true, Ty::List(elem)) => elem.take(),
+            (_, Ty::Never) => materialize::never_type(self.budget)?,
+            (true, Ty::Error) => materialize::error_type(self.budget)?,
+            (true, other) => {
+                let shown = display_prepaid_in(&self.resolve(other)?, self.world, self.budget)?;
+                shown.retire_in(self.budget, |shown| {
+                    self.error(
+                        "inout-for-list",
+                        span,
+                        format_text(
+                            self.budget,
+                            format_args!(
+                                "mutating iteration needs a mutable List place, not {shown}"
+                            ),
+                        )?,
+                    )
+                })?;
+                materialize::error_type(self.budget)?
+            }
+            (false, Ty::List(elem)) => elem.take(),
+            (false, Ty::Map(k, v)) => {
+                let mut elements = Vec::new();
+                reserve_vec(self.budget, &mut elements, &mut 0, 2)?;
+                self.budget.work(2)?;
+                elements.push(k.take());
+                elements.push(v.take());
+                self.tuple_type(elements)?
+            }
+            (false, Ty::Set(elem) | Ty::Deque(elem)) => elem.take(),
+            (false, Ty::Bytes) => {
+                materialize::integer_type(self.budget, crate::numeric::IntKind::U8)?
+            }
+            (false, Ty::Struct(id, _)) if *id == self.world.range => {
+                materialize::int_type(self.budget)?
+            }
+            (false, Ty::Error) => materialize::error_type(self.budget)?,
+            (false, other) => {
+                let shown = display_prepaid_in(&self.resolve(other)?, self.world, self.budget)?;
+                shown.retire_in(self.budget, |shown| {
+                    self.error(
+                        "not-iterable",
+                        span,
+                        format_text(
+                            self.budget,
+                            format_args!(
+                                "`for` iterates a List, Map, Set, Deque, Bytes, or Range, not {shown}"
+                            ),
+                        )?,
+                    )
+                })?;
+                materialize::error_type(self.budget)?
+            }
+        })
     }
 
     fn place_field_index(&self, id: StructId, name: &str) -> CheckResult<Option<usize>> {

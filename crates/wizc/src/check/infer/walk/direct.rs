@@ -1,6 +1,13 @@
 use super::*;
 
-impl Walk<'_> {
+struct DirectCall {
+    expr: ExprId,
+    args: Vec<ast::Arg>,
+    span: Span,
+    expected: Option<Ty>,
+}
+
+impl<'budget> Walk<'budget> {
     pub(super) fn ignored_arguments(&mut self, args: Vec<ast::Arg>) -> CheckResult<()> {
         for arg in args.into_iter().rev() {
             self.discard()?;
@@ -44,7 +51,7 @@ impl Walk<'_> {
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let update = args.first().is_some_and(|arg| arg.base);
-            if let ExprKind::Name(name) =
+            let args = if let ExprKind::Name(name) =
                 materialize::copy_expr_kind(checker.budget, &checker.ast.expr(callee).kind)?
             {
                 if update {
@@ -59,132 +66,19 @@ impl Walk<'_> {
                     }
                     return Ok(());
                 }
-                if !checker.const_mode && !checker.binds_local(&name)? {
-                    let found = checker.receiverless_requirements(&name)?;
-                    match found.as_slice() {
-                        [] => {}
-                        [target] => {
-                            walk.function_call(expr, *target, args, None, span, expected)?;
-                            return Ok(());
-                        }
-                        _ => {
-                            checker.error(
-                                "ambiguous-call",
-                                span,
-                                format_args!(
-                                    "`{name}` is a requirement of more than one bound here, and nothing it is passed chooses between them"
-                                ),
-                            )?;
-                            walk.result(materialize::error_type(walk.budget)?)?;
-                            walk.ignored_arguments(args)?;
-                            return Ok(());
-                        }
-                    }
-                }
-                // A requirement of a bound in scope is a candidate for a call
-                // with an argument it could dispatch on, nearest when that
-                // argument is the bounded parameter: the overload path asks
-                // once it is known.
-                if !checker.const_mode
-                    && checker.requirement_called(&name, &args)?
-                    && !checker.binds_local(&name)?
-                {
-                    walk.overload(expr, name, args, None, span, expected)?;
+                let call = DirectCall {
+                    expr,
+                    args,
+                    span,
+                    expected,
+                };
+                let Some(call) = walk.named_call(checker, name, call)? else {
                     return Ok(());
-                }
-                match checker.resolve_call_name(&name)? {
-                    Resolved::Value(NameRes::Fn(id), _) => {
-                        if checker.const_mode {
-                            walk.result(checker.const_call_error(span)?)?;
-                            return Ok(());
-                        }
-                        if !checker.world.fn_info(id).params.is_empty()
-                            && checker.shares_name_with_prelude(&name)?
-                        {
-                            walk.overload(expr, name, args, None, span, expected)?;
-                        } else {
-                            walk.function_call(
-                                expr,
-                                CallTarget::Fn(id),
-                                args,
-                                None,
-                                span,
-                                expected,
-                            )?;
-                        }
-                        return Ok(());
-                    }
-                    Resolved::Value(NameRes::Variant(enm, index), _) => {
-                        walk.variant_call(expr, enm, index, args, span, expected)?;
-                        return Ok(());
-                    }
-                    Resolved::BareVariants(candidates) => {
-                        if let [candidate] = candidates.as_slice() {
-                            walk.variant_call(
-                                expr,
-                                candidate.0,
-                                candidate.1,
-                                args,
-                                span,
-                                expected,
-                            )?;
-                        } else {
-                            walk.result(checker.ambiguous_variant(&name, &candidates, span)?)?;
-                            walk.ignored_arguments(args)?;
-                        }
-                        return Ok(());
-                    }
-                    Resolved::StructVariants(structure, candidates) => {
-                        walk.struct_variant_call(expr, name, structure, candidates, args, span)?;
-                        return Ok(());
-                    }
-                    Resolved::Value(NameRes::Builtin(id), _) => {
-                        if checker.const_mode {
-                            walk.result(checker.const_call_error(span)?)?;
-                        } else {
-                            walk.function_call(
-                                expr,
-                                CallTarget::Builtin(id),
-                                args,
-                                None,
-                                span,
-                                expected,
-                            )?;
-                        }
-                        return Ok(());
-                    }
-                    Resolved::AmbiguousBuiltin => {
-                        if checker.const_mode {
-                            walk.result(checker.const_call_error(span)?)?;
-                        } else {
-                            walk.overload(expr, name, args, None, span, expected)?;
-                        }
-                        return Ok(());
-                    }
-                    Resolved::StructType(id) => {
-                        walk.struct_call(expr, id, args, span, expected)?;
-                        return Ok(());
-                    }
-                    Resolved::EnumType(id) => {
-                        let name = crate::compiler_control::materialize::copy_text(
-                            checker.budget,
-                            &checker.world.enum_info(id).name,
-                        )?;
-                        checker.error(
-                            "type-as-value",
-                            span,
-                            format_args!("`{name}` is constructed with `{name}.Variant(...)`"),
-                        )?;
-                        walk.result(materialize::error_type(walk.budget)?)?;
-                        return Ok(());
-                    }
-                    Resolved::Value(NameRes::Const(_), _) if checker.const_mode => {
-                        walk.result(checker.const_call_error(span)?)?;
-                        return Ok(());
-                    }
-                    _ => {}
-                }
-            }
+                };
+                call.args
+            } else {
+                args
+            };
             if update {
                 return walk.refuse_update(checker, args, span);
             }
@@ -276,5 +170,112 @@ Ok(())
 })?;
 
         Ok(())
+    }
+
+    fn named_call(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        name: String,
+        call: DirectCall,
+    ) -> CheckResult<Option<DirectCall>> {
+        let DirectCall {
+            expr,
+            args,
+            span,
+            expected,
+        } = call;
+        if !checker.const_mode && !checker.binds_local(&name)? {
+            let found = checker.receiverless_requirements(&name)?;
+            match found.as_slice() {
+                [] => {}
+                [target] => {
+                    self.function_call(expr, *target, args, None, span, expected)?;
+                    return Ok(None);
+                }
+                _ => {
+                    checker.error(
+                        "ambiguous-call",
+                        span,
+                        format_args!(
+                            "`{name}` is a requirement of more than one bound here, and nothing it is passed chooses between them"
+                        ),
+                    )?;
+                    self.result(materialize::error_type(self.budget)?)?;
+                    self.ignored_arguments(args)?;
+                    return Ok(None);
+                }
+            }
+        }
+        if !checker.const_mode
+            && checker.requirement_called(&name, &args)?
+            && !checker.binds_local(&name)?
+        {
+            self.overload(expr, name, args, None, span, expected)?;
+            return Ok(None);
+        }
+        match checker.resolve_call_name(&name)? {
+            Resolved::Value(NameRes::Fn(id), _) => {
+                if checker.const_mode {
+                    self.result(checker.const_call_error(span)?)?;
+                } else if !checker.world.fn_info(id).params.is_empty()
+                    && checker.shares_name_with_prelude(&name)?
+                {
+                    self.overload(expr, name, args, None, span, expected)?;
+                } else {
+                    self.function_call(expr, CallTarget::Fn(id), args, None, span, expected)?;
+                }
+            }
+            Resolved::Value(NameRes::Variant(enm, index), _) => {
+                self.variant_call(expr, enm, index, args, span, expected)?;
+            }
+            Resolved::BareVariants(candidates) => {
+                if let [candidate] = candidates.as_slice() {
+                    self.variant_call(expr, candidate.0, candidate.1, args, span, expected)?;
+                } else {
+                    self.result(checker.ambiguous_variant(&name, &candidates, span)?)?;
+                    self.ignored_arguments(args)?;
+                }
+            }
+            Resolved::StructVariants(structure, candidates) => {
+                self.struct_variant_call(expr, name, structure, candidates, args, span)?;
+            }
+            Resolved::Value(NameRes::Builtin(id), _) => {
+                if checker.const_mode {
+                    self.result(checker.const_call_error(span)?)?;
+                } else {
+                    self.function_call(expr, CallTarget::Builtin(id), args, None, span, expected)?;
+                }
+            }
+            Resolved::AmbiguousBuiltin => {
+                if checker.const_mode {
+                    self.result(checker.const_call_error(span)?)?;
+                } else {
+                    self.overload(expr, name, args, None, span, expected)?;
+                }
+            }
+            Resolved::StructType(id) => self.struct_call(expr, id, args, span, expected)?,
+            Resolved::EnumType(id) => {
+                let name = copy_text(checker.budget, &checker.world.enum_info(id).name)?;
+                checker.error(
+                    "type-as-value",
+                    span,
+                    format_args!("`{name}` is constructed with `{name}.Variant(...)`"),
+                )?;
+                self.result(materialize::error_type(self.budget)?)?;
+            }
+            Resolved::Value(NameRes::Const(_), _) if checker.const_mode => {
+                self.result(checker.const_call_error(span)?)?;
+            }
+            _ => {
+                return Ok(Some(DirectCall {
+                    expr,
+                    args,
+                    span,
+                    expected,
+                }));
+            }
+        }
+
+        Ok(None)
     }
 }

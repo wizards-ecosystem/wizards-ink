@@ -144,17 +144,12 @@ Ok(())
                             Ty::Bytes => "a byte index",
                             _ => "a list index",
                         };
-                        let result = (|| {
-                            let expected = materialize::int_type(budget)?;
-                            let result = checker.unify_at(
-                                &ty,
-                                &expected,
-                                checker.ast.expr(index).span,
-                                what,
-                            );
-                            retire::finish(budget, expected, result)
-                        })();
-                        retire::finish(budget, ty, result)?;
+                        checker.consume_as(
+                            ty,
+                            materialize::int_type,
+                            checker.ast.expr(index).span,
+                            what,
+                        )?;
                         checker.insert_index_kind(expr, IndexKind::ListIndex)?;
                         let element = match &mut container {
                             Ty::List(elem) => elem.take(),
