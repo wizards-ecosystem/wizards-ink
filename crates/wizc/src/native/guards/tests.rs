@@ -1,12 +1,15 @@
 use crate::check::types::ModuleId;
-use crate::execution::FailureCause;
+use crate::execution::{CallDepth, ExecutionProfile, FailureCause, TaskKey};
 use crate::interp::value::{Value as GuestValue, WzList};
+use crate::native::{
+    NativeChunk, NativeProgram, NativeTransitions, reset_transitions, transitions,
+};
 use crate::span::Span;
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
+use crate::vm::code::{BodyId, Mode as OperandMode, Operand, Place, Proj, ScalarType};
 
 use super::*;
 
-pub(super) fn compile(source: &str) -> (crate::check::Checked, Program) {
+pub(crate) fn compile(source: &str) -> (crate::check::Checked, Program) {
     let modules = crate::project::with_prelude(vec![
         crate::project::analyze_source("main", "main.wzi", source.to_string())
             .expect("the fixture analyzes"),
@@ -26,7 +29,7 @@ pub(super) fn compile(source: &str) -> (crate::check::Checked, Program) {
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Outcome {
+pub(crate) struct Outcome {
     stdout: String,
     trap: Option<(String, FailureCause, ModuleId, Span)>,
 }
@@ -77,7 +80,7 @@ fn native_hot(source: &str) -> (crate::check::Checked, Program, NativeProgram) {
 /// Runs `main` on the VM, then natively with the transition counters reset, and
 /// returns the VM's outcome and the native run's transitions once the two agree
 /// on the output and on any trap's message and site.
-pub(super) fn compare(
+pub(crate) fn compare(
     program: &Program,
     checked: &crate::check::Checked,
     native: &NativeProgram,
@@ -101,7 +104,7 @@ fn trap(outcome: &Outcome) -> &str {
     &outcome.trap.as_ref().expect("the program traps").0
 }
 
-pub(super) const SHORT_WITH_BRANCH: &str = "\
+pub(crate) const SHORT_WITH_BRANCH: &str = "\
 fn main() uses io {
     var xs = [1, 2]
     var skipped = 0
@@ -115,7 +118,7 @@ fn main() uses io {
 }
 ";
 
-pub(super) const SHORT: &str = "\
+pub(crate) const SHORT: &str = "\
 fn main() uses io {
     var xs = [1, 2]
     for i in 0..100 {
@@ -125,7 +128,7 @@ fn main() uses io {
 }
 ";
 
-pub(super) const SHARED_WITH_BRANCH: &str = "\
+pub(crate) const SHARED_WITH_BRANCH: &str = "\
 fn main() uses io {
     var xs = [1, 2, 3, 4, 5, 6, 7, 8]
     let ys = xs
@@ -140,7 +143,7 @@ fn main() uses io {
 }
 ";
 
-pub(super) const SHARED: &str = "\
+pub(crate) const SHARED: &str = "\
 fn main() uses io {
     var xs = [1, 2, 3, 4, 5, 6, 7, 8]
     let ys = xs
@@ -151,7 +154,7 @@ fn main() uses io {
 }
 ";
 
-pub(super) const SUMMED_WITH_BRANCH: &str = "\
+pub(crate) const SUMMED_WITH_BRANCH: &str = "\
 fn main() uses io {
     var xs = [1, 2]
     var skipped = 0
@@ -167,7 +170,7 @@ fn main() uses io {
 }
 ";
 
-pub(super) const SUMMED: &str = "\
+pub(crate) const SUMMED: &str = "\
 fn main() uses io {
     var xs = [1, 2]
     for i in 0..100 {
@@ -179,7 +182,7 @@ fn main() uses io {
 }
 ";
 
-pub(super) const NESTED: &str = "\
+pub(crate) const NESTED: &str = "\
 fn main() uses io {
     var xs = [1, 2]
     var rounds = 0
@@ -193,7 +196,7 @@ fn main() uses io {
 }
 ";
 
-pub(super) const SEQUENTIAL: &str = "\
+pub(crate) const SEQUENTIAL: &str = "\
 fn main() uses io {
     var xs: List<Int> = []
     for k in 0..2 {
@@ -206,7 +209,7 @@ fn main() uses io {
 }
 ";
 
-pub(super) const IN_BOUNDS: &str = "\
+pub(crate) const IN_BOUNDS: &str = "\
 fn main() uses io {
     var xs: List<Int> = []
     for k in 0..8 {
@@ -223,7 +226,7 @@ fn main() uses io {
 }
 ";
 
-pub(super) const CONTINUATION: &str = "fn same(values: List<Int>) -> List<Int> {
+pub(crate) const CONTINUATION: &str = "fn same(values: List<Int>) -> List<Int> {
     values
 }
 
@@ -386,7 +389,7 @@ fn main() uses io {
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_write_through_an_owner_after_a_copy_of_its_borrow_leaves_the_copy_alone() {
-    let mut program = super::tests::program(
+    let mut program = crate::native::tests::program(
         vec![
             Op::Load(
                 1,

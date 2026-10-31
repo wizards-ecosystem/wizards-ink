@@ -1,16 +1,20 @@
 use crate::ast::ClosureId;
-use crate::check::types::{EnumId, FnId, ModuleId};
+use crate::check::types::{EnumId, FnId, ModuleId, StructId};
 use crate::execution::CallOwnership;
 use crate::interp::value::{Heap, TaskResult, Value as GuestValue, WzList};
 use crate::span::Span;
-use crate::vm::code::Body;
+use crate::vm::code::{Body, CaptureSrc};
 
 use super::aggregates::{
     NativeIntMap, NativeIntMapData, PackedAggregate, TreeField, TreeStorage,
     packed_node_count_fits, tree_field_count_fits,
 };
+use super::dataflow::{entry_reaches_without_write, op_successors, reaching_writes};
+use super::guards::{ListGuards, invalidates_list_root};
 use super::helpers::{materialize_tree_construction, take_materialized_slot};
 use super::objects::NativeCallFrame;
+use super::preparation::{borrowed_list_origin, register_kinds};
+use super::regions::loop_regions;
 use super::tasks::{NativeScalarClosure, NativeTaskArena};
 use super::*;
 
@@ -4886,7 +4890,7 @@ fn only_borrows_place_checks_and_element_stores_keep_a_list_guard() {
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot open files under its isolation")]
 fn loops_keep_their_unchecked_list_accesses() {
-    use super::list_guard_tests::{
+    use super::guards::tests::{
         CONTINUATION, IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT,
         SHORT_WITH_BRANCH, SUMMED, SUMMED_WITH_BRANCH, compile,
     };
@@ -4949,7 +4953,7 @@ fn loops_keep_their_unchecked_list_accesses() {
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn every_native_path_to_an_unchecked_access_runs_its_guard() {
-    use super::list_guard_tests::{
+    use super::guards::tests::{
         CONTINUATION, IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT,
         SHORT_WITH_BRANCH, SUMMED, SUMMED_WITH_BRANCH, compile,
     };
